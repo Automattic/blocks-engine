@@ -76,9 +76,11 @@ catalog-only rows without compiled evidence stay bindingless. Grids, listings,
 carts, and the shop dependency continue to use the merged collection, under the
 same runtime entity budgets.
 
-Artifact-relative images named by a products collection's `image`,
-`images[].src`, or `variants[].image` are declaration references, even when no
-compiled HTML or CSS references them. The WordPress site plan reuses the existing
+Relative images named by a products collection's `image`, `images[].src`, or
+`variants[].image` are declaration references, even when no compiled HTML or CSS
+references them. Like page markup, they resolve against the website root: the
+entry document's directory (for example `website/` in a wrapped artifact), then
+the artifact root. The WordPress site plan reuses the existing
 asset and reference token and retains a `theme_asset` write (including when a
 rendered block also consumes the image). Product rows keep their original paths
 for provider resolution; remote URLs are unchanged. Missing, unsafe, non-image,

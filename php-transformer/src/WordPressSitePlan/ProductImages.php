@@ -9,10 +9,18 @@ use Closure;
 /** Artifact image references carried by products rather than rendered markup. */
 final class ProductImages
 {
-    /** @param list<array<string,mixed>> $declarations @return list<string> */
-    public static function paths(array $declarations): array
+    /**
+     * Each declared relative image path with its candidate artifact paths. A
+     * catalog row names images relative to the website root (the entry
+     * document's directory), as page markup does; a bare artifact path still
+     * resolves for an artifact without a wrapper directory.
+     *
+     * @param list<array<string,mixed>> $declarations
+     * @return array<string,list<string>>
+     */
+    private static function candidates(array $declarations, string $siteRoot): array
     {
-        $paths = array();
+        $candidates = array();
         foreach ($declarations as $declaration) {
             if ('entity_collection' !== ($declaration['kind'] ?? null) || 'products' !== ($declaration['type'] ?? null) || 'generic/products/v1' !== ($declaration['payload']['schema'] ?? null)) continue;
             foreach ($declaration['payload']['entities'] ?? array() as $row) {
@@ -21,11 +29,18 @@ final class ProductImages
                 foreach ($row['variants'] ?? array() as $variant) $values[] = $variant['image'] ?? null;
                 foreach ($values as $value) {
                     if (!is_string($value) || '' === $value || preg_match('~^(?:[a-z][a-z0-9+.-]*:|//)~i', $value)) continue;
-                    $paths[] = $value;
+                    $path = ltrim($value, '/');
+                    $candidates[$value] ??= array_values(array_unique('' === $siteRoot || str_starts_with($path, $siteRoot . '/') ? array($path) : array($siteRoot . '/' . $path, $path)));
                 }
             }
         }
-        return array_values(array_unique($paths));
+        return $candidates;
+    }
+
+    /** @param list<array<string,mixed>> $declarations @return list<string> */
+    public static function paths(array $declarations, string $siteRoot = ''): array
+    {
+        return array_values(array_unique(array_merge(...array_values(self::candidates($declarations, $siteRoot)) ?: array(array()))));
     }
 
     /** @param array<string,mixed> $asset */
@@ -35,18 +50,19 @@ final class ProductImages
     }
 
     /** @param list<array<string,mixed>> $assets @param list<array<string,mixed>> $declarations @param Closure(array<string,mixed>):void $recordFinding */
-    public static function diagnose(array $assets, array $declarations, Closure $recordFinding): void
+    public static function diagnose(array $assets, array $declarations, Closure $recordFinding, string $siteRoot = ''): void
     {
         $bySource = array_column($assets, null, 'source_path');
-        foreach (self::paths($declarations) as $path) {
-            $reason = !WordPressSitePlan::safePath($path) ? 'unsafe_path' : (!isset($bySource[$path]) ? 'missing_image' : (!self::isImage($bySource[$path]) ? 'non_image' : null));
-            if (null !== $reason) $recordFinding(array('code' => 'wordpress_site_plan_product_image_unavailable', 'unit' => 'asset', 'source_path' => $path, 'reason_code' => $reason, 'message' => 'A declared product image is not a safe, materializable artifact image.'));
+        foreach (self::candidates($declarations, $siteRoot) as $value => $paths) {
+            $found = array_values(array_filter($paths, static fn(string $path): bool => isset($bySource[$path])));
+            $reason = !WordPressSitePlan::safePath($paths[0]) ? 'unsafe_path' : (array() === $found ? 'missing_image' : (!self::isImage($bySource[$found[0]]) ? 'non_image' : null));
+            if (null !== $reason) $recordFinding(array('code' => 'wordpress_site_plan_product_image_unavailable', 'unit' => 'asset', 'source_path' => (string) $value, 'reason_code' => $reason, 'message' => 'A declared product image is not a safe, materializable artifact image.'));
         }
     }
 
     /** @param array<string,mixed> $plan @return array<string,true> */
     public static function referencedPaths(array $plan): array
     {
-        return array_fill_keys(self::paths(RuntimeDeclarations::materialize($plan['runtime_declarations'] ?? array(), $plan['runtime_records'] ?? array())), true);
+        return array_fill_keys(self::paths(RuntimeDeclarations::materialize($plan['runtime_declarations'] ?? array(), $plan['runtime_records'] ?? array()), PageRoute::entryRoot($plan['pages'] ?? array())), true);
     }
 }
