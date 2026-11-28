@@ -743,7 +743,8 @@ final class AuthoredFormControlBlockConverter
             $projected = $control->cloneNode(true);
             if (!$projected instanceof DOMElement) return $control;
         }
-        return $projected;
+        // Content parts serialize this clone; its icons keep their sprite symbols.
+        return SourceDom::copyReferencedSvgDefinitions($projected);
     }
 
     /** @return array<string, string> */

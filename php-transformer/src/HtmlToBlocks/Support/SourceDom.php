@@ -2296,6 +2296,50 @@ final class SourceDom
      * Whether $container is $element or one of its ancestors. Shared DOM
      * ancestry helper; consumed by form dispatch and navigation suppression.
      */
+    /**
+     * Copy into each `<svg>` of a detached clone the page-level definitions
+     * (a sprite `<symbol>`, gradients) it references by fragment, so markup
+     * serialized from the clone paints without the page store it leaves behind.
+     */
+    public static function copyReferencedSvgDefinitions(DOMElement $clone): DOMElement
+    {
+        $document = $clone->ownerDocument;
+        if ( ! $document instanceof DOMDocument ) {
+            return $clone;
+        }
+        $svgs = 'svg' === strtolower($clone->tagName) ? array( $clone ) : iterator_to_array($clone->getElementsByTagName('svg'), false);
+        foreach ( $svgs as $svg ) {
+            $references = array();
+            foreach ( $svg->getElementsByTagName('*') as $node ) {
+                foreach ( array( 'href', 'xlink:href' ) as $attribute ) {
+                    $value = trim(self::attr($node, $attribute));
+                    if ( str_starts_with($value, '#') && strlen($value) > 1 ) {
+                        $references[substr($value, 1)] = true;
+                    }
+                }
+            }
+            foreach ( $svg->getElementsByTagName('*') as $node ) {
+                unset($references[self::attr($node, 'id')]);
+            }
+            if ( array() === $references ) {
+                continue;
+            }
+            $defs = null;
+            // The first element with a referenced id is its definition, as in the browser.
+            foreach ( $document->getElementsByTagName('*') as $definition ) {
+                $id = $definition instanceof DOMElement ? self::attr($definition, 'id') : '';
+                if ( '' === $id || ! isset($references[$id]) || ! in_array(strtolower($definition->tagName), array( 'symbol', 'lineargradient', 'radialgradient', 'clippath', 'mask', 'pattern', 'filter', 'g', 'path' ), true) ) {
+                    continue;
+                }
+                unset($references[$id]);
+                $defs ??= $svg->appendChild($document->createElement('defs'));
+                $defs->appendChild($definition->cloneNode(true));
+            }
+        }
+
+        return $clone;
+    }
+
     public static function elementContains(DOMElement $container, DOMElement $element): bool
     {
         for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
