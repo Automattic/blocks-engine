@@ -152,7 +152,15 @@ final class InlineContentElementConverter implements ElementConverter
 
         $richTextMarker = $this->context->richTextMarker($element);
         if ( '' !== $richTextMarker ) {
-            if ( $this->sourceElementClassifier->hasBlockContentChildren($element) || $this->richTextMaterializer->hasStructuralHtml(SourceDom::innerHtml($element)) ) {
+            // The block-child heuristic treats anchors as structural. In a
+            // mixed phrasing run they belong to the surrounding text, so keep
+            // the run and its author marker together. Link-only wrappers still
+            // follow standalone link lowering.
+            $innerHtml = SourceDom::innerHtml($element);
+            if ( $this->richTextMaterializer->hasStructuralHtml($innerHtml)
+                || ( $this->sourceElementClassifier->hasBlockContentChildren($element)
+                    && ( ! $this->sourceElementClassifier->hasOnlyPhrasingChildren($element)
+                        || $this->richTextMaterializer->requiresHtmlFallbackWithoutNativeSvgImageObjects($innerHtml) ) ) ) {
                 $children = $this->context->convertChildren($element, $fallbacks);
                 if ( array() !== $children ) {
                     return ConversionOutcome::handled($this->group($element, $children));
