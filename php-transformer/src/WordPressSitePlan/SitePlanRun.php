@@ -367,6 +367,7 @@ final class SitePlanRun
         $runtimeDeclarations = $shellDeclarations;
         $this->timer?->start('compose.site_plan.templates');
         $runtimeDeclarations = $this->entityBindings->canonical($runtimeDeclarations, $runtimeEntityRecords, $this->references, $pages, array_merge($parts, $bindingTemplates), $paginationOwners);
+        $runtimeDeclarations = $this->productDescriptionLinks($runtimeDeclarations);
          BindingAnchors::assertAnchored($runtimeDeclarations, $pages, array_merge($parts, $bindingTemplates), $assets);
         $pages = $this->postChrome->extractCommentForms($pages);
         $blockThemeChrome = $this->postChrome->extractBlockThemeChrome($pages, $runtimeDeclarations, $runtimeEntityRecords);
@@ -1028,5 +1029,27 @@ final class SitePlanRun
     private static function markups(array $documents): array
     {
         return array_values(array_filter(array_column($documents, 'canonical_block_markup'), 'is_string'));
+    }
+
+    /**
+     * Product descriptions are source HTML like page content: their links to
+     * captured routes resolve through the same route table, against the
+     * product's own page or, for catalog-only rows, the entrypoint.
+     */
+    private function productDescriptionLinks(array $declarations): array
+    {
+        $entry = '';
+        foreach ($this->initialDocuments as $document) if (!empty($document['entrypoint'])) $entry = (string) $document['source_path'];
+        foreach ($declarations as $index => $declaration) {
+            if ('entity_collection' !== ($declaration['kind'] ?? null) || 'products' !== ($declaration['type'] ?? null)) continue;
+            foreach ($declaration['payload']['entities'] ?? array() as $row => $product) {
+                foreach (array('description', 'short_description') as $field) {
+                    if (!is_array($product) || !is_string($product[$field] ?? null) || '' === $product[$field]) continue;
+                    $origin = is_string($product['source_path'] ?? null) && '' !== $product['source_path'] ? $product['source_path'] : $entry;
+                    $declarations[$index]['payload']['entities'][$row][$field] = $this->links->markup($product[$field], $origin);
+                }
+            }
+        }
+        return $declarations;
     }
 }
