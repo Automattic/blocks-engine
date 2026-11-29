@@ -4,6 +4,8 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\AssetConsumers;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanResolver;
 
 $assert = static function (bool $condition, string $message): void {
@@ -34,5 +36,18 @@ foreach (array('', 'website/') as $root) {
     $diagnostics = json_encode($plan['diagnostics']);
     foreach (array('missing_image', 'unsafe_path', 'non_image') as $reason) $assert(str_contains((string) $diagnostics, $reason), 'Diagnostic for ' . $reason);
     $assert(!str_contains((string) $diagnostics, 'remote.png'), 'Remote images are untouched.');
+    // A catalog over the declaration byte limit is factored into an entity
+    // manifest; its images stay declaration consumers.
+    foreach ($plan['runtime_declarations'] as &$declaration) {
+        if ('products' !== ($declaration['type'] ?? null)) continue;
+        $manifest = RuntimeEntityManifest::fromEntities($declaration['payload']['schema'], $declaration['payload']['entities']);
+        $declaration['payload'] = $manifest['payload'];
+        ksort($declaration['payload']);
+        $plan['runtime_entity_records'] = $manifest['records'];
+    }
+    unset($declaration);
+    foreach (AssetConsumers::assign($plan)['assets'] as $asset) {
+        if ($root . 'media/catalog.png' === $asset['source_path']) $assert(in_array('declaration', array_column($asset['consumers'], 'kind'), true) && 'none' !== $asset['destination'], 'A factored catalog keeps its image consumer.');
+    }
 }
 echo "product declaration images contract passed\n";
