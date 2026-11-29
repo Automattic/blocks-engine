@@ -1486,8 +1486,9 @@ final class ArtifactCompiler
     }
 
     /**
-     * The route's box-tree evidence (ADR 0006): the `box-tree/**.json`
-     * sidecar whose `source_path` names this document and whose
+     * The route's box-tree evidence for wrapper folds and the purchase-affordance
+     * visibility check (ADR 0006): the `box-tree/**.json` sidecar whose
+     * `source_path` names this document and whose
      * `source_hash` is the SHA-256 of the document's original artifact
      * bytes. That digest is taken once, at intake, before any normalizer or
      * projector re-serializes the document ({@see BoxTree::INTAKE_HASH_FIELD});

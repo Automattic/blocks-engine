@@ -21,7 +21,8 @@ Slice 6 tables are pinned the same way in
 
 Outcomes use the `WrapperDisposition` vocabulary: `preserve`, `fold`,
 `coalesce`, `css-owned` and `drop`. Each outcome carries a named reason and
-the stage that produced it.
+the stage that produced it. For the scope and binding of captured box-tree evidence,
+see [ADR 0006](../../docs/adr/0006-box-tree-evidence-for-wrapper-folding.md).
 
 ## Owned by `WrapperDecision`
 

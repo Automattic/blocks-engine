@@ -1,4 +1,6 @@
-# WordPress Site Plan v2
+# WordPress Site Plan v2 (Superseded)
+
+This document describes the historical v2 contract. Current consumers use [WordPress Site Plan v3](../wordpress-site-plan-v3.md).
 
 `blocks-engine/wordpress-site-plan/v2` is the complete, destination-independent
 block-theme materialization contract emitted at
