@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/Automattic/blocks-engine/docs/contracts/php-transformer-parity-fixture.schema.json",
+  "$id": "https://github.com/Automattic/blocks-engine/tree/trunk/php-transformer/docs/contracts/php-transformer-parity-fixture.schema.json",
   "title": "Blocks Engine PHP Transformer parity fixture",
   "type": "object",
   "additionalProperties": false,

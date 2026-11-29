@@ -31,7 +31,8 @@ use stdClass;
  *  1. {@see self::STAGE_GEOMETRY}: does the wrapper's own box change
  *     rendering? Today's CSS proofs (inline/author declaration neutrality,
  *     structural-layout parents, layout-geometry proofs) are this stage's
- *     input; box-tree evidence (ADR 0006) becomes its primary input later.
+ *     input; the restated fold additionally requires captured box-tree
+ *     evidence (ADR 0006).
  *  2. {@see self::STAGE_IDENTITY}: id or anchor target, role or landmark,
  *     saved block/document edge, interactive attributes, consumed data,
  *     motion and runtime targets.

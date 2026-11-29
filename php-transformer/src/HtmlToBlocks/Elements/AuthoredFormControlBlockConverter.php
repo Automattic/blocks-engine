@@ -729,16 +729,12 @@ final class AuthoredFormControlBlockConverter
 
     /**
      * The control's saved source markup: its descendants keep their source
-     * classes plus their author-selector tag markers, and on an evidence
-     * route the carrier of their observed box, since an evidence route does
-     * not ship the author rules those source classes address (ADR 0005).
-     * The control's own box gets the same carrier on the block's class
-     * name: the generated block has no style supports to map it into.
+     * classes plus their author-selector tag markers.
      */
     private function projectedControlContent(DOMElement $control): DOMElement
     {
         $projected = ($this->projectSourceTags)($control);
-        // Never write evidence carriers onto the source DOM.
+        // Keep serialization changes off the source DOM.
         if (!$projected instanceof DOMElement || $projected->isSameNode($control)) {
             $projected = $control->cloneNode(true);
             if (!$projected instanceof DOMElement) return $control;

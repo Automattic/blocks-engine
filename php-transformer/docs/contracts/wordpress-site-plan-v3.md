@@ -1,10 +1,18 @@
 # WordPress Site Plan v3
 
-`blocks-engine/wordpress-site-plan/v3` is a destination-independent materialization contract. A consumer resolves it with `WordPressSitePlanResolver` and combines the resolved plan with its own materialization receipt. Destination IDs, paths outside declared writes, and product report formats remain consumer-owned.
+`blocks-engine/wordpress-site-plan/v3` is the destination-independent block-theme materialization contract emitted at `TransformerResult.source_reports.wordpress_site_plan` for artifact compilation. The public API is `WordPressSitePlan::fromResult()`, `WordPressSitePlan::assertValid()`, and `WordPressSitePlanResolver::resolve()`. A consumer combines the resolved plan with its own materialization receipt. Destination IDs, paths outside declared writes, and product report formats remain consumer-owned.
+
+## Canonical plan
+
+- `pages`, `templates`, and `template_parts` carry final `canonical_block_markup`; `routes` and `operations` declare the desired site structure and materialization order.
+- `writes` declares theme files and asset payloads under unique, normalized relative paths. `reference_tokens` binds asset references in canonical markup and stylesheets to declared assets. Resolution uses explicit destinations rather than rediscovering assets in the source.
+- `plan_identity` identifies canonical plan content; per-unit `reconciliation_identity` identifies stable source/target pairs independently of their mutable content. `diagnostics`, `quality`, and `reporting` describe the compiler outcome without dictating consumer policy.
+
+The v3 schema adds asset consumer and destination declarations and attachment resolution (see [Asset consumers and destinations](#asset-consumers-and-destinations)). The current validator requires v3; [v2](archive/wordpress-site-plan-v2.md) and [v1](archive/wordpress-site-plan-v1.md) are historical references, not alternative inputs to the current resolver.
 
 ## Omitted Pages
 
-A non-entrypoint page that cannot be compiled is omitted rather than failing the plan. Each one is a `page_compile_omitted` warning in the plan's `diagnostics` (unit `page`, with `source_path`, `reason_code` and `message`); the page is absent from `pages` and `routes`, and links to it are reported as unresolved navigation links. See [omitted-page-receipt](contracts/omitted-page-receipt.md).
+A non-entrypoint page that cannot be compiled is omitted rather than failing the plan. Each one is a `page_compile_omitted` warning in the plan's `diagnostics` (unit `page`, with `source_path`, `reason_code` and `message`); the page is absent from `pages` and `routes`, and links to it are reported as unresolved navigation links. See [omitted-page-receipt](omitted-page-receipt.md).
 
 ## Degraded Units
 

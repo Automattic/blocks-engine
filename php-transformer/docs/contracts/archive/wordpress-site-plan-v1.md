@@ -1,6 +1,6 @@
 # WordPress Site Plan v1 (Superseded)
 
-`blocks-engine/wordpress-site-plan/v1` is the additive, self-contained materialization handoff emitted at `TransformerResult.source_reports.wordpress_site_plan` for artifact compilation.
+`blocks-engine/wordpress-site-plan/v1` is the additive, self-contained materialization handoff formerly emitted at `TransformerResult.source_reports.wordpress_site_plan` for artifact compilation.
 
 This contract was superseded by [WordPress Site Plan v2](wordpress-site-plan-v2.md).
 
@@ -10,4 +10,4 @@ This contract was superseded by [WordPress Site Plan v2](wordpress-site-plan-v2.
 - `source`, `diagnostics`, and `quality` preserve source identity/provenance and compiler outcome metadata.
 
 v1 emitted no block-theme scaffold or templates and left local asset URLs unresolved.
-It is retained here only as migration documentation; new consumers must use v2.
+It is retained here only as migration documentation; use the current [WordPress Site Plan v3](../wordpress-site-plan-v3.md).

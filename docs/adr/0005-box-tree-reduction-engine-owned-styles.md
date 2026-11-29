@@ -1,6 +1,8 @@
 # Reduce source structure from the captured box tree; ship only engine-owned styles
 
-**Status: Superseded by [#7370](https://github.com/Automattic/blocks-engine/issues/7370).** On eight frozen corpus sites, enabling one box-tree decision family at a time produced no additional passing cells beyond run-to-run noise. With all families enabled, agency, bizcasual, bolt-lumen, replit-zach, sdnunca and base44 fell to zero passing cells (without box trees: 2, 12, 1, 3, 11 and 18–21); dropping author stylesheets alone caused the same collapse. Box-tree consumption is therefore removed entirely; sidecars remain capture-only evidence and capture identity is stripped from output.
+**Status: Superseded by [#7370](https://github.com/Automattic/blocks-engine/issues/7370).** On eight frozen corpus sites, enabling one box-tree decision family at a time produced no additional passing cells beyond run-to-run noise. With all families enabled, agency, bizcasual, bolt-lumen, replit-zach, sdnunca and base44 fell to zero passing cells (without box trees: 2, 12, 1, 3, 11 and 18–21); dropping author stylesheets alone caused the same collapse. The decision below is historical: the broad box-tree reduction and engine-only stylesheet pipeline were removed.
+
+**Current behavior:** The compiler reads optional, source-path- and hash-bound `box-tree/**.json` sidecars (v2 and compact v3) on the default path. [ADR 0006](0006-box-tree-evidence-for-wrapper-folding.md) defines the limited wrapper use: per-viewport border boxes and used styles are evidence for guarded wrapper folds, not instructions to reconstruct layout or replace author stylesheets. Separately, the purchase-affordance scan uses the same reader to ignore elements with `display: none` at every captured viewport. Sidecars and capture node IDs are not emitted as theme assets or block identity.
 
 Captured sites become block trees shaped by what the browser rendered, not by the
 source markup's nesting. Every wrapper that renders nothing of its own collapses, and
@@ -98,11 +100,9 @@ the selectors, is the ground truth for what each element contributes.
   Slice 3 accepts pixel values at the captured viewports; lifting fluid intent
   and interaction selectors follows separately in slice 3b.
 
-## Status update: intake is opt-in (#7352)
+## Historical status update: intake was opt-in (#7352)
 
 Applied box-tree decisions made every frozen corpus import worse than the
-same capture without box-tree evidence. Intake is therefore withheld unless
-`BLOCKS_ENGINE_BOX_TREE_INTAKE=1`. The default import equals the import
-without sidecars and reports `box_tree_withheld`. Tests that exercise these
-decisions opt in explicitly. Per #7345, each decision returns to the default
-path only when the corpus replay shows it is no worse than authored styling.
+same capture without box-tree evidence. At that point, intake was withheld unless
+`BLOCKS_ENGINE_BOX_TREE_INTAKE=1`; the default import reported `box_tree_withheld`.
+That gate described the old pipeline, not the current evidence reader.

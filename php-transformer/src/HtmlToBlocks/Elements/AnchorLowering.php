@@ -518,8 +518,6 @@ final class AnchorLowering implements ButtonLinkLeftovers
         if ( 'link_wrapper_dropped' === $propagation?->reason ) {
             $this->recordDroppedLinkWrapper($anchor);
         }
-        // ADR 0005: an anchor whose box the capture proved neutral apart from
-        // its link emits no block once that link has moved onto its content.
         // The link now lives on the children, so the group is the anchor's box.
         // An author rule that selects the anchor (a card link laid out as a
         // flex column) must follow it onto the group via a semantic marker.
