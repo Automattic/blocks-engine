@@ -2120,7 +2120,10 @@ final class NavigationToggleSuppressor
     {
         $candidates = array();
         foreach ( $scope->getElementsByTagName('*') as $candidate ) {
-            if ( ! $candidate instanceof DOMElement || ! $this->ownsCoreNavigation($candidate) ) {
+            // A list item is one entry of a menu, never a second menu, even
+            // when its class reads as navigation on its own (a drawer's
+            // `li.nav-item` rows repeating the links).
+            if ( ! $candidate instanceof DOMElement || 'li' === strtolower($candidate->tagName) || ! $this->ownsCoreNavigation($candidate) ) {
                 continue;
             }
 

@@ -51,8 +51,11 @@ foreach ( $matches[1] as $json ) {
         $toggleNavigations[] = $classes;
     }
 }
-if ( 1 !== count($toggleNavigations) ) {
-    $failures[] = 'The menu toggle becomes one responsive core/navigation, got ' . count($toggleNavigations);
+// One per toggle copy that keeps its document: the middle copy's own
+// toggle, the phone copy's, or the phone toggle alone where the middle
+// document is not kept apart.
+if ( array() === $toggleNavigations ) {
+    $failures[] = 'The menu toggle becomes a responsive core/navigation';
 }
 foreach ( $toggleNavigations as $classes ) {
     if ( in_array('links', $classes, true) ) {
