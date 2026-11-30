@@ -470,6 +470,7 @@ final class SharedChromeStylesheets
         $rules .= self::detachedChromeBackdropRules($parts, $assets, $pages);
         $rules .= self::detachedViewportShellRules($parts, $assets, $pages);
         $rules .= self::detachedMinimumWidthRules($parts, $assets, $pages);
+        $rules .= self::detachedScrollFrameRules($parts, $assets, $pages);
         $rules .= self::detachedStaticStartRules($parts, $assets, $pages);
         foreach ($parts as $part) {
             if ('shared_shell' !== ($part['placement']['kind'] ?? null) || !in_array($part['area'] ?? null, array('header', 'footer'), true)) continue;
@@ -753,6 +754,56 @@ final class SharedChromeStylesheets
             });
         }
         return implode('', array_keys($result));
+    }
+
+    /**
+     * An app-shell page clips the document and scrolls inside a viewport-high
+     * ancestor of its header and footer. Once the parts render from the
+     * template, that ancestor holds only the content: it would scroll between
+     * the parts, and the clipped document would never reveal the footer.
+     * Return the page to document scrolling: the scroll container and the
+     * viewport-high ancestors around it take their content height, and the
+     * root stops clipping. Inline source heights are carried as important
+     * geometry classes, so these resets are important too.
+     *
+     * @param array<int,array<string,mixed>> $parts
+     * @param array<int,array<string,mixed>> $assets
+     * @param array<int,array<string,mixed>> $pages
+     */
+    private static function detachedScrollFrameRules(array $parts, array $assets, array $pages): string
+    {
+        // The route's own html and body carry its root classes; they are the
+        // clipped document, not frames inside post-content.
+        $elements = array_filter(self::detachedAncestorElements($parts, $pages), static fn(array $row): bool => !in_array($row[0]->tagName, array('html', 'body'), true));
+        if (array() === $elements) return '';
+        $scrolls = $heights = array();
+        foreach ($assets as $asset) {
+            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
+            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $selector, string $body) use ($elements, &$scrolls, &$heights): void {
+                $scroll = false;
+                foreach (CssRuleAnalyzer::declarations($body, array('overflow', 'overflow-y')) as $declaration) {
+                    $values = preg_split('/\s+/', trim((string) preg_replace('/\s*!important\s*$/i', '', $declaration['value']))) ?: array();
+                    $scroll = $scroll || in_array(strtolower((string) ('overflow' === $declaration['name'] ? end($values) : reset($values))), array('auto', 'scroll'), true);
+                }
+                $height = 1 === preg_match('/\d(?:[dsl]?vh|%)/i', CssRuleAnalyzer::declarations($body, array('height'))[0]['value'] ?? '');
+                if (!$scroll && !$height) return;
+                foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array($selector) as $candidate) {
+                    $parsed = CssSelectorMatcher::parse(trim($candidate));
+                    foreach ($elements as [$element, $hook]) {
+                        if (!CssSelectorMatcher::matches($element, $parsed, true)['matches']) continue;
+                        if ($scroll) $scrolls[$hook] = true;
+                        if ($height) $heights[$hook] = true;
+                    }
+                }
+            });
+        }
+        if (array() === $scrolls) return '';
+        $hooks = array_keys($scrolls + $heights);
+        $frames = implode(',', array_map(static fn(string $hook): string => '.wp-site-blocks .wp-block-post-content ' . $hook, $hooks));
+        // The editor canvas scrolls its own document; the frames stay open there too.
+        $editorFrames = implode(',', array_map(static fn(string $hook): string => '.editor-styles-wrapper ' . $hook, $hooks));
+        return ':root:has(' . $frames . '),:root:has(' . $frames . ') body{height:auto;overflow-y:visible}'
+            . $frames . ',' . $editorFrames . '{height:auto!important;overflow-y:visible!important}';
     }
 
     /**
