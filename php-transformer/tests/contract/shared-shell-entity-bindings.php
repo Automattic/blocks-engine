@@ -60,6 +60,14 @@ $assert(array('about.html', 'wordpress-site-plan/shared/footer#footer') === $sou
 $aboutPage = array_values(array_filter($divergent['pages'], static fn (array $row): bool => 'about.html' === $row['source_path']))[0];
 $assert(str_contains($aboutPage['canonical_block_markup'], 'Subscribe'), 'The differing page still renders its own footer form.');
 
+// A structural selector is a document location: a page-specific block ahead of
+// the chrome shifts the trailing chat form to div:nth-of-type(2) on one page,
+// yet the chrome and its forms are the same and still move into one part.
+$chat = $signup . '<div class="chat"><form method="post" class="chat-box"><label for="msg">Message</label><textarea id="msg" name="msg"></textarea><button type="submit">Send</button></form></div>';
+$shifted = $compile(array('index.html' => $page('Home', $chat), 'about.html' => $page('About', '<div class="promo"><p>Promo</p></div>' . $chat), 'team.html' => $page('Team', $chat)));
+$shiftedSources = array_unique(array_map(static fn (array $entity): string => (string) $entity['bindings'][0]['source_path'], array_values(array_filter($entities($shifted), static fn (array $entity): bool => 'form' === ($entity['bindings'][0]['role'] ?? null)))));
+$assert(array('wordpress-site-plan/shared/footer#footer') === array_values($shiftedSources) && 2 === count(array_filter($entities($shifted), static fn (array $entity): bool => 'form' === ($entity['bindings'][0]['role'] ?? null))), 'Chrome whose forms sit at shifted structural selectors still shares one part with one entity per form: ' . json_encode(array_values($shiftedSources)));
+
 // Forms over the declaration budget are stored as runtime entity manifest
 // records. The same footer form on every page still moves into one shared part
 // with one form entity, which stays stored as a manifest record.
