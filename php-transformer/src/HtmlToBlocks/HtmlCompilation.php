@@ -1362,6 +1362,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         }
         unset($shellArtifact);
         $this->fallbackBindings->finalize($cartLinks, $blocks, $serializedBlocks);
+        $this->fallbackBindings->retireCartLinksInsideCartScopes($cartLinks, $fallbacks);
         $resolvedCartLinks = array_merge($resolvedCartLinks, array_values(array_filter($cartLinks, static fn (array $link): bool => ! empty($link['binding']))));
         $reusableComponentRecognition = $this->session->reusableComponentState()->report($this->session->assetMaterializationState()->assets());
         // Resolve against emitted blocks while the existing source provenance

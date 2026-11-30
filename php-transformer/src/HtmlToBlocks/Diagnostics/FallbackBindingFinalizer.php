@@ -213,6 +213,45 @@ final class FallbackBindingFinalizer
         unset($fallback);
     }
 
+    /**
+     * Drops resolved cart-link declarations whose block lies inside a resolved
+     * cart (or checkout) binding of the same page markup. The native cart block
+     * that replaces that region renders its own checkout, so a separate link
+     * binding would overlap the cart binding on one source page.
+     *
+     * @param array<int,array<string,mixed>> $cartLinks
+     * @param array<int,array<string,mixed>> $fallbacks
+     */
+    public function retireCartLinksInsideCartScopes(array &$cartLinks, array $fallbacks): void
+    {
+        $scopes = array();
+        foreach ( $fallbacks as $fallback ) {
+            $binding = is_array($fallback['binding'] ?? null) ? $fallback['binding'] : array();
+            $position = is_array($binding['position'] ?? null) ? $binding['position'] : null;
+            if ( null === $position || ! in_array($binding['role'] ?? null, array('commerce_cart', 'commerce_checkout'), true) ) continue;
+            $scopes[] = array((int) $position['offset'], (int) $position['offset'] + (int) $position['length'], (string) $binding['role']);
+        }
+        if ( array() === $scopes ) return;
+        $cartLinks = array_values(array_filter($cartLinks, function (array $link) use ($scopes): bool {
+            $position = $link['binding']['position'] ?? null;
+            if ( ! is_array($position) ) return true;
+            $start = (int) $position['offset'];
+            $end = $start + (int) $position['length'];
+            foreach ( $scopes as [$scopeStart, $scopeEnd, $role] ) {
+                if ( $start < $scopeStart || $end > $scopeEnd ) continue;
+                $this->session->transformationEvidenceState()->recordConversionDiagnostic(array(
+                    'code' => 'runtime_binding_declined',
+                    'severity' => 'info',
+                    'message' => 'Declined a cart link binding contained in a resolved cart scope; the cart block renders its own checkout.',
+                    'source' => self::class,
+                    'context' => array('reason' => 'cart_link_inside_cart_scope', 'role' => 'commerce_cart_link', 'scope_role' => $role, 'selector' => $link['selector'] ?? ''),
+                ));
+                return false;
+            }
+            return true;
+        }));
+    }
+
     /** @param array<string,mixed> $binding @param array<string,mixed> $block */
     private function rangeBelongsToBlock(array $binding, array $block, string $search): bool
     {
