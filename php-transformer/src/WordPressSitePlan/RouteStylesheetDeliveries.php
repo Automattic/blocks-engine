@@ -29,7 +29,9 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
  * document's own markup and root, nor anything every route renders (parts,
  * templates, patterns, menus, runtime records, the theme) nor any shipped
  * script names. Those arms style other routes' content: on this route they
- * match nothing, yet each visitor downloaded them.
+ * match nothing, yet each visitor downloaded them. An engine class minted
+ * from a content hash for the elements it styles counts as authored: it is
+ * spelled only in those elements' markup.
  *
  * Only a sheet whose bytes are its own is copied: not one delivered through
  * parts or replays, a part itself, one another sheet imports, or one with
@@ -47,7 +49,15 @@ final class RouteStylesheetDeliveries
      * block markup does not spell out (body and post classes, alignment,
      * navigation and pagination state): never pruned by absence.
      */
-    private const GENERATED_CLASS = '/^(?:wp-|is-|has-|blocks-engine-|be-|route-class-|editor-|block-editor-|components-|align|screen-reader|skip-link|current|menu|sub-menu|page|post|type-|status-|format-|category-|tag-|taxonomy-|items-justified-|open-on-|size-|attachment-|columns-|logged-in|admin-bar|home$|blog$|archive|single|search|error404|custom-|comment|even$|odd$|depth-|thread-|bypost|byuser|avatar|emoji|children$|sticky|hentry|nav-)/i';
+    private const GENERATED_CLASS = '/^(?:wp-|is-|has-|(?!' . self::MINTED_CLASS . ')blocks-engine-|be-|route-class-|editor-|block-editor-|components-|align|screen-reader|skip-link|current|menu|sub-menu|page|post|type-|status-|format-|category-|tag-|taxonomy-|items-justified-|open-on-|size-|attachment-|columns-|logged-in|admin-bar|home$|blog$|archive|single|search|error404|custom-|comment|even$|odd$|depth-|thread-|bypost|byuser|avatar|emoji|children$|sticky|hentry|nav-)/i';
+    /**
+     * Engine classes the compiler mints from a content hash for the elements
+     * it styles (`blocks-engine-subject-class-<hash>`,
+     * `blocks-engine-control-<hash>-0`): spelled only in the markup of those
+     * elements, never added at render, so they are pruned by absence exactly
+     * like an authored class.
+     */
+    private const MINTED_CLASS = 'blocks-engine-(?:[a-z-]+-[0-9a-f]{12}-\d+|subject-class-[0-9a-f]{12})$';
     /** A copy saving less than this costs more theme bytes than visitors gain. */
     private const MIN_SAVED_BYTES = 4096;
 
