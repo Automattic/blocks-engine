@@ -2368,8 +2368,9 @@ final class ArtifactCompiler
             if ('css' === ($file['kind'] ?? '')) $stylesheets[] = $content;
             if ('html' === ($file['kind'] ?? '') && '' !== $content) {
                 // DOM extraction avoids PCRE limits on large inline sheets.
-                $document = new \DOMDocument();
-                @$document->loadHTML($content);
+                // Intake already decoded the document to UTF-8, so a stale
+                // `<meta charset>` must not re-decode it.
+                $document = HtmlSerialization::parseDocument($content);
                 foreach ($document->getElementsByTagName('style') as $style) $stylesheets[] = $style->textContent;
             }
         }
