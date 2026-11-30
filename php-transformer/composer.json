@@ -22,7 +22,10 @@
   "autoload": {
     "psr-4": {
       "Automattic\\BlocksEngine\\PhpTransformer\\": "src/"
-    }
+    },
+    "files": [
+      "php-transformer.php"
+    ]
   },
   "autoload-dev": {
     "psr-4": {

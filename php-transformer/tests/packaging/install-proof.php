@@ -36,6 +36,14 @@ try {
     $smoke = <<<'PHP'
 require __DIR__ . '/vendor/autoload.php';
 $packageRoot = __DIR__ . '/vendor/automattic/blocks-engine-php-transformer';
+// Consumers call the public helper API straight after requiring Composer's autoloader.
+$converted = function_exists('blocks_engine_php_transformer_convert_format')
+    ? blocks_engine_php_transformer_convert_format('<p>Proof</p>', 'html', 'blocks')
+    : array();
+if ('success' !== ($converted['status'] ?? '')) {
+    fwrite(STDERR, "php-transformer install proof could not call blocks_engine_php_transformer_convert_format() through Composer autoload\n");
+    exit(1);
+}
 $requiredFiles = array(
     'docs/contracts/php-transformer-visual-parity-fixture.schema.json',
     'docs/contracts/php-transformer-visual-parity-report.schema.json',
