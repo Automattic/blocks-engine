@@ -877,6 +877,15 @@ final class SitePlanRun
      */
     private function extractedShells(array $pages, mixed $compiledParts, array $tokens, array $runtimeDeclarations, array $runtimeEntityRecords, array $assets): array
     {
+        // Shells move and deduplicate entities, so they work on resolved values.
+        // Declarations stored as manifest records (forms over the declaration
+        // budget) return to that storage form once the shells settle.
+        $manifestIndexes = array();
+        foreach ($runtimeDeclarations as $declarationIndex => $declaration) {
+            if (RuntimeEntityManifest::SCHEMA !== ($declaration['payload']['schema'] ?? null)) continue;
+            $manifestIndexes[] = $declarationIndex;
+            $runtimeDeclarations[$declarationIndex]['payload'] = array('schema' => $declaration['payload']['entity_schema'], 'entities' => RuntimeEntityManifest::resolve($declaration['payload'], $runtimeEntityRecords));
+        }
         $existingParts = $this->documents($compiledParts, true, $tokens, $this->references);
         $explicitBindings = $this->shellExtraction->bindExplicitParts($pages, $existingParts, $runtimeDeclarations, $runtimeEntityRecords);
         $pages = $explicitBindings['pages'];
@@ -897,7 +906,6 @@ final class SitePlanRun
         $shells['diagnostics'] = array_values(array_filter($shells['diagnostics'], static fn(array $diagnostic): bool => !isset($inlineAreas[$diagnostic['area'] ?? '']) || 'wordpress_site_plan_shell_retained_incomplete' !== ($diagnostic['code'] ?? null)));
         $trailingChrome = $this->shellExtraction->withSharedFooterTrailingChrome($pages, $shells['pages'], $shells['parts'], $shells['runtime_declarations'], $runtimeEntityRecords, $assets);
         $shells['runtime_declarations'] = $trailingChrome['runtime_declarations'];
-        $runtimeEntityRecords = $trailingChrome['runtime_entity_records'];
         $shells['pages'] = $trailingChrome['pages'];
         $shells['parts'] = $trailingChrome['parts'];
         $footerContent = $this->shellExtraction->factorSharedFooterContent($shells['pages'], $shells['parts'], $shells['runtime_declarations'], $runtimeEntityRecords);
@@ -919,6 +927,12 @@ final class SitePlanRun
         // so the rules aimed at its markers are site-wide chrome rules.
         $frameParts = isset($shellFrames['frames']['page']) ? array(array('slug' => 'page-frame', 'placement' => array('kind' => 'shared_shell'), 'canonical_block_markup' => $shellFrames['frames']['page']['opening'] . '<!-- wp:post-content /-->' . $shellFrames['frames']['page']['closing'])) : array();
         foreach ($documentChrome['chrome'] as $chrome) $frameParts[] = array('slug' => 'document-chrome', 'placement' => array('kind' => 'shared_shell', 'template_slugs' => array('single')), 'canonical_block_markup' => $chrome);
+        foreach ($manifestIndexes as $declarationIndex) {
+            $payload = $shells['runtime_declarations'][$declarationIndex]['payload'];
+            $manifest = RuntimeEntityManifest::fromEntities($payload['schema'], array_values($payload['entities']));
+            $shells['runtime_declarations'][$declarationIndex]['payload'] = RuntimeDeclarations::canonical($manifest['payload']);
+            $runtimeEntityRecords = array_values(array_column(array_merge($runtimeEntityRecords, $manifest['records']), null, 'content_hash'));
+        }
         return array(
             'pages' => $pages,
             'parts' => $parts,

@@ -314,20 +314,10 @@ final class ShellExtraction
      * route and document scope. Varying siblings or non-equivalent runtime
      * entities stay per-page; equivalent bindings move with their chrome.
      *
-     * @return array{pages:array,parts:array,runtime_declarations:array,runtime_entity_records:array}
+     * @return array{pages:array,parts:array,runtime_declarations:array}
      */
     public function withSharedFooterTrailingChrome(array $originals, array $pages, array $parts, array $declarations, array $records = array(), array $assets = array()): array
     {
-        // Composition can supply content-addressed entities. Edit their resolved
-        // values here, then rebuild their records without changing storage form.
-        $manifestIndexes = array();
-        foreach ($declarations as $declarationIndex => &$declaration) {
-            if (RuntimeEntityManifest::SCHEMA !== ($declaration['payload']['schema'] ?? null)) continue;
-            $manifestIndexes[] = $declarationIndex;
-            $payload = $declaration['payload'];
-            $declaration['payload'] = array('schema' => $payload['entity_schema'], 'entities' => RuntimeEntityManifest::resolve($payload, $records));
-        }
-        unset($declaration);
         $this->resolveManifestEntities($declarations, $records);
         // Every footer tail of every source compares its markers against the
         // same stylesheets: index their marker arms once, not per comparison.
@@ -432,13 +422,7 @@ final class ShellExtraction
             $parts[$partIndex]['canonical_block_markup'] = $partMarkup;
             $parts[$partIndex]['content_hash'] = WordPressSitePlan::contentHash($partMarkup);
         }
-        foreach ($manifestIndexes as $declarationIndex) {
-            $payload = $declarations[$declarationIndex]['payload'];
-            $manifest = RuntimeEntityManifest::fromEntities($payload['schema'], $payload['entities']);
-            $declarations[$declarationIndex]['payload'] = RuntimeDeclarations::canonical($manifest['payload']);
-            $records = array_values(array_column(array_merge($records, $manifest['records']), null, 'content_hash'));
-        }
-        return array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $declarations, 'runtime_entity_records' => $records);
+        return array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $declarations);
     }
 
     /**
