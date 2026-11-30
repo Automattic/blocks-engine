@@ -30,11 +30,23 @@ foreach (array('d' => 'Katherine Johnson, Mathematician', 'e' => 'Katherine John
         'content' => '<!doctype html><html><head><title>Post ' . $slug . '</title></head><body><header class="site-header"><p>Shared header</p></header><main><article class="post"><h1 class="post-title">Post ' . $slug . '</h1><p class="blog-date">Posted by ' . $author . ' on 1st Feb 2024</p><div class="post-body"><p>' . $slug . ' body.</p></div></article></main><footer><p>Footer</p></footer></body></html>',
     );
 }
-$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
+// A blog listing continuation names the same byline author, but it folds
+// into the index listing and never survives as a page the author can own.
+$files[] = array(
+    'path' => 'page/2/index.html',
+    'metadata' => array('post_type' => 'page'),
+    'content' => '<!doctype html><html><head><title>Journal</title><link rel="canonical" href="/"><link rel="prev" href="/"></head><body class="paged"><header class="site-header"><p>Shared header</p></header><main><h1>More entries</h1><article class="post"><h2><a href="/2024/01/a.html">A</a></h2><span class="byline">Posted by <a href="https://www.blogger.com/profile/' . md5('Ada Lovelace') . '" rel="author">Ada Lovelace</a></span></article></main><footer><p>Footer</p></footer></body></html>',
+);
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'] ?? null;
+if (!is_array($plan)) {
+    fwrite(STDERR, "FAIL: the site plan builds when a folded listing names a byline author\n");
+    exit(1);
+}
 $failures = array();
 $entities = array_column($plan['author_entities'], null, 'slug');
 if (array('ada-lovelace', 'grace-hopper', 'katherine-johnson-mathematician') !== array_keys($entities)) $failures[] = 'each byline or declared author is an entity: ' . json_encode(array_keys($entities));
 if ('Katherine Johnson, Mathematician' !== ($entities['katherine-johnson-mathematician']['name'] ?? null) || 2 !== count($entities['katherine-johnson-mathematician']['membership_source_paths'] ?? array())) $failures[] = 'a declared author owns both of its posts under one name';
+if (array('2024/02/a.html', '2024/03/b.html') !== ($entities['ada-lovelace']['membership_source_paths'] ?? null)) $failures[] = 'a folded listing naming the author is not a member: ' . json_encode($entities['ada-lovelace']['membership_source_paths'] ?? null);
 if (2 !== count($entities['ada-lovelace']['membership_source_paths'] ?? array()) || 'Grace Hopper' !== ($entities['grace-hopper']['name'] ?? null)) $failures[] = 'entities name their author and posts';
 if (isset($entities['ada-lovelace']['archive']) || array('membership' => true, 'name' => true) !== ($entities['ada-lovelace']['evidence'] ?? null)) $failures[] = 'a byline author claims no archive';
 $singles = array_values(array_filter($plan['templates'], static fn(array $template): bool => str_starts_with($template['slug'], 'single') && str_contains($template['canonical_block_markup'], 'post-author-name')));

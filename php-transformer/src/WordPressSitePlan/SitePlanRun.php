@@ -620,6 +620,19 @@ final class SitePlanRun
             $entity['membership_source_paths'] = array_values(array_filter($entity['membership_source_paths'], static fn(string $source): bool => isset($postSources[$source])));
             if (array() !== $entity['membership_source_paths']) $taxonomyProjection['entities'][] = $entity;
         }
+        // Authors keep only surviving posts and pages: a byline-named listing
+        // or archive folds away. Archive templates are built from these
+        // entities afterwards, so a dropped author leaves no template behind.
+        $authoredSources = array_fill_keys(array_column(array_filter($pages, static fn(array $page): bool => in_array($page['post_type'] ?? null, array('post', 'page'), true)), 'source_path'), true);
+        $entities = array();
+        foreach ($taxonomyProjection['entities'] as $entity) {
+            if ('author' === $entity['kind']) {
+                $entity['membership_source_paths'] = array_values(array_filter($entity['membership_source_paths'], static fn(string $source): bool => isset($authoredSources[$source])));
+                if (array() === $entity['membership_source_paths']) continue;
+            }
+            $entities[] = $entity;
+        }
+        $taxonomyProjection['entities'] = $entities;
         return array('pages' => $pages, 'assets' => $assets, 'taxonomy' => $taxonomyProjection, 'archive_sources' => $archiveSources);
     }
     /**
