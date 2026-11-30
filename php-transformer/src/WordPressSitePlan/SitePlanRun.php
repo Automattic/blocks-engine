@@ -456,7 +456,8 @@ final class SitePlanRun
         // A runtime entity one document owns renders on that route only.
         $documentsBySource = StylesheetScopes::documentsBySource($pages, $rootDocuments);
         $deliveredDeclarations = RouteStylesheetDeliveries::documentOwnedEntities($runtimeDeclarations, $documentsBySource);
-        $assets = RouteStylesheetDeliveries::specialize($assets, $documentsBySource, implode("\n", array_merge(self::markups(array_merge($parts, $templates, $syncedPatterns, $menus)), array_filter(array_column($menus, 'block_markup'), 'is_string'), array((string) json_encode(array($deliveredDeclarations['shared'], $runtimeEntityRecords, $themeProjection['theme'], $rootDocuments), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)))), $deliveredDeclarations['documents']);
+        $sharedRecords = (string) json_encode(array($deliveredDeclarations['shared'], $runtimeEntityRecords, $themeProjection['theme'], $rootDocuments), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        $assets = RouteStylesheetDeliveries::specialize($assets, $documentsBySource, implode("\n", array_merge(self::markups(array_merge($parts, $templates, $syncedPatterns, $menus)), array_filter(array_column($menus, 'block_markup'), 'is_string'), array($sharedRecords))), $deliveredDeclarations['documents'], $sharedRecords);
         $tokens = array_merge($tokens, $this->tokens(array_values(array_filter($assets, static fn(array $asset): bool => !in_array($asset['target_path'] ?? null, $known, true)))));
         // Writing canonicalizes references and can still drop rules (a missing
         // font source drops its face). Emptiness is judged on the written bytes,

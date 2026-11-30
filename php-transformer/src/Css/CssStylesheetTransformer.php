@@ -1619,7 +1619,7 @@ final class CssStylesheetTransformer
      *
      * @param array<string,true> $rootTokens
      */
-    private static function compoundMayMatchRoot(string $compound, array $rootTokens): bool
+    public static function compoundMayMatchRoot(string $compound, array $rootTokens): bool
     {
         if (str_contains($compound, '|') || 1 === preg_match('/[^\x20-\x7E]/', $compound)) return true;
         $length = strlen($compound);
