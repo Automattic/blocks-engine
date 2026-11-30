@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 
 /**
@@ -69,9 +70,10 @@ final class RouteStylesheetDeliveries
      * @param array<string,array<string,mixed>> $documentsBySource Every canonical document by source path.
      * @param string|null $shared Everything any route renders beside its own document: parts, templates, patterns, menus, runtime records and the theme. Null leaves authored class arms alone.
      * @param array<string,string> $owned Per document source path, what only that document renders beside its markup (its own runtime entities, see {@see self::documentOwnedEntities()}).
+     * @param string|null $sharedRecords The records within $shared (runtime records, the theme, root documents) as opposed to its block markup, whose classes sit inside the body, never on a document root. Null reads all of $shared as records.
      * @return list<array<string,mixed>>
      */
-    public static function specialize(array $assets, array $documentsBySource, ?string $shared = null, array $owned = array()): array
+    public static function specialize(array $assets, array $documentsBySource, ?string $shared = null, array $owned = array(), ?string $sharedRecords = null): array
     {
         $rootClasses = $routeClasses = array();
         foreach ($documentsBySource as $source => $document) {
@@ -81,6 +83,7 @@ final class RouteStylesheetDeliveries
             $routeClasses += array_fill_keys($classes, true);
         }
         $carried = null === $shared ? null : self::carriedClasses($assets, $documentsBySource, $shared, $owned);
+        $rootTokens = self::rootTokens($assets, $documentsBySource, (string) $shared, $sharedRecords ?? (string) $shared, $owned);
         if (array() === $routeClasses && null === $carried) return $assets;
         $stylesheets = $partTargets = $targets = array();
         foreach ($assets as $index => $asset) {
@@ -111,7 +114,7 @@ final class RouteStylesheetDeliveries
                 if (!array_key_exists($key, $byAbsent)) {
                     $required = array_merge($absent, $uncarried);
                     $content = array() === $required ? $asset['content'] : AbsentCarrierSelectors::withoutArmsRequiring($asset['content'], '/(?<!\\\\)\.(?:' . implode('|', array_map(static fn(string $class): string => preg_quote($class, '/'), $required)) . ')(?![\w\\\\-])/');
-                    $content = self::withoutDecidedRootGates(self::withoutArmsExcludingRoot($content, $present), $present, $absent);
+                    $content = self::withoutSatisfiedRootGuards(self::withoutDecidedRootGates(self::withoutArmsExcludingRoot($content, $present), $present, $absent), $rootTokens);
                     $byAbsent[$key] = strlen($asset['content']) - strlen($content) < self::MIN_SAVED_BYTES || '' === trim($content) ? null : self::copy($asset, $content, $targets, $copies);
                 }
                 if (null === $byAbsent[$key]) continue;
@@ -290,6 +293,136 @@ final class RouteStylesheetDeliveries
         if (null === $rewritten) return $css;
         // Only a guard trailing a compound leaves it; a lone one is a compound.
         return preg_replace('/(?<=[\w)\]*-]):where\(:root,:root \*\)/', '', $rewritten) ?? $rewritten;
+    }
+
+    /**
+     * The stylesheet without the root guards a written-out route gate leaves
+     * where they always hold. Once its route classes are decided, a gate
+     * reads `:where(:root) X` (X's leading compound is not the root) or
+     * `X:where(:root *)` (the compound wearing it is not the root). A
+     * compound after a combinator has a parent or a previous sibling, so it
+     * is never the root; nor is one requiring a type, class or id no document
+     * root can carry ({@see CssStylesheetTransformer::compoundMayMatchRoot()}).
+     * There the guard is true of every element it tests, and it weighs
+     * nothing, so leaving it out changes neither matching nor specificity.
+     * With no known root tokens (a script whose bytes are not known could
+     * add any class) only guards after a combinator leave.
+     *
+     * @param array<string,true>|null $rootTokens
+     */
+    private static function withoutSatisfiedRootGuards(string $css, ?array $rootTokens): string
+    {
+        if (!str_contains($css, ':where(:root')) return $css;
+        return (new CssStylesheetTransformer())->transform($css, static function (string $prelude, string $body, array $ancestors) use ($rootTokens): string {
+            if (!str_contains($prelude, ':where(:root) ') && !str_contains($prelude, ':where(:root *)')) return $prelude;
+            foreach ($ancestors as $ancestor) if (1 === preg_match('/^@scope\b/i', $ancestor)) return $prelude;
+            $arms = CssStylesheetTransformer::splitSelectorList($prelude);
+            if (null === $arms) return $prelude;
+            $changed = false;
+            foreach ($arms as &$arm) {
+                $satisfied = self::withoutSatisfiedArmGuards(trim($arm), $rootTokens);
+                if ($satisfied === trim($arm)) continue;
+                $arm = $satisfied;
+                $changed = true;
+            }
+            unset($arm);
+            return $changed ? implode(',', array_map('trim', $arms)) : $prelude;
+        });
+    }
+
+    /** @param array<string,true>|null $rootTokens */
+    private static function withoutSatisfiedArmGuards(string $arm, ?array $rootTokens): string
+    {
+        if (str_contains($arm, '&')) return $arm;
+        $notRoot = static fn(int $index, string $compound): bool => $index > 0 || (null !== $rootTokens && '' !== $compound && !CssStylesheetTransformer::compoundMayMatchRoot($compound, $rootTokens));
+        // A leading `:where(:root) ` ancestor: its descendant is not the root.
+        while (str_starts_with($arm, ':where(:root) ')) {
+            $rest = ltrim(substr($arm, strlen(':where(:root) ')));
+            // `:where(:root) > X` (a child of the root) is no descendant guard.
+            if ('' === $rest || str_contains('>+~|', $rest[0])) break;
+            $tokens = CssSelectorTokenizer::tokenize($rest);
+            if (!$tokens['supported'] || array() === $tokens['compounds'] || !$notRoot(0, self::withoutSubjectGuards($tokens['compounds'][0]))) break;
+            $arm = $rest;
+        }
+        if (!str_contains($arm, ':where(:root *)')) return $arm;
+        $tokens = CssSelectorTokenizer::tokenize($arm);
+        if (!$tokens['supported']) return $arm;
+        // Rewrite from the right so earlier spans stay valid.
+        for ($index = count($tokens['compounds']) - 1; $index >= 0; --$index) {
+            $compound = $tokens['compounds'][$index];
+            $bare = self::withoutSubjectGuards($compound);
+            if ($bare === $compound || '' === $bare || !$notRoot($index, $bare)) continue;
+            $span = $tokens['compound_spans'][$index];
+            $arm = substr($arm, 0, $span['start']) . $bare . substr($arm, $span['end']);
+        }
+        return $arm;
+    }
+
+    /** $compound without its top-level `:where(:root *)` guards (none inside parentheses or strings). */
+    private static function withoutSubjectGuards(string $compound): string
+    {
+        $guard = ':where(:root *)';
+        $out = '';
+        $depth = 0;
+        $quote = null;
+        for ($i = 0, $length = strlen($compound); $i < $length; ++$i) {
+            $char = $compound[$i];
+            if ('\\' === $char) {
+                $out .= substr($compound, $i, 2);
+                ++$i;
+                continue;
+            }
+            if (null !== $quote) {
+                if ($char === $quote) $quote = null;
+            } elseif ('"' === $char || "'" === $char) {
+                $quote = $char;
+            } elseif ('(' === $char || '[' === $char) {
+                ++$depth;
+            } elseif (')' === $char || ']' === $char) {
+                --$depth;
+            } elseif (0 === $depth && ':' === $char && str_starts_with(substr($compound, $i), $guard)) {
+                $i += strlen($guard) - 1;
+                continue;
+            }
+            $out .= $char;
+        }
+        return $out;
+    }
+
+    /**
+     * Every `[\w-]+` run some document root can carry: each document's root
+     * classes and id and metadata, the shared records and each document's
+     * own runtime entities, the shipped scripts, and the inline scripts and
+     * event handlers of every document's and shared markup (classes block
+     * markup spells sit inside the body, never on the root). Null when a
+     * shipped script's bytes are not known.
+     *
+     * @param list<array<string,mixed>> $assets
+     * @param array<string,array<string,mixed>> $documentsBySource
+     * @param array<string,string> $owned
+     * @return array<string,true>|null
+     */
+    private static function rootTokens(array $assets, array $documentsBySource, string $shared, string $records, array $owned): ?array
+    {
+        $text = $records . "\n" . implode("\n", $owned);
+        $markups = array($shared);
+        foreach ($assets as $asset) {
+            if ('css' === ($asset['kind'] ?? null) || !empty($asset['binary'])) continue;
+            $script = in_array($asset['kind'] ?? null, array('js', 'script', 'html', 'json'), true) || 1 === preg_match('/\.(?:m?js|html?|json)$/i', (string) ($asset['target_path'] ?? $asset['source_path'] ?? ''));
+            if (!$script) continue;
+            if (!is_string($asset['content'] ?? null) || isset($asset['payload_reference'])) return null;
+            $text .= "\n" . $asset['content'];
+        }
+        foreach ($documentsBySource as $document) {
+            $text .= "\n" . (string) json_encode($document['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+            $markups[] = (string) ($document['canonical_block_markup'] ?? '');
+        }
+        foreach ($markups as $markup) {
+            if (preg_match_all('/<script\b[^>]*>(.*?)(?:<\/script\s*>|$)/is', $markup, $scripts)) $text .= "\n" . implode("\n", $scripts[1]);
+            if (preg_match_all('/\son[a-z]+\s*=\s*("[^"]*"|\'[^\']*\')/i', $markup, $handlers)) $text .= "\n" . implode("\n", $handlers[1]);
+        }
+        preg_match_all('/[\w-]+/', $text, $runs);
+        return array_fill_keys($runs[0], true);
     }
 
     /**
