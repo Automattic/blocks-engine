@@ -31,7 +31,10 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
  * script names. Those arms style other routes' content: on this route they
  * match nothing, yet each visitor downloaded them. An engine class minted
  * from a content hash for the elements it styles counts as authored: it is
- * spelled only in those elements' markup.
+ * spelled only in those elements' markup. A runtime entity one document
+ * owns (a form whose bindings all anchor in that document's blocks) renders
+ * only there, so the classes it names (its controls' minted carrier classes)
+ * count as that document's markup, not as something every route renders.
  *
  * Only a sheet whose bytes are its own is copied: not one delivered through
  * parts or replays, a part itself, one another sheet imports, or one with
@@ -65,9 +68,10 @@ final class RouteStylesheetDeliveries
      * @param list<array<string,mixed>> $assets
      * @param array<string,array<string,mixed>> $documentsBySource Every canonical document by source path.
      * @param string|null $shared Everything any route renders beside its own document: parts, templates, patterns, menus, runtime records and the theme. Null leaves authored class arms alone.
+     * @param array<string,string> $owned Per document source path, what only that document renders beside its markup (its own runtime entities, see {@see self::documentOwnedEntities()}).
      * @return list<array<string,mixed>>
      */
-    public static function specialize(array $assets, array $documentsBySource, ?string $shared = null): array
+    public static function specialize(array $assets, array $documentsBySource, ?string $shared = null, array $owned = array()): array
     {
         $rootClasses = $routeClasses = array();
         foreach ($documentsBySource as $source => $document) {
@@ -76,7 +80,7 @@ final class RouteStylesheetDeliveries
             $rootClasses[(string) $source] = array_fill_keys($classes, true);
             $routeClasses += array_fill_keys($classes, true);
         }
-        $carried = null === $shared ? null : self::carriedClasses($assets, $documentsBySource, $shared);
+        $carried = null === $shared ? null : self::carriedClasses($assets, $documentsBySource, $shared, $owned);
         if (array() === $routeClasses && null === $carried) return $assets;
         $stylesheets = $partTargets = $targets = array();
         foreach ($assets as $index => $asset) {
@@ -121,6 +125,45 @@ final class RouteStylesheetDeliveries
         }
         unset($asset);
         return array_merge(array_values($assets), array_values($copies));
+    }
+
+    /**
+     * Runtime declarations split into what every route can render and the
+     * entities a single document owns: an entity whose source path and every
+     * binding's source path name one canonical document is rendered at those
+     * bindings only, inside that document's blocks. Entities owned by a part,
+     * a template or no known document stay shared, as does everything else
+     * in their declarations.
+     *
+     * @param list<array<string,mixed>> $declarations
+     * @param array<string,array<string,mixed>> $documentsBySource
+     * @return array{shared:list<array<string,mixed>>,documents:array<string,string>}
+     */
+    public static function documentOwnedEntities(array $declarations, array $documentsBySource): array
+    {
+        $owned = array();
+        foreach ($declarations as &$declaration) {
+            if (!is_array($declaration) || !is_array($declaration['payload']['entities'] ?? null)) continue;
+            $kept = array();
+            foreach ($declaration['payload']['entities'] as $key => $entity) {
+                $source = is_array($entity) ? ($entity['source_path'] ?? null) : null;
+                $bindings = is_array($entity) ? ($entity['bindings'] ?? null) : null;
+                $own = is_string($source) && isset($documentsBySource[$source]) && is_array($bindings) && array() !== $bindings;
+                foreach ($own ? $bindings : array() as $binding) {
+                    if (!is_array($binding) || ($binding['source_path'] ?? null) !== $source) $own = false;
+                }
+                if (!$own) {
+                    $kept[$key] = $entity;
+                    continue;
+                }
+                $owned[$source][] = $entity;
+            }
+            $declaration['payload']['entities'] = array_is_list($declaration['payload']['entities']) ? array_values($kept) : $kept;
+        }
+        unset($declaration);
+        $documents = array();
+        foreach ($owned as $source => $entities) $documents[(string) $source] = (string) json_encode($entities, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        return array('shared' => $declarations, 'documents' => $documents);
     }
 
     /**
@@ -252,13 +295,15 @@ final class RouteStylesheetDeliveries
     /**
      * The classes each document's own markup and root name, those every
      * route renders, and the shipped scripts' text; null when a script's
-     * bytes are not known, since it could add any class.
+     * bytes are not known, since it could add any class. What only a
+     * document renders beside its markup ($owned) counts as its markup.
      *
      * @param list<array<string,mixed>> $assets
      * @param array<string,array<string,mixed>> $documentsBySource
+     * @param array<string,string> $owned
      * @return array{documents:array<string,array<string,true>>,elsewhere:array<string,true>,shared:array<string,true>,scripts:string}|null
      */
-    private static function carriedClasses(array $assets, array $documentsBySource, string $shared): ?array
+    private static function carriedClasses(array $assets, array $documentsBySource, string $shared, array $owned = array()): ?array
     {
         $scripts = '';
         foreach ($assets as $asset) {
@@ -271,7 +316,7 @@ final class RouteStylesheetDeliveries
         $documents = $elsewhere = array();
         foreach ($documentsBySource as $source => $document) {
             if (!is_string($document['canonical_block_markup'] ?? null)) continue;
-            $tokens = self::tokens($document['canonical_block_markup'] . "\n" . (string) json_encode($document['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+            $tokens = self::tokens($document['canonical_block_markup'] . "\n" . (string) json_encode($document['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n" . ($owned[(string) $source] ?? ''));
             $elsewhere += $tokens;
             // A document that renders other posts' content can carry their classes.
             if (1 === preg_match('/<!--\s+wp:(?:query|post-content|post-excerpt|latest-posts)[\s\/]/', $document['canonical_block_markup'])) continue;
