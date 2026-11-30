@@ -926,6 +926,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $customImageHosts,
             $customVideoHosts,
             new Elements\ImagelessPictureConverter($this->sourceElementClassifier, $flowContainerConverter),
+            new Elements\ImageMapElementConverter(),
             $mediaDispatchConverter,
             new Elements\FocusRevealedSkipLinkConverter($this->styleResolver, $this->session),
             new Elements\ReducedModeButtonConverter($this->session, $this->styleResolver, $this->sourceElementClassifier, $this->runtime, $this),
