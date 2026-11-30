@@ -9,7 +9,8 @@ use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ImageMapRuntime;
 // A client-side image map (`<img usemap>` plus a `<map>` of `<area>` links)
 // is navigation. core/image saves no usemap and has no place for the map, so
 // the map rides in image metadata, its area links are rewritten to routes like
-// other links, and the theme runtime restores both at render.
+// other links, and the theme runtime restores both at render. An image left
+// in raw markup takes its map along in the same markup.
 $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
 };
@@ -48,6 +49,31 @@ $assert(3 === count($inside[0]['metadata']['blocksEngineImageMap']['areas'] ?? a
 // A hash-name reference matches case-sensitively, as browsers resolve it.
 $mismatch = $imageMap($plan('<p>Menu</p><div><img src="nav.jpg" usemap="#menu"></div><map name="Menu">' . $areas . '</map>'));
 $assert(!isset($mismatch[0]['metadata']['blocksEngineImageMap']), 'a map whose name differs in case is not the one the browser uses');
+// An image kept in raw markup keeps its usemap, so its map follows it into the
+// same core/html block, after the element, with area links rewritten.
+$rawPage = static function (array $plan, string $path = 'index.html'): string {
+    foreach ($plan['pages'] as $page) if ($path === $page['source_path']) return $page['canonical_block_markup'];
+    return '';
+};
+$table = '<table><tr><th>Menu</th><th>More</th></tr><tr><td><img src="nav.jpg" width="100" height="20" usemap="#Menu"></td><td><table><tr><td>a</td><td>b</td></tr></table></td></tr></table>';
+$raw = $rawPage($plan($table . '<p>After</p><map name="Menu">' . $areas . '</map>'));
+$assert(1 === preg_match('/<!-- wp:html -->(.*?)<!-- \/wp:html -->/s', $raw, $html) && str_contains($html[1], 'usemap="#Menu"'), 'the table stays raw markup with its usemap image: ' . $raw);
+$assert(str_ends_with($html[1], '</table><map name="Menu"><area shape="rect" coords="0,0,50,20" href="/page-a" alt="A"><area shape="rect" coords="50,0,100,20" href="/page-b" alt="B" target="_top"><area shape="default" nohref alt=""></map>'), 'the map follows the raw table, with route links: ' . $html[1]);
+$assert(1 === substr_count($raw, '<map'), 'the map is emitted once: ' . $raw);
+$held = $rawPage($plan(str_replace('usemap="#Menu">', 'usemap="#Menu"><map name="Menu">' . $areas . '</map>', $table)));
+$assert(1 === substr_count($held, '<map'), 'a map the raw markup already holds is not repeated: ' . $held);
+// A raw header shared by every page becomes a template part; its map goes with it.
+$header = '<header>' . $table . '<map name="Menu">' . $areas . '</map></header>';
+$shared = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => '<!doctype html><html><head><title>Home</title></head><body>' . $header . '<main><h1>Home</h1><p>Welcome</p></main></body></html>',
+    'page-a.html' => '<!doctype html><html><head><title>A</title></head><body>' . $header . '<main><h1>A</h1><p>Alpha</p></main></body></html>',
+    'page-b.html' => '<!doctype html><html><head><title>B</title></head><body>' . $header . '<main><h1>B</h1><p>Beta</p></main></body></html>',
+    'nav.jpg' => 'jpeg',
+)))->toWordPressSitePlanView()['wordpress_site_plan'];
+$headerPart = '';
+foreach ($shared['writes'] as $write) if ('parts/header.html' === ($write['target_path'] ?? '')) $headerPart = (string) ($write['payload']['data'] ?? '');
+$assert(str_contains($headerPart, 'usemap="#Menu"') && str_contains($headerPart, '</table><map name="Menu"><area shape="rect" coords="0,0,50,20" href="/page-a"'), 'the header part carries the map its image uses: ' . $headerPart);
+
 // A map the image carries is not reported as an unsupported element; one no image uses still is.
 $fallbackTags = static fn (string $usemap): array => array_column((new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<!doctype html><html><head><title>Home</title></head><body><p>Menu</p><div><img src="nav.jpg" usemap="' . $usemap . '"></div><map name="Menu">' . $areas . '</map></body></html>')))->toArray()['fallbacks'], 'tag');
 $assert(!in_array('map', $fallbackTags('#Menu'), true), 'a carried map is not reported as unsupported');
