@@ -127,7 +127,7 @@ final class RouteStylesheetDeliveries
             foreach ($asset['stylesheet_parts'] ?? array() as $path) $partTargets[(string) $path] = true;
             if ('css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null)) $stylesheets[$index] = $asset['content'];
         }
-        $copies = array();
+        $copies = $loose = array();
         foreach ($assets as $index => &$asset) {
             if (!isset($stylesheets[$index]) || isset($asset['payload_reference']) || 'editor' === ($asset['stylesheet_target'] ?? 'both')
                 || empty($asset['stylesheet_instances']) || isset($asset['stylesheet_parts']) || isset($asset['stylesheet_replays']) || isset($asset[self::FIELD])
@@ -138,7 +138,7 @@ final class RouteStylesheetDeliveries
             $authored = null === $carried ? array() : self::authoredClasses($asset['content'], $carried);
             if (array() === $named && array() === $authored) continue;
             $deliveries = $byAbsent = array();
-            $requirements = $spelled = null;
+            $requirements = $spelled = $reliable = null;
             foreach ($asset['stylesheet_instances'] as $instance) {
                 $source = is_array($instance) ? ($instance['source_path'] ?? null) : null;
                 if (!is_string($source) || !isset($rootClasses[$source]) || isset($deliveries[$source])) continue;
@@ -148,7 +148,15 @@ final class RouteStylesheetDeliveries
                 $tokens = $carried['documents'][$source] ?? null;
                 $uncarried = null === $tokens ? array() : array_keys(array_filter($authored, static fn(string $class): bool => !isset($tokens[$class])));
                 $apart = isset($elements[$source]) ? self::apartRequirements($requirements ??= self::compoundRequirements($asset['content'], $spelled = self::spelledClasses($asset['content'], $authored, $carried)), $elements[$source]) : array();
-                $key = implode(' ', $absent) . "\n" . implode(' ', $uncarried) . "\n" . implode(',', array_keys($apart));
+                $excluded = null === $tokens || null === $sharedRecords || !str_ends_with((string) $shared, $sharedRecords) ? array() : ExcludedGuardArms::excluded(
+                    (string) $documentsBySource[$source]['canonical_block_markup'] . "\n" . ($templateParts[$source] ?? '') . "\n" . substr((string) $shared, 0, strlen((string) $shared) - strlen($sharedRecords)),
+                    array_diff_key($reliable ??= self::markupOnlyClasses($asset['content'], $carried), $loose[$source] ??= self::tokens($sharedRecords . "\n" . json_encode($documentsBySource[$source]['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n" . ($entities[$source] ?? ''))),
+                    $carried['scripts'],
+                    static fn(string $class): bool => 1 === preg_match(self::GENERATED_CLASS, $class) && !EngineMarker::isSelectorHook($class),
+                    $asset['content']
+                );
+                ksort($excluded, SORT_STRING);
+                $key = implode(' ', $absent) . "\n" . implode(' ', $uncarried) . "\n" . implode(',', array_keys($apart)) . "\n" . hash('sha256', implode("\n", array_keys($excluded)));
                 if (!array_key_exists($key, $byAbsent)) {
                     $required = array_merge($absent, $uncarried);
                     // A set lookup, not an alternation: a framework sheet's
@@ -156,6 +164,7 @@ final class RouteStylesheetDeliveries
                     $set = array_fill_keys($required, true);
                     $content = array() === $required ? $asset['content'] : AbsentCarrierSelectors::withoutArmsRequiring($asset['content'], static fn(string $text): bool => preg_match_all(self::CLASS_SPELLING, $text, $found) > 0 && array() !== array_intersect_key(array_flip($found[1]), $set));
                     $content = self::withoutArmsRequiringApart($content, $apart, $spelled ?? array());
+                    $content = self::withoutArms($content, $excluded);
                     $content = self::withoutSatisfiedRootGuards(self::withoutDecidedRootGates(self::withoutArmsExcludingRoot($content, $present), $present, $absent), $rootTokens);
                     // Written-out gates can leave two route variants of one
                     // source rule spelling the same arm: ship it once.
@@ -727,6 +736,59 @@ final class RouteStylesheetDeliveries
             $requirements[implode(' ', $classes)] = $classes;
         }
         return $requirements;
+    }
+
+    /**
+     * The classes an element matching $compound must carry.
+     *
+     * @return list<string>
+     */
+    public static function requiredClasses(string $compound): array
+    {
+        return array_values(self::compoundClasses($compound));
+    }
+
+    /**
+     * The classes the sheet's selectors name that only markup spelling them
+     * puts on an element: not ones WordPress or the engine add at render
+     * and none a shipped script names.
+     *
+     * @param array{scripts:string} $carried
+     * @return array<string,true>
+     */
+    private static function markupOnlyClasses(string $css, array $carried): array
+    {
+        $preludes = '';
+        (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $prelude) use (&$preludes): void {
+            $preludes .= $prelude . "\n";
+        });
+        preg_match_all(self::CLASS_SPELLING, $preludes, $matches);
+        $classes = array();
+        foreach (array_unique($matches[1]) as $spelling) {
+            $class = (string) preg_replace('/\\\\(.)/s', '$1', $spelling);
+            if (1 === preg_match('/^-?\d/', $class) || (1 === preg_match(self::GENERATED_CLASS, $class) && !EngineMarker::isSelectorHook($class))
+                || 1 === preg_match(self::RENDERED_CLASS, $class) || str_contains($carried['scripts'], $class)) continue;
+            $classes[$class] = true;
+        }
+        return $classes;
+    }
+
+    /**
+     * The stylesheet without the selector arms in $arms (trimmed text).
+     *
+     * @param array<string,true> $arms
+     */
+    private static function withoutArms(string $css, array $arms): string
+    {
+        if (array() === $arms) return $css;
+        return (new CssStylesheetTransformer())->transformStyleRules($css, static function (string $prelude, string $body) use ($arms): string {
+            $list = CssStylesheetTransformer::splitSelectorList($prelude);
+            if (null === $list) return $prelude . '{' . $body . '}';
+            $kept = array_values(array_filter(array_map('trim', $list), static fn(string $arm): bool => !isset($arms[$arm])));
+            if (array() === $kept) return '';
+            if (count($kept) === count($list)) return $prelude . '{' . $body . '}';
+            return implode(',', $kept) . '{' . $body . '}';
+        });
     }
 
     /**
