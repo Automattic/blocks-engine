@@ -930,6 +930,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             new Elements\FocusRevealedSkipLinkConverter($this->styleResolver, $this->session),
             new Elements\ReducedModeButtonConverter($this->session, $this->styleResolver, $this->sourceElementClassifier, $this->runtime, $this),
             new Elements\AnchorElementConverter($buttonLinkDispatcher, $emptyVisualSpacers, $this->emptyVisualRetention, $this->unsupportedRecorder),
+            new Elements\PageLayoutBlockquoteConverter($flowContainerConverter),
             $structuralContentConverters,
             new Elements\LabelElementConverter($readableFormControlBlockConverter, $flowContainerConverter),
             // These delegates own disjoint tags; their declaration order is the
@@ -1210,12 +1211,11 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // Capture evidence, not content: read before anything serializes the source.
         $this->session->installCapturedGlyphColors(CapturedGlyphColor::detach($body));
         $this->session->reusableComponentState()->liftRestingNavigation($body, $this->session->authorSelectorProjectionState());
+        $authorDeclares = fn (DOMElement $element, array $properties): bool => array() !== $this->styleResolver->authorDeclaredPropertyValues($element, $properties);
         if ( QuirksModeSource::isQuirksMode($html) ) {
-            QuirksModeSource::normalize(
-                $body,
-                fn (DOMElement $element, array $properties): bool => array() !== $this->styleResolver->authorDeclaredPropertyValues($element, $properties)
-            );
+            QuirksModeSource::normalize($body, $authorDeclares);
         }
+        Support\PageLayoutBlockquote::normalize($body, $authorDeclares);
 
         if ( array() !== $sourceBodyClasses ) {
             $body->setAttribute('class', implode(' ', $sourceBodyClasses));
