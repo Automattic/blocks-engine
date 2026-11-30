@@ -703,11 +703,13 @@ final class SourceDom
         $classes = $element->getAttribute('class');
         // Nearly every element on an ancestor walk carries none of the
         // variant classes; skip tokenizing those.
-        if ( ! str_contains($classes, 'site-document-variant-') && ! str_contains($classes, CaptureEvidence::DESKTOP_DOCUMENT_CLASS) && ! str_contains($classes, CaptureEvidence::MOBILE_DOCUMENT_CLASS) ) {
+        if ( ! str_contains($classes, 'site-document-variant-') && ! str_contains($classes, CaptureEvidence::ATTRIBUTE_PREFIX) ) {
             return false;
         }
         foreach ( self::tokens($classes) as $class ) {
-            if ( str_starts_with($class, 'site-document-variant-') || in_array($class, array( CaptureEvidence::DESKTOP_DOCUMENT_CLASS, CaptureEvidence::MOBILE_DOCUMENT_CLASS ), true) ) {
+            // Any captured device profile (desktop, mobile, or a middle width
+            // band) roots its own document, not only the desktop/mobile pair.
+            if ( str_starts_with($class, 'site-document-variant-') || CaptureEvidence::isDeviceDocumentClass($class) ) {
                 return true;
             }
         }
