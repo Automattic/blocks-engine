@@ -61,9 +61,8 @@ $aboutPage = array_values(array_filter($divergent['pages'], static fn (array $ro
 $assert(str_contains($aboutPage['canonical_block_markup'], 'Subscribe'), 'The differing page still renders its own footer form.');
 
 // Forms over the declaration budget are stored as runtime entity manifest
-// records. Their bindings are not rewritten by shell extraction, so the shared
-// footer holding one stays page-owned, and every binding still resolves on the
-// page that renders its form.
+// records. The same footer form on every page still moves into one shared part
+// with one form entity, which stays stored as a manifest record.
 $twoPage = static fn (string $title): string => str_replace('<a href="team.html">Team</a>', '', $page($title, $signup));
 $manifestInput = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $twoPage('Home'), 'about.html' => $twoPage('About'), 'logo.png' => $logo)))->toArray();
 unset($manifestInput['source_reports']['conversion_report'], $manifestInput['source_reports']['wordpress_site_plan']);
@@ -78,15 +77,18 @@ $assert(isset($manifest) && 2 === count($manifest['records']), 'Both pages decla
 $manifestInput['source_reports']['compiled_site']['runtime_declarations'] = RuntimeDeclarations::normalizeList($manifestDeclarations);
 $manifestInput['source_reports']['compiled_site']['runtime_entity_records'] = $manifest['records'];
 $manifestPlan = (new WordPressSitePlan())->fromCompilerResult($manifestInput);
+$manifestFooter = array_values(array_filter($manifestPlan['template_parts'], static fn (array $part): bool => 'footer' === ($part['area'] ?? null)))[0] ?? null;
+$assert(is_array($manifestFooter) && 'shared_shell' === ($manifestFooter['placement']['kind'] ?? null), 'A footer whose form lives in a manifest record extracts as one shared part: ' . json_encode(array_column($manifestPlan['diagnostics'], 'code')));
+foreach ($manifestPlan['pages'] as $row) $assert(!str_contains($row['canonical_block_markup'], 'Keep in touch'), $row['source_path'] . ' no longer renders its own footer.');
+$formDeclarations = array_values(array_filter($manifestPlan['runtime_declarations'], static fn (array $declaration): bool => 'forms' === ($declaration['type'] ?? null)));
+$assert(1 === count($formDeclarations) && RuntimeEntityManifest::SCHEMA === ($formDeclarations[0]['payload']['schema'] ?? null), 'The form declaration stays stored as a manifest.');
+$manifestForms = RuntimeEntityManifest::resolve($formDeclarations[0]['payload'], $manifestPlan['runtime_entity_records']);
+$assert(1 === count($manifestForms) && $manifestFooter['source_path'] === $manifestForms[0]['bindings'][0]['source_path'], 'The shared footer owns the one manifest form: ' . json_encode(array_map(static fn (array $entity): mixed => $entity['bindings'][0]['source_path'] ?? null, $manifestForms)));
 $manifestResolved = (new WordPressSitePlanResolver())->resolve($manifestPlan, array('theme_uri' => 'https://example.test/wp-content/themes/captured'));
-$assert(array() === array_filter($manifestPlan['template_parts'], static fn (array $part): bool => 'footer' === ($part['area'] ?? null)) && in_array('wordpress_site_plan_shell_retained_runtime_binding', array_column($manifestPlan['diagnostics'], 'code'), true), 'A footer whose form lives in a manifest record stays page-owned: ' . json_encode(array_column($manifestPlan['diagnostics'], 'code')));
-foreach ($manifestPlan['pages'] as $row) $assert(1 === substr_count($row['canonical_block_markup'], 'Keep in touch') && str_contains($row['canonical_block_markup'], '<form'), $row['source_path'] . ' keeps its own footer and form.');
-$manifestPages = array_column($manifestResolved['pages'], null, 'source_path');
+$resolvedPart = array_values(array_filter($manifestResolved['template_parts'], static fn (array $part): bool => 'footer' === ($part['area'] ?? null)))[0];
 $manifestBindings = array();
-foreach ($manifestResolved['runtime_entity_resolution'] as $declaration) foreach ($declaration['entities'] as $entity) foreach ($entity['bindings'] as $binding) $manifestBindings[$binding['source_path']] = $binding;
-ksort($manifestBindings);
-$assert(array('about.html', 'index.html') === array_keys($manifestBindings), 'Each page keeps the binding for its own form: ' . json_encode(array_keys($manifestBindings)));
-foreach ($manifestBindings as $source => $binding) $assert($binding['search_block_markup'] === substr($manifestPages[$source]['resolved_block_markup'], $binding['position']['offset'], $binding['position']['length']), $source . ' resolves its manifest binding to one exact block of its page.');
+foreach ($manifestResolved['runtime_entity_resolution'] as $declaration) foreach ($declaration['entities'] as $entity) foreach ($entity['bindings'] as $binding) $manifestBindings[] = $binding;
+$assert(1 === count($manifestBindings) && $manifestBindings[0]['search_block_markup'] === substr($resolvedPart['resolved_block_markup'], $manifestBindings[0]['position']['offset'], $manifestBindings[0]['position']['length']), 'The manifest binding resolves to one exact block of the shared footer.');
 
 // A form fallback diagnostic carries its fallback row's producer identity, so a
 // consumer can match every page's source finding to the entity that replaced it.
