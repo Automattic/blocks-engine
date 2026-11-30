@@ -84,6 +84,15 @@ final class ProjectedNavigationConverter implements ElementConverter
                 if ( $this->navigationToggleSuppressor->isImplicitDialogNavigationControl($element) ) {
                     $nativeClassNames .= ' blocks-engine-projected-dialog-navigation';
                 }
+                // Core's open button renders inside this navigation, in the
+                // toggle's slot. A menu box that hides itself where the toggle
+                // shows (off-screen, transparent or `display:none` at the
+                // collapsed width) is the box the toggle stands in for: its
+                // own classes would hide that button with it.
+                $sourceClassName = (string) ($block['attrs']['className'] ?? '');
+                if ( $this->navigationToggleSuppressor->hiddenAtCollapsedViewport($projectedNavigation) ) {
+                    $sourceClassName = implode(' ', array_diff(SourceDom::tokens($sourceClassName), SourceDom::classNames($projectedNavigation)));
+                }
                 // The control's own presentation class (its visibility utility,
                 // box sizing, hover states, …) describes the *toggle*, not the
                 // navigation it opens — Core's overlayMenu is the responsive
@@ -99,7 +108,7 @@ final class ProjectedNavigationConverter implements ElementConverter
                 // `hidden md:flex` nav).
                 $block['attrs']['className'] = SourceDom::mergeClassNames(
                     $nativeClassNames,
-                    (string) ($block['attrs']['className'] ?? ''),
+                    $sourceClassName,
                     $this->responsiveNavigationToggleMarker($projectedNavigation),
                     $this->responsiveNavigationOverlayMarker($projectedNavigation)
                 );

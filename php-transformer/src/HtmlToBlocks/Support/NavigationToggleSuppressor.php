@@ -696,7 +696,7 @@ final class NavigationToggleSuppressor
     }
 
     /** Resolve resting panel/control hiding through the same author cascade as the collapse boundary. */
-    private function hiddenAtCollapsedViewport(DOMElement $element, bool $includeAncestors = false): bool
+    public function hiddenAtCollapsedViewport(DOMElement $element, bool $includeAncestors = false): bool
     {
         for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
             $values = $this->styleResolver->authorViewport->collapsed($node, array('display', 'visibility', 'opacity'));
