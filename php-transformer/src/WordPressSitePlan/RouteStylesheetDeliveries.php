@@ -36,6 +36,11 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
  * owns (a form whose bindings all anchor in that document's blocks) renders
  * only there, so the classes it names (its controls' minted carrier classes)
  * count as that document's markup, not as something every route renders.
+ * A source class conversion consumed (moved into block attributes, presets
+ * or engine classes) is named by no emitted markup at all, yet the source
+ * sheet's rules for it stay live wherever source evidence names it: no route
+ * can carry it, so every copy leaves its arms out too, unless WordPress may
+ * mint it at render ({@see self::RENDERED_CLASS}).
  *
  * Only a sheet whose bytes are its own is copied: not one delivered through
  * parts or replays, a part itself, one another sheet imports, or one with
@@ -62,6 +67,16 @@ final class RouteStylesheetDeliveries
      * like an authored class.
      */
     private const MINTED_CLASS = 'blocks-engine-(?:[a-z-]+-[0-9a-f]{12}-\d+|subject-class-[0-9a-f]{12})$';
+    /**
+     * Classes core's dynamic blocks and template tags render that no block
+     * markup spells (post content, image lightbox, navigation overlay,
+     * pagination, avatars and comments, term lists). A class no emitted
+     * markup names proves conversion consumed it only when it is not one of
+     * these.
+     */
+    private const RENDERED_CLASS = '/^(?:entry-|lightbox-|hidden-by-default$|disable-default-overlay$|always-shown$|photo$|fn$|url$|vcard$|says$|reply$|dots$|next$|prev$|cat-item|more-link$|edit-link$|gallery|pingback$|trackback$|rss-|widget|wpcf7|rich-text$|block-|interface-|edit-)/i';
+    /** A class selector's spelling, whole (never cut at a hex escape). */
+    private const CLASS_SPELLING = '/(?<!\\\\)\.((?:[\w-]|\\\\[^0-9a-fA-F\s])++)(?![\w\\\\-])/';
     /** A copy saving less than this costs more theme bytes than visitors gain. */
     private const MIN_SAVED_BYTES = 4096;
 
@@ -113,7 +128,10 @@ final class RouteStylesheetDeliveries
                 $key = implode(' ', $absent) . "\n" . implode(' ', $uncarried);
                 if (!array_key_exists($key, $byAbsent)) {
                     $required = array_merge($absent, $uncarried);
-                    $content = array() === $required ? $asset['content'] : AbsentCarrierSelectors::withoutArmsRequiring($asset['content'], '/(?<!\\\\)\.(?:' . implode('|', array_map(static fn(string $class): string => preg_quote($class, '/'), $required)) . ')(?![\w\\\\-])/');
+                    // A set lookup, not an alternation: a framework sheet's
+                    // uncarried classes outgrow PCRE's pattern size.
+                    $set = array_fill_keys($required, true);
+                    $content = array() === $required ? $asset['content'] : AbsentCarrierSelectors::withoutArmsRequiring($asset['content'], static fn(string $text): bool => preg_match_all(self::CLASS_SPELLING, $text, $found) > 0 && array() !== array_intersect_key(array_flip($found[1]), $set));
                     $content = self::withoutSatisfiedRootGuards(self::withoutDecidedRootGates(self::withoutArmsExcludingRoot($content, $present), $present, $absent), $rootTokens);
                     $byAbsent[$key] = strlen($asset['content']) - strlen($content) < self::MIN_SAVED_BYTES || '' === trim($content) ? null : self::copy($asset, $content, $targets, $copies);
                 }
@@ -460,7 +478,9 @@ final class RouteStylesheetDeliveries
 
     /**
      * The sheet's class selectors (as spelled in it) naming an authored class
-     * some document carries, but nothing every route renders and no script.
+     * some document carries, or one conversion consumed (no emitted markup
+     * names it, and WordPress does not render it), but nothing every route
+     * renders and no script.
      *
      * @param array{documents:array<string,array<string,true>>,elsewhere:array<string,true>,shared:array<string,true>,scripts:string} $carried
      * @return array<string,string> Spelling => class.
@@ -471,13 +491,13 @@ final class RouteStylesheetDeliveries
         (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $prelude) use (&$preludes): void {
             $preludes .= $prelude . "\n";
         });
-        preg_match_all('/(?<![\\\\\w-])\.((?:[\w-]|\\\\[^0-9a-fA-F\s])+)/', $preludes, $matches);
+        preg_match_all(self::CLASS_SPELLING, $preludes, $matches);
         $classes = array();
         foreach (array_unique($matches[1]) as $spelling) {
             $class = (string) preg_replace('/\\\\(.)/s', '$1', $spelling);
-            // A spelling cut at a hex escape (`.a\3a b`) is never followed by
-            // the pruning pattern's boundary there, so it prunes nothing.
-            if (1 === preg_match('/^-?\d/', $class) || 1 === preg_match(self::GENERATED_CLASS, $class) || !isset($carried['elsewhere'][$class]) || isset($carried['shared'][$class]) || str_contains($carried['scripts'], $class)) continue;
+            if (1 === preg_match('/^-?\d/', $class) || 1 === preg_match(self::GENERATED_CLASS, $class) || isset($carried['shared'][$class]) || str_contains($carried['scripts'], $class)) continue;
+            // Named by no document: consumed by conversion, unless WordPress renders it.
+            if (!isset($carried['elsewhere'][$class]) && 1 === preg_match(self::RENDERED_CLASS, $class)) continue;
             $classes[$spelling] = $class;
         }
         return $classes;
