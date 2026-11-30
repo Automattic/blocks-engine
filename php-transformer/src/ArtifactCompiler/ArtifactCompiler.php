@@ -4098,6 +4098,7 @@ final class ArtifactCompiler
                     'value'       => $reference['value'] ?? '',
                     'url'         => $reference['url'] ?? '',
                     'context'     => $reference['context'] ?? '',
+                    'rel'         => $reference['rel'] ?? '',
                 ),
                 static fn (mixed $value): bool => '' !== $value
             );
