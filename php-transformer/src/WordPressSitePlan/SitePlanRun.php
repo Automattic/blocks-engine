@@ -457,7 +457,10 @@ final class SitePlanRun
         $documentsBySource = StylesheetScopes::documentsBySource($pages, $rootDocuments);
         $deliveredDeclarations = RouteStylesheetDeliveries::documentOwnedEntities($runtimeDeclarations, $documentsBySource);
         $sharedRecords = (string) json_encode(array($deliveredDeclarations['shared'], $runtimeEntityRecords, $themeProjection['theme'], $rootDocuments), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
-        $assets = RouteStylesheetDeliveries::specialize($assets, $documentsBySource, implode("\n", array_merge(self::markups(array_merge($parts, $templates, $syncedPatterns, $menus)), array_filter(array_column($menus, 'block_markup'), 'is_string'), array($sharedRecords))), $deliveredDeclarations['documents'], $sharedRecords);
+        // A template part only some documents' templates render is theirs.
+        $menuMarkups = array_merge(self::markups($menus), array_filter(array_column($menus, 'block_markup'), 'is_string'));
+        $templateParts = RouteStylesheetDeliveries::templatePartMarkups($parts, $templates, $documentsBySource, implode("\n", array_merge(self::markups(array_merge($pages, $syncedPatterns)), $menuMarkups, array($sharedRecords))));
+        $assets = RouteStylesheetDeliveries::specialize($assets, $documentsBySource, implode("\n", array_merge($templateParts['shared'], self::markups(array_merge($templates, $syncedPatterns)), $menuMarkups, array($sharedRecords))), $deliveredDeclarations['documents'], $sharedRecords, $templateParts['documents']);
         $tokens = array_merge($tokens, $this->tokens(array_values(array_filter($assets, static fn(array $asset): bool => !in_array($asset['target_path'] ?? null, $known, true)))));
         // Writing canonicalizes references and can still drop rules (a missing
         // font source drops its face). Emptiness is judged on the written bytes,

@@ -43,6 +43,11 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
  * sheet's rules for it stay live wherever source evidence names it: no route
  * can carry it, so every copy leaves its arms out too, unless WordPress may
  * mint it at render ({@see self::RENDERED_CLASS}).
+ * A template part only some documents' templates render (a front page's
+ * header variant) is not something every route renders: its classes count
+ * as the markup of the documents whose template renders it
+ * ({@see self::templatePartMarkups()}), so other routes' copies leave its
+ * arms out.
  *
  * Only a sheet whose bytes are its own is copied: not one delivered through
  * parts or replays, a part itself, one another sheet imports, or one with
@@ -88,10 +93,16 @@ final class RouteStylesheetDeliveries
      * @param string|null $shared Everything any route renders beside its own document: parts, templates, patterns, menus, runtime records and the theme. Null leaves authored class arms alone.
      * @param array<string,string> $owned Per document source path, what only that document renders beside its markup (its own runtime entities, see {@see self::documentOwnedEntities()}).
      * @param string|null $sharedRecords The records within $shared (runtime records, the theme, root documents) as opposed to its block markup, whose classes sit inside the body, never on a document root. Null reads all of $shared as records.
+     * @param array<string,string> $templateParts Per document source path, the markup of the template parts its template renders that not every document renders (see {@see self::templatePartMarkups()}).
      * @return list<array<string,mixed>>
      */
-    public static function specialize(array $assets, array $documentsBySource, ?string $shared = null, array $owned = array(), ?string $sharedRecords = null): array
+    public static function specialize(array $assets, array $documentsBySource, ?string $shared = null, array $owned = array(), ?string $sharedRecords = null, array $templateParts = array()): array
     {
+        // Template parts render inside the body like a document's own markup:
+        // their classes are never on a document root.
+        $entities = $owned;
+        foreach ($templateParts as $source => $markup) $owned[(string) $source] = ($owned[(string) $source] ?? '') . "\n" . $markup;
+        $partMarkup = implode("\n", $templateParts);
         $rootClasses = $routeClasses = array();
         foreach ($documentsBySource as $source => $document) {
             $classes = preg_split('/\s+/', trim((string) ($document['document_metadata']['root_attributes']['class'] ?? '')), -1, PREG_SPLIT_NO_EMPTY) ?: array();
@@ -100,7 +111,7 @@ final class RouteStylesheetDeliveries
             $routeClasses += array_fill_keys($classes, true);
         }
         $carried = null === $shared ? null : self::carriedClasses($assets, $documentsBySource, $shared, $owned);
-        $rootTokens = self::rootTokens($assets, $documentsBySource, (string) $shared, $sharedRecords ?? (string) $shared, $owned);
+        $rootTokens = self::rootTokens($assets, $documentsBySource, $shared . "\n" . $partMarkup, $sharedRecords ?? (string) $shared, $entities);
         if (array() === $routeClasses && null === $carried) return $assets;
         $stylesheets = $partTargets = $targets = array();
         foreach ($assets as $index => $asset) {
@@ -190,6 +201,96 @@ final class RouteStylesheetDeliveries
         $documents = array();
         foreach ($owned as $source => $entities) $documents[(string) $source] = (string) json_encode($entities, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         return array('shared' => $declarations, 'documents' => $documents);
+    }
+
+    /**
+     * Template part markup split into what every route renders and, per
+     * document, the parts only some documents' templates render. Each
+     * document's template is resolved through the template hierarchy (the
+     * front page's `front-page`, then its assigned template, `page-<slug>`
+     * or `single-<type>-<slug>`, `page` or `single-<type>` and `single`,
+     * `singular`, `index`), and the parts it references, through nested
+     * parts too, are the parts it renders. A part stays shared when every
+     * document renders it, when no template references it, or when
+     * $referencing (pages, patterns, menus: markup outside templates and
+     * parts) does. A document whose template is not known (an archive root)
+     * renders every part.
+     *
+     * @param list<array<string,mixed>> $parts
+     * @param list<array<string,mixed>> $templates
+     * @param array<string,array<string,mixed>> $documentsBySource
+     * @return array{shared:list<string>,documents:array<string,string>}
+     */
+    public static function templatePartMarkups(array $parts, array $templates, array $documentsBySource, string $referencing): array
+    {
+        $markups = $references = array();
+        foreach ($parts as $part) {
+            if (is_string($part['slug'] ?? null) && is_string($part['canonical_block_markup'] ?? null)) $markups[$part['slug']] = $part['canonical_block_markup'];
+        }
+        $templateMarkups = array();
+        foreach ($templates as $template) {
+            if (is_string($template['slug'] ?? null) && is_string($template['canonical_block_markup'] ?? null)) $templateMarkups[$template['slug']] = $template['canonical_block_markup'];
+        }
+        $direct = static function (string $markup): array {
+            preg_match_all('/<!--\s+wp:template-part\s+(\{.*?\})\s+\/?-->/s', $markup, $matches);
+            $slugs = array();
+            foreach ($matches[1] as $json) {
+                $attributes = json_decode($json, true);
+                if (is_string($attributes['slug'] ?? null)) $slugs[$attributes['slug']] = true;
+            }
+            return $slugs;
+        };
+        foreach ($markups as $slug => $markup) $references[$slug] = $direct($markup);
+        $closure = static function (array $slugs) use ($references): array {
+            $queue = array_keys($slugs);
+            while (array() !== $queue) {
+                $slug = (string) array_pop($queue);
+                foreach ($references[$slug] ?? array() as $nested => $_) {
+                    if (isset($slugs[$nested])) continue;
+                    $slugs[$nested] = true;
+                    $queue[] = (string) $nested;
+                }
+            }
+            return $slugs;
+        };
+        $rendered = $templated = array();
+        foreach ($templateMarkups as $slug => $markup) $templated += $closure($direct($markup));
+        $shared = $closure($direct($referencing)) + array_diff_key($markups, $templated);
+        foreach ($documentsBySource as $source => $document) {
+            $template = self::documentTemplate($document, $templateMarkups);
+            $rendered[(string) $source] = null === $template ? $markups : $closure($direct($templateMarkups[$template]));
+        }
+        foreach ($markups as $slug => $_) {
+            if (array() !== array_filter($rendered, static fn(array $slugs): bool => !isset($slugs[$slug]))) continue;
+            $shared[$slug] = true;
+        }
+        $documents = array();
+        foreach ($rendered as $source => $slugs) {
+            $own = array_intersect_key($markups, array_diff_key($slugs, $shared));
+            if (array() !== $own) $documents[$source] = implode("\n", $own);
+        }
+        return array('shared' => array_values(array_intersect_key($markups, $shared)), 'documents' => $documents);
+    }
+
+    /**
+     * The template slug WordPress renders $document with, or null when the
+     * document is not a page or post (an archive root).
+     *
+     * @param array<string,mixed> $document
+     * @param array<string,string> $templates By slug.
+     */
+    private static function documentTemplate(array $document, array $templates): ?string
+    {
+        $type = $document['post_type'] ?? null;
+        $slug = $document['slug'] ?? null;
+        if (!is_string($type) || '' === $type || !is_string($slug) || '' === $slug) return null;
+        $chain = array();
+        if (!empty($document['entrypoint'])) $chain[] = 'front-page';
+        $assigned = $document['route_template'] ?? $document['metadata']['post_meta']['_wp_page_template'] ?? null;
+        if (is_string($assigned) && !in_array($assigned, array('', 'default'), true)) $chain[] = $assigned;
+        $chain = array_merge($chain, 'page' === $type ? array('page-' . $slug, 'page') : array('single-' . $type . '-' . $slug, 'single-' . $type, 'single'), array('singular', 'index'));
+        foreach ($chain as $candidate) if (isset($templates[$candidate])) return $candidate;
+        return null;
     }
 
     /**
