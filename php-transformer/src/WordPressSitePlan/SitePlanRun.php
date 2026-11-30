@@ -367,7 +367,7 @@ final class SitePlanRun
         $runtimeDeclarations = $shellDeclarations;
         $this->timer?->start('compose.site_plan.templates');
         $runtimeDeclarations = $this->entityBindings->canonical($runtimeDeclarations, $runtimeEntityRecords, $this->references, $pages, array_merge($parts, $bindingTemplates), $paginationOwners);
-        $runtimeDeclarations = $this->productDescriptionLinks($runtimeDeclarations);
+        $runtimeDeclarations = $this->productDescriptionLinks($runtimeDeclarations, $runtimeEntityRecords);
          BindingAnchors::assertAnchored($runtimeDeclarations, $pages, array_merge($parts, $bindingTemplates), $assets);
         $pages = $this->postChrome->extractCommentForms($pages);
         $blockThemeChrome = $this->postChrome->extractBlockThemeChrome($pages, $runtimeDeclarations, $runtimeEntityRecords);
@@ -1034,9 +1034,19 @@ final class SitePlanRun
     /**
      * Product descriptions are source HTML like page content: their links to
      * captured routes resolve through the same route table, against the
-     * product's own page or, for catalog-only rows, the entrypoint.
+     * product's own page or, for catalog-only rows, the entrypoint. Catalogs
+     * stored as entity manifests resolve, map and store back like inline ones.
+     *
+     * @param array<int,array<string,mixed>> $records Runtime entity records, updated in place.
      */
-    private function productDescriptionLinks(array $declarations): array
+    private function productDescriptionLinks(array $declarations, array &$records): array
+    {
+        $projection = RuntimeEntityManifest::project($declarations, $records, fn(array $inline): array => $this->inlineProductDescriptionLinks($inline));
+        $records = $projection['records'];
+        return $projection['declarations'];
+    }
+
+    private function inlineProductDescriptionLinks(array $declarations): array
     {
         $entry = '';
         foreach ($this->initialDocuments as $document) if (!empty($document['entrypoint'])) $entry = (string) $document['source_path'];

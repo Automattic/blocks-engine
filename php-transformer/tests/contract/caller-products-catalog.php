@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 $assert = static function (bool $condition, string $message): void {
@@ -61,4 +62,11 @@ foreach ($detectedPlan['runtime_declarations'] as $declaration) {
 }
 $assert(str_contains(json_encode($detectedOnly, JSON_THROW_ON_ERROR), 'product_currency_invalid'), 'Invalid currency produces a diagnostic.');
 WordPressSitePlan::assertValid($detectedPlan);
+// A catalog large enough to be stored as an entity manifest resolves its description links the same way.
+$heavyGrid = '';
+for ($item = 0; $item < 4; ++$item) $heavyGrid .= '<div class="card"><img src="data:image/png;base64,' . str_repeat(chr(65 + $item), 350000) . '" alt="Item ' . $item . '"><h3>Item ' . $item . '</h3><span class="price">$1' . $item . '.00</span></div>';
+$heavy = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<a href="/cart/">Cart</a><main><h1>Shop</h1><div class="grid">' . $heavyGrid . '</div></main>', 'products/a.html' => '<main><h1>A</h1></main>'), 'provenance' => array('source_url' => 'https://example.test/'), 'runtime_declarations' => array(array('kind' => 'entity_collection', 'type' => 'products', 'source_path' => 'catalog.json', 'payload' => array('schema' => 'generic/products/v1', 'entities' => array(array('slug' => 'heavy', 'name' => 'Heavy', 'regular_price' => '5.00', 'description' => '<a href="https://example.test/products/a.html">A</a>')))))))->toArray()['source_reports']['wordpress_site_plan'];
+$heavyRows = array();
+foreach ($heavy['runtime_declarations'] as $declaration) if ('products' === ($declaration['type'] ?? null)) $heavyRows = array_column(RuntimeEntityManifest::resolve($declaration['payload'], $heavy['runtime_entity_records']), null, 'slug');
+$assert('<a href="/products/a">A</a>' === ($heavyRows['heavy']['description'] ?? null), 'Manifest-stored catalog description links resolve locally: ' . json_encode($heavyRows['heavy']['description'] ?? null));
 echo "caller-products-catalog: ok (A: catalog commerce + detail/card evidence; B: card binding; C: bindingless; grid/listing/cart/shop retained)\n";
