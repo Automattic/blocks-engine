@@ -3,8 +3,10 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorListCompactor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 
 /**
  * Route-variant projection gates a shared stylesheet's rules with root
@@ -133,6 +135,9 @@ final class RouteStylesheetDeliveries
                     $set = array_fill_keys($required, true);
                     $content = array() === $required ? $asset['content'] : AbsentCarrierSelectors::withoutArmsRequiring($asset['content'], static fn(string $text): bool => preg_match_all(self::CLASS_SPELLING, $text, $found) > 0 && array() !== array_intersect_key(array_flip($found[1]), $set));
                     $content = self::withoutSatisfiedRootGuards(self::withoutDecidedRootGates(self::withoutArmsExcludingRoot($content, $present), $present, $absent), $rootTokens);
+                    // Written-out gates can leave two route variants of one
+                    // source rule spelling the same arm: ship it once.
+                    $content = (new CssStylesheetTransformer())->withoutRestatedArms(CssSelectorListCompactor::withoutSubsumedArmsInStylesheet($content));
                     $byAbsent[$key] = strlen($asset['content']) - strlen($content) < self::MIN_SAVED_BYTES || '' === trim($content) ? null : self::copy($asset, $content, $targets, $copies);
                 }
                 if (null === $byAbsent[$key]) continue;
@@ -495,7 +500,7 @@ final class RouteStylesheetDeliveries
         $classes = array();
         foreach (array_unique($matches[1]) as $spelling) {
             $class = (string) preg_replace('/\\\\(.)/s', '$1', $spelling);
-            if (1 === preg_match('/^-?\d/', $class) || 1 === preg_match(self::GENERATED_CLASS, $class) || isset($carried['shared'][$class]) || str_contains($carried['scripts'], $class)) continue;
+            if (1 === preg_match('/^-?\d/', $class) || (1 === preg_match(self::GENERATED_CLASS, $class) && !EngineMarker::isSelectorHook($class)) || isset($carried['shared'][$class]) || str_contains($carried['scripts'], $class)) continue;
             // Named by no document: consumed by conversion, unless WordPress renders it.
             if (!isset($carried['elsewhere'][$class]) && 1 === preg_match(self::RENDERED_CLASS, $class)) continue;
             $classes[$spelling] = $class;

@@ -432,6 +432,27 @@ final class CssSelectorListCompactor
         return implode(',', $kept);
     }
 
+    /**
+     * The canonical spellings of the arms that match at least every element
+     * $arm matches with the same specificity: $arm itself, then $arm without
+     * its top-level zero-weight `:where(…)` and `:not(:where(…))`
+     * restrictions (see withoutSubsumedArms()). Empty when the arm cannot be
+     * read safely.
+     *
+     * @return list<string>
+     */
+    public static function coveringForms(string $arm): array
+    {
+        $arm = trim($arm);
+        $canonical = self::canonicalArm($arm);
+        if ( null === $canonical ) {
+            return array();
+        }
+        $relaxed = self::relaxedArm($arm);
+        $relaxed = null === $relaxed ? null : self::canonicalArm($relaxed);
+        return null === $relaxed || $relaxed === $canonical ? array( $canonical ) : array( $canonical, $relaxed );
+    }
+
     /** The arm without its top-level `:where(…)` and `:not(:where(…))`, or null when it cannot be read safely. */
     private static function relaxedArm(string $arm): ?string
     {
