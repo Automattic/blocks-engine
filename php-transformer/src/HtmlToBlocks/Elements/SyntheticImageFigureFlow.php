@@ -75,7 +75,7 @@ final class SyntheticImageFigureFlow
 
         // A link that is a flex or grid item is the item itself. Its in-flow
         // image still sits on the link's own line, so the strut sizes the link.
-        if ($parent instanceof DOMElement && 'a' === strtolower($parent->tagName) && $this->styleResolver->imageIsFlexOrGridItem($parent)
+        if ($parent instanceof DOMElement && 'a' === strtolower($parent->tagName) && $this->styleResolver->imageBox()->imageIsFlexOrGridItem($parent)
             && ! in_array($this->styleResolver->resolvedDeclaration($element, 'position'), array( 'absolute', 'fixed' ), true)
             && in_array($this->styleResolver->resolvedDeclaration($element, 'float'), array( '', 'none' ), true)) {
             return true;
@@ -137,7 +137,7 @@ final class SyntheticImageFigureFlow
         if ( array() !== array_diff($floats, array( '', 'none' )) ) {
             return false;
         }
-        return ! $this->styleResolver->imageIsFlexOrGridItem($element)
+        return ! $this->styleResolver->imageBox()->imageIsFlexOrGridItem($element)
             && ! in_array($this->styleResolver->resolvedDeclaration($element, 'position'), array( 'absolute', 'fixed' ), true)
             && in_array($this->styleResolver->resolvedDeclaration($element, 'float'), array( '', 'none' ), true);
     }

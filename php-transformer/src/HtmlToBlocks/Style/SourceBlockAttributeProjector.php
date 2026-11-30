@@ -247,7 +247,7 @@ final class SourceBlockAttributeProjector
                 $attrs['className'] = SourceDom::mergeClassNames(
                     (string) ($attrs['className'] ?? ''),
                     self::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS,
-                    $this->styleResolver->syntheticFlexImageBoxClassName($sourceElement)
+                    $this->styleResolver->imageBox()->syntheticFlexImageBoxClassName($sourceElement)
                 );
             } elseif ('' !== (string) ($attrs['href'] ?? '') && $this->sourceImageLinkIsFlexOrGridItem($sourceElement)) {
                 // The link core/image re-emits around the image was the item.
@@ -256,8 +256,8 @@ final class SourceBlockAttributeProjector
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS);
             }
             if ( str_contains((string) $attrs['className'], self::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS)
-                && (isset($this->styleResolver->imageShapeDeclarations($sourceElement)['max-width'])
-                    || $this->styleResolver->imageAxisVariesByViewport($sourceElement, 'max-width')) ) {
+                && (isset($this->styleResolver->imageBox()->imageShapeDeclarations($sourceElement)['max-width'])
+                    || $this->styleResolver->imageBox()->imageAxisVariesByViewport($sourceElement, 'max-width')) ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) $attrs['className'], self::AUTHOR_MAX_WIDTH_IMAGE_CLASS);
             }
             // The source image was inline content that its parent aligned. A
@@ -711,7 +711,7 @@ final class SourceBlockAttributeProjector
         if ( 'img' !== strtolower($image->tagName) ) {
             return false;
         }
-        $shape = $this->styleResolver->imageShapeDeclarations($image);
+        $shape = $this->styleResolver->imageBox()->imageShapeDeclarations($image);
         foreach ( array( 'width', 'height' ) as $axis ) {
             $value = $this->styleResolver->customProperties->resolve((string) ($shape[$axis]['value'] ?? ''), $image);
             if ( '100%' !== CssValueInspector::comparable($value) ) {
@@ -763,7 +763,7 @@ final class SourceBlockAttributeProjector
 
     private function sourceImageIsFlexOrGridItem(DOMElement $image): bool
     {
-        return $this->styleResolver->imageIsFlexOrGridItem($image);
+        return $this->styleResolver->imageBox()->imageIsFlexOrGridItem($image);
     }
 
     private function sourceImageLinkIsFlexOrGridItem(DOMElement $image): bool
@@ -772,7 +772,7 @@ final class SourceBlockAttributeProjector
         if ( ! $link instanceof DOMElement || 'a' !== strtolower($link->tagName) ) {
             return false;
         }
-        return $this->styleResolver->imageIsFlexOrGridItem($link);
+        return $this->styleResolver->imageBox()->imageIsFlexOrGridItem($link);
     }
 
     private static function isHiddenAccessibilitySupportElement(DOMElement $element): bool

@@ -49,7 +49,7 @@ final class ImageDimensionResolver
      */
     public function shapeConstraintAttributes(DOMElement $image, string $width, string $height): array
     {
-        $declarations = $this->styles->imageShapeDeclarations($image);
+        $declarations = $this->styles->imageBox()->imageShapeDeclarations($image);
         $aspectRatio  = $this->normalizedAspectRatio(
             (string) ($declarations['aspect-ratio']['value'] ?? '')
         );
@@ -226,8 +226,8 @@ final class ImageDimensionResolver
         if ( '' !== $inline && ! in_array(strtolower($inline), array( 'auto', 'inherit', 'initial', 'unset', 'revert', 'revert-layer' ), true) ) {
             return $this->imageDimensionValue($inline);
         }
-        if ( $this->styles->imageAxisVariesByViewport($image, $property)
-            || $this->styles->imageAxisVariesByViewport($image, $other) ) {
+        if ( $this->styles->imageBox()->imageAxisVariesByViewport($image, $property)
+            || $this->styles->imageBox()->imageAxisVariesByViewport($image, $other) ) {
             // Core saves a missing opposite axis as auto when one dimension
             // is present. Leave both axes to projection when either varies,
             // so that auto cannot override responsive stylesheet sizing.
@@ -343,7 +343,7 @@ final class ImageDimensionResolver
 
     private function viewportInvariantStylesheetValue(DOMElement $image, string $property): string
     {
-        return $this->styles->imageAxisVariesByViewport($image, $property) ? '' : $this->imageStylesheetDimension($image, $property);
+        return $this->styles->imageBox()->imageAxisVariesByViewport($image, $property) ? '' : $this->imageStylesheetDimension($image, $property);
     }
 
     /**
@@ -399,10 +399,10 @@ final class ImageDimensionResolver
         if ( '100%' === $this->imageDisplayDimension($image, $property) ) {
             return '100%';
         }
-        if ( $this->styles->imageAxisVariesByViewport($image, $property) ) {
+        if ( $this->styles->imageBox()->imageAxisVariesByViewport($image, $property) ) {
             return '';
         }
-        $declaration = $this->styles->imageShapeDeclarations($image)[$property] ?? array();
+        $declaration = $this->styles->imageBox()->imageShapeDeclarations($image)[$property] ?? array();
         if ( ! is_array($declaration) || ! $this->imageStylesheetDimensionIsViewportInvariant($declaration['conditions'] ?? array()) ) {
             return '';
         }
@@ -440,7 +440,7 @@ final class ImageDimensionResolver
             if ( ! $wrapper instanceof DOMElement
                 || in_array(strtolower($wrapper->tagName), array( 'body', 'html' ), true)
                 || ! $this->isSoleContent($wrapper, $node)
-                || $this->styles->imageAxisVariesByViewport($wrapper, $property) ) {
+                || $this->styles->imageBox()->imageAxisVariesByViewport($wrapper, $property) ) {
                 return null;
             }
             $declarations = $this->styles->authorViewport->reference(
@@ -592,7 +592,7 @@ final class ImageDimensionResolver
      * instruction; a property nobody declares carries no instruction and must
      * keep falling back to the HTML attribute below.
      *
-     * Public so {@see StyleResolver::imageBoxConstraintClassName()} can reuse
+     * Public so {@see ImageBoxResolver::imageBoxConstraintClassName()} can reuse
      * this exact detection to decide whether the be-inline-geometry carrier
      * rule needs to restate the same axis as `auto` for the descendant
      * `<img>` -- rather than re-deriving "did the author say auto" a second
@@ -601,7 +601,7 @@ final class ImageDimensionResolver
     public function authorResolvesDimensionToAuto(DOMElement $image, string $property): bool
     {
         $value = strtolower(trim(CssValueInspector::withoutImportant(
-            (string) ($this->styles->imageShapeDeclarations($image)[$property]['value'] ?? '')
+            (string) ($this->styles->imageBox()->imageShapeDeclarations($image)[$property]['value'] ?? '')
         )));
 
         return in_array($value, array( 'auto', 'initial', 'unset' ), true);
@@ -617,7 +617,7 @@ final class ImageDimensionResolver
         if ( 1 !== preg_match('/^(?:\d+|\d*\.\d+)%$/', $value) ) {
             return false;
         }
-        $declaration = $this->styles->imageShapeDeclarations($image)[$property] ?? array();
+        $declaration = $this->styles->imageBox()->imageShapeDeclarations($image)[$property] ?? array();
         $selector = is_array($declaration) ? (string) ($declaration['selector'] ?? '') : '';
         if ( '' === $selector || ! empty($declaration['inline']) ) {
             return false;
@@ -631,7 +631,7 @@ final class ImageDimensionResolver
     /** A viewport-invariant source dimension that native core/image can carry. */
     public function imageStylesheetDimension(DOMElement $image, string $property): string
     {
-        $declaration = $this->styles->imageShapeDeclarations($image)[$property] ?? array();
+        $declaration = $this->styles->imageBox()->imageShapeDeclarations($image)[$property] ?? array();
         if (!is_array($declaration) || ! $this->imageStylesheetDimensionIsViewportInvariant($declaration['conditions'] ?? array())) {
             return '';
         }

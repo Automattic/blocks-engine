@@ -2562,7 +2562,7 @@ final class AuthorStylesheetProjector
                 $tagName === strtolower($element->tagName)
                 && '' === ($context->selectorProjections->imageFigure($element->getNodePath() ?? '')['leafMarker'] ?? '')
                 && ('svg' !== $tagName
-                    || ($flexBox && $this->styleResolver->imageIsFlexOrGridItem($element))
+                    || ($flexBox && $this->styleResolver->imageBox()->imageIsFlexOrGridItem($element))
                     || $this->isProjectableFillSvg($element, $declarations)
                     || (! $flexBox
                         && ! $context->selectorProjections->isSupersededControlPath($element->getNodePath() ?? '')
@@ -2814,7 +2814,7 @@ final class AuthorStylesheetProjector
                 if ( 'svg' !== $tagName ) {
                     continue;
                 }
-                if ( $this->styleResolver->imageIsFlexOrGridItem($element) ) {
+                if ( $this->styleResolver->imageBox()->imageIsFlexOrGridItem($element) ) {
                     $hasLayoutItem = true;
                 } elseif ( in_array(CssValueInspector::declared($this->styleResolver->structuralPresentationDeclarations($element), 'position'), array( 'absolute', 'fixed' ), true) ) {
                     $hasPositionedSvg = true;
@@ -2985,7 +2985,7 @@ final class AuthorStylesheetProjector
             foreach ( $this->selectors->matchingSourceElements($selector, $parsed, $context) as $element ) {
                 $link = $element->parentNode;
                 if ( 'img' === strtolower($element->tagName) && $link instanceof DOMElement && 'a' === strtolower($link->tagName)
-                    && $this->styleResolver->imageIsFlexOrGridItem($link) ) {
+                    && $this->styleResolver->imageBox()->imageIsFlexOrGridItem($link) ) {
                     return true;
                 }
             }
@@ -3002,7 +3002,7 @@ final class AuthorStylesheetProjector
                 continue;
             }
             foreach ( $this->selectors->matchingSourceElements($selector, $parsed, $context) as $element ) {
-                if ( in_array(strtolower($element->tagName), array( 'img', 'svg' ), true) && $this->styleResolver->imageIsFlexOrGridItem($element) ) {
+                if ( in_array(strtolower($element->tagName), array( 'img', 'svg' ), true) && $this->styleResolver->imageBox()->imageIsFlexOrGridItem($element) ) {
                     return true;
                 }
             }
