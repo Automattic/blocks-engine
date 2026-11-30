@@ -1600,6 +1600,15 @@ final class CssStylesheetTransformer
     private const ROOT_MINTED_CLASS = '/^(?:wp-|is-|has-|blocks-engine-|be-|route-class-|editor-|block-editor-|components-)/';
 
     /**
+     * Engine classes only a block carrier wears: a marker's role class and the
+     * subject classes restating a carrier's source tag and class tokens
+     * ({@see \Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker}).
+     * The document root receives route classes and attribute-state markers,
+     * never a carrier's role or subject, so these mint nothing on a root.
+     */
+    private const CARRIER_ONLY_CLASS = '/^blocks-engine-(?:role-|subject(?:$|-tag-|-class-))/';
+
+    /**
      * Whether a compound could match a document root, given every class and
      * id some root carries. Classes WordPress, the editor or the engine mint
      * (route classes and root-owned state markers among them) may sit on any
@@ -1659,7 +1668,7 @@ final class CssStylesheetTransformer
      */
     private static function rootMayCarry(string $name, bool $class, array $rootTokens): bool
     {
-        if ($class && 1 === preg_match(self::ROOT_MINTED_CLASS, $name)) return true;
+        if ($class && 1 === preg_match(self::ROOT_MINTED_CLASS, $name) && 1 !== preg_match(self::CARRIER_ONLY_CLASS, $name)) return true;
         preg_match_all('/[\w-]+/', $name, $runs);
         if (array() === $runs[0]) return true;
         foreach ($runs[0] as $run) {
