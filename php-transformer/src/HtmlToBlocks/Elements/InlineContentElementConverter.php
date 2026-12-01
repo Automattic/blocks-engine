@@ -136,7 +136,7 @@ final class InlineContentElementConverter implements ElementConverter
         }
 
         if ( $this->context->hasAuthorSemanticMarker($element) ) {
-            $content = SourceDom::innerHtml($element);
+            $content = $this->richTextMaterializer->innerHtml($element);
             if ( $this->runtime->hasVisibleText($content) ) {
                 if ( $this->richTextMaterializer->hasStructuralHtml($content) ) {
                     $children = $this->context->convertChildren($element, $fallbacks);
