@@ -395,7 +395,7 @@ final class RichTextMaterializer implements RichTextMaterialization
         if ( isset($declarations['border-color']) && ! isset($declarations['border']) && ! isset($declarations['border-style']) ) {
             $declarations = array( 'border-style' => 'none' ) + $declarations;
         }
-        $declarations += $this->styleResolver->consumedInlineCustomProperties($element, $declarations);
+        $declarations += $this->styleResolver->inlineStyle()->consumedInlineCustomProperties($element, $declarations);
         if ( ! SourceDom::hasAncestorTag($element, array( 'header' )) ) {
             unset($declarations['place-items']);
             // An empty decorative inline is itself the painted box, not a

@@ -80,7 +80,7 @@ final class AuthorLayoutBlockLowering implements AuthorLayoutLowering
             // restate the paint on a dedicated carrier.
             $attrs['className'] = SourceDom::mergeClassNames(
                 (string) $attrs['className'],
-                $this->styleResolver->emptyElementBackgroundCarrierClassName($element)
+                $this->styleResolver->inlineStyle()->emptyElementBackgroundCarrierClassName($element)
             );
         }
         $block = $this->blocks->createBlock('core/group', $attrs, $children, $element);
