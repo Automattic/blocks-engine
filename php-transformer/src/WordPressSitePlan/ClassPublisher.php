@@ -36,7 +36,8 @@ use InvalidArgumentException;
  * share a name when doing so preserves selector specificity ordering.
  * A class runtime declarations or document roots
  * name is part of a contract this pass cannot see into, so it keeps its
- * internal name. When the published plan would not validate, the plan ships
+ * internal name; a binding's search markup is not such a contract, since it
+ * is the shipped block itself and is published with it. When the published plan would not validate, the plan ships
  * unpublished with a finding instead.
  */
 final class ClassPublisher
@@ -133,7 +134,7 @@ final class ClassPublisher
         $sheets = array_merge(array_values($stylesheets), $themeCss);
         $cssClasses = self::selectorClasses($sheets);
         $runtimeText = $bootstrap . "\n" . implode("\n", $scripts);
-        $pinned = self::idents((string) json_encode(array($plan['runtime_declarations'], $plan['runtime_records'] ?? array(), $plan['runtime_entity_records'], $plan['theme']['document_roots'] ?? array(), $plan['visual_repair'], array_column($plan['pages'], 'document_metadata'), array_column($plan['template_parts'], 'document_metadata')), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+        $pinned = self::idents((string) json_encode(array(self::withoutBindingAnchors($plan['runtime_declarations']), self::withoutBindingAnchors($plan['runtime_records'] ?? array()), self::withoutBindingAnchors($plan['runtime_entity_records']), $plan['theme']['document_roots'] ?? array(), $plan['visual_repair'], array_column($plan['pages'], 'document_metadata'), array_column($plan['template_parts'], 'document_metadata')), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
         $predicates = self::predicates(implode("\n", $sheets) . "\n" . $runtimeText);
 
         // What block content carries.
@@ -330,6 +331,22 @@ final class ClassPublisher
             $plan['writes'][$index]['payload_hash'] = WordPressSitePlan::contentHash($data);
         }
         return $plan;
+    }
+
+    /**
+     * Runtime data without the block anchors its bindings search for.
+     *
+     * A binding's `search_block_markup` is a copy of a block the shipped
+     * document carries, not a contract of its own: publishing rewrites it
+     * with that document and re-anchors the binding (BindingAnchors), so the
+     * classes it spells need not keep their internal names.
+     */
+    private static function withoutBindingAnchors(mixed $value): mixed
+    {
+        if (!is_array($value)) return $value;
+        if ('generic/block-binding/v1' === ($value['schema'] ?? null)) unset($value['search_block_markup']);
+        foreach ($value as $key => $child) if (is_array($child)) $value[$key] = self::withoutBindingAnchors($child);
+        return $value;
     }
 
     /**
