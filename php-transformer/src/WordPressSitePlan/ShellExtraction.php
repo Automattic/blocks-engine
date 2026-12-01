@@ -3373,18 +3373,31 @@ final class ShellExtraction
         }
         $capturedCount = count(array_filter($pages, static fn(array $page): bool => empty($page['synthetic'])));
         $invariant = $capturedCount >= 2 && count($invariant) === $capturedCount && 1 === count(array_unique(array_map(self::frameIdentity(...), $invariant))) ? $invariant : array();
+        // A header that some routes render bare at the top level and others
+        // inside a wrapper is inline only because of that wrapper. On those
+        // routes the header leading the page or its sole-child wrapper chain
+        // bounds the content, as it does when a top-level header leaves pages.
+        $placements = array();
+        foreach ($pages as $page) {
+            if (!empty($page['synthetic'])) continue;
+            foreach (self::blockNodes(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex((string) ($page['canonical_block_markup'] ?? ''))) as $node) {
+                if ('template-part' === $node['name'] && preg_match('/"slug":"([^"]+)"/', $node['attributes'], $match) && 'header' === ($areas[$match[1]] ?? null)) $placements[$match[1]][null === $node['parent'] ? 'bare' : 'wrapped'] = true;
+            }
+        }
+        $mixedHeaders = array_keys(array_filter($placements, static fn(array $kinds): bool => 2 === count($kinds)));
         $frames = array();
         $split = array();
         foreach ($pages as $index => $page) {
             if (!empty($page['synthetic'])) continue;
-            $frame = $this->shellFrame((string) ($page['canonical_block_markup'] ?? ''), $areas) ?? ($invariant[$index] ?? null);
+            $leadingHeader = (bool) array_filter($mixedHeaders, static fn(string $slug): bool => str_contains((string) ($page['canonical_block_markup'] ?? ''), '"slug":"' . $slug . '"'));
+            $frame = $this->shellFrame((string) ($page['canonical_block_markup'] ?? ''), $areas, false, true, $leadingHeader) ?? ($invariant[$index] ?? null);
             if (null === $frame) continue;
             $ranges = array(array('offset' => 0, 'length' => strlen($frame['opening'])), array('offset' => strlen($page['canonical_block_markup']) - strlen($frame['closing']), 'length' => strlen($frame['closing'])));
             $found = $this->runtimeBindingsInRanges($runtimeDeclarations, $page, $ranges);
             // A route-owned footer with a runtime binding stays page content;
             // the header frame can still move without it.
             if (($found['blocked'] || array() !== $found['refs']) && !empty($frame['route_footer'])) {
-                $frame = $this->shellFrame((string) $page['canonical_block_markup'], $areas, false, false);
+                $frame = $this->shellFrame((string) $page['canonical_block_markup'], $areas, false, false, $leadingHeader);
                 if (null === $frame) continue;
                 $ranges = array(array('offset' => 0, 'length' => strlen($frame['opening'])), array('offset' => strlen($page['canonical_block_markup']) - strlen($frame['closing']), 'length' => strlen($frame['closing'])));
                 $found = $this->runtimeBindingsInRanges($runtimeDeclarations, $page, $ranges);
@@ -3710,7 +3723,7 @@ final class ShellExtraction
      * @param array<string,string> $areas Inline shell part slug to its area.
      * @return array{opening:string,closing:string,content:string,route_footer?:true}|null
      */
-    private function shellFrame(string $markup, array $areas, bool $allowInvariantChain = false, bool $foldRouteFooter = true): ?array
+    private function shellFrame(string $markup, array $areas, bool $allowInvariantChain = false, bool $foldRouteFooter = true, bool $allowLeadingHeader = false): ?array
     {
         $nodes = self::blockNodes(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup));
         if (array() === $nodes) return null;
@@ -3744,6 +3757,8 @@ final class ShellExtraction
             // A footer at the end of a sole-child wrapper chain also has an
             // unambiguous content gap, provided other routes prove that frame.
             $chain = $allowInvariantChain && isset($positions['footer']) && !isset($positions['header']) && $positions['footer'] === count($siblings) - 1 && null !== $parent;
+            // So does a header leading the page or such a chain, where allowed.
+            $chain = $chain || ($allowLeadingHeader && isset($positions['header']) && !isset($positions['footer']) && 0 === $positions['header']);
             for ($up = $parent; $chain && null !== $up; $up = $nodes[$up]['parent']) {
                 $peers = null === $nodes[$up]['parent'] ? self::topLevelNodeIds($nodes) : $nodes[$nodes[$up]['parent']]['children'];
                 if (1 !== count($peers) || 'group' !== $nodes[$up]['name']) $chain = false;
