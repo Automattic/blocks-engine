@@ -13,6 +13,9 @@ $cases = array(
     // the paragraph inside the heading; it must stay one heading that keeps
     // its class and takes the paragraph's alignment.
     'editor paragraph' => array('<h2 class="role-title"><p style="text-align:center"><span style="font-weight:var(--role-weight)">Check out</span></p></h2>', true, false),
+    // A span with plain paint is lifted onto the paragraph block; the
+    // heading must keep that size and color, as the paragraph did.
+    'editor paragraph with span paint' => array('<h2 class="role-title"><p style="text-align:center"><span style="color:#123456;font-size:4.5em">Check out</span></p></h2>', true, false),
     'editor paragraph with link' => array('<h3><p><a href="/x">Check</a> out</p></h3>', false, false),
     'real block content' => array('<h2><div><img src="red.png" alt="Red square" width="40" height="40"></div><div><p>Check out</p></div></h2>', false, true),
 );
@@ -39,7 +42,8 @@ foreach ( $cases as $label => $case ) {
             && (! $centered || str_contains($markup, 'has-text-align-center'))
             && (! str_contains($source, 'role-title') || str_contains((string) ($block['attrs']['className'] ?? ''), 'role-title'))
             && (! str_contains($source, 'href="/x"') || str_contains($content, '<a href="/x">Check</a>'))
-            && (! str_contains($source, 'role="button"') || str_contains($content, 'href="#a"'));
+            && (! str_contains($source, 'role="button"') || str_contains($content, 'href="#a"'))
+            && (! str_contains($source, 'font-size:4.5em') || 1 === preg_match('/<h2 [^>]*style="[^"]*color:#123456[^"]*font-size:4\.5em/', $markup));
     }
     if ( ! $valid || str_contains($markup, '<!-- wp:html') || 'pass' !== ($result['source_reports']['wp_block_validity']['status'] ?? '') ) {
         $failures[] = $label . ': ' . $markup;

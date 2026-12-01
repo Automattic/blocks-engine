@@ -90,8 +90,8 @@ final class StructuralRichTextContainerLowering
      * Rich-text editors often write a heading as `<h2><p>text</p></h2>`. The
      * paragraph is only the editor's line box, not flow content: keep one
      * heading (its level, classes and styles) holding the paragraph's
-     * converted text, and take the paragraph's alignment when the heading
-     * sets none.
+     * converted text, and take the paragraph's alignment, typography and
+     * colors where the heading sets none.
      *
      * @param array<string, mixed> $attrs
      * @param array<int, array<string, mixed>> $children
@@ -121,9 +121,17 @@ final class StructuralRichTextContainerLowering
             return null;
         }
         $attrs['content'] = $content;
-        $textAlign = $child['attrs']['style']['typography']['textAlign'] ?? null;
-        if ( is_string($textAlign) && ! isset($attrs['style']['typography']['textAlign']) ) {
-            $attrs['style']['typography']['textAlign'] = $textAlign;
+        // The paragraph route lifts a lone span's plain paint (font size,
+        // color, alignment) onto the paragraph block. Keep it on the
+        // heading, under the heading's own values.
+        $childStyle = $child['attrs']['style'] ?? null;
+        if ( is_array($childStyle) ) {
+            $attrs['style'] = array_replace_recursive($childStyle, is_array($attrs['style'] ?? null) ? $attrs['style'] : array());
+        }
+        foreach ( array('textColor', 'backgroundColor', 'gradient', 'fontSize', 'fontFamily') as $preset ) {
+            if ( isset($child['attrs'][$preset]) && ! isset($attrs[$preset]) ) {
+                $attrs[$preset] = $child['attrs'][$preset];
+            }
         }
 
         return $this->blocks->createBlock('core/heading', $attrs, array(), $sourceElement, $logicalSourceElement);
