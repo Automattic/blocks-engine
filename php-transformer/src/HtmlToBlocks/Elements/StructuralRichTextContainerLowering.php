@@ -37,6 +37,10 @@ final class StructuralRichTextContainerLowering
             $structuralFallbacks = array();
             $children = $this->tree->children($sourceElement, $structuralFallbacks, true);
             if ( array() !== $children ) {
+                $heading = 'core/heading' === $name ? $this->soleParagraphHeading($attrs, $children, $sourceElement, $logicalSourceElement) : null;
+                if ( null !== $heading ) {
+                    return $heading;
+                }
                 // Core headings cannot store a block-level decoration in RichText.
                 // Keep the decorated wrapper but retain its one text child as an
                 // editable heading rather than silently turning it into a paragraph.
@@ -80,5 +84,48 @@ final class StructuralRichTextContainerLowering
         }
 
         return null;
+    }
+
+    /**
+     * Rich-text editors often write a heading as `<h2><p>text</p></h2>`. The
+     * paragraph is only the editor's line box, not flow content: keep one
+     * heading (its level, classes and styles) holding the paragraph's
+     * converted text, and take the paragraph's alignment when the heading
+     * sets none.
+     *
+     * @param array<string, mixed> $attrs
+     * @param array<int, array<string, mixed>> $children
+     * @return array<string, mixed>|null
+     */
+    private function soleParagraphHeading(array $attrs, array $children, DOMElement $sourceElement, ?DOMElement $logicalSourceElement): ?array
+    {
+        $paragraph = null;
+        foreach ( $sourceElement->childNodes as $node ) {
+            if ( $node instanceof DOMElement && 'p' === strtolower($node->tagName) && null === $paragraph ) {
+                $paragraph = $node;
+            } elseif ( $node instanceof DOMElement || ( XML_TEXT_NODE === $node->nodeType && '' !== trim((string) $node->textContent) ) ) {
+                return null;
+            }
+        }
+        $child = $children[0];
+        if ( null === $paragraph || 1 !== count($children) || 'core/paragraph' !== ($child['blockName'] ?? null) ) {
+            return null;
+        }
+        // Some paragraph routes carry their RichText only in innerHTML.
+        $content = (string) ($child['attrs']['content']
+            ?? (preg_match('/^\s*<p\b[^>]*>(.*)<\/p>\s*$/is', (string) ($child['innerHTML'] ?? ''), $match) ? $match[1] : ''));
+        $normalizeText = static fn (string $text): string => trim(preg_replace('/\s+/u', ' ', $text) ?? $text);
+        if ( $this->richTextMaterializer->hasStructuralHtml($content)
+            || $normalizeText(html_entity_decode(strip_tags($content), ENT_QUOTES | ENT_HTML5, 'UTF-8')) !== $normalizeText((string) $sourceElement->textContent)
+        ) {
+            return null;
+        }
+        $attrs['content'] = $content;
+        $textAlign = $child['attrs']['style']['typography']['textAlign'] ?? null;
+        if ( is_string($textAlign) && ! isset($attrs['style']['typography']['textAlign']) ) {
+            $attrs['style']['typography']['textAlign'] = $textAlign;
+        }
+
+        return $this->blocks->createBlock('core/heading', $attrs, array(), $sourceElement, $logicalSourceElement);
     }
 }
