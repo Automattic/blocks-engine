@@ -39,7 +39,9 @@ use InvalidArgumentException;
  * internal name; a binding's search markup is not such a contract, since it
  * is the shipped block itself and is published with it, except for a class
  * only its inner elements spell and no shipped block supplies, which the
- * runtime re-renders. When the published plan would not validate, the plan ships
+ * runtime re-renders. Nor is a control's carrier class list, a copy of the
+ * classes a provider writes on the control it renders: it takes their
+ * published names. When the published plan would not validate, the plan ships
  * unpublished with a finding instead.
  */
 final class ClassPublisher
@@ -136,7 +138,7 @@ final class ClassPublisher
         $sheets = array_merge(array_values($stylesheets), $themeCss);
         $cssClasses = self::selectorClasses($sheets);
         $runtimeText = $bootstrap . "\n" . implode("\n", $scripts);
-        $pinned = self::idents((string) json_encode(array(self::withoutBindingAnchors($plan['runtime_declarations']), self::withoutBindingAnchors($plan['runtime_records'] ?? array()), self::withoutBindingAnchors($plan['runtime_entity_records']), $plan['theme']['document_roots'] ?? array(), $plan['visual_repair'], array_column($plan['pages'], 'document_metadata'), array_column($plan['template_parts'], 'document_metadata')), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+        $pinned = self::idents((string) json_encode(array(self::withoutPublishedReferences($plan['runtime_declarations']), self::withoutPublishedReferences($plan['runtime_records'] ?? array()), self::withoutPublishedReferences($plan['runtime_entity_records']), $plan['theme']['document_roots'] ?? array(), $plan['visual_repair'], array_column($plan['pages'], 'document_metadata'), array_column($plan['template_parts'], 'document_metadata')), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
         $predicates = self::predicates(implode("\n", $sheets) . "\n" . $runtimeText);
 
         // What block content carries.
@@ -176,7 +178,7 @@ final class ClassPublisher
         foreach ($order as $token => $_) {
             if (self::predicateNames($token, $predicates)) $pinned[$token] = true;
         }
-        $referenced = $cssClasses + self::idents($runtimeText) + $outside + $pinned;
+        $referenced = $cssClasses + self::idents($runtimeText) + $outside + $pinned + self::carrierClasses(array($plan['runtime_declarations'], $plan['runtime_records'] ?? array(), $plan['runtime_entity_records'], $plan['quality']['fallbacks'] ?? array()));
         $drop = self::droppable($markups, array_diff_key($listed, $referenced));
 
         // One name for each class that stays, in first-occurrence order. A
@@ -214,7 +216,8 @@ final class ClassPublisher
 
         $rewrite = static fn (string $markup): string => self::renamedMarkup(UnreferencedEngineClasses::without($markup, $drop), $map);
         $plan = self::withMarkup($plan, $markups, $rewrite);
-        $plan = self::withPublishedFallbacks($plan, $rewrite);
+        $plan = self::withPublishedFallbacks($plan, $rewrite, $map);
+        $plan = self::withPublishedCarriers($plan, $map);
         foreach ($plan['assets'] as $index => $asset) {
             if (isset($published[$asset['source_path'] ?? ''])) continue;
             if (isset($stylesheets[$index])) $content = self::renamedSelectors($asset['content'], $map);
@@ -349,35 +352,107 @@ final class ClassPublisher
      * place of the page's form, so they take the page's names: left internal,
      * they would carry classes the published stylesheets no longer select.
      * The fallback's binding keeps its pre-projection anchor, which the
-     * provider matches by hash.
+     * provider matches by hash. Its controls' carrier classes take the page's
+     * names too (withPublishedCarriers()).
      *
      * @param array<string,mixed> $plan
      * @param callable(string):string $rewrite
+     * @param array<string,string> $map
      * @return array<string,mixed>
      */
-    private static function withPublishedFallbacks(array $plan, callable $rewrite): array
+    private static function withPublishedFallbacks(array $plan, callable $rewrite, array $map): array
     {
         if (!is_array($plan['quality']['fallbacks'] ?? null)) return $plan;
         foreach ($plan['quality']['fallbacks'] as $index => $fallback) {
-            if (is_array($fallback)) $plan['quality']['fallbacks'][$index] = EntityMarkup::map($fallback, $rewrite);
+            if (is_array($fallback)) $plan['quality']['fallbacks'][$index] = self::publishedControls(EntityMarkup::map($fallback, $rewrite), $map);
         }
         return $plan;
     }
 
     /**
-     * Runtime data without the block anchors its bindings search for.
+     * Runtime entities whose controls' carrier classes are in published names.
+     *
+     * A form provider writes a submit control's `control_carrier_classes` on
+     * the button it renders in place of the source's, where the published
+     * stylesheets must still select it. The list is a copy of classes the
+     * shipped control carries, not a contract of its own, so it is renamed
+     * with them instead of pinning them under their internal names.
+     *
+     * @param array<string,mixed> $plan
+     * @param array<string,string> $map
+     * @return array<string,mixed>
+     */
+    private static function withPublishedCarriers(array $plan, array $map): array
+    {
+        $records = $plan['runtime_records'] ?? array();
+        if (array() === array_intersect_key(self::carrierClasses(array($plan['runtime_declarations'], $records, $plan['runtime_entity_records'])), $map)) return $plan;
+        $declarations = RuntimeDeclarations::materialize($plan['runtime_declarations'], $records);
+        $projection = RuntimeEntityManifest::project($declarations, $plan['runtime_entity_records'], static function (array $inline) use ($map): array {
+            foreach ($inline as &$declaration) foreach ($declaration['payload']['entities'] ?? array() as $index => $entity) {
+                if (is_array($entity)) $declaration['payload']['entities'][$index] = self::publishedControls($entity, $map);
+            }
+            unset($declaration);
+            return $inline;
+        });
+        $factored = RuntimeDeclarations::factor($projection['declarations']);
+        if (array() !== $factored['diagnostics']) throw new InvalidArgumentException('Runtime declarations with published carrier classes no longer fit the plan.');
+        $plan['runtime_declarations'] = $factored['declarations'];
+        $plan['runtime_records'] = $factored['records'];
+        $plan['runtime_entity_records'] = array() === $factored['entity_records'] ? $projection['records'] : RuntimeEntityManifest::normalizeRecords(array_values(array_column(array_merge($projection['records'], $factored['entity_records']), null, 'content_hash')));
+        return $plan;
+    }
+
+    /**
+     * An entity with each control's carrier classes in published names.
+     *
+     * @param array<string,mixed> $entity
+     * @param array<string,string> $map
+     * @return array<string,mixed>
+     */
+    private static function publishedControls(array $entity, array $map): array
+    {
+        if (!is_array($entity['controls'] ?? null)) return $entity;
+        foreach ($entity['controls'] as $index => $control) {
+            if (!is_array($control) || !is_array($control['control_carrier_classes'] ?? null)) continue;
+            $entity['controls'][$index]['control_carrier_classes'] = array_values(array_unique(array_map(static fn (mixed $class): mixed => is_string($class) ? ($map[$class] ?? $class) : $class, $control['control_carrier_classes']), SORT_REGULAR));
+        }
+        return $entity;
+    }
+
+    /**
+     * Engine classes runtime controls name as their carriers.
+     *
+     * @return array<string,true>
+     */
+    private static function carrierClasses(mixed $value): array
+    {
+        if (!is_array($value)) return array();
+        $classes = array();
+        if (is_array($value['control_carrier_classes'] ?? null)) foreach ($value['control_carrier_classes'] as $class) {
+            if (is_string($class) && 1 === preg_match(self::ENGINE_CLASS, $class)) $classes[$class] = true;
+        }
+        foreach ($value as $child) if (is_array($child)) $classes += self::carrierClasses($child);
+        return $classes;
+    }
+
+    /**
+     * Runtime data without the block anchors its bindings search for or the
+     * carrier classes its controls copy.
      *
      * A binding's `search_block_markup` is a copy of a block the shipped
      * document carries, not a contract of its own: publishing rewrites it
      * with that document and re-anchors the binding (BindingAnchors), so the
      * classes block attributes supply in it are published with their blocks.
-     * What else it spells is read by bindingAnchorClasses().
+     * What else it spells is read by bindingAnchorClasses(). A control's
+     * `control_carrier_classes` is likewise published with the control
+     * (withPublishedCarriers()).
      */
-    private static function withoutBindingAnchors(mixed $value): mixed
+    private static function withoutPublishedReferences(mixed $value): mixed
     {
         if (!is_array($value)) return $value;
         if ('generic/block-binding/v1' === ($value['schema'] ?? null)) unset($value['search_block_markup']);
-        foreach ($value as $key => $child) if (is_array($child)) $value[$key] = self::withoutBindingAnchors($child);
+        if (is_array($value['control_carrier_classes'] ?? null)) unset($value['control_carrier_classes']);
+        foreach ($value as $key => $child) if (is_array($child)) $value[$key] = self::withoutPublishedReferences($child);
         return $value;
     }
 
