@@ -1190,9 +1190,59 @@ final class ShellExtraction
             foreach (array_slice($rows, 1) as $extra) $additional[] = array('offset' => $extra['offset'], 'length' => $extra['length'], 'markup' => $extra['markup']);
             // The candidate's own block-tree offset is carried forward so removal
             // never needs to re-derive its position by searching for its bytes.
-            $candidates[] = array('document_edge' => $row['document_edge'] ?? false, 'area' => $area, 'markup' => $row['markup'], 'template_part_markup' => $partMarkup, 'identity_markup' => $identity, 'source_path' => $sourcePath, 'source_hash' => $row['source_hash'], 'nested_shell' => true, 'device_document_bundle' => $bundle, 'shared_only' => !empty($row['document_level']), 'wrapper_contract_shell' => !empty($row['wrapper_contract_shell']), 'offset' => $row['offset'], 'length' => $row['length'], 'additional_ranges' => $additional, 'ancestor_context' => $row['ancestor_context'] ?? null) + (isset($row['shared_leading']) ? array('shared_leading' => $row['shared_leading']) : array());
+            $documentShell = $bundle ? null : self::singleCopyDocumentShell($row, $scoped);
+            $candidates[] = array('document_edge' => $row['document_edge'] ?? false, 'area' => $area, 'markup' => $row['markup'], 'template_part_markup' => $partMarkup, 'identity_markup' => $identity, 'source_path' => $sourcePath, 'source_hash' => $row['source_hash'], 'nested_shell' => true, 'device_document_bundle' => $bundle, 'shared_only' => !empty($row['document_level']), 'wrapper_contract_shell' => !empty($row['wrapper_contract_shell']), 'offset' => $row['offset'], 'length' => $row['length'], 'additional_ranges' => $additional, 'ancestor_context' => $row['ancestor_context'] ?? null) + (isset($row['shared_leading']) ? array('shared_leading' => $row['shared_leading']) : array()) + (null !== $documentShell ? array('document_shell' => $documentShell) : array());
         }
         return $candidates;
+    }
+
+    /**
+     * The device document a single landmark copy sits in. A capture scopes
+     * its rules to that document (`:where([data-be-d="desktop"]) …`), so a
+     * part detached from it repeats the wrapper, as a device bundle does for
+     * each of its copies. A nested device gate stays route content: only
+     * its enclosing document moves with the part.
+     *
+     * @param array<string,mixed> $row @param array<string,list<array<string,mixed>>> $scoped
+     * @return array{block:string,wrapper:array{tagName:string,attributes:array<string,mixed>}}|null
+     */
+    private static function singleCopyDocumentShell(array $row, array $scoped): ?array
+    {
+        if (1 !== count($scoped)) return null;
+        $shell = $row['ancestor_context']['variant_shells'][array_key_first($scoped)] ?? null;
+        if (is_array($shell) && !empty($shell['gate'])) $shell = array_values($shell['outer'] ?? array())[0] ?? null;
+        if (!is_array($shell)) return null;
+        $attributes = $shell['wrapper']['attributes'] ?? array();
+        return isset($attributes[EngineMarker::DEVICE_SCOPE_ATTRIBUTE]) || isset($attributes[CaptureEvidence::DEVICE_DOCUMENT]) ? $shell : null;
+    }
+
+    /**
+     * The markup a template renders for a shell part, outside the route's
+     * content. A single-copy landmark keeps the device document its rules
+     * select through when every route the part serves sits in a document of
+     * that device. The copy carries only the scope marker: the device
+     * runtime overlays the selected document's body classes onto the first
+     * element naming that document, and that element must stay the route's
+     * own document, which a part rendered before it would otherwise take.
+     *
+     * @param array<string,mixed> $candidate @param list<mixed> $members The candidates of every route the part serves.
+     */
+    private static function detachedPartMarkup(array $candidate, array $members): string
+    {
+        $markup = (string) $candidate['template_part_markup'];
+        $device = static fn(mixed $shell): ?string => is_array($shell) ? (string) ($shell['wrapper']['attributes'][EngineMarker::DEVICE_SCOPE_ATTRIBUTE] ?? $shell['wrapper']['attributes'][CaptureEvidence::DEVICE_DOCUMENT] ?? '') : null;
+        $scope = $device($candidate['document_shell'] ?? null);
+        if (null === $scope) return $markup;
+        foreach ($members as $member) if (!is_array($member) || $device($member['document_shell'] ?? null) !== $scope) return $markup;
+        $scopeOnly = static function (mixed $wrap) use ($device): mixed {
+            if (!is_array($wrap) || !isset($wrap['wrapper']['attributes'][CaptureEvidence::DEVICE_DOCUMENT])) return $wrap;
+            $wrap['wrapper']['attributes'][EngineMarker::DEVICE_SCOPE_ATTRIBUTE] = $device($wrap);
+            unset($wrap['wrapper']['attributes'][CaptureEvidence::DEVICE_DOCUMENT]);
+            return $wrap;
+        };
+        $shell = $scopeOnly($candidate['document_shell']);
+        if (isset($shell['outer'])) $shell['outer'] = array_map($scopeOnly, (array) $shell['outer']);
+        return self::variantVisibilityGroup('', $markup, $shell);
     }
 
     /**
@@ -2054,7 +2104,7 @@ final class ShellExtraction
             $placement = $inlineShell ? 'inline_shared_shell' : ($singlePage ? 'entry_shell' : 'shared_shell');
             if ($inlineShell) { $templateSlugs = array(); $excludedTemplateSlugs = array(); }
             elseif ($singlePage) $templateSlugs = WordPressSitePlan::NATIVE_TEMPLATE_SLUGS;
-            $partMarkup = is_array($absorbed) ? self::landmarkPartMarkup($absorbed['markup'], $area) : $first['template_part_markup'];
+            $partMarkup = is_array($absorbed) ? self::landmarkPartMarkup($absorbed['markup'], $area) : ($inlineShell ? $first['template_part_markup'] : self::detachedPartMarkup($first, array_map(static fn(int $index): mixed => $candidates[$index][0] ?? null, array_keys($withoutShells))));
             // An entry shell renders on every route, but its in-page sections exist only on the entry page.
             if ($singlePage && !$inlineShell) $partMarkup = $this->links->qualifyShellFragments($partMarkup, $pages[array_key_first($applicable)]['source_path']);
             $ancestorContext = is_array($absorbed) ? ($absorbed['ancestor_context'] ?? null) : self::populationAncestorContext($first['ancestor_context'] ?? null, array_map(static fn(int $index): mixed => $candidates[$index][0]['ancestor_context'] ?? null, array_keys($withoutShells)));
@@ -2145,7 +2195,7 @@ final class ShellExtraction
             $reservedSlugs[$partSlug] = true;
             $sourcePath = 'wordpress-site-plan/shared/' . $partSlug;
             $title = self::routeVariantTitle($area, $pages[$cluster['indexes'][0]], count($parts) + 2);
-            $partMarkup = (string) $first['template_part_markup'];
+            $partMarkup = self::detachedPartMarkup($first, array_map(static fn(int $index): mixed => $candidates[$index][0] ?? null, array_keys($withoutShells)));
             $parts[] = array('source_path' => $sourcePath . '#' . $area, 'slug' => $partSlug, 'title' => $title, 'post_type' => 'wp_template_part', 'parent_source_path' => '', 'entrypoint' => false, 'area' => $area, 'tag_name' => 'div', 'placement' => array_filter(array('kind' => 'shared_shell', 'source_path' => $sourcePath, 'template_slugs' => array_keys($templateSlugs), 'excluded_template_slugs' => array_keys($otherOverrides), 'template_wrappers' => $wrappers), static fn(mixed $value): bool => array() !== $value), 'canonical_block_markup' => $partMarkup, 'metadata' => array(), 'document_metadata' => array('source_context' => array('source_path' => $sourcePath . '#' . $area, 'kind' => 'template_part'), 'title' => $title, 'title_declaration' => array('order' => 0, 'placement' => 'head'), 'meta' => array(), 'links' => array(), 'scripts' => array()), 'provenance' => $this->shellProvenance($area, 'extracted', 'route_population', array_intersect_key($candidates, $withoutShells), $clusterIdentity), 'reconciliation_identity' => WordPressSitePlan::identity('template-part', $sourcePath . '#' . $area, 'parts/' . $partSlug . '.html'), 'content_hash' => WordPressSitePlan::contentHash($partMarkup)) + (is_array($first['ancestor_context'] ?? null) ? array('ancestor_context' => self::populationAncestorContext($first['ancestor_context'], array_map(static fn(int $index): mixed => $candidates[$index][0]['ancestor_context'] ?? null, array_keys($withoutShells)))) : array());
             $beforeShells = array();
             foreach ($withoutShells as $index => $withoutShell) {
@@ -2784,7 +2834,7 @@ final class ShellExtraction
         $templateSlugs = array_values(array_diff(WordPressSitePlan::NATIVE_QUERY_TEMPLATE_SLUGS, $routeTemplates));
         if (array() === $templateSlugs || !is_string($candidate['template_part_markup'] ?? null)) return null;
         $sourcePath = (string) $pages[$donor['index']]['source_path'];
-        $markup = $candidate['template_part_markup'];
+        $markup = self::detachedPartMarkup($candidate, array_map(static fn(int $index): mixed => $candidates[$index][0] ?? null, $donor['indexes']));
         return array('source_path' => 'wordpress-site-plan/shared/' . $partSlug . '#' . $area, 'slug' => $partSlug, 'title' => ucfirst($area), 'post_type' => 'wp_template_part', 'parent_source_path' => '', 'entrypoint' => false, 'area' => $area, 'tag_name' => 'div', 'placement' => array('kind' => 'shared_shell', 'source_path' => $sourcePath, 'template_slugs' => $templateSlugs), 'canonical_block_markup' => $markup, 'metadata' => array(), 'document_metadata' => array('source_context' => array('source_path' => 'wordpress-site-plan/shared/' . $partSlug . '#' . $area, 'kind' => 'template_part'), 'title' => ucfirst($area), 'title_declaration' => array('order' => 0, 'placement' => 'head'), 'meta' => array(), 'links' => array(), 'scripts' => array()), 'provenance' => $this->shellProvenance($area, 'extracted', 'native_template_fallback', array_intersect_key($candidates, array_flip($donor['indexes'])), $donor['identity']), 'reconciliation_identity' => WordPressSitePlan::identity('template-part', 'wordpress-site-plan/shared/' . $partSlug . '#' . $area, 'parts/' . $partSlug . '.html'), 'content_hash' => WordPressSitePlan::contentHash($markup)) + (is_array($candidate['ancestor_context'] ?? null) ? array('ancestor_context' => $candidate['ancestor_context']) : array());
     }
 
