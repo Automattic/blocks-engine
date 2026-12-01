@@ -62,4 +62,14 @@ $page = $published['pages'][0]['canonical_block_markup'];
 $assert(1 === substr_count($page, $search), 'The published page ships the bound block exactly once.');
 BindingAnchors::assertAnchored($published['runtime_declarations'], $published['pages'], $published['template_parts'], $published['assets']);
 
+// A form provider renders the fallback's readable blocks in place of the
+// page's form, so they carry the names the published stylesheets select.
+$readable = array_values(array_filter(array_map(static fn (mixed $fallback): array => is_array($fallback) && is_array($fallback['readable_blocks'] ?? null) ? $fallback['readable_blocks'] : array(), $published['quality']['fallbacks'])));
+$assert(1 === count($readable), 'The form has one fallback with readable blocks.');
+$readableJson = (string) json_encode($readable, JSON_UNESCAPED_SLASHES);
+foreach (array_keys($map) as $engine) {
+    $assert(1 !== preg_match('/(?<![A-Za-z0-9_-])' . preg_quote($engine, '/') . '(?![A-Za-z0-9_-])/', $readableJson), 'The readable form blocks name no renamed engine class: ' . $engine);
+}
+$assert(str_contains($readableJson, $map['blocks-engine-css-owned-layout']), 'The readable form blocks carry the published layout name.');
+
 echo "class-publisher-binding-anchors: ok\n";

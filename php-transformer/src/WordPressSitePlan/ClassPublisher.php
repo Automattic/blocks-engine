@@ -207,6 +207,7 @@ final class ClassPublisher
 
         $rewrite = static fn (string $markup): string => self::renamedMarkup(UnreferencedEngineClasses::without($markup, $drop), $map);
         $plan = self::withMarkup($plan, $markups, $rewrite);
+        $plan = self::withPublishedFallbacks($plan, $rewrite);
         foreach ($plan['assets'] as $index => $asset) {
             if (isset($published[$asset['source_path'] ?? ''])) continue;
             if (isset($stylesheets[$index])) $content = self::renamedSelectors($asset['content'], $map);
@@ -329,6 +330,29 @@ final class ClassPublisher
             $data = strtr($write['payload']['data'], $replacements);
             $plan['writes'][$index]['payload']['data'] = $data;
             $plan['writes'][$index]['payload_hash'] = WordPressSitePlan::contentHash($data);
+        }
+        return $plan;
+    }
+
+    /**
+     * The plan's fallbacks with the markup a provider renders in published
+     * names.
+     *
+     * A form provider rebuilds a form from its fallback's readable blocks in
+     * place of the page's form, so they take the page's names: left internal,
+     * they would carry classes the published stylesheets no longer select.
+     * The fallback's binding keeps its pre-projection anchor, which the
+     * provider matches by hash.
+     *
+     * @param array<string,mixed> $plan
+     * @param callable(string):string $rewrite
+     * @return array<string,mixed>
+     */
+    private static function withPublishedFallbacks(array $plan, callable $rewrite): array
+    {
+        if (!is_array($plan['quality']['fallbacks'] ?? null)) return $plan;
+        foreach ($plan['quality']['fallbacks'] as $index => $fallback) {
+            if (is_array($fallback)) $plan['quality']['fallbacks'][$index] = EntityMarkup::map($fallback, $rewrite);
         }
         return $plan;
     }
