@@ -375,6 +375,10 @@ PHP;
         if (self::markupContains($documents, 'blocksEngineImageSelection')) {
             $lines[] = self::IMAGE_SELECTION_RENDERER;
         }
+        // An image map is render state core/image cannot save, like a selection.
+        if (self::markupContains($documents, 'blocksEngineImageMap')) {
+            $lines[] = ImageMapRuntime::source();
+        }
         self::serve($lines, $served, $units, 'image_selection');
         $iframeEmbeds = IframeEmbedRuntime::source($documents);
         if ('' !== $iframeEmbeds) $lines[] = $iframeEmbeds;

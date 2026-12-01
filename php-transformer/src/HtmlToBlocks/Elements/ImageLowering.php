@@ -754,6 +754,10 @@ final class ImageLowering
         if ( array() !== $selection ) {
             $attrs['metadata'] = array_merge(ArrayField::array($attrs, 'metadata'), array( 'blocksEngineImageSelection' => $selection ));
         }
+        $imageMap = $this->imageMap($image, (string) $attrs['url']);
+        if ( array() !== $imageMap ) {
+            $attrs['metadata'] = array_merge(ArrayField::array($attrs, 'metadata'), array( 'blocksEngineImageMap' => $imageMap ));
+        }
 
         if ($figure instanceof DOMElement && $link instanceof DOMElement) {
             $imagePresentation = SourceDeclarations::inline($image);
@@ -903,6 +907,41 @@ final class ImageLowering
             }
         }
         return $selection;
+    }
+
+    /**
+     * The client-side image map an image's `usemap` names.
+     *
+     * core/image saves no `usemap` and has no place for a `<map>`, so the map
+     * rides in block metadata and is restored at render while the image still
+     * shows the source `src`. Area hrefs stay in an `href` field, so route
+     * rewriting reaches them as it reaches other links.
+     *
+     * @return array<string, mixed>
+     */
+    private function imageMap(DOMElement $image, string $src): array
+    {
+        $map = SourceDom::imageMap($image);
+        if ( null === $map ) {
+            return array();
+        }
+        $areas = array();
+        foreach ( $map->getElementsByTagName('area') as $area ) {
+            $attributes = array();
+            foreach ( array('shape', 'coords', 'alt', 'title', 'target', 'rel') as $attribute ) {
+                if ( $area->hasAttribute($attribute) ) {
+                    $attributes[$attribute] = $area->getAttribute($attribute);
+                }
+            }
+            // An area without a safe href stays a dead region, as one without href is.
+            $href = $area->hasAttribute('href') ? LinkUrlSanitizer::sanitize($area->getAttribute('href')) : '';
+            if ( '' !== $href ) {
+                $attributes['href'] = $href;
+            }
+            $areas[] = $attributes;
+        }
+
+        return array() === $areas ? array() : array( 'name' => SourceDom::attr($map, 'name') ?: SourceDom::attr($map, 'id'), 'src' => $src, 'areas' => $areas );
     }
 
     /**

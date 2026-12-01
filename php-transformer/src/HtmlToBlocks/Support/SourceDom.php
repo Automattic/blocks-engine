@@ -370,6 +370,28 @@ final class SourceDom
         return $element->hasAttribute('href') && '' === trim($element->getAttribute('href'), " \t\n\r\f");
     }
 
+    /**
+     * The `<map>` an image's `usemap` names, resolved as the HTML spec's
+     * hash-name reference: the text after the first `#` names the first map
+     * in tree order whose id or name equals it, case-sensitively.
+     */
+    public static function imageMap(DOMElement $image): ?DOMElement
+    {
+        $reference = self::attr($image, 'usemap');
+        $hash = strpos($reference, '#');
+        $name = false === $hash ? '' : substr($reference, $hash + 1);
+        if ( '' === $name || null === $image->ownerDocument ) {
+            return null;
+        }
+        foreach ( $image->ownerDocument->getElementsByTagName('map') as $map ) {
+            if ( $name === $map->getAttribute('id') || $name === $map->getAttribute('name') ) {
+                return $map;
+            }
+        }
+
+        return null;
+    }
+
     public static function attr(DOMElement $element, string $name): string
     {
         // getAttribute() already answers '' for an absent attribute.
@@ -1377,10 +1399,29 @@ final class SourceDom
         if ( $clone instanceof DOMElement ) {
             self::materializeFallbackProjectionMarkers($element, $clone, $tagMarkers, $pathMarkers);
             self::materializeMissingImageSources($clone);
-            return self::safeFallbackHtmlString(trim($clone->ownerDocument->saveHTML($clone) ?: ''));
+            return self::safeFallbackHtmlString(trim($clone->ownerDocument->saveHTML($clone) ?: '') . self::outsideImageMapsHtml($element));
         }
 
-        return self::safeFallbackHtmlString(self::outerHtml($element));
+        return self::safeFallbackHtmlString(self::outerHtml($element) . self::outsideImageMapsHtml($element));
+    }
+
+    /**
+     * Raw markup keeps an image's `usemap`, but the `<map>` it names often
+     * sits outside the element, after it. The map follows the markup so its
+     * links still work; a map the element already holds is not repeated.
+     */
+    private static function outsideImageMapsHtml(DOMElement $element): string
+    {
+        $images = 'img' === strtolower($element->tagName) ? array( $element ) : iterator_to_array($element->getElementsByTagName('img'));
+        $maps = array();
+        foreach ( $images as $image ) {
+            $map = self::imageMap($image);
+            if ( null !== $map && ! self::elementContains($element, $map) && ! in_array($map, $maps, true) ) {
+                $maps[] = $map;
+            }
+        }
+
+        return implode('', array_map(static fn (DOMElement $map): string => self::outerHtml($map), $maps));
     }
 
     /** @param array<string, string> $tagMarkers @param Closure(DOMElement): list<string>|null $pathMarkers */
