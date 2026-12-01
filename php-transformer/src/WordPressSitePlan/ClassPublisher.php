@@ -558,41 +558,33 @@ final class ClassPublisher
             if (isset($carriers[$token])) $groups[implode(',', $carriers[$token])][] = $token;
         }
         $folds = array();
+        $selectors = null;
         foreach ($groups as $tokens) {
             if (count($tokens) < 2) continue;
+            $selectors ??= self::cascadeSelectors($sheets);
             $candidate = array_fill_keys($tokens, $tokens[0]);
-            if (self::foldPreservesCascade($sheets, $folds + $candidate)) $folds += $candidate;
+            if (self::foldPreservesCascade($selectors, $folds + $candidate)) $folds += $candidate;
         }
         return $folds;
     }
 
     /**
-     * A conservative cascade proof: if any selector loses weight, require its
-     * ordering against every other selector to stay unchanged. Comparing even
-     * disjoint rules/properties/conditions is deliberate: we need no assumptions
-     * about runtime state, shorthand expansion, layers or stylesheet order.
-     * Unknown selector syntax vetoes a specificity-changing fold, not publishing.
+     * Every style-rule selector in cascade order, read once with the class
+     * tokens it names. Specificity is weighed lazily by foldPreservesCascade().
      *
      * @param list<string> $sheets
-     * @param array<string,string> $map
+     * @return list<array{selector:string,classes:array<string,true>}>
      */
-    private static function foldPreservesCascade(array $sheets, array $map): bool
+    private static function cascadeSelectors(array $sheets): array
     {
-        $weights = array();
-        $changed = false;
+        $selectors = array();
         $prelude = '';
         foreach ($sheets as $sheet) foreach (self::cssPieces($sheet) as $piece) {
             if ('{' === $piece) {
                 if (!str_starts_with(ltrim($prelude), '@')) {
                     foreach (CssValueSplitter::splitTopLevel($prelude, array(',')) as $selector) {
-                        $after = self::renamedPrelude($selector, $map);
-                        $beforeParsed = CssSelectorMatcher::parse(trim($selector));
-                        $afterParsed = CssSelectorMatcher::parse(trim($after));
-                        $known = $beforeParsed['supported'] && $afterParsed['supported'];
-                        $before = $known ? CssSelectorMatcher::specificity($beforeParsed) : null;
-                        $afterWeight = $known ? CssSelectorMatcher::specificity($afterParsed) : null;
-                        $weights[] = array($before, $afterWeight);
-                        if (preg_match_all(self::CLASS_SELECTOR, $after) < preg_match_all(self::CLASS_SELECTOR, $selector) && (!$known || $before !== $afterWeight)) $changed = true;
+                        preg_match_all(self::CLASS_SELECTOR, $selector, $matches);
+                        $selectors[] = array('selector' => $selector, 'classes' => array_fill_keys($matches[1], true));
                     }
                 }
                 $prelude = '';
@@ -602,7 +594,53 @@ final class ClassPublisher
                 $prelude .= $piece;
             }
         }
+        return $selectors;
+    }
+
+    /** Specificity, or null for selector syntax we cannot weigh. */
+    private static function selectorWeight(string $selector): ?int
+    {
+        $parsed = CssSelectorMatcher::parse(trim($selector));
+        return $parsed['supported'] ? CssSelectorMatcher::specificity($parsed) : null;
+    }
+
+    /**
+     * A conservative cascade proof: if any selector loses weight, require its
+     * ordering against every other selector to stay unchanged. Comparing even
+     * disjoint rules/properties/conditions is deliberate: we need no assumptions
+     * about runtime state, shorthand expansion, layers or stylesheet order.
+     * Unknown selector syntax vetoes a specificity-changing fold, not publishing.
+     * A selector naming none of the folded classes keeps its text and weight,
+     * so only those that do are renamed; weights are memoized in $selectors.
+     *
+     * @param list<array{selector:string,classes:array<string,true>,weight?:?int}> $selectors
+     * @param array<string,string> $map
+     */
+    private static function foldPreservesCascade(array &$selectors, array $map): bool
+    {
+        $weigh = static function (int $index) use (&$selectors): ?int {
+            if (!array_key_exists('weight', $selectors[$index])) $selectors[$index]['weight'] = self::selectorWeight($selectors[$index]['selector']);
+            return $selectors[$index]['weight'];
+        };
+        $renamed = array();
+        $changed = false;
+        foreach ($selectors as $index => $row) {
+            if (array() === array_intersect_key($row['classes'], $map)) continue;
+            $selector = $row['selector'];
+            $after = self::renamedPrelude($selector, $map);
+            if ($after === $selector) continue;
+            $before = $weigh($index);
+            $afterWeight = null === $before ? null : self::selectorWeight($after);
+            $renamed[$index] = $afterWeight;
+            if (preg_match_all(self::CLASS_SELECTOR, $after) < preg_match_all(self::CLASS_SELECTOR, $selector) && (null === $afterWeight || $before !== $afterWeight)) $changed = true;
+        }
         if (!$changed) return true;
+        $weights = array();
+        foreach ($selectors as $index => $_) {
+            $before = $weigh($index);
+            $after = array_key_exists($index, $renamed) ? $renamed[$index] : $before;
+            $weights[] = null === $before || null === $after ? array(null, null) : array($before, $after);
+        }
         foreach ($weights as [$before, $after]) {
             if (null === $before) return false;
             if ($before === $after) continue;

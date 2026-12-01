@@ -21,6 +21,25 @@ final class ThemeTemplates
     public const AUTHORED_PAGE = 'authored-page';
 
     /**
+     * Whether the new-page template renders a post as single.html would: it
+     * shows the post title over the post content, and no single template is
+     * shipped. ThemeBootstrap then selects it for posts as well as pages.
+     *
+     * @param array<int,array<string,mixed>> $templates
+     */
+    public static function authoredPageServesPosts(array $templates): bool
+    {
+        return !in_array('single', array_column($templates, 'slug'), true) && self::authoredPageShowsTitle($templates);
+    }
+
+    /** @param array<int,array<string,mixed>> $templates */
+    private static function authoredPageShowsTitle(array $templates): bool
+    {
+        $markup = array_column($templates, 'canonical_block_markup', 'slug');
+        return isset($markup[self::AUTHORED_PAGE]) && str_contains((string) $markup[self::AUTHORED_PAGE], '<!-- wp:post-title {"level":1} /-->');
+    }
+
+    /**
      * The generated templates without those that repeat the template
      * WordPress falls back to.
      *
@@ -106,7 +125,7 @@ final class ThemeTemplates
     public static function withCustomTemplates(array $themeProjection, array $pages, array $sharedTemplateTitles, array $templates = array()): array
     {
         // Authors can also assign the new-page template explicitly.
-        if (in_array(self::AUTHORED_PAGE, array_column($templates, 'slug'), true)) $themeProjection['theme']['customTemplates'][] = array('name' => self::AUTHORED_PAGE, 'title' => 'New page', 'postTypes' => array('page'));
+        if (in_array(self::AUTHORED_PAGE, array_column($templates, 'slug'), true)) $themeProjection['theme']['customTemplates'][] = array('name' => self::AUTHORED_PAGE, 'title' => 'New page', 'postTypes' => self::authoredPageServesPosts($templates) ? array('page', 'post') : array('page'));
         $registeredTemplates = array();
         foreach ($pages as $page) if (isset($page['route_template']) && !isset($registeredTemplates[$page['route_template']])) {
             $registeredTemplates[$page['route_template']] = true;
@@ -332,6 +351,13 @@ final class ThemeTemplates
         // Captured pages share page.html, so pages authored after the import
         // render through their own template (ThemeBootstrap selects it).
         if ( array() !== $pages && $separateAuthoredPage && ($authoredMarkup = $markup('page', true)) !== $markup('page') ) $templates[] = $make(self::AUTHORED_PAGE, 'templates/' . self::AUTHORED_PAGE . '.html', $authoredMarkup);
+        // Without captured posts, single.html only renders content authored
+        // after the import: its title over its content, as the new-page
+        // template already does. One template serves both, so editing it
+        // restyles new posts and pages alike (ThemeBootstrap selects it).
+        if (self::authoredPageShowsTitle($templates) && !$hasCapturedPosts && !$hasCommentForm && !isset($documentChrome['single']) && (!isset($frames['single']) || array() === $frames['single']['shells'])) {
+            $templates = array_values(array_filter($templates, static fn(array $template): bool => 'single' !== $template['slug']));
+        }
         foreach ( $pages as $page ) if ( ! empty($page['entrypoint']) ) { $templates[] = $make('front-page', 'templates/front-page.html', $markup('front-page')); break; }
         $overrides = array_filter(TemplateSlugs::overrides($bound, array_keys($frames)), static fn(int|string $slug): bool => 1 === preg_match('/^(?:page|single)-[a-z0-9_-]+$/', (string) $slug), ARRAY_FILTER_USE_KEY);
         foreach ($pages as $page) if (isset($page['route_template']) && 'single' !== $page['route_template']) $overrides[$page['route_template']] = true;

@@ -308,7 +308,7 @@ final class RichTextStylingHookNormalizer
         // paint a second box around the mark that already owns that box.
         $sourceIsFontGlyph = ! $sourceIsLink && '' === trim($element->textContent ?? '')
             && 0 === $element->childElementCount
-            && $this->styleResolver->hasBeforeFontGlyph($element);
+            && $this->styleResolver->typography()->hasBeforeFontGlyph($element);
         $carrierReplacesSource = $sourceIsFontGlyph || in_array(strtolower($element->tagName), array( 'span', 'font', 'mark' ), true) || RichTextInlineTags::isUnknownHtmlElement($element);
 
         $declarations = $this->richTextMaterializer->inlineVisualDeclarations($element);
@@ -346,6 +346,11 @@ final class RichTextStylingHookNormalizer
                 $declarations = $existingDeclarations;
             }
         }
+        if ( SourceDom::hasClass($element, 'blocks-engine-role-semantic') ) {
+            // Semantic carriers answer the projected source cascade. Matching
+            // base classes on this detached fragment would freeze losing values.
+            $declarations = $existingDeclarations;
+        }
         if ( '' !== $marker ) {
             $declarations['--blocks-engine-richtext-marker'] = $marker;
         }
@@ -355,7 +360,7 @@ final class RichTextStylingHookNormalizer
         if ( '' === $marker && ! isset($declarations['background-color']) && ! isset($declarations['background']) ) {
             $declarations['background-color'] = 'transparent';
         }
-        if ( '' === $marker && ! isset($declarations['color']) ) {
+        if ( '' === $marker && ! SourceDom::hasClass($element, 'blocks-engine-role-semantic') && ! isset($declarations['color']) ) {
             $declarations['color'] = 'inherit';
         }
 

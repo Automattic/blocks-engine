@@ -8,7 +8,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TypographyResolver;
 
 $assertions = 0;
 $assert = static function (bool $condition, string $message) use (&$assertions): void {
@@ -42,12 +42,12 @@ $computed = static function (string $length, float $root): ?float {
 $near = static fn(?float $actual, float $expected): bool => null !== $actual && abs($actual - $expected) < 0.01;
 
 // Root resolution: relative units on the root use the 16px initial value.
-$assert(15.0 === StyleResolver::rootFontSizePx('93.75%'), '93.75% resolves to 15px');
-$assert(10.0 === StyleResolver::rootFontSizePx('62.5%'), '62.5% resolves to 10px');
-$assert(10.0 === StyleResolver::rootFontSizePx('10px'), 'px root keeps its value');
-$assert(20.0 === StyleResolver::rootFontSizePx('1.25rem') && 20.0 === StyleResolver::rootFontSizePx('1.25em'), 'em/rem root resolves against 16px');
-$assert(16.0 === StyleResolver::rootFontSizePx(''), 'no root declaration is the 16px initial value');
-$assert(null === StyleResolver::rootFontSizePx('larger') && null === StyleResolver::rootFontSizePx('0%'), 'unresolvable roots stay unknown');
+$assert(15.0 === TypographyResolver::rootFontSizePx('93.75%'), '93.75% resolves to 15px');
+$assert(10.0 === TypographyResolver::rootFontSizePx('62.5%'), '62.5% resolves to 10px');
+$assert(10.0 === TypographyResolver::rootFontSizePx('10px'), 'px root keeps its value');
+$assert(20.0 === TypographyResolver::rootFontSizePx('1.25rem') && 20.0 === TypographyResolver::rootFontSizePx('1.25em'), 'em/rem root resolves against 16px');
+$assert(16.0 === TypographyResolver::rootFontSizePx(''), 'no root declaration is the 16px initial value');
+$assert(null === TypographyResolver::rootFontSizePx('larger') && null === TypographyResolver::rootFontSizePx('0%'), 'unresolvable roots stay unknown');
 
 $fixture = '<style>html{font-size:93.75%}body{font-size:1rem}nav a{font-size:1.13333rem}</style>'
     . '<body><nav><a href="/">Home</a><a href="/about/">About</a></nav><p>Body copy</p></body>';

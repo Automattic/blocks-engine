@@ -10,7 +10,7 @@ if ('blocks-engine/box-tree/v2' !== BoxTree::SCHEMA || !in_array('display', BoxT
     throw new RuntimeException('Importer sidecar fixture contract changed.');
 }
 
-// The importer reads these before compilation, even though intake is removed.
+// The importer recognizes bound sidecars before compilation to preserve source bytes.
 if (33554432 !== BoxTree::MAX_BYTES) {
     throw new RuntimeException('Importer sidecar size limit changed.');
 }

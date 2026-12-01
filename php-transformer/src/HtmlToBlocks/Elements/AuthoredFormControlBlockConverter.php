@@ -95,10 +95,14 @@ final class AuthoredFormControlBlockConverter
             // Caption text, not an association: the caption is the core
             // paragraph's own box, carrying the label's classes and its text as
             // core RichText (a <label> inside RichText is structural markup the
-            // editor cannot edit). It keeps the block box every label of the
-            // materialized form takes, so the field lays out as before.
+            // editor cannot edit). It keeps the source label's box: an inline
+            // label stays an inline carrier, so its line box is still its
+            // parent's strut, not the label's own (often smaller,
+            // `leading-none`) line height; a label the author made a block
+            // keeps a block box.
+            $box = $this->labelIsInline($label) ? '' : ' ' . SourceBlockAttributeProjector::SOURCE_BOX_PARAGRAPH_CLASS;
             return $this->createBlock->createBlock('core/paragraph', array_filter(array(
-                'className' => SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . ' ' . SourceBlockAttributeProjector::SOURCE_BOX_PARAGRAPH_CLASS),
+                'className' => SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . $box),
                 'anchor' => (string) ($attrs['id'] ?? ''),
                 'content' => (string) ($attrs['content'] ?? ''),
             ), static fn (string $value): bool => '' !== $value), array(), $label);
@@ -107,6 +111,13 @@ final class AuthoredFormControlBlockConverter
         $registry = $this->session->requireGeneratedBlockRegistry();
         $registry->register(AuthoredLabelBlockGenerator::class, $generator->definition($registry->namespace()));
         return BlockFactory::leaf($registry->blockName(AuthoredLabelBlockGenerator::LOCAL_NAME), $attrs, $markup);
+    }
+
+    /** A label whose display the source never changes from the UA's inline. */
+    private function labelIsInline(DOMElement $label): bool
+    {
+        return $this->presentation->declaredPresentation($label, 'display')->isEmpty()
+            || $this->presentation->hasPropertyValueAtEveryViewport($label, 'display', 'inline');
     }
 
     /**
@@ -718,21 +729,18 @@ final class AuthoredFormControlBlockConverter
 
     /**
      * The control's saved source markup: its descendants keep their source
-     * classes plus their author-selector tag markers, and on an evidence
-     * route the carrier of their observed box, since an evidence route does
-     * not ship the author rules those source classes address (ADR 0005).
-     * The control's own box gets the same carrier on the block's class
-     * name: the generated block has no style supports to map it into.
+     * classes plus their author-selector tag markers.
      */
     private function projectedControlContent(DOMElement $control): DOMElement
     {
         $projected = ($this->projectSourceTags)($control);
-        // Never write evidence carriers onto the source DOM.
+        // Keep serialization changes off the source DOM.
         if (!$projected instanceof DOMElement || $projected->isSameNode($control)) {
             $projected = $control->cloneNode(true);
             if (!$projected instanceof DOMElement) return $control;
         }
-        return $projected;
+        // Content parts serialize this clone; its icons keep their sprite symbols.
+        return SourceDom::copyReferencedSvgDefinitions($projected);
     }
 
     /** @return array<string, string> */

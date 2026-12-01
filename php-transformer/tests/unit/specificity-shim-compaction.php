@@ -46,6 +46,8 @@ foreach (array(
     ':where(.a:not(.be-c-0)) .b' => ':where(.a) .b',
     '.a:not(.be-c-0)::after:not(.be-c-0)' => '.a:not(.be-c-0)::after:not(.be-c-0)',
     '.a[title="x:not(.be-c-0):not(.be-c-0)"]' => '.a[title="x:not(.be-c-0):not(.be-c-0)"]',
+    '.a:not .b, .c:where(.d)' => '.a:not .b, .c:where(.d)',
+    'a:is, b:where(.x)' => 'a:is, b:where(.x)',
 ) as $before => $expected) {
     $after = CssSpecificityShimCompactor::selectorList($before);
     $assert($expected === $after, $before . ' compacts to ' . $after);

@@ -142,7 +142,7 @@ final class GeneratedBlockStyleProjector
         if ( preg_match('/(?:^|\s)be-inline-geometry-[^\s]+/', (string) ($attrs['className'] ?? '')) ) {
             // The source geometry carrier preserves declaration priority and
             // custom-property case. Do not add a lossy mapped duplicate.
-            foreach ( $this->styleResolver->inlineGeometryProperties() as $property ) {
+            foreach ( $this->styleResolver->inlineStyle()->inlineGeometryProperties() as $property ) {
                 unset($fallbackDeclarations[$property]);
             }
             // `box-shadow` stays: the geometry carrier deliberately excludes it
@@ -154,9 +154,9 @@ final class GeneratedBlockStyleProjector
         if ( array() === $fallbackDeclarations ) {
             return $attrs;
         }
-        $carrier = $this->styleResolver->inlineGeometryClassName(
+        $carrier = $this->styleResolver->inlineStyle()->inlineGeometryClassName(
             $sourceElement,
-            array_diff($this->styleResolver->inlineGeometryProperties(), array_keys($fallbackDeclarations)),
+            array_diff($this->styleResolver->inlineStyle()->inlineGeometryProperties(), array_keys($fallbackDeclarations)),
             array_keys($fallbackDeclarations),
             $fallbackDeclarations,
             false,
@@ -466,7 +466,7 @@ final class GeneratedBlockStyleProjector
                     $guardedDeclarations[':not([style*="border-width"]):not([style*="border-top-width"])'][] = 'border-width:0!important';
                 }
             }
-            $rootFontSize = $this->styleResolver->documentRootFontSize($sourceControl) ?? 16.0;
+            $rootFontSize = $this->styleResolver->typography()->documentRootFontSize($sourceControl) ?? 16.0;
             $controlOwnsHeight = (new ButtonStyleResolver())->heightNeedsControlBox($resolvedBox, CssLength::toPx($height, $rootFontSize) ?? INF, $rootFontSize);
             if (ButtonStyleResolver::sharesAnchorContainer($sourceControl, $this->styleResolver)) {
                 // The shared bar cannot provide an individual percentage height.

@@ -1833,7 +1833,7 @@ final class SvgMaterializer implements SvgElementMaterializer
         if ( false === stripos($html, 'font-family') ) {
             return false;
         }
-        $faces = $this->styleResolver->authorFontFaceFamilies();
+        $faces = $this->styleResolver->typography()->authorFontFaceFamilies();
         if ( array() === $faces || ! preg_match_all('/font-family\s*(?::|=\s*["\'])\s*((?:&[a-z0-9#]+;|[^;"\'<>])*)/i', $html, $matches) ) {
             return false;
         }

@@ -114,7 +114,7 @@ final class CustomImageHostLowering implements ElementConverter
             return null;
         }
         if ($this->hasCropFocusThatCoreImageCannotCarry($image)) {
-            $shape = $this->styleResolver->imageShapeDeclarations($image);
+            $shape = $this->styleResolver->imageBox()->imageShapeDeclarations($image);
             $position = CssValueInspector::carriableDeclarationValue((string) ($shape['object-position']['value'] ?? ''));
             if ('' !== $position) {
                 $carrier = $this->session->layoutGeometryState()->allocateCarrier('custom-host-image-position' . "\n" . $position);
@@ -198,7 +198,7 @@ final class CustomImageHostLowering implements ElementConverter
             || in_array($this->positionOf($image), array('absolute', 'fixed', 'sticky'), true)) {
             return false;
         }
-        $shape = $this->styleResolver->imageShapeDeclarations($image);
+        $shape = $this->styleResolver->imageBox()->imageShapeDeclarations($image);
         foreach (array('width', 'height') as $axis) {
             if ('100%' !== strtolower(trim(CssValueInspector::withoutImportant((string) ($shape[$axis]['value'] ?? ''))))) {
                 return false;
@@ -355,7 +355,7 @@ final class CustomImageHostLowering implements ElementConverter
 
     private function hasCropFocusThatCoreImageCannotCarry(DOMElement $image): bool
     {
-        $declarations = $this->styleResolver->imageShapeDeclarations($image);
+        $declarations = $this->styleResolver->imageBox()->imageShapeDeclarations($image);
         $scale = strtolower(CssValueInspector::withoutImportant((string) ($declarations['object-fit']['value'] ?? '')));
         if ( ! in_array($scale, array( 'cover', 'contain' ), true) ) {
             return false;

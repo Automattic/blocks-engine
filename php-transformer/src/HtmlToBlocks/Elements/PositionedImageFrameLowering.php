@@ -198,7 +198,7 @@ final class PositionedImageFrameLowering
     /** An object-position crop core/image cannot carry on its own. */
     private function hasCropFocus(DOMElement $image): bool
     {
-        $declarations = $this->styleResolver->imageShapeDeclarations($image);
+        $declarations = $this->styleResolver->imageBox()->imageShapeDeclarations($image);
         $position = strtolower(trim(CssValueInspector::withoutImportant((string) ($declarations['object-position']['value'] ?? ''))));
 
         return '' !== $position && !in_array($position, array('center', 'center center', '50% 50%', 'unset', 'initial', 'revert', 'revert-layer'), true);

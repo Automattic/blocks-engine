@@ -213,8 +213,19 @@ final class ListingControlsRecognizer
     {
         $commerce = new CommerceStructureRecognizer();
         for ( $card = $element->parentNode; $card instanceof DOMElement && $card->parentNode instanceof DOMElement; $card = $card->parentNode ) {
-            if ( $commerce->isProductGridContainer($card->parentNode) && null !== $commerce->productCardData($card) ) {
+            if ( ! $commerce->isProductGridContainer($card->parentNode) ) {
+                continue;
+            }
+            if ( null !== $commerce->productCardData($card) ) {
                 return true;
+            }
+            // An unpriced item among product cards (a configure-to-order
+            // product) is still one of the collection's cards.
+            $cards = 0;
+            foreach ( $card->parentNode->childNodes as $sibling ) {
+                if ( $sibling instanceof DOMElement && $sibling !== $card && null !== $commerce->productCardData($sibling) && ++$cards >= 2 ) {
+                    return true;
+                }
             }
         }
         return false;
@@ -665,11 +676,34 @@ final class ListingControlsRecognizer
     private function containsChrome(DOMElement $region): bool
     {
         foreach ( array_merge(array($region), iterator_to_array($region->getElementsByTagName('*'), false)) as $element ) {
-            if ( in_array(ShellLandmarkPolicy::landmarkKind($element->tagName, SourceDom::attr($element, 'role')), array('header', 'footer', 'nav'), true) ) {
+            $kind = ShellLandmarkPolicy::landmarkKind($element->tagName, SourceDom::attr($element, 'role'));
+            if ( in_array($kind, array('header', 'footer', 'nav'), true) && ! ('nav' === $kind && $this->isPager($element)) ) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * A listing's own pager: every link is a page number or a previous/next
+     * step, and at least one is a number. It pages the cards, so it belongs
+     * to the listing rather than to the page chrome.
+     */
+    private function isPager(DOMElement $nav): bool
+    {
+        $numbered = false;
+        foreach ( $nav->getElementsByTagName('a') as $link ) {
+            $label = $this->normalize($this->text($link));
+            if ( preg_match('/^[0-9]+$/', $label) ) {
+                $numbered = true;
+                continue;
+            }
+            $step = $label . ' ' . $this->normalize(SourceDom::attr($link, 'aria-label') . ' ' . SourceDom::attr($link, 'rel'));
+            if ( ! preg_match('/\b(?:next|prev|previous|first|last)\b|[«‹←»›→]/u', $step) ) {
+                return false;
+            }
+        }
+        return $numbered;
     }
 
     /** @return list<string> */

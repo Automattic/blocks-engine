@@ -66,7 +66,7 @@ final class QuotePatternContext
     {
         $authored = $this->styleResolver->structuralPresentationDeclarations($caption);
         foreach ( array( 'font-size', 'line-height' ) as $property ) {
-            if ( isset($authored[$property]) && '' !== $this->styleResolver->authoredInheritedPropertyWinner($caption, $property) ) {
+            if ( isset($authored[$property]) && '' !== $this->styleResolver->typography()->authoredInheritedPropertyWinner($caption, $property) ) {
                 return true;
             }
         }
@@ -80,7 +80,7 @@ final class QuotePatternContext
         $declarations = array();
         $authored = $this->styleResolver->structuralPresentationDeclarations($caption);
         foreach (array('font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-transform', 'color') as $property) {
-            $value = isset($authored[$property]) ? $this->styleResolver->authoredInheritedPropertyWinner($caption, $property) : '';
+            $value = isset($authored[$property]) ? $this->styleResolver->typography()->authoredInheritedPropertyWinner($caption, $property) : '';
             if ('' !== $value) {
                 $declarations[$property] = $value;
             }

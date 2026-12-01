@@ -2562,7 +2562,7 @@ final class AuthorStylesheetProjector
                 $tagName === strtolower($element->tagName)
                 && '' === ($context->selectorProjections->imageFigure($element->getNodePath() ?? '')['leafMarker'] ?? '')
                 && ('svg' !== $tagName
-                    || ($flexBox && $this->styleResolver->imageIsFlexOrGridItem($element))
+                    || ($flexBox && $this->styleResolver->imageBox()->imageIsFlexOrGridItem($element))
                     || $this->isProjectableFillSvg($element, $declarations)
                     || (! $flexBox
                         && ! $context->selectorProjections->isSupersededControlPath($element->getNodePath() ?? '')
@@ -2774,8 +2774,10 @@ final class AuthorStylesheetProjector
      * filter declarations then apply twice (doubled margins and borders,
      * compounded fades). The leaf owns them, as it owns an `<img>`'s
      * placement: keep them off the synthetic figure, and on every other box
-     * the rule matches. Fill and flex SVGs have their own wrapper projection,
-     * and a rule that also reaches a bare `<img>` keeps its figure paint.
+     * the rule matches. Fill and flex/grid SVGs have their own wrapper
+     * projection. When a width rule is shared by a layout item and a flow SVG,
+     * keep that width off the flow figure only. Rules that also reach a bare
+     * `<img>` keep their existing figure projection.
      *
      * @param array<string, string> $declarations
      * @return array{body: string, owned: array<string, string>, rules: string}
@@ -2794,6 +2796,9 @@ final class AuthorStylesheetProjector
             return $unchanged;
         }
         $moves = false;
+        $hasFlowSvg = false;
+        $hasLayoutItem = false;
+        $hasPositionedSvg = false;
         foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
             $parsed = $context->sourceStyles->parsedSelector($selector);
             if ( ! $parsed['supported'] ) {
@@ -2803,14 +2808,32 @@ final class AuthorStylesheetProjector
             $moves = $moves || ! $this->subjectStaysOnImage($selector, $context) || AuthorSelectorSemanticPreparer::isRootChildSelector($parsed);
             foreach ( $this->selectors->matchingSourceElements($selector, $parsed, $context) as $element ) {
                 $tagName = strtolower($element->tagName);
-                if ( 'img' === $tagName
-                    || ( 'svg' === $tagName && ( $this->styleResolver->imageIsFlexOrGridItem($element) || $this->isProjectableFillSvg($element, $declarations) ) ) ) {
+                if ( 'img' === $tagName || ( 'svg' === $tagName && $this->isProjectableFillSvg($element, $declarations) ) ) {
                     return $unchanged;
+                }
+                if ( 'svg' !== $tagName ) {
+                    continue;
+                }
+                if ( $this->styleResolver->imageBox()->imageIsFlexOrGridItem($element) ) {
+                    $hasLayoutItem = true;
+                } elseif ( in_array(CssValueInspector::declared($this->styleResolver->structuralPresentationDeclarations($element), 'position'), array( 'absolute', 'fixed' ), true) ) {
+                    $hasPositionedSvg = true;
+                } else {
+                    $hasFlowSvg = true;
                 }
             }
         }
-        if ( ! $moves ) {
+        if ( ! $moves || ( $hasLayoutItem && ( ! $hasFlowSvg || $hasPositionedSvg ) ) ) {
             return $unchanged;
+        }
+        if ( $hasLayoutItem ) {
+            // A shared sizing rule can match both a flex/grid SVG item and a
+            // normal-flow icon. Keep the latter's figure full width so the
+            // image leaf has room to resolve its own horizontal auto margins.
+            $owned = array_intersect_key($owned, array_flip(array( 'width', 'min-width', 'max-width' )));
+            if ( array() === $owned ) {
+                return $unchanged;
+            }
         }
         // Margins keep their own projection; the caller guards it the same way.
         $guarded = array_filter($owned, static fn (string $property): bool => 'margin' !== $property && ! str_starts_with($property, 'margin-'), ARRAY_FILTER_USE_KEY);
@@ -2821,8 +2844,10 @@ final class AuthorStylesheetProjector
                 $retained[] = $declaration;
             }
         }
+        $figureGuard = ':not(:where(.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS
+            . ( $hasLayoutItem ? ':not(.' . SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS . ')' : '' ) . '))';
         $original = array_map(static fn (string $selector): string => self::canMatchSyntheticImageFigure($selector)
-            ? rtrim($selector) . ':not(:where(.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . '))'
+            ? rtrim($selector) . $figureGuard
             : rtrim($selector), CssStylesheetTransformer::splitSelectorList($this->rewriteSelectorPrelude($prelude, $context, false, false, true)) ?? array());
         if ( array() === $original ) {
             return $unchanged;
@@ -2891,26 +2916,33 @@ final class AuthorStylesheetProjector
      * Restate the author's own item-box declarations on the image itself, at
      * this rule's position and under its conditions, so a media-conditioned
      * size still takes over exactly where it did in the source (#2973).
+     * The figure is equally box-less when the image's link was the item, so
+     * that image's own box comes back the same way. Neither figure can own
+     * positioning: an absolutely positioned image that fills a padding-bottom
+     * frame only resolves its height against that frame while positioned.
      *
      * @param array<string, string> $declarations
      */
     private function flexItemImageBoxRule(string $prelude, string $imagePrelude, array $declarations, AuthorStylesheetProjectionContext $context): string
     {
         if ( '' === $imagePrelude
-            || ! str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS)
-            || ! $this->selectsFlexItemImage($prelude, $context) ) {
+            || ! str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS) ) {
+            return '';
+        }
+        $imageItem = $this->selectsFlexItemImage($prelude, $context);
+        if ( ! $imageItem && ! $this->selectsFlexItemLinkImage($prelude, $context) ) {
             return '';
         }
         $box = array();
         $minimum = array();
         foreach ( $declarations as $property => $declaration ) {
-            if ( ! NativeImageLeafPresentation::isBoxProperty($property) ) {
+            if ( ! NativeImageLeafPresentation::isBoxProperty($property) && ! NativeImageLeafPresentation::isPositioningProperty($property) ) {
                 continue;
             }
             $value = trim($declaration);
             if ( '' !== $value && 1 !== preg_match('~[{}<>;]|/\*~', $value) ) {
                 $box[] = $property . ':' . $value;
-                if ( in_array($property, array( 'min-width', 'min-height' ), true) ) {
+                if ( $imageItem && in_array($property, array( 'min-width', 'min-height' ), true) ) {
                     $minimum[] = $property . ':' . $value;
                 }
             }
@@ -2943,6 +2975,25 @@ final class AuthorStylesheetProjector
         return $rule;
     }
 
+    private function selectsFlexItemLinkImage(string $prelude, AuthorStylesheetProjectionContext $context): bool
+    {
+        foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+            $parsed = $context->sourceStyles->parsedSelector($selector);
+            if ( ! $parsed['supported'] ) {
+                continue;
+            }
+            foreach ( $this->selectors->matchingSourceElements($selector, $parsed, $context) as $element ) {
+                $link = $element->parentNode;
+                if ( 'img' === strtolower($element->tagName) && $link instanceof DOMElement && 'a' === strtolower($link->tagName)
+                    && $this->styleResolver->imageBox()->imageIsFlexOrGridItem($link) ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     private function selectsFlexItemImage(string $prelude, AuthorStylesheetProjectionContext $context): bool
     {
         foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
@@ -2951,7 +3002,7 @@ final class AuthorStylesheetProjector
                 continue;
             }
             foreach ( $this->selectors->matchingSourceElements($selector, $parsed, $context) as $element ) {
-                if ( in_array(strtolower($element->tagName), array( 'img', 'svg' ), true) && $this->styleResolver->imageIsFlexOrGridItem($element) ) {
+                if ( in_array(strtolower($element->tagName), array( 'img', 'svg' ), true) && $this->styleResolver->imageBox()->imageIsFlexOrGridItem($element) ) {
                     return true;
                 }
             }
@@ -3000,7 +3051,7 @@ final class AuthorStylesheetProjector
             $box = array_filter($declarations, static fn (string $property): bool =>
                 ( NativeImageLeafPresentation::isBoxProperty($property)
                 && ! NativeImageLeafPresentation::isPlacementProperty($property) )
-                || ( $ownsPositioning && in_array($property, array( 'position', 'inset', 'inset-inline', 'inset-block', 'inset-inline-start', 'inset-inline-end', 'inset-block-start', 'inset-block-end', 'top', 'right', 'bottom', 'left', 'z-index' ), true) ), ARRAY_FILTER_USE_KEY);
+                || ( $ownsPositioning && NativeImageLeafPresentation::isPositioningProperty($property) ), ARRAY_FILTER_USE_KEY);
             if ( array() !== $box ) {
                 $rule .= str_replace('.wp-block-image', '.wp-block-image:where(.' . $figure . ')', $imagePrelude)
                     . '{' . $this->styleResolver->cssDeclarationString($box) . '}';

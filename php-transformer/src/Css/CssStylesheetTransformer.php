@@ -235,6 +235,116 @@ final class CssStylesheetTransformer
     }
 
     /**
+     * The stylesheet without each selector arm a later rule in the same
+     * conditional groups restates: the later rule has that arm, or the arm
+     * relaxed of its zero-weight `:where(…)`/`:not(:where(…))` restrictions
+     * ({@see CssSelectorListCompactor::coveringForms()}), and repeats every
+     * declaration of the earlier rule. For any element the dropped arm
+     * matches, the later rule matches with the same specificity, later in
+     * the cascade, setting every property the earlier rule sets, so that arm
+     * never decides a computed value. A rule left with no arm is dropped.
+     * {@see withoutDominatedUnits()} only drops a whole rule; this drops the
+     * arms a later rule restates even when the rest of the list stays, as it
+     * does once a route's decided gates leave two route variants of one
+     * source rule spelling the same arm. A later rule a browser could reject
+     * as a whole (vendor pseudos, `:has()`) stands in for nothing, and an
+     * arm a browser could reject is never dropped, so no list changes
+     * validity. Malformed input is returned unchanged.
+     */
+    public function withoutRestatedArms(string $css): string
+    {
+        if ( ! str_contains($css, ',') || ! $this->isWellFormedStylesheet($css) ) {
+            return $css;
+        }
+        $units = array();
+        $this->collectRuleUnits($css, array(), $units);
+        $later = array();
+        $changed = false;
+        for ( $index = count($units) - 1; $index >= 0; --$index ) {
+            $rule = $this->restatableRule($units[ $index ]);
+            if ( null === $rule ) {
+                continue;
+            }
+            $kept = array();
+            foreach ( $rule['arms'] as $arm ) {
+                $restated = false;
+                if ( 1 !== preg_match('/::?-|:has\(/i', $arm) ) {
+                    foreach ( CssSelectorListCompactor::coveringForms($arm) as $form ) {
+                        foreach ( $later[ $rule['context'] . "\0" . $form ] ?? array() as $declarations ) {
+                            if ( array() === array_diff_key($rule['declarations'], $declarations) ) {
+                                $restated = true;
+                                break 2;
+                            }
+                        }
+                    }
+                }
+                if ( ! $restated ) {
+                    $kept[] = $arm;
+                }
+            }
+            if ( count($kept) !== count($rule['arms']) ) {
+                $changed = true;
+                $units[ $index ]['text'] = array() === $kept ? '' : $rule['lead'] . implode(',', $kept) . $rule['block'];
+            }
+            if ( $rule['safe'] ) {
+                foreach ( $kept as $arm ) {
+                    $canonical = CssSelectorListCompactor::coveringForms($arm)[0] ?? null;
+                    if ( null !== $canonical ) {
+                        $later[ $rule['context'] . "\0" . $canonical ][] = $rule['declarations'];
+                    }
+                }
+            }
+        }
+        if ( ! $changed ) {
+            return $css;
+        }
+        return $this->serializeRuleUnits(array_values(array_filter($units, static fn(array $unit): bool => '' !== $unit['text'])));
+    }
+
+    /**
+     * A plain style rule's context key, leading comments, arms, declaration
+     * block and declaration set, and whether a browser accepts its list
+     * wherever it accepts each arm; null for anything else.
+     *
+     * @param array{context: list<string>, text: string, dedupable: bool} $unit
+     * @return array{context: string, lead: string, arms: list<string>, block: string, declarations: array<string, true>, safe: bool}|null
+     */
+    private function restatableRule(array $unit): ?array
+    {
+        if ( null === $this->repeatableSelectorRuleKey($unit) ) {
+            return null;
+        }
+        [$lead, $rule] = self::splitLeadingComments($unit['text']);
+        if ( str_contains($rule, '/*') ) {
+            return null;
+        }
+        $brace = (int) strpos($rule, '{');
+        $arms = self::splitSelectorList(trim(substr($rule, 0, $brace)));
+        if ( null === $arms || array() === $arms ) {
+            return null;
+        }
+        $declarations = array();
+        foreach ( CssValueSplitter::splitTopLevel(substr(rtrim($rule), $brace + 1, -1), array( ';' )) as $declaration ) {
+            $declaration = self::normalizedCss($declaration);
+            if ( '' !== $declaration ) {
+                $declarations[ $declaration ] = true;
+            }
+        }
+        if ( array() === $declarations ) {
+            return null;
+        }
+        $arms = array_map('trim', $arms);
+        return array(
+            'context' => implode("\0", array_map(self::normalizedCss(...), $unit['context'])),
+            'lead' => $lead,
+            'arms' => $arms,
+            'block' => substr($rule, $brace),
+            'declarations' => $declarations,
+            'safe' => 1 !== preg_match('/::?-|:has\(/i', implode(',', $arms)),
+        );
+    }
+
+    /**
      * The stylesheet with each later rule whose selector list repeats an
      * earlier rule's, in the same conditional groups, folded into that
      * earlier rule. Projection can give several source rules one long
@@ -243,8 +353,13 @@ final class CssStylesheetTransformer
      * the earlier ones, and are only moved when no rule between the two
      * declares a property of the same cascade family, so every element keeps
      * its computed values. Malformed input is returned unchanged.
+     *
+     * With $projectedOnly, only selector lists that carry engine projection
+     * tokens (`blocks-engine-*` carriers, `be-*` specificity shims) fold:
+     * projection restates one long list per source rule, while rules the
+     * author wrote twice under their own selector stay as authored.
      */
-    public function mergeRepeatedSelectorRules(string $css): string
+    public function mergeRepeatedSelectorRules(string $css, bool $projectedOnly = false): string
     {
         if ( ! str_contains($css, '{') || ! $this->isWellFormedStylesheet($css) ) {
             return $css;
@@ -257,7 +372,7 @@ final class CssStylesheetTransformer
         foreach ( $units as $index => $unit ) {
             // Families are read lazily: only units between two candidates matter.
             $key = $this->repeatableSelectorRuleKey($unit);
-            if ( null === $key ) {
+            if ( null === $key || ( $projectedOnly && 1 !== preg_match('/blocks-engine-|[.(]be-[ctia]-\d/', $key) ) ) {
                 continue;
             }
             if ( isset($anchors[ $key ]) ) {
@@ -1595,6 +1710,15 @@ final class CssStylesheetTransformer
     private const ROOT_MINTED_CLASS = '/^(?:wp-|is-|has-|blocks-engine-|be-|route-class-|editor-|block-editor-|components-)/';
 
     /**
+     * Engine classes only a block carrier wears: a marker's role class and the
+     * subject classes restating a carrier's source tag and class tokens
+     * ({@see \Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker}).
+     * The document root receives route classes and attribute-state markers,
+     * never a carrier's role or subject, so these mint nothing on a root.
+     */
+    private const CARRIER_ONLY_CLASS = '/^blocks-engine-(?:role-|subject(?:$|-tag-|-class-))/';
+
+    /**
      * Whether a compound could match a document root, given every class and
      * id some root carries. Classes WordPress, the editor or the engine mint
      * (route classes and root-owned state markers among them) may sit on any
@@ -1605,7 +1729,7 @@ final class CssStylesheetTransformer
      *
      * @param array<string,true> $rootTokens
      */
-    private static function compoundMayMatchRoot(string $compound, array $rootTokens): bool
+    public static function compoundMayMatchRoot(string $compound, array $rootTokens): bool
     {
         if (str_contains($compound, '|') || 1 === preg_match('/[^\x20-\x7E]/', $compound)) return true;
         $length = strlen($compound);
@@ -1654,7 +1778,7 @@ final class CssStylesheetTransformer
      */
     private static function rootMayCarry(string $name, bool $class, array $rootTokens): bool
     {
-        if ($class && 1 === preg_match(self::ROOT_MINTED_CLASS, $name)) return true;
+        if ($class && 1 === preg_match(self::ROOT_MINTED_CLASS, $name) && 1 !== preg_match(self::CARRIER_ONLY_CLASS, $name)) return true;
         preg_match_all('/[\w-]+/', $name, $runs);
         if (array() === $runs[0]) return true;
         foreach ($runs[0] as $run) {

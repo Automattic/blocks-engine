@@ -121,7 +121,7 @@ final class EmptyVisualSpacerLowering
             // CSS block box's solid colour so editor recolouring can win.
             $attrs['className'] = SourceDom::mergeClassNames(
                 (string) $attrs['className'],
-                $this->styleResolver->emptyElementBackgroundCarrierClassName($element, $this->emptyElementFootprint->hasEmptyVisualBlockDisplay($element) && isset($attrs['style']['color']['background']))
+                $this->styleResolver->inlineStyle()->emptyElementBackgroundCarrierClassName($element, $this->emptyElementFootprint->hasEmptyVisualBlockDisplay($element) && isset($attrs['style']['color']['background']))
             );
             // Empty, nested layout wrappers can still own measurable grid or
             // flex tracks (fluid-engine sections commonly put those tracks on
