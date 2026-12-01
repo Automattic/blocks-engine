@@ -74,6 +74,12 @@ foreach (array('one-copy routes dominate' => array('one-copy', 'one-copy', 'one-
     foreach ($bound as $part) {
         [$landmark, $shadow] = 'header' === $part['area'] ? array('SITE_HEADER', 'rgb(0,128,128)') : array('SITE_FOOTER', 'rgb(0,0,128)');
         $assert($paintsDetachedPart($plan, $part, $landmark, $shadow), "{$case}: the desktop {$part['area']} rule does not select #{$landmark} in part {$part['slug']}: " . substr((string) $part['canonical_block_markup'], 0, 300));
+        // The device runtime overlays the selected document's body classes
+        // onto the first element naming that document. A one-copy part
+        // renders before post content, so it must not name the document
+        // itself, or it takes those classes from the route's own document.
+        if (str_contains((string) $part['canonical_block_markup'], '--data-blocks-engine-capture-mobile')) continue;
+        $assert(!str_contains((string) $part['canonical_block_markup'], 'data-blocks-engine-capture-device-document='), "{$case}: one-copy part {$part['slug']} names a device document ahead of the route's own.");
     }
 }
 fwrite(STDOUT, "mixed device-document shared chrome contract passed\n");

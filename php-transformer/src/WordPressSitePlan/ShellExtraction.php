@@ -1220,7 +1220,10 @@ final class ShellExtraction
      * The markup a template renders for a shell part, outside the route's
      * content. A single-copy landmark keeps the device document its rules
      * select through when every route the part serves sits in a document of
-     * that device.
+     * that device. The copy carries only the scope marker: the device
+     * runtime overlays the selected document's body classes onto the first
+     * element naming that document, and that element must stay the route's
+     * own document, which a part rendered before it would otherwise take.
      *
      * @param array<string,mixed> $candidate @param list<mixed> $members The candidates of every route the part serves.
      */
@@ -1231,7 +1234,15 @@ final class ShellExtraction
         $scope = $device($candidate['document_shell'] ?? null);
         if (null === $scope) return $markup;
         foreach ($members as $member) if (!is_array($member) || $device($member['document_shell'] ?? null) !== $scope) return $markup;
-        return self::variantVisibilityGroup('', $markup, $candidate['document_shell']);
+        $scopeOnly = static function (mixed $wrap) use ($device): mixed {
+            if (!is_array($wrap) || !isset($wrap['wrapper']['attributes'][CaptureEvidence::DEVICE_DOCUMENT])) return $wrap;
+            $wrap['wrapper']['attributes'][EngineMarker::DEVICE_SCOPE_ATTRIBUTE] = $device($wrap);
+            unset($wrap['wrapper']['attributes'][CaptureEvidence::DEVICE_DOCUMENT]);
+            return $wrap;
+        };
+        $shell = $scopeOnly($candidate['document_shell']);
+        if (isset($shell['outer'])) $shell['outer'] = array_map($scopeOnly, (array) $shell['outer']);
+        return self::variantVisibilityGroup('', $markup, $shell);
     }
 
     /**
