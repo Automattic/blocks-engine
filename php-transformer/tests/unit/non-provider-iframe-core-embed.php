@@ -8,9 +8,12 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\IframeEmbedRendererFixture;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\EmbedFrameMetadata;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 $assertions = 0;
 $assert = static function (bool $condition, string $message) use (&$assertions): void {
@@ -54,5 +57,38 @@ $assert(null === IframeEmbedRendererFixture::handlerHtml('https://example.test/o
 $page = static fn (string $content): array => array( 'source_path' => 'contact.html', 'post_type' => 'page', 'route' => array( 'path' => '/contact' ), 'reconciliation_identity' => 'contact', 'canonical_block_markup' => $content, 'metadata' => array() );
 $assert(str_contains(ThemeBootstrap::functionsPhp(array(), array(), array(), array(), array(), array( $page($markup) )), "render_block_core/embed"), 'the generated theme bootstraps the frame renderer');
 $assert(! str_contains(ThemeBootstrap::functionsPhp(array(), array(), array(), array(), array(), array( $page('<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->') )), "render_block_core/embed"), 'a theme without frames ships no frame renderer');
+
+// #7606: a same-site iframe whose src is another captured page lowers to a
+// frame embed of that page's route. The route is a link like a button URL: it
+// is validated and resolved to the materialized page instead of failing as an
+// unresolved local reference.
+$tool = '<html><head><title>Tool</title></head><body><main><h1>Tool</h1><p>Assessment</p></main></body></html>';
+foreach (array('https://example.com/tool/en.html', 'https://example.com/tool/en.html?lang=en') as $src) {
+    $compiled = (new ArtifactCompiler())->compile(array(
+        'entrypoint' => 'index.html',
+        'provenance' => array('source_url' => 'https://example.com/'),
+        'files' => array(
+            'index.html' => '<html><head><title>Home</title></head><body><main><h1>Home</h1><iframe src="' . $src . '" title="Tool" width="600" height="400"></iframe></main></body></html>',
+            'tool/en.html' => $tool,
+        ),
+    ))->toArray();
+    $plan = (new WordPressSitePlan())->fromCompilerResult($compiled);
+    WordPressSitePlan::assertValid($plan);
+    $pages = array_column($plan['pages'], null, 'source_path');
+    $assert(isset($pages['index.html'], $pages['tool/en.html']), 'both captured pages are planned');
+    $assert(1 === preg_match('~<!-- wp:embed (\{.*?\}) -->~s', $pages['index.html']['canonical_block_markup'], $match), 'the same-site iframe lowers to a core embed');
+    $embed = json_decode($match[1], true);
+    $assert(isset($embed['metadata'][EmbedFrameMetadata::KEY]), 'the embed is a frame embed');
+    $route = (string) ($embed['url'] ?? '');
+    $assert($pages['tool/en.html']['route']['path'] . (string) strstr($src, '?') === $route || str_starts_with($route, WordPressSitePlan::TOKEN_PREFIX), 'the embed url resolves to the tool page route, got ' . $route);
+    $assert(str_contains(IframeEmbedRendererFixture::render($match[0] . '<!-- /wp:embed -->'), '<iframe src="' . $route . '"'), 'the theme frames the imported page');
+}
+// A provider embed keeps its absolute URL untouched by the route treatment.
+$compiled = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => '<html><head><title>Video</title></head><body><main><h1>Video</h1><iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" width="560" height="315"></iframe></main></body></html>',
+)))->toArray();
+$plan = (new WordPressSitePlan())->fromCompilerResult($compiled);
+WordPressSitePlan::assertValid($plan);
+$assert(str_contains($plan['pages'][0]['canonical_block_markup'], '"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"'), 'an oEmbed URL is left as authored');
 
 echo "Non-provider iframe core/embed tests passed ({$assertions} assertions)\n";
