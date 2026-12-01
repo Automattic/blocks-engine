@@ -117,12 +117,33 @@ final class PseudoFormAnalyzer
         return str_contains($haystack, 'search');
     }
 
+    /**
+     * The one closing button that submits a script-submitted contact group
+     * whose caption carries no submit word, or null when the group has an
+     * explicit submit control or is not a pseudo-form.
+     */
+    public function implicitSubmitControl(DOMElement $element): ?DOMElement
+    {
+        return $this->isPseudoForm($element) ? $this->scanDataEntry($element)[1] : null;
+    }
+
     private function pairsDataEntryWithSubmit(DOMElement $element): bool
+    {
+        return $this->scanDataEntry($element)[0];
+    }
+
+    /** @return array{0: bool, 1: ?DOMElement} Whether entry pairs with a submit, and the implicit submit. */
+    private function scanDataEntry(DOMElement $element): array
     {
         $hasDataEntry = false;
         $hasFieldLabel = false;
         $hasSubmit = false;
         $hasActionControl = false;
+        $actionControls = 0;
+        $actionControl = null;
+        $labelledFields = 0;
+        $hasMessagingField = false;
+        $fieldFollowsAction = false;
         $hasContainerAction = '' !== trim(SourceDom::attr($element, 'action')) || '' !== trim(SourceDom::attr($element, 'method')) || '' !== trim(SourceDom::attr($element, 'data-action'));
 
         foreach ( FormControlClassifier::controlElements($element) as $control ) {
@@ -133,18 +154,30 @@ final class PseudoFormAnalyzer
             }
             if ( FormControlClassifier::isPseudoFormDataEntryControl($control) && ! $this->hasStandaloneSearchSignal($element, $control) ) {
                 $hasDataEntry = true;
-                $hasFieldLabel = $hasFieldLabel || '' !== trim($this->formControlMetadataBuilder->label($control)) || '' !== trim(SourceDom::attr($control, 'aria-label')) || '' !== trim(SourceDom::attr($control, 'name'));
+                $fieldFollowsAction = $fieldFollowsAction || 0 < $actionControls;
+                $labelled = '' !== trim($this->formControlMetadataBuilder->label($control)) || '' !== trim(SourceDom::attr($control, 'aria-label')) || '' !== trim(SourceDom::attr($control, 'name'));
+                $hasFieldLabel = $hasFieldLabel || $labelled;
+                $labelledFields += $labelled ? 1 : 0;
+                $hasMessagingField = $hasMessagingField || 'textarea' === strtolower($control->tagName) || in_array(FormControlClassifier::controlType($control), array( 'email', 'tel' ), true);
             } elseif ( 'button' === strtolower($control->tagName) || ( 'input' === strtolower($control->tagName) && ! in_array(FormControlClassifier::controlType($control), array( 'reset', 'button' ), true) ) ) {
                 $hasActionControl = true;
+                ++$actionControls;
+                $actionControl = $control;
                 $hasSubmit = $hasSubmit || FormControlClassifier::isPseudoFormSubmitControl($control);
             }
 
             if ( $hasDataEntry && $hasFieldLabel && ( $hasSubmit || ( $hasContainerAction && $hasActionControl ) ) ) {
-                return true;
+                return array( true, null );
             }
         }
 
-        return false;
+        // A script-submitted contact group: several labelled fields, one of
+        // them a messaging field (message, email or phone), then one closing
+        // action button whose caption carries no submit word ("Contact", a
+        // brand name). Its only action is the submission, whatever it is called.
+        $implicit = $hasMessagingField && 2 <= $labelledFields && 1 === $actionControls && ! $fieldFollowsAction;
+
+        return $implicit ? array( true, $actionControl ) : array( false, null );
     }
 
     private static function submitsWithNamedForm(DOMElement $control): bool
