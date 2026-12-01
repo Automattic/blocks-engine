@@ -142,7 +142,7 @@ final class GeneratedBlockStyleProjector
         if ( preg_match('/(?:^|\s)be-inline-geometry-[^\s]+/', (string) ($attrs['className'] ?? '')) ) {
             // The source geometry carrier preserves declaration priority and
             // custom-property case. Do not add a lossy mapped duplicate.
-            foreach ( $this->styleResolver->inlineGeometryProperties() as $property ) {
+            foreach ( $this->styleResolver->inlineStyle()->inlineGeometryProperties() as $property ) {
                 unset($fallbackDeclarations[$property]);
             }
             // `box-shadow` stays: the geometry carrier deliberately excludes it
@@ -154,9 +154,9 @@ final class GeneratedBlockStyleProjector
         if ( array() === $fallbackDeclarations ) {
             return $attrs;
         }
-        $carrier = $this->styleResolver->inlineGeometryClassName(
+        $carrier = $this->styleResolver->inlineStyle()->inlineGeometryClassName(
             $sourceElement,
-            array_diff($this->styleResolver->inlineGeometryProperties(), array_keys($fallbackDeclarations)),
+            array_diff($this->styleResolver->inlineStyle()->inlineGeometryProperties(), array_keys($fallbackDeclarations)),
             array_keys($fallbackDeclarations),
             $fallbackDeclarations,
             false,

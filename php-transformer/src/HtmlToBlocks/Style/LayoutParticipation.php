@@ -53,7 +53,7 @@ final class LayoutParticipation
 
     public static function resolve(DOMElement $element, StyleResolver $styleResolver): self
     {
-        $positioned = $styleResolver->hasChildOwnedPositionedOffsets($element);
+        $positioned = $styleResolver->inlineStyle()->hasChildOwnedPositionedOffsets($element);
         $parent = $element->parentNode;
         $parentDisplays = array();
         if ( $parent instanceof DOMElement ) {

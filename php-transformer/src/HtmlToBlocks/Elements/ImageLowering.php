@@ -513,7 +513,7 @@ final class ImageLowering
             $attrs['className'] = SourceDom::mergeClassNames(
                 (string) ($attrs['className'] ?? ''),
                 'is-style-rounded',
-                $this->styleResolver->inlineGeometryClassName($logo, array(), array_keys($radius), $radius)
+                $this->styleResolver->inlineStyle()->inlineGeometryClassName($logo, array(), array_keys($radius), $radius)
             );
         }
         // Boxes flattened between the figure and the image take their inline
@@ -528,7 +528,7 @@ final class ImageLowering
                 }
             }
             foreach ( $node instanceof DOMElement ? $flattened : array() as $node ) {
-                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $this->styleResolver->inlineCustomPropertyCarrierClassName($node));
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $this->styleResolver->inlineStyle()->inlineCustomPropertyCarrierClassName($node));
             }
         }
         $width = $this->imageDimensions->imageDisplayDimension($image, 'width');
@@ -921,8 +921,8 @@ final class ImageLowering
             'rel'             => SourceDom::attr($link, 'rel'),
             'linkClass'       => SourceDom::mergeClassNames(
                 SourceDom::attr($link, 'class'),
-                $this->styleResolver->inlineCustomPropertyCarrierClassName($link),
-                $this->styleResolver->inlineGeometryClassName($link, array_values(array_diff(
+                $this->styleResolver->inlineStyle()->inlineCustomPropertyCarrierClassName($link),
+                $this->styleResolver->inlineStyle()->inlineGeometryClassName($link, array_values(array_diff(
                     array_keys($inline),
                     array_merge(array('display'), $boxProperties)
                 )), $boxProperties),
@@ -1016,7 +1016,7 @@ final class ImageLowering
             // percentage box and crop still belong to the leaf inside that link.
             $attrs['className'] = SourceDom::mergeClassNames(
                 (string) ($attrs['className'] ?? ''),
-                $this->styleResolver->inlineGeometryClassName($link),
+                $this->styleResolver->inlineStyle()->inlineGeometryClassName($link),
                 $this->styleResolver->imageBox()->syntheticFlexImageBoxClassName($image)
             );
         }

@@ -395,7 +395,7 @@ final class AuthorLayoutOwnership
         $inlineDeclarations = SourceDeclarations::inline($element);
         // Only an author-layout CONFLICT can safely demote the carrier's priority.
         // A display differing from the tag default alone offers no such guarantee.
-        if ( $this->styleResolver->inlineDisplayConflictsWithAuthorLayout($element, $inlineDeclarations) ) {
+        if ( $this->styleResolver->inlineStyle()->inlineDisplayConflictsWithAuthorLayout($element, $inlineDeclarations) ) {
             return $this->styleResolver->presentationAttributes($element, $excludedGeometryProperties);
         }
 

@@ -86,7 +86,7 @@ final class NavigationPatternContext
         // Core KSES filters label style attributes at render time. Use the
         // same generated geometry owner as block boxes so inline offsets (in
         // particular inset and its logical forms) survive that filtering.
-        $geometry = $this->styleResolver->inlineGeometryClassName($element);
+        $geometry = $this->styleResolver->inlineStyle()->inlineGeometryClassName($element);
         if ('' !== $geometry) $markers[] = $geometry;
         return $markers;
     }
@@ -292,7 +292,7 @@ final class NavigationPatternContext
         // supply in the anchor's scope, without overriding its own definitions.
         $properties = array();
         for ($node = $element->parentNode; $node instanceof DOMElement && !$node->isSameNode($item); $node = $node->parentNode) {
-            $properties += $this->styleResolver->consumedInlineCustomProperties($node);
+            $properties += $this->styleResolver->inlineStyle()->consumedInlineCustomProperties($node);
         }
         $properties = array_intersect_key($this->styleResolver->cascade->customProperties($element), $properties);
         return $this->styleResolver->cssDeclarationString($properties) . (array() === $properties ? '' : ';') . $style;
