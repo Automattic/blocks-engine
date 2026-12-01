@@ -112,6 +112,7 @@ final class CssSpecificityShimCompactor
         foreach ($pieces as $piece) {
             if ('element' === $piece['kind']) $element = true;
             if (!$element && 'pseudo' === $piece['kind'] && in_array($piece['name'], array('is', 'not', 'where'), true)) {
+                if (!isset($piece['args'])) return null;
                 if ('not' === $piece['name'] && 1 === preg_match($shim, $piece['args'], $match)) {
                     $shims['#' === $match[1] ? 'id' : ('.' === $match[1] ? 'class' : 'type')][] = $match[2];
                     continue;

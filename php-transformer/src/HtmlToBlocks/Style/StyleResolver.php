@@ -6,15 +6,12 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
-use Automattic\BlocksEngine\PhpTransformer\Css\CssFontFamily;
-use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
-use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\CssUrlRewriter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformerAnalysisCache;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\GeneratedGutenbergClassPolicy;
 use DOMElement;
@@ -65,17 +62,18 @@ final class StyleResolver implements ElementPresentationResolver
     /** @var array{0:int,1:bool}|null Rule count and whether any rule paints a url() background. */
     private ?array $backgroundPhotoRules = null;
 
-    private ?string $keyframeCustomPropertiesCss = null;
-
-    /** @var array<string, true> */
-    private array $keyframeCustomProperties = array();
-
     private ?ClosedStateNormalizer $closedStateNormalizer = null;
 
     /** @var \WeakMap<\DOMDocument, list<DOMElement>>|null */
     private ?\WeakMap $unrepairableElements = null;
 
     private ?InlineGeometry $inlineGeometry = null;
+
+    private ?ImageBoxResolver $imageBox = null;
+
+    private ?TypographyResolver $typography = null;
+
+    private ?InlineStyleResolver $inlineStyle = null;
 
     /** @var array<string, array{property: string, value: string, important: bool}> */
     private array $mediaTextDeclarationNormalizationCache = array();
@@ -88,53 +86,6 @@ final class StyleResolver implements ElementPresentationResolver
      * @var array<string, bool>
      */
     private array $coreGridParentCache = array();
-
-    /**
-     * Properties carried when NO author rule declares them at all.
-     *
-     * Deliberately NOT general. Decorative paint is safe to preserve without
-     * layout or animation side effects. Color declarations also land here when
-     * their custom properties cannot be proven compatible with Gutenberg color
-     * support; carrying the authored CSS avoids activating destructive support
-     * classes without discarding the source declaration. A general "carry every
-     * leftover inline declaration" rule would also carry `animation`, `filter`
-     * and `counter-reset`, which have side effects. Conflicting declarations do
-     * not need to be on this list — a conflict is self-evidence that the author
-     * rule would otherwise reassert the opposite value.
-     *
-     * @return list<string>
-     */
-    private function inlineUnmatchedCarrierProperties(): array
-    {
-        return array(
-            'box-shadow',
-            'color',
-            'background-color',
-            'border-color',
-            'border',
-            'border-top',
-            'border-right',
-            'border-bottom',
-            'border-left',
-            'border-top-color',
-            'border-right-color',
-            'border-bottom-color',
-            'border-left-color',
-        );
-    }
-
-    /**
-     * @return list<string>
-     */
-    public function inlineGeometryProperties(): array
-    {
-        return $this->inlineGeometry()->geometryProperties();
-    }
-
-    public function hasChildOwnedPositionedOffsets(DOMElement $element): bool
-    {
-        return $this->inlineGeometry()->hasChildOwnedPositionedOffsets($element);
-    }
 
     public function styleAttributeMapper(): StyleAttributeMapper
     {
@@ -153,11 +104,11 @@ final class StyleResolver implements ElementPresentationResolver
             SourceDeclarations::parse(...),
             $this->stripFrozenHiddenState(...),
             $this->mediaTextInlineDeclarationEntries(...),
-            $this->inlineDisplayOverridesAuthorLayout(...),
-            $this->authorResolvedDisplayEstablishesFlexOrGrid(...),
-            $this->inlineAuthorOverrideDeclarations(...),
-            $this->inlineInheritedTextAlignDeclaration(...),
-            $this->inlineCustomPropertyDeclarations(...),
+            $this->inlineStyle()->inlineDisplayOverridesAuthorLayout(...),
+            $this->inlineStyle()->authorResolvedDisplayEstablishesFlexOrGrid(...),
+            $this->inlineStyle()->inlineAuthorOverrideDeclarations(...),
+            $this->typography()->inlineInheritedTextAlignDeclaration(...),
+            $this->inlineStyle()->inlineCustomPropertyDeclarations(...),
             $this->geometryStructuralPath(...),
             $this->structuralPresentationDeclarations(...),
             $this->hasConditionalStyleFamily(...),
@@ -166,6 +117,66 @@ final class StyleResolver implements ElementPresentationResolver
             $this->authorNormalDeclarationSpecificity(...),
             $this->authorImportantDeclarationSpecificity(...),
             $this->conditionalAuthorDeclaredPropertyValues(...)
+        );
+    }
+
+    /** Source image sizing and placement. */
+    public function imageBox(): ImageBoxResolver
+    {
+        return $this->imageBox ??= new ImageBoxResolver($this->session,
+            $this->cascade,
+            $this->authorViewport,
+            $this->customProperties,
+            $this->inlineGeometry(...),
+            $this->authorStructuralDeclarations(...),
+            $this->structuralPresentationDeclarations(...),
+            $this->authorDeclaredValuesAtAnyViewport(...),
+            $this->authoredControlPresentation(...),
+            $this->conditionedCustomProperties(...),
+            $this->cssDeclarationString(...),
+            $this->authorNormalDeclarationSpecificity(...),
+            $this->authorDeclaredPropertyValues(...),
+            $this->geometryStructuralPath(...),
+            $this->conditionsApplyAtReferenceViewport(...)
+        );
+    }
+
+    /** Source inline styles: geometry and positioning, display, author overrides and custom properties. */
+    public function inlineStyle(): InlineStyleResolver
+    {
+        return $this->inlineStyle ??= new InlineStyleResolver($this->session,
+            $this->context,
+            $this->customProperties,
+            $this->inlineGeometry(...),
+            $this->styleAttributeMapper(...),
+            self::stylesheetCascadeFact(...),
+            $this->declarationSequence(...),
+            $this->geometryStructuralPath(...),
+            $this->defaultTagDisplay(...),
+            $this->structuralPresentationDeclarations(...),
+            $this->authorDeclaredPropertyValues(...),
+            $this->customPropertiesReferencedByValues(...),
+            $this->presentationAttributes(...)
+        );
+    }
+
+    /** Source typography: font sizes, root font size, inherited text and font faces. */
+    public function typography(): TypographyResolver
+    {
+        return $this->typography ??= new TypographyResolver($this->session,
+            $this->cascade,
+            $this->customProperties,
+            self::stylesheetCascadeFact(...),
+            $this->applyMediaTextCascadeDeclaration(...),
+            $this->declaredPresentation(...),
+            $this->authorDeclaredPropertyValues(...),
+            $this->beforePseudoDeclarations(...),
+            $this->documentRoot(...),
+            $this->hasConditionalStyleFamily(...),
+            $this->presentationDeclarations(...),
+            $this->resolvedSvgCascadeValue(...),
+            $this->specificityResolvedPresentationStyle(...),
+            $this->structuralPresentationDeclarations(...)
         );
     }
 
@@ -271,10 +282,10 @@ final class StyleResolver implements ElementPresentationResolver
             // declares it) is left exactly as authored.
             'anchor'    => '' === $anchor ? '' : $anchor . $variantIdSuffix,
             'className' => $this->mergePresentationClassNames(
-                $this->inlineStyleDeclaresAllReset($element) ? '' : $this->context->promotedClassName(SourceDom::attr($element, 'class')),
+                $this->inlineStyle()->inlineStyleDeclaresAllReset($element) ? '' : $this->context->promotedClassName(SourceDom::attr($element, 'class')),
                 $this->editorAnchorClassName($element, '' !== $variantIdSuffix),
                 $this->viewportRootHeightClassName($element),
-                $this->inlineGeometryClassName(
+                $this->inlineStyle()->inlineGeometryClassName(
                     $element,
                     $excludedGeometryProperties,
                     $forcedGeometryProperties,
@@ -282,7 +293,7 @@ final class StyleResolver implements ElementPresentationResolver
                     $carrierOwnsInlineGeometry
                 )
             ),
-            'inlineGeometryStyle' => $this->inlineGeometryStyle($element, $excludedGeometryProperties, $forcedGeometryProperties),
+            'inlineGeometryStyle' => $this->inlineStyle()->inlineGeometryStyle($element, $excludedGeometryProperties, $forcedGeometryProperties),
             'style'     => $mapped['style'],
             'layout'    => $this->inlineGeometry()->layoutAttribute($element, $this->cssDeclarationString($declarations)),
         )), static fn ($value): bool => is_array($value) ? array() !== $value : '' !== trim((string) $value));
@@ -568,7 +579,7 @@ final class StyleResolver implements ElementPresentationResolver
         $inline = SourceDeclarations::inline($element);
         foreach (array_keys($declarations) as $property) {
             $family = ResponsivePropertyFamily::of($property);
-            if (! isset($conditionalFamilies[$family]) || $this->inlineOwnsResponsiveProperty($property, $family, $inline)) {
+            if (! isset($conditionalFamilies[$family]) || $this->inlineStyle()->inlineOwnsResponsiveProperty($property, $family, $inline)) {
                 continue;
             }
             unset($declarations[$property]);
@@ -621,7 +632,7 @@ final class StyleResolver implements ElementPresentationResolver
         $inline = SourceDeclarations::inline($element);
         foreach (array_keys($declarations) as $property) {
             $family = ResponsivePropertyFamily::of($property);
-            if (! isset($responsiveFamilies[$family]) || $this->inlineOwnsResponsiveProperty($property, $family, $inline)) {
+            if (! isset($responsiveFamilies[$family]) || $this->inlineStyle()->inlineOwnsResponsiveProperty($property, $family, $inline)) {
                 continue;
             }
             unset($declarations[$property]);
@@ -821,7 +832,7 @@ final class StyleResolver implements ElementPresentationResolver
         // their synthetic ancestry is not the original inheritance context.
         if ('mark' === strtolower($element->tagName) && 'none' === SourceDom::attr($element, 'role')) return $style;
         $declarations = SourceDeclarations::parse($style);
-        $effective = $this->withoutRedundantInheritedTypography($element, $declarations);
+        $effective = $this->typography()->withoutRedundantInheritedTypography($element, $declarations);
 
         return $effective === $declarations ? $style : $this->cssDeclarationString($effective);
     }
@@ -1190,117 +1201,6 @@ final class StyleResolver implements ElementPresentationResolver
     }
 
     /**
-     * The authored `font-size` that must be serialized inline on a text block
-     * for the authored size to win at the WordPress runtime, or '' when nothing
-     * needs baking.
-     *
-     * `classOwnedResponsiveDeclarations()` strips a static `font-size` from
-     * presentation attributes whenever any conditional (media-scoped) rule
-     * touches the `font-size` family, so media queries keep winning the
-     * cascade through author-stylesheet ownership. On heading/paragraph text
-     * blocks that ownership can hand rendering to the UNLAYERED WordPress
-     * rules a projected theme ships — `h1{font-size:inherit}` and the
-     * `.wp-block-heading` defaults. The inline declaration a typography
-     * support serializes is the only authored value that beats them.
-     *
-     * Whether ownership actually fails is a cascade question, evaluated at the
-     * desktop reference viewport:
-     *  - An UNLAYERED class rule beats the element-scoped defaults on
-     *    specificity, so ownership works and nothing is baked — unless a
-     *    media-conditional rule the desktop capture RENDERS (a mobile-first
-     *    `min-width` breakpoint) restates the property for the element. That
-     *    conditional value is the desktop truth the static base was stripped
-     *    in favour of, and it is what gets baked (`@media (max-width:…)`
-     *    overrides do not apply at the capture width, so a desktop-first
-     *    cascade keeps stylesheet ownership unchanged).
-     *  - Declarations inside a cascade `@layer` (Tailwind v4 emits every
-     *    utility inside `@layer utilities`) lose to the unlayered WordPress
-     *    rules regardless of class specificity. When every matching
-     *    declaration is layered, the desktop-evaluated winner is baked — an
-     *    unlayered rule declaring the property keeps cascade ownership and is
-     *    never overridden.
-     *
-     * Callers merge this into block attributes only when
-     * `presentationAttributes()` did not already serialize a `fontSize`, and
-     * an element whose own inline style declares `font-size` keeps that
-     * normal priority.
-     */
-    public function bakedTypographyFontSize(DOMElement $element): string
-    {
-        if ( isset(SourceDeclarations::inline($element)['font-size']) ) {
-            return '';
-        }
-
-        // Both rescue paths only exist for stylesheets that carry conditional
-        // rules or cascade layers; stylesheets without either already resolve
-        // text-block font sizes through working author-stylesheet ownership.
-        if ( array() === $this->session->sourceStyleResolutionState()->conditionalRules() && ! $this->session->sourceStyleResolutionState()->hasLayeredRules() ) {
-            return '';
-        }
-
-        return CssValueInspector::carriableDeclarationValue($this->cascadeFontSizeWinner($element));
-    }
-
-    public function responsiveTypographyClassName(DOMElement $element): string
-    {
-        if (isset(SourceDeclarations::inline($element)['font-size'])) {
-            return '';
-        }
-        $hasConditionalFontSize = false;
-        foreach ($this->session->sourceStyleResolutionState()->conditionalRules() as $rule) {
-            if (isset($rule['declarations']['font-size'])) {
-                $hasConditionalFontSize = true;
-                break;
-            }
-        }
-        if (!$hasConditionalFontSize) {
-            return '';
-        }
-
-        $declared = $this->declaredPresentation($element, 'font-size');
-        if (!$declared->isConditional()) {
-            return '';
-        }
-
-        $sequence = $this->fontSizeSequence($element);
-        $fact = self::stylesheetCascadeFact(...);
-        $baseEntry = null;
-        foreach ($sequence as $entry) {
-            if (array() !== $entry['queries']) {
-                continue;
-            }
-            if (null === $baseEntry || CssCascade::wins($fact($entry), $fact($baseEntry))) {
-                $baseEntry = $entry;
-            }
-        }
-        $conditional = array();
-        foreach ($sequence as $entry) {
-            if (array() === $entry['queries'] || (null !== $baseEntry && !CssCascade::wins($fact($entry), $fact($baseEntry)))) {
-                continue;
-            }
-            $value = $this->carriedFontSizeValue($entry);
-            if ('' !== $value) {
-                $conditional[implode('{', $entry['queries'])] = $value;
-            }
-        }
-        $base = null === $baseEntry ? '' : $this->carriedFontSizeValue($baseEntry);
-        $restatesImportant = null !== $baseEntry && $baseEntry['important'];
-        if (('' === $base && array() === $conditional) || (array() === $conditional && !$restatesImportant && (null === $baseEntry || null === $baseEntry['layer']))) {
-            return '';
-        }
-
-        // The class names its rules, not its element: every element carrying
-        // the same responsive sizes shares one class and one emitted rule set.
-        $className = 'blocks-engine-responsive-typography-' . substr(hash(
-            'sha256',
-            $base . "\n" . serialize($conditional)
-        ), 0, 12);
-        $this->session->generatedSupportStylesheetState()->registerResponsiveTypography($className, $base, $conditional);
-
-        return $className;
-    }
-
-    /**
      * Preserve layered responsive margin winners on the emitted block root.
      * WordPress layout defaults are unlayered and therefore outrank normal
      * author declarations retained inside a named cascade layer.
@@ -1469,86 +1369,6 @@ final class StyleResolver implements ElementPresentationResolver
         }
 
         return $entries;
-    }
-
-    /**
-     * @return list<array{value: string, queries: list<string>, layer: string|null, layerRank: int|null, important: bool, order: int, specificity: array<int, int>}>
-     */
-    private function fontSizeSequence(DOMElement $element): array
-    {
-        $entries = array();
-        foreach ($this->session->sourceStyleResolutionState()->matchingRulesInCascadeOrder($element, 'static-conditional') as $index => $rule) {
-            $declared = trim((string) ($rule['declarations']['font-size'] ?? ''));
-            $selector = (string) ($rule['selector'] ?? '');
-            if ('' === $declared) {
-                continue;
-            }
-            $conditions = array_map('trim', $rule['conditions'] ?? array());
-            $entries[] = array(
-                'value' => $declared,
-                'queries' => array_values(array_filter(
-                    $conditions,
-                    static fn (string $condition): bool => 1 !== preg_match('/^@layer\b/i', $condition)
-                )),
-                'layer' => $rule['layer'] ?? null,
-                'layerRank' => $rule['layerRank'] ?? null,
-                'important' => CssValueInspector::isImportant($declared),
-                'order' => (int) ($rule['cascadeOrder'] ?? $index),
-                'specificity' => $this->cascade->specificity($selector),
-            );
-        }
-
-        return $entries;
-    }
-
-    /** @param array{value: string, important: bool} $entry */
-    private function carriedFontSizeValue(array $entry): string
-    {
-        $value = CssValueInspector::carriableDeclarationValue($entry['value']);
-
-        return '' === $value || !$entry['important'] ? $value : $value . ' !important';
-    }
-
-    /**
-     * The cascade-winning authored `font-size` for an element, evaluated at
-     * the desktop reference viewport and restricted to declarations that
-     * cannot win the WordPress runtime cascade through stylesheet ownership.
-     *
-     * @return string
-     */
-    private function cascadeFontSizeWinner(DOMElement $element): string
-    {
-        $declared  = $this->declaredPresentation($element, 'font-size');
-        $unlayered = $declared->unlayered();
-        $layered   = $declared->layered();
-
-        // An unlayered conditional rule the desktop capture renders is the
-        // desktop truth the static base was stripped in favour of. It has to be
-        // a conditioned declaration that wins, not merely a winner alongside
-        // some unrelated breakpoint.
-        $applyingConditional = $unlayered->conditionalOnly()->resolvedValue();
-        if ( '' !== $applyingConditional && $applyingConditional === $unlayered->resolvedValue() ) {
-            return $applyingConditional;
-        }
-
-        // An unlayered declaration keeps cascade ownership and is never
-        // overridden, so nothing needs baking; neither does an element the
-        // stylesheet never gives a layered size.
-        if ( ! $unlayered->isEmpty() || $layered->isEmpty() ) {
-            return '';
-        }
-
-        // A responsive authored `font-size` is a set of viewport-specific values,
-        // not one value. Baking freezes the reference viewport's winner into an
-        // unconditional inline style that then wins at every width, so a phone
-        // renders the desktop size. The author's own breakpoints stay in the
-        // projected stylesheet and keep resolving per viewport, so responsive
-        // typography is left to them.
-        if ( $layered->isConditional() ) {
-            return '';
-        }
-
-        return $layered->resolvedValue();
     }
 
     /**
@@ -1743,18 +1563,6 @@ final class StyleResolver implements ElementPresentationResolver
     }
 
     /**
-     * @param array<string, string> $inline
-     */
-    public function inlineOwnsResponsiveProperty(string $property, string $family, array $inline): bool
-    {
-        if (isset($inline[$property])) {
-            return true;
-        }
-
-        return $property !== $family && isset($inline[$family]);
-    }
-
-    /**
      * Declarations the source stylesheet authors for an element, in any
      * condition: the resting cascade, or else every matched conditional rule.
      * A control styled only inside a media query or a device-gated stylesheet
@@ -1822,43 +1630,7 @@ final class StyleResolver implements ElementPresentationResolver
     }
 
     /** Longhands an ordinary `font` shorthand sets (and resets). */
-    private const FONT_SHORTHAND_LONGHANDS = array( 'font-style', 'font-variant', 'font-weight', 'font-size', 'line-height', 'font-family' );
-
-    /**
-     * The `font` shorthand that decides the element's resting font longhand when
-     * that shorthand could not be expanded at parse time (`font: var(--type)`,
-     * a system font), or null when the requested longhand or nothing
-     * decides it. Such a shorthand is invisible to the classified cascade, yet
-     * it resets longhands the element would otherwise inherit. The value is
-     * returned as authored, before custom-property substitution.
-     */
-    public function restingFontShorthand(DOMElement $element, string $property = 'font-family'): ?string
-    {
-        $cascade = array();
-        $sequence = 0;
-        $apply = function (string $kind, string $value, bool $inline, array $specificity, ?int $layer) use (&$cascade, &$sequence, $property): void {
-            $this->applyMediaTextCascadeDeclaration($cascade, $property, $kind . ':' . $value, $inline, $specificity, ++$sequence, $layer);
-        };
-        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'static') as $rule ) {
-            if ( ! empty($rule['conditions']) && ! $this->cascade->conditionsApplyAtViewport($rule['conditions'], self::DESKTOP_REFERENCE_WIDTH) ) {
-                continue;
-            }
-            $specificity = $this->cascade->specificity((string) $rule['selector']);
-            // Apply the rule's shorthand and longhand in authored order.
-            $entries = array();
-            if ( isset($rule['declarations'][$property]) ) $entries[] = array( 'longhand', (string) $rule['declarations'][$property] );
-            if ( isset($rule['pendingFont']) ) {
-                $font = array( 'font', (string) $rule['pendingFont'] );
-                if ( ! in_array($property, $rule['pendingFontFollowingProperties'] ?? array(), true) ) $entries[] = $font; else array_unshift($entries, $font);
-            }
-            foreach ( $entries as [$kind, $value] ) $apply($kind, $value, false, $specificity, $rule['layerRank'] ?? null);
-        }
-        foreach ( SourceDeclarations::inline($element) as $inlineProperty => $value ) {
-            if ( $property === $inlineProperty || 'font' === $inlineProperty ) $apply('font' === $inlineProperty ? 'font' : 'longhand', (string) $value, true, array( PHP_INT_MAX, PHP_INT_MAX, PHP_INT_MAX ), null);
-        }
-        $winner = (string) ( $cascade[$property]['value'] ?? '' );
-        return str_starts_with($winner, 'font:') ? substr($winner, 5) : null;
-    }
+    public const FONT_SHORTHAND_LONGHANDS = array( 'font-style', 'font-variant', 'font-weight', 'font-size', 'line-height', 'font-family' );
 
     /**
      * Whether an interaction-state rule (`:hover`, `:focus`, `:focus-visible`,
@@ -1913,296 +1685,6 @@ final class StyleResolver implements ElementPresentationResolver
         }
 
         return $winner;
-    }
-
-    /**
-     * Core supports cannot serialize arbitrary box dimensions. Keep only source
-     * inline geometry in a generated stylesheet; class-owned declarations are
-     * already retained by author stylesheet materialization.
-     */
-    public function inlineGeometryClassName(
-        DOMElement $element,
-        array $excludedProperties = array(),
-        array $forcedProperties = array(),
-        array $forcedDeclarations = array(),
-        bool $carrierOwnsInlineGeometry = false,
-        bool $buttonLinkShadow = false
-    ): string {
-        $carrier = $this->inlineGeometry()->className(
-            $element,
-            $excludedProperties,
-            $forcedProperties,
-            $forcedDeclarations,
-            $carrierOwnsInlineGeometry,
-            false,
-            $buttonLinkShadow
-        );
-
-        return SourceDom::mergeClassNames(
-            $carrier,
-            $this->conditionalInlinePositioningClassName($element, $excludedProperties, $forcedProperties)
-        );
-    }
-
-    /**
-     * A media-owned containing block proves inline absolute placement only in
-     * that condition. Keep those source conditions with the child's offsets;
-     * never turn a reference-width observation into an unconditional layer.
-     *
-     * @param array<int, string> $excludedProperties
-     * @param array<int, string> $forcedProperties
-     */
-    private function conditionalInlinePositioningClassName(DOMElement $element, array $excludedProperties, array $forcedProperties): string
-    {
-        if (array() === $this->session->sourceStyleResolutionState()->conditionalRules()) return '';
-        $inline = SourceDeclarations::parse(SourceDom::attr($element, 'style'));
-        if ('absolute' !== CssValueInspector::comparable((string) ($inline['position'] ?? ''))
-            || in_array('position', array_merge($excludedProperties, $forcedProperties), true)
-            || $this->inlineGeometry()->inlineDeclaresPositioning($element, $inline)
-        ) return '';
-        if (!CssValueInspector::isImportant((string) $inline['position'])) {
-            foreach ($this->declarationSequence($element, 'position') as $entry) {
-                if ($entry['important'] && 'absolute' !== CssValueInspector::comparable($entry['value'])) return '';
-            }
-        }
-
-        $placement = array();
-        foreach (array('position', 'top', 'right', 'bottom', 'left', 'inset', 'z-index') as $property) {
-            if (in_array($property, $excludedProperties, true)) continue;
-            $value = CssValueInspector::carriableDeclarationValue((string) ($inline[$property] ?? ''));
-            if ('' !== $value) $placement[$property] = $value;
-        }
-        $fact = static fn (array $entry): array => self::stylesheetCascadeFact($entry);
-        $positionedValues = array('relative', 'absolute', 'fixed', 'sticky');
-        for ($parent = $element->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode) {
-            if (in_array(strtolower($parent->tagName), array('body', 'html'), true)) break;
-            // Inline ancestor positioning already owns its cascade. Do not
-            // infer a replacement winner from stylesheet conditions alone.
-            if (isset(SourceDeclarations::parse(SourceDom::attr($parent, 'style'))['position'])) continue;
-            $base = null;
-            $conditional = array();
-            foreach ($this->declarationSequence($parent, 'position') as $entry) {
-                if (array() === $entry['queries']) {
-                    if (null === $base || CssCascade::wins($fact($entry), $fact($base))) $base = $entry;
-                    continue;
-                }
-                $key = serialize($entry['queries']);
-                if (!isset($conditional[$key]) || CssCascade::wins($fact($entry), $fact($conditional[$key]))) $conditional[$key] = $entry;
-            }
-            $conditional = array_values(array_filter($conditional, static fn (array $entry): bool => null === $base || CssCascade::wins($fact($entry), $fact($base))));
-            $positioned = array_filter($conditional, static fn (array $entry): bool => in_array(CssValueInspector::comparable($entry['value']), $positionedValues, true));
-            if (array() === $positioned) continue;
-            // Same generated selector for every condition: replay cascade
-            // losers first so overlapping conditions retain the source winner.
-            usort($conditional, static function (array $left, array $right) use ($fact): int {
-                $leftWins = CssCascade::wins($fact($left), $fact($right));
-                $rightWins = CssCascade::wins($fact($right), $fact($left));
-                return $leftWins === $rightWins ? $left['order'] <=> $right['order'] : ($leftWins ? 1 : -1);
-            });
-            $className = 'blocks-engine-conditional-inline-position-' . substr(hash('sha256', $this->geometryStructuralPath($element) . serialize($placement) . serialize($conditional)), 0, 12);
-            $rules = array();
-            foreach ($conditional as $entry) {
-                $isPositioned = in_array(CssValueInspector::comparable($entry['value']), $positionedValues, true);
-                $declarations = $isPositioned ? $placement : array('position' => 'static', 'inset' => 'auto');
-                $body = array();
-                foreach ($declarations as $property => $value) $body[] = $property . ':' . $value . ' !important';
-                $rule = '.' . $className . '{' . implode(';', $body) . '}';
-                foreach (array_reverse($entry['queries']) as $query) $rule = $query . '{' . $rule . '}';
-                $rules[] = $rule;
-            }
-            $this->session->layoutGeometryState()->registerRule($className, implode("\n", $rules));
-            return $className;
-        }
-        return '';
-    }
-
-    /**
-     * A generated carrier class restating only the element's inline background
-     * paint, for empty source containers kept as visual boundaries. '' when the
-     * inline style paints no image.
-     */
-    public function emptyElementBackgroundCarrierClassName(DOMElement $element, bool $nativeBackgroundColor = false): string
-    {
-        return $this->inlineGeometry()->emptyElementBackgroundCarrierClassName($element, $nativeBackgroundColor);
-    }
-
-    /** Restate source caption margins that differ from core/image's defaults. */
-    public function imageCaptionMarginClassName(DOMElement $caption): string
-    {
-        $declarations = $this->authorStructuralDeclarations($caption);
-        $margins = array('top' => '0', 'bottom' => '0');
-        foreach ($declarations as $property => $value) {
-            $value = trim(CssValueInspector::withoutImportant($value));
-            if ('margin' === $property) {
-                $sides = CssValueInspector::expandBoxShorthand($value);
-                $margins = array('top' => $sides[0], 'bottom' => $sides[2]);
-            } elseif (in_array($property, array('margin-top', 'margin-bottom'), true)) {
-                $margins[substr($property, 7)] = $value;
-            }
-        }
-        $restatements = array();
-        foreach (array('top' => '.5em', 'bottom' => '1em') as $side => $default) {
-            $value = $margins[$side];
-            if (in_array($value, array('initial', 'unset', 'revert', 'revert-layer'), true)) {
-                $value = '0';
-            }
-            $comparable = preg_replace('/^0\./', '.', CssValueInspector::comparable($value));
-            if ($comparable !== $default) {
-                $restatements[] = 'margin-' . $side . ':' . $value;
-            }
-        }
-        if (array() === $restatements) {
-            return '';
-        }
-        $className = $this->session->layoutGeometryState()->allocateCarrier($this->geometryStructuralPath($caption) . "\nimage-caption-margin\n" . implode(';', $restatements));
-        // The figure's carrier plus the caption type outranks core's single
-        // class + :where(figcaption), without !important or load-order reliance.
-        $this->session->layoutGeometryState()->registerRule($className, '.' . $className . ' figcaption{' . implode(';', $restatements) . '}');
-        return $className;
-    }
-
-    /** Carry box spacing lost on a display:contents synthetic image figure. */
-    public function syntheticFlexImageBoxClassName(DOMElement $image): string
-    {
-        return $this->inlineGeometry()->syntheticFlexImageBoxClassName(
-            $image,
-            $this->imageAutoWidthResolvesToIntrinsicWidth($image) ? array( 'width' ) : array()
-        );
-    }
-
-    /**
-     * An authored `width:auto` that only restates the image's natural width.
-     *
-     * With no width/height attribute and no constrained height axis or ratio,
-     * a replaced element's `width:auto` resolves to its intrinsic width once
-     * loaded. WordPress renders the attachment's own width/height attributes,
-     * which already say that width before the bitmap arrives. Restating
-     * `width:auto` would override those attributes and leave a lazy image
-     * without a used size (0x0) until it loads.
-     */
-    public function imageAutoWidthResolvesToIntrinsicWidth(DOMElement $image): bool
-    {
-        if ( 'img' !== strtolower($image->tagName) || $image->hasAttribute('width') || $image->hasAttribute('height') ) {
-            return false;
-        }
-        $declarations = $this->imageShapeDeclarations($image);
-        if ( ! isset($declarations['width']) || 'auto' !== CssValueInspector::comparable(CssValueInspector::withoutImportant((string) $declarations['width']['value'])) ) {
-            return false;
-        }
-        if ( $this->imageAxisVariesByViewport($image, 'width') ) {
-            return false;
-        }
-        foreach ( array( 'height', 'min-height', 'max-height', 'aspect-ratio' ) as $property ) {
-            if ( '' !== $this->comparableImageShapeConstraintValue($declarations, $property) ) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /**
-     * Inline background declarations an `<img>` paints in its own box.
-     *
-     * A source image can paint its picture as an inline background over a
-     * transparent placeholder `src` (an atlas or sprite photo positioned and
-     * scaled into the box). The painted image and the position and size that
-     * crop it belong to the image's box. core/image saves className on the
-     * figure, whose box can differ from the image's (author rules size and
-     * offset the leaf), so these declarations ride the leaf together rather
-     * than the figure, and the background image keeps its rewritten asset URL.
-     *
-     * @return list<string>
-     */
-    public function imageLeafBackgroundProperties(DOMElement $image): array
-    {
-        if ( 'img' !== strtolower($image->tagName) ) {
-            return array();
-        }
-        $declarations = SourceDeclarations::inline($image);
-        $paint = ($declarations['background-image'] ?? '') . ' ' . ($declarations['background'] ?? '');
-        if ( 1 !== preg_match('/\b(?:url|image-set|[a-z-]*gradient)\s*\(/i', $paint) ) {
-            return array();
-        }
-
-        return array_values(array_intersect($this->inlineGeometry()->backgroundCarrierProperties(), array_keys($declarations)));
-    }
-
-    /**
-     * Carry runtime-authored inline image placement on the native image leaf.
-     *
-     * When the image keeps its source figure, the figure block is that box,
-     * not the image, so the image's own relative offsets have no other
-     * carrier. A relatively positioned image (a focal-point crop that shifts
-     * the image inside its clipping frame, `position:relative;top:-156px`)
-     * keeps those offsets on the leaf. Without a source figure the synthetic
-     * figure takes the image's positioning instead.
-     */
-    public function imageLeafPlacementClassName(DOMElement $image, bool $sourceFigure = false): string
-    {
-        $declarations = SourceDeclarations::inline($image);
-        $placement = array_merge(
-            array_keys(array_filter($declarations, NativeImageLeafPresentation::isPlacementProperty(...), ARRAY_FILTER_USE_KEY)),
-            $this->imageLeafBackgroundProperties($image)
-        );
-        $overrides = array();
-        if ( $sourceFigure ) {
-            $position = CssValueInspector::declared($declarations, 'position');
-            if ( '' === $position ) {
-                $position = CssValueInspector::comparable((string) ($this->structuralPresentationDeclarations($image)['position'] ?? ''));
-            }
-            if ( 'relative' === $position ) {
-                $placement = array_merge($placement, array_keys(array_intersect_key(
-                    $declarations,
-                    array_flip(array( 'position', 'top', 'right', 'bottom', 'left', 'inset' ))
-                )));
-                $overrides = $this->fluidCropOffsets($image, $declarations);
-            }
-        }
-        if ( array() === $placement ) {
-            return '';
-        }
-        return $this->inlineGeometry()->className($image, array_values(array_diff(array_keys($declarations), $placement)), $placement, array(), false, true, false, $overrides);
-    }
-
-    /**
-     * Re-express a cover crop's captured pixel offsets for every viewport.
-     *
-     * A crop runtime (Squarespace's `content-fill`) sizes the image to cover
-     * its clipping frame with viewport units (`height:max(449px, 66.64vw)`)
-     * and writes the offset that centres the focal point as pixels measured
-     * at the capture width (`top:-226.312px`). Those pixels are only right at
-     * that width: narrower, the frame is covered horizontally and the image
-     * must shift left with no vertical offset. The runtime offset is
-     * `-clamp(0, focal * size - frame / 2, size - frame)`, which CSS states
-     * directly with the frame as the percentage basis of `top`/`left`.
-     *
-     * @param array<string, string> $declarations
-     * @return array<string, string>
-     */
-    private function fluidCropOffsets(DOMElement $image, array $declarations): array
-    {
-        $focal = array_map('trim', explode(',', $image->getAttribute('data-image-focal-point')));
-        $overrides = array();
-        foreach (array( 'left' => array( 'width', 'right', 0 ), 'top' => array( 'height', 'bottom', 1 ) ) as $offset => [$size, $opposite, $axis]) {
-            $value = CssValueInspector::comparable(CssValueInspector::withoutImportant((string) ($declarations[$offset] ?? '')));
-            $extent = CssValueInspector::comparable(CssValueInspector::withoutImportant((string) ($declarations[$size] ?? '')));
-            if (
-                1 !== preg_match('/^(?:0|-?(?:\d+|\d*\.\d+)px)$/', $value)
-                || 0.0 < (float) $value
-                || isset($declarations[$opposite])
-                || 1 !== preg_match('/\d(?:[sld]?v[whib]|[sld]?vmin|[sld]?vmax)\b/', $extent)
-                || 1 !== preg_match('/^[\d\s.,+\-*\/a-z()]+$/', $extent)
-                || str_contains($extent, '%')
-            ) {
-                continue;
-            }
-            $point = isset($focal[$axis]) && is_numeric($focal[$axis]) ? max(0.0, min(1.0, (float) $focal[$axis])) : 0.5;
-            $point = rtrim(rtrim(number_format($point, 4, '.', ''), '0'), '.');
-            $point = '' === $point ? '0' : $point;
-            $overrides[$offset] = 'calc(-1 * clamp(0px, ' . $point . ' * ' . $extent . ' - 50%, ' . $extent . ' - 100%))';
-        }
-
-        return $overrides;
     }
 
     /** @param array<string, string> $declarations */
@@ -2276,475 +1758,6 @@ final class StyleResolver implements ElementPresentationResolver
     }
 
     /**
-     * A source image laid out as a flex or grid item. Its core/image figure
-     * becomes `display:contents` so the image keeps that item box.
-     */
-    public function imageIsFlexOrGridItem(DOMElement $image): bool
-    {
-        $parent = $image->parentNode;
-        if ( ! $parent instanceof DOMElement ) {
-            return false;
-        }
-
-        // An absolutely positioned child is out of flow, not a flex/grid item.
-        // Its figure carries the author's positioned geometry, so it must keep
-        // a real box instead of the transparent flex-item treatment.
-        $position = CssValueInspector::comparable((string) ($this->structuralPresentationDeclarations($image)['position'] ?? ''));
-        if ( in_array($position, array( 'absolute', 'fixed' ), true) ) {
-            return false;
-        }
-
-        // A responsive capture states each document's layout only inside its
-        // media condition, so the parent is a flex item container whenever any
-        // viewport says so. Where it is plain flow instead, the figure's
-        // `display:contents` still leaves the image in its parent as the
-        // source had it.
-        $displays = $this->authorDeclaredValuesAtAnyViewport($parent, array( 'display' ))['display'] ?? array();
-        $displays[] = (string) ($this->structuralPresentationDeclarations($parent)['display'] ?? '');
-        foreach ( $displays as $display ) {
-            if ( in_array(CssValueInspector::comparable($display), array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true) ) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * Whether source conditions own this image axis. Conditional declarations
-     * stay in CSS even when desktop and mobile reference samples agree.
-     */
-    public function imageAxisVariesByViewport(DOMElement $image, string $property): bool
-    {
-        // Sampling two viewports misses intermediate breakpoints and cannot
-        // evaluate container/supports queries. Any conditional declaration owns
-        // this axis in CSS; it must never become a native inline dimension.
-        foreach ($this->session->sourceStyleResolutionState()->matchingRules($image, 'image-shape') as $rule) {
-            if ($property !== ($rule['property'] ?? '')) continue;
-            // A print or speech rule (`@media print{img{max-width:100%}}`)
-            // never draws a screen box, so it is not a viewport variant.
-            foreach ($rule['conditions'] ?? array() as $condition) {
-                if (preg_match('/^@media\s*(.*)$/is', trim($condition), $media) && ! MediaCondition::targetsScreen($media[1])) {
-                    continue 2;
-                }
-            }
-            foreach ($rule['conditions'] ?? array() as $condition) {
-                if (! preg_match('/^@layer\b/i', trim($condition))) return true;
-            }
-        }
-        $desktop = CssValueInspector::comparable(CssValueInspector::withoutImportant($this->authorViewport->reference($image, array( $property ))[$property] ?? ''));
-        $mobile = CssValueInspector::comparable(CssValueInspector::withoutImportant($this->authorViewport->collapsed($image, array( $property ))[$property] ?? ''));
-
-        return $desktop !== $mobile;
-    }
-
-    /**
-     * Whether the source image's width is `auto` only because nothing sized it,
-     * while its height is limited.
-     *
-     * WordPress adds the attachment's width and height attributes to a Media
-     * Library image when it renders. The source image had none, so the browser
-     * derived its width from the limited height. The added width would instead
-     * be limited on its own and distort the image.
-     *
-     * @param array<string, array<string, mixed>> $declarations
-     */
-    private function imageWidthFollowsClampedHeight(DOMElement $image, array $declarations): bool
-    {
-        if ($image->hasAttribute('width') || isset($declarations['width'])) {
-            return false;
-        }
-        foreach (array('height', 'max-height') as $property) {
-            if ('' !== $this->comparableImageShapeConstraintValue($declarations, $property)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * A source `<img>` box constrained by author CSS `min-width`/`max-width`/
-     * `min-height`/`max-height` — properties core/image cannot express as a
-     * native block attribute at all — or by a `width`/`height` the caller's
-     * own native width/height resolution above could not carry as one.
-     *
-     * core/image's save() puts `className` on the generated `<figure>` — or,
-     * when the source `<img>` is itself the anchor of a link, on the same
-     * figure one level further out — never on the descendant `<img>` that
-     * actually paints. An author class establishing this box therefore sizes
-     * a box nothing renders, and the image falls back to its intrinsic
-     * width/height attributes. This carries the resolved box through the
-     * same be-inline-geometry primitive {@see
-     * SvgMaterializer::inlineSvgImageAttributesFromMarkup()} already uses for
-     * a materialized inline SVG's box (see also #1624 for the analogous
-     * button-icon failure this mirrors), targeting a descendant `img`
-     * selector so it reaches the `<img>` whether or not a source `<a>`
-     * still sits between the figure and it.
-     *
-     * A `width`/`height` this resolves is a safety net only: it fires
-     * exclusively when the caller's own native attribute for that axis is
-     * still empty (and, for height, no native aspectRatio already implies
-     * it), so an already-successful native width/height/aspectRatio/scale
-     * carry is left untouched.
-     *
-     * `$widthResolvesToAuto`/`$heightResolvesToAuto` cover the remaining gap
-     * on the free axis of a class-sized image (e.g. Tailwind's `h-10 w-auto
-     * max-w-[200px]`): when {@see
-     * ImageDimensionResolver::authorResolvesDimensionToAuto()} already
-     * suppressed the caller's native attribute for that axis because the
-     * author explicitly resolved it to `auto`, this box is the only place
-     * left to say so, or the axis is left unstated and falls to whichever
-     * `width`/`height` WordPress core's OWN block-library stylesheet happens
-     * to declare for `.wp-block-image img` in that rendering context —
-     * `width:auto` on the frontend (matching the author by accident) but
-     * `width:100%` in the editor canvas (stretching the image to fill the
-     * figure, then clamped by max-width instead of derived from height and
-     * the intrinsic aspect ratio). Restating the author's own `auto` here
-     * makes the box identical in both contexts instead of depending on which
-     * context-specific core default happens to agree with it. This reuses
-     * the same author-stated-auto detection the caller already ran to
-     * suppress the native attribute, rather than re-deriving it from the
-     * declarations a second time.
-     *
-     * The box also neutralizes core block-library's responsive
-     * `.wp-block-image img{max-width:100%}` clamp when the source leaves
-     * max-width at its initial `none` AND the width is derived -- not
-     * carried --: no native width while the height is fixed or viewport-scoped, so the browser
-     * sizes the width from that height through the aspect (or intrinsic)
-     * ratio. There the clamp is what distorts or crops the image (issue
-     * #3320); an image the source itself clamps keeps core's default.
-     */
-    public function imageBoxConstraintClassName(
-        DOMElement $image,
-        string $nativeWidth,
-        string $nativeHeight,
-        bool $hasNativeAspectRatio,
-        bool $widthResolvesToAuto = false,
-        bool $heightResolvesToAuto = false,
-        ?DOMElement $figure = null
-    ): string {
-        $declarations = $this->imageShapeDeclarations($image);
-        $box = array();
-        foreach (array('width', 'min-width', 'max-width') as $property) {
-            if ('width' === $property) {
-                if ('' !== $nativeWidth || $this->imageAxisVariesByViewport($image, $property)) {
-                    continue;
-                }
-                if ($this->imageAutoWidthResolvesToIntrinsicWidth($image)) {
-                    // The rendered width attribute already states this box.
-                    continue;
-                }
-                if ($widthResolvesToAuto || $this->imageWidthFollowsClampedHeight($image, $declarations)) {
-                    $box['width'] = 'auto';
-                    continue;
-                }
-            }
-            $value = $this->comparableImageShapeConstraintValue($declarations, $property);
-            if ('' !== $value) {
-                $box[$property] = $value;
-            }
-        }
-        foreach (array('height', 'min-height', 'max-height') as $property) {
-            if ('height' === $property) {
-                if ('' !== $nativeHeight || $hasNativeAspectRatio || $this->imageAxisVariesByViewport($image, $property)) {
-                    continue;
-                }
-                if ($heightResolvesToAuto) {
-                    $box['height'] = 'auto';
-                    continue;
-                }
-            }
-            $value = $this->comparableImageShapeConstraintValue($declarations, $property);
-            if ('' !== $value) {
-                $box[$property] = $value;
-            }
-        }
-        // The source image's preferred ratio belongs to the painting <img>,
-        // never core/image's container-wide <figure>. Native crop promotion
-        // already carries it; otherwise preserve it here, including free axes.
-        if (! $hasNativeAspectRatio && ($declarations['aspect-ratio']['inline'] ?? false)) {
-            $aspectRatio = $this->comparableImageShapeConstraintValue($declarations, 'aspect-ratio');
-            if ('' !== $aspectRatio) {
-                $box['aspect-ratio'] = $aspectRatio;
-            }
-        }
-        // Core block-library CSS clamps every image with
-        // `.wp-block-image img{max-width:100%}`. That clamp assumes the source
-        // clamps too. When the source's computed max-width is the initial
-        // `none` -- no author rule constrains the image -- and the width is
-        // not carried natively while a definite height is carried (or the
-        // width is viewport-derived), the browser derives the width from
-        // that height through the aspect (or intrinsic)
-        // ratio, exactly as the source did; core's clamp is then the one
-        // declaration that breaks the box, because it snaps the width to the
-        // container while the height stays fixed, distorting or cropping the
-        // image (`height:82px;width:auto;aspect-ratio:82/82;object-fit:cover`
-        // in a 69px container renders 69x82 instead of the source's 82x82).
-        // Restate the source's `none` on the carrier so the derived width
-        // keeps overflowing the way the source let it. An image the source
-        // itself clamps (an author `max-width`, or a carried width such as
-        // `width:100%`) keeps core's responsive default untouched. Percentage
-        // heights depend on the containing block and may become auto when
-        // positioning moves to a wrapper; they must not lift the clamp.
-        // An inline definite width the source does not clamp (a focal-point
-        // crop sized `width:1440px` or `width:max(674px, 100vw)` inside a
-        // narrower clipping frame) overflowed its container the same way.
-        if (
-            (('' === $nativeWidth
-                && (1 === preg_match('/^(?:\d+|\d*\.\d+)(?:px|em|rem|ch|ex|cap|ic|lh|rlh|cm|mm|q|in|pt|pc|[sld]?v[whib]|[sld]?vmin|[sld]?vmax)?$/i', $nativeHeight)
-                    || $this->imageHasViewportDerivedWidth($image)))
-                || $this->imageInlineWidthIsDefinite($declarations))
-            && ! isset($box['max-width'])
-            && ! $this->imageAxisVariesByViewport($image, 'max-width')
-            && $this->imageComputedMaxWidthIsNone($declarations)
-        ) {
-            $box['max-width'] = 'none';
-        }
-        $box = array_merge($box, $this->flattenedImageFrameBox($image, $figure));
-        if (array() === $box) {
-            return '';
-        }
-
-        // Stylesheet declarations already reach the image through projection.
-        // Replaying a reference-viewport winner here would escape its layer,
-        // conditions and source order. Only inline values and structural
-        // defaults (properties absent from the source cascade) need a carrier.
-        foreach ($box as $property => $value) {
-            if (isset($declarations[$property]) && ! ($declarations[$property]['inline'] ?? false)
-                && CssValueInspector::comparable((string) $declarations[$property]['value']) === CssValueInspector::comparable($value)) {
-                unset($box[$property]);
-            }
-        }
-        if (array() === $box) return '';
-        ksort($box);
-        $declarationList = array();
-        $inlineDeclarationList = array();
-        $inlineProperties = array();
-        foreach ($box as $property => $value) {
-            $sourceImportant = (bool) ($declarations[$property]['important'] ?? false);
-            $important = $sourceImportant && ! CssValueInspector::isImportant($value) ? '!important' : '';
-            if (($declarations[$property]['inline'] ?? false) && ! $sourceImportant) {
-                $inlineDeclarationList[] = $property . ':' . $value;
-                $inlineProperties[] = $property;
-                continue;
-            }
-            $declarationList[] = $property . ':' . $value . $important;
-        }
-        $signature = $this->geometryStructuralPath($image) . "\nimage-box-constraint\n" . implode(';', array_merge($declarationList, $inlineDeclarationList));
-        $className = $this->session->layoutGeometryState()->allocateCarrier($signature);
-        $rules = array() === $declarationList ? '' : '.' . $className . ' img{' . implode(';', $declarationList) . '}';
-        if (array() !== $inlineDeclarationList) {
-            // A source inline declaration outranks every normal author rule.
-            // Projection moves an author image rule's subject onto the figure
-            // and adds the leaf step (`.photo{}` becomes
-            // `.photo.wp-block-image>img`, one class and one type more), so the
-            // carrier must out-specify the source rule by more than that.
-            [$ids, $classes] = $this->authorNormalDeclarationSpecificity($image, $inlineProperties);
-            $compound = 0 < $ids
-                ? '.' . $className . ':is(.' . $className . ',' . str_repeat('#' . $className, $ids + 1) . ')'
-                : str_repeat('.' . $className, $classes + 1);
-            $rules .= ':root ' . $compound . ' img{' . implode(';', $inlineDeclarationList) . '}';
-        }
-        $this->session->layoutGeometryState()->registerRule($className, $rules);
-
-        return $className;
-    }
-
-    /**
-     * Image lowering removes the frame between a source figure and its image.
-     * Preserve its overflow on the replacement figure, including conditional
-     * rules: this is a source sizing constraint, not a default for all grids.
-     */
-    public function flattenedImageFrameOverflowClassName(DOMElement $image, ?DOMElement $figure): string
-    {
-        $frame = $image->parentNode;
-        if (! $figure instanceof DOMElement || ! $frame instanceof DOMElement
-            || $frame->isSameNode($figure) || ! $frame->parentNode?->isSameNode($figure)) {
-            return '';
-        }
-        $properties = array('overflow', 'overflow-x', 'overflow-y');
-        $groups = $this->authoredControlPresentation($frame, $properties);
-        if (array() === array_filter($groups)) return '';
-        $className = $this->session->layoutGeometryState()->allocateCarrier(
-            'flattened-image-frame-overflow:' . ($frame->getNodePath() ?? '') . serialize($groups)
-        );
-        $rules = '';
-        foreach ($groups as $conditions => $values) {
-            if (array() === $values) continue;
-            $stack = '' === $conditions ? array() : explode('{', $conditions);
-            foreach ($values as $property => $value) {
-                $values[$property] = $this->customProperties->expand($value, $this->conditionedCustomProperties($value, $frame, $stack));
-            }
-            $rule = '.' . $className . '{' . $this->cssDeclarationString($values) . '}';
-            foreach (array_reverse($stack) as $condition) {
-                $rule = $condition . '{' . $rule . '}';
-            }
-            $rules .= $rule;
-        }
-        $this->session->layoutGeometryState()->registerRule($className, $rules);
-        return $className;
-    }
-
-    /**
-     * A collapsed media frame is the image's reference box, not the figure's:
-     * putting its ratio on the figure would include the caption in the crop.
-     * For a filling image the same box can live on the replaced element. Its
-     * padding/background form the frame and object-fit paints in the content
-     * box (including the centering of a flex frame), without changing save HTML.
-     * Native image emission also uses this result to leave height to the frame:
-     * the source percentage refers to the removed wrapper, not the figure.
-     *
-     * @return array<string, string>
-     */
-    public function flattenedImageFrameBox(DOMElement $image, ?DOMElement $figure): array
-    {
-        $frame = $image->parentNode;
-        if (! $figure instanceof DOMElement || ! $frame instanceof DOMElement
-            || ($frame !== $figure && $frame->parentNode !== $figure) || 'div' !== strtolower($frame->tagName)) {
-            return array();
-        }
-        $fill = $this->authorViewport->reference($image, array('width', 'height'));
-        if ('100%' !== ($fill['width'] ?? '') || '100%' !== ($fill['height'] ?? '')) {
-            return array();
-        }
-        $properties = array('position', 'aspect-ratio', 'overflow', 'overflow-x', 'overflow-y', 'box-sizing', 'background', 'background-color',
-            'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left');
-        $box = $this->authorViewport->reference($frame, $properties);
-        if (isset($box['padding'])) {
-            foreach (CssValueInspector::expandBoxShorthand($box['padding']) as $side => $value) {
-                $box['padding-' . array('top', 'right', 'bottom', 'left')[$side]] ??= $value;
-            }
-            unset($box['padding']);
-        }
-        // A percentage padding frame is the same ratio box, with its image
-        // taken out of flow. Move the ratio onto the image and restore flow.
-        if (! isset($box['aspect-ratio']) && 'relative' === ($box['position'] ?? '')
-            && 'hidden' === ($box['overflow'] ?? '')
-            && preg_match('/^([0-9.]+)%$/', $box['padding-bottom'] ?? '', $ratio)
-            && (float) $ratio[1] > 0
-            && 'absolute' === ($this->authorViewport->reference($image, array('position'))['position'] ?? '')) {
-            $box['aspect-ratio'] = '100 / ' . $ratio[1];
-            unset($box['padding-bottom']);
-            $box['position'] = 'static !important';
-        } else {
-            unset($box['position']);
-        }
-        if (($frame === $figure && ! isset($box['position']))
-            || ! isset($box['aspect-ratio']) || ! preg_match('#^[0-9.]+\s*(?:/\s*[0-9.]+)?$#', $box['aspect-ratio'])) {
-            return array();
-        }
-        // A content-box frame's auto width excludes its padding. Reproduce
-        // that used width rather than adding padding outside a 100% image.
-        $box['width'] = '100%';
-        if ('border-box' !== ($box['box-sizing'] ?? 'content-box')) {
-            $box['box-sizing'] = 'content-box';
-            $box['width'] = 'calc(100% - ' . ($box['padding-left'] ?? '0px') . ' - ' . ($box['padding-right'] ?? '0px') . ')';
-        }
-        $box['height'] = 'auto';
-        $box['display'] = 'block';
-        return $box;
-    }
-
-    /**
-     * A responsive height cannot be carried as one native block attribute.
-     * It still derives an auto width in the browser, including a percentage
-     * height supplied by a definite wrapper. Read the same resolved viewport
-     * cascades that kept that height out of the native attributes; do not pin
-     * either dimension to a reference viewport's value.
-     */
-    private function imageHasViewportDerivedWidth(DOMElement $image): bool
-    {
-        if (! $this->imageAxisVariesByViewport($image, 'height')) {
-            return false;
-        }
-        foreach (array(
-            $this->authorViewport->reference($image, array('width', 'height')),
-            $this->authorViewport->collapsed($image, array('width', 'height')),
-        ) as $declarations) {
-            $width = CssValueInspector::comparable(CssValueInspector::withoutImportant($this->customProperties->resolveCascaded($declarations['width'] ?? '', $image)));
-            $height = CssValueInspector::comparable(CssValueInspector::withoutImportant($this->customProperties->resolveCascaded($declarations['height'] ?? '', $image)));
-            if ('auto' === $width && '' !== $height
-                && ! in_array($height, array('auto', 'initial', 'unset', 'inherit', 'revert', 'revert-layer'), true)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /** Preserve source overflow on responsive media emitted without a figure. */
-    public function responsiveImageOverflowClassName(DOMElement $image): string
-    {
-        if ('img' !== strtolower($image->tagName)
-            || ! $this->imageHasViewportDerivedWidth($image)
-            || $this->imageAxisVariesByViewport($image, 'max-width')
-            || ! $this->imageComputedMaxWidthIsNone($this->imageShapeDeclarations($image))) {
-            return '';
-        }
-
-        $className = $this->session->layoutGeometryState()->allocateCarrier($this->geometryStructuralPath($image) . "\nresponsive-image-overflow");
-        $this->session->layoutGeometryState()->registerRule($className, 'img.' . $className . '{max-width:none!important}');
-        return $className;
-    }
-
-    /**
-     * Whether the image's winning width is an inline definite length that
-     * does not depend on its container (`1440px`, `max(674px, 100vw)`).
-     *
-     * @param array<string, array<string, mixed>> $declarations
-     */
-    private function imageInlineWidthIsDefinite(array $declarations): bool
-    {
-        if (! ($declarations['width']['inline'] ?? false)) {
-            return false;
-        }
-        $value = CssValueInspector::comparable(CssValueInspector::withoutImportant((string) ($declarations['width']['value'] ?? '')));
-
-        return '' !== $value
-            && ! str_contains($value, '%')
-            && ! str_contains($value, 'var(')
-            && 1 === preg_match('/^(?:(?:\d+|\d*\.\d+)(?:px|[sld]?v[whib]|[sld]?vmin|[sld]?vmax)|(?:max|min|clamp|calc)\([\d\s.,+\-*\/a-z()]*\))$/', $value)
-            && 1 === preg_match('/\d/', $value);
-    }
-
-    /** Whether the cascade leaves this image's max-width at its initial `none`. */
-    private function imageComputedMaxWidthIsNone(array $declarations): bool
-    {
-        $value = strtolower(trim(CssValueInspector::withoutImportant((string) ($declarations['max-width']['value'] ?? ''))));
-
-        return '' === $value || 'none' === $value;
-    }
-
-    /**
-     * `auto` (and the keywords that compute to it) stays excluded here even
-     * though {@see imageBoxConstraintClassName()} now carries an author-
-     * stated `auto` explicitly on the `width`/`height` axis itself: for
-     * `min-width`/`max-width`/`min-height`/`max-height` an `auto` is simply
-     * the property's own initial value, i.e. "no constraint on this axis",
-     * not a carryable instruction the way a plain axis's `auto` is. Kept
-     * excluded for `width`/`height` too, since that case is handled by the
-     * caller passing `$widthResolvesToAuto`/`$heightResolvesToAuto` instead
-     * of this generic value comparison — {@see
-     * ImageDimensionResolver::authorResolvesDimensionToAuto()} is the single
-     * place that decides an axis is author-stated `auto`.
-     *
-     * @param array<string, array<string, mixed>> $declarations
-     */
-    private function comparableImageShapeConstraintValue(array $declarations, string $property): string
-    {
-        $value = trim(CssValueInspector::withoutImportant((string) ($declarations[$property]['value'] ?? '')));
-        if (
-            '' === $value
-            || in_array(strtolower($value), array('auto', 'inherit', 'initial', 'unset', 'revert', 'revert-layer', 'none'), true)
-            || preg_match('~[{}<>;]|/\*~', $value)
-        ) {
-            return '';
-        }
-
-        return $value;
-    }
-
-    /**
      * A source document root commonly inherits `height:100%` through html and
      * body. Block content gains WordPress-owned ancestors, which makes that
      * percentage indefinite and can collapse absolute page layers to a header.
@@ -2770,96 +1783,6 @@ final class StyleResolver implements ElementPresentationResolver
         );
         $this->session->layoutGeometryState()->registerRule($className, '.' . $className . '{' . $rule . '}');
         return $className;
-    }
-
-    /**
-     * An inline display needs a carrier when materialized author CSS would
-     * otherwise reassert a different layout mode on the transformed element, OR
-     * when no author rule supplies `display` at all and the inline value differs
-     * from the transformed tag's own default. Conditional variants count because
-     * the inline declaration owns every viewport in the source document.
-     *
-     * The second case is not optional. A `.badge` reused for its paint declares
-     * no `display`, so restoring its inline `position:static` without its inline
-     * `display:inline-block` turns the pill into a flow-level block box at the
-     * container's full content width, with a solid background and a 999px
-     * radius — a worse regression than the overlap being fixed.
-     *
-     * This predicate governs the CARRIER only. It must not be used to choose a
-     * priority tier: `cssOwnedFlexAttributes()` keys its forced-property branch
-     * off the narrower `inlineDisplayConflictsWithAuthorLayout()`, because the
-     * non-important tier is only sound for the CONFLICT case. Widening the tier
-     * to the differs-from-tag-default population demotes a carrier from
-     * `!important` to `:root .x` at (0,2,0), where any author selector with three
-     * or more weighted tokens on the same element wins and the source's own
-     * inline value stops rendering.
-     *
-     * @param array<string, string> $inlineDeclarations
-     */
-    private function inlineDisplayOverridesAuthorLayout(DOMElement $element, array $inlineDeclarations): bool
-    {
-        $inlineDisplay = $this->inlineDisplayValue($inlineDeclarations);
-        if ( '' === $inlineDisplay ) {
-            return false;
-        }
-
-        if ( $this->inlineDisplayConflictsWithAuthorLayout($element, $inlineDeclarations) ) {
-            return true;
-        }
-
-        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'static-conditional') as $rule ) {
-            if ( empty($rule['conditions']) && '' !== $this->authorDisplayValue($rule) ) {
-                // An unconditional author rule supplies `display` and agrees with
-                // the inline value, so the stylesheet carries it at every viewport.
-                return false;
-            }
-        }
-
-        return $inlineDisplay !== $this->defaultTagDisplay($element);
-    }
-
-    /**
-     * Whether materialized author CSS would reassert a DIFFERENT layout mode on
-     * the transformed element. This is the original, narrower question, and the
-     * only one that may drive a priority-tier choice.
-     *
-     * @param array<string, string> $inlineDeclarations
-     */
-    public function inlineDisplayConflictsWithAuthorLayout(DOMElement $element, array $inlineDeclarations): bool
-    {
-        $inlineDisplay = $this->inlineDisplayValue($inlineDeclarations);
-        if ( '' === $inlineDisplay ) {
-            return false;
-        }
-
-        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'static-conditional') as $rule ) {
-            $authorDisplay = $this->authorDisplayValue($rule);
-            if ( '' !== $authorDisplay && $inlineDisplay !== $authorDisplay ) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /** @param array<string, string> $inlineDeclarations */
-    private function inlineDisplayValue(array $inlineDeclarations): string
-    {
-        return strtolower(trim((string) preg_replace(
-            '/\s*!\s*important\s*$/i',
-            '',
-            (string) ($inlineDeclarations['display'] ?? '')
-        )));
-    }
-
-    /** @param array<string, mixed> $rule */
-    private function authorDisplayValue(array $rule): string
-    {
-        return strtolower(trim((string) preg_replace(
-            '/\s*!\s*important\s*$/i',
-            '',
-            (string) ($rule['declarations']['display'] ?? '')
-        )));
     }
 
     /**
@@ -2890,79 +1813,6 @@ final class StyleResolver implements ElementPresentationResolver
         );
 
         return $defaults[ strtolower($element->tagName) ] ?? 'block';
-    }
-
-    private function authorResolvedDisplayEstablishesFlexOrGrid(DOMElement $element): bool
-    {
-        $display = strtolower(trim((string) preg_replace(
-            '/\s*!\s*important\s*$/i',
-            '',
-            (string) ($this->structuralPresentationDeclarations($element)['display'] ?? '')
-        )));
-
-        return in_array($display, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true);
-    }
-
-    /**
-     * Inline declarations which map to no block support and would otherwise be
-     * dropped, in the two cases where dropping them changes the rendering:
-     * a matching author rule declares the same property with a DIFFERENT value,
-     * or no author rule declares it at all and it is on the narrow unmatched
-     * allowlist.
-     *
-     * @param array<string, string> $inlineDeclarations
-     * @param array<string, string> $carried already-selected geometry declarations
-     * @param array<int, string> $excludedProperties
-     * @return array<string, string>
-     */
-    private function inlineAuthorOverrideDeclarations(
-        DOMElement $element,
-        array $inlineDeclarations,
-        array $carried,
-        array $excludedProperties
-    ): array {
-        $candidates = $this->styleAttributeMapper()->map(
-            $inlineDeclarations,
-            fn (string $value): string => $this->customProperties->resolve($value, $element)
-        )['leftover'] ?? array();
-        if ( isset($inlineDeclarations['box-shadow']) ) {
-            $candidates['box-shadow'] = $inlineDeclarations['box-shadow'];
-        }
-        foreach ( array_keys($candidates) as $property ) {
-            if ( isset($carried[ $property ])
-                || in_array($property, $excludedProperties, true)
-                || str_starts_with($property, '--')
-                // `text-align` has its own inherited-value gate below; carrying
-                // it here would bypass that gate.
-                || 'text-align' === $property
-            ) {
-                unset($candidates[ $property ]);
-            }
-        }
-        if ( array() === $candidates ) {
-            return array();
-        }
-
-        $authorDeclared = $this->authorDeclaredPropertyValues($element, array_keys($candidates));
-        $unmatchedCarrier = $this->inlineUnmatchedCarrierProperties();
-        $overrides = array();
-        foreach ( $candidates as $property => $rawValue ) {
-            $value = CssValueInspector::carriableDeclarationValue($rawValue);
-            if ( '' === $value ) {
-                continue;
-            }
-            if ( ! isset($authorDeclared[ $property ]) ) {
-                if ( in_array($property, $unmatchedCarrier, true) ) {
-                    $overrides[ $property ] = $value;
-                }
-                continue;
-            }
-            if ( ! in_array(CssValueInspector::comparable($value), $authorDeclared[ $property ], true) ) {
-                $overrides[ $property ] = $value;
-            }
-        }
-
-        return $overrides;
     }
 
     /**
@@ -3060,51 +1910,6 @@ final class StyleResolver implements ElementPresentationResolver
     }
 
     /**
-     * Drop inline declarations an unconditional author `!important` rule
-     * overrides on this element. They never render, so reading them as the
-     * element's authored presentation (block attributes, geometry carriers)
-     * would project a value the source never showed.
-     *
-     * Applies to every styled descendant of $root, collected up front so the
-     * style rewrites never disturb the iteration.
-     */
-    public function dropAuthorOverriddenInlineDeclarations(DOMElement $root): void
-    {
-        foreach ( iterator_to_array((new \DOMXPath($root->ownerDocument))->query('.//*[@style]', $root)) as $element ) {
-            $this->dropAuthorOverriddenInlineDeclarationsOn($element);
-        }
-    }
-
-    private function dropAuthorOverriddenInlineDeclarationsOn(DOMElement $element): void
-    {
-        $inline = SourceDeclarations::verbatim(SourceDom::attr($element, 'style'));
-        if ( array() === $inline ) {
-            return;
-        }
-        $overridden = array();
-        $captureOnly = $this->session->authorStyleAnalysis()->captureOnlySelectors();
-        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'static') as $rule ) {
-            // A capture's replay stylesheet forces its opened state; that is
-            // no author rule, so the element's own inline value still stands.
-            if ( isset($captureOnly[ trim((string) ( $rule['selector'] ?? '' )) ]) ) continue;
-            foreach ( $rule['declarations'] as $property => $value ) {
-                if ( CssValueInspector::isImportant((string) $value) ) {
-                    $overridden[ strtolower((string) $property) ] = true;
-                }
-            }
-        }
-        $kept = array();
-        foreach ( $inline as $property => $value ) {
-            if ( ! isset($overridden[ $property ]) || CssValueInspector::isImportant((string) $value) ) {
-                $kept[] = $property . ': ' . $value;
-            }
-        }
-        if ( count($kept) !== count($inline) ) {
-            $element->setAttribute('style', array() === $kept ? '' : implode(';', $kept) . ';');
-        }
-    }
-
-    /**
      * @param list<string> $properties
      * @return array{int, int, int}
      */
@@ -3171,363 +1976,6 @@ final class StyleResolver implements ElementPresentationResolver
         return $declared;
     }
 
-    /**
-     * One `text-align` declaration on a container carrier restores its whole
-     * subtree, which is the source's own inheritance semantics: it covers block
-     * types with no `align` support at all (core/list, core/group) and emits one
-     * declaration instead of N attributes. Leaves keep using createBlock()'s
-     * element-scoped `align` attribute so the editor's alignment control still
-     * reflects reality — this is the INHERITED case only.
-     *
-     * The caller only consults this once the element already has a carrier, so a
-     * container whose ONLY inline declaration is an alignment is deliberately not
-     * covered: minting a carrier for it would promote a bare wrapper into a
-     * core/group and change the block tree.
-     *
-     * @param array<string, string> $declarations
-     * @param array<int, string> $excludedProperties
-     * @return array<string, string>
-     */
-    private function inlineInheritedTextAlignDeclaration(DOMElement $element, array $declarations, array $excludedProperties): array
-    {
-        if ( in_array('text-align', $excludedProperties, true) || 0 === SourceDom::childElementCount($element) ) {
-            return array();
-        }
-
-        $value = CssValueInspector::carriableDeclarationValue((string) ($declarations['text-align'] ?? ''));
-        if ( '' === $value ) {
-            return array();
-        }
-
-        $rightToLeft = $this->isRightToLeftElement($element);
-        if ( $this->comparableTextAlignment($value, $rightToLeft) === $this->effectiveTextAlignmentWithoutInline($element, $rightToLeft) ) {
-            return array();
-        }
-
-        return array( 'text-align' => $value );
-    }
-
-    /**
-     * The text alignment a block inherits from source wrappers the conversion
-     * removes, or which an editor reset would otherwise hide. The nearest
-     * cascaded declaration decides, including stylesheet-owned alignment.
-     * Author rules need lifting only when they differ from the editor default,
-     * and never when a media-conditional rule on the path re-aligns the text.
-     */
-    public function inheritedTextAlignmentDeclaration(DOMElement $element): string
-    {
-        $conditional = array() !== $this->session->sourceStyleResolutionState()->conditionalRules();
-        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
-            $declarations = SourceDeclarations::parse($this->specificityResolvedPresentationStyle($node));
-            $value = CssValueInspector::declared($declarations, 'text-align');
-            if ( in_array($value, array( '', 'inherit', 'unset' ), true) ) {
-                // Only resting at this width: a media-conditional rule here
-                // overrides the inherited value elsewhere, so lifting the
-                // ancestor's alignment onto the block would silence it.
-                if ( $conditional && $this->hasConditionalStyleFamily($node, 'text-align') ) {
-                    return '';
-                }
-                continue;
-            }
-            $local = array(
-                CssValueInspector::comparable((string) ( SourceCascade::presentationalHints($node)['text-align'] ?? '' )),
-                CssValueInspector::comparable((string) ( SourceDeclarations::inline($node)['text-align'] ?? '' )),
-            );
-            if ( ! in_array($value, $local, true)
-                && 'start' === $this->comparableTextAlignment($value, $this->isRightToLeftElement($element)) ) {
-                return '';
-            }
-            // A media-conditional rule on the deciding stylesheet owner
-            // re-aligns the text at other widths; a static lift would
-            // freeze the resting value over it.
-            if ( $conditional && ! in_array($value, $local, true) && $this->hasConditionalStyleFamily($node, 'text-align') ) {
-                return '';
-            }
-
-            return in_array($value, array( 'left', 'center', 'right', 'justify' ), true) ? $value : '';
-        }
-
-        return '';
-    }
-
-    /**
-     * Whether an inherited `left`/`center`/`right` lifted onto $element's
-     * block only reaches the source line when that block keeps a box.
-     *
-     * The element is inline-level, in flow, and the only content of a block
-     * container's line, so the source alignment positioned the element itself
-     * inside that container. A boxless carrier (`display:contents` or
-     * `display:inline`) would hold the lifted alignment on no line box.
-     * Inline content that shares the line with siblings, and flex/grid items
-     * (blockified, so text-align never placed them), keep boxless carriers.
-     */
-    public function inheritedTextAlignmentNeedsLineBox(DOMElement $element): bool
-    {
-        $parent = $element->parentNode;
-        if ( ! $parent instanceof DOMElement
-            || ! in_array($this->inheritedTextAlignmentDeclaration($element), array( 'left', 'center', 'right' ), true) ) {
-            return false;
-        }
-        foreach ( $parent->childNodes as $sibling ) {
-            if ( $sibling === $element || XML_COMMENT_NODE === $sibling->nodeType
-                || ( XML_TEXT_NODE === $sibling->nodeType && '' === trim($sibling->textContent ?? '') ) ) {
-                continue;
-            }
-            return false;
-        }
-        $inlineLevelTags = array( 'a', 'abbr', 'b', 'cite', 'code', 'em', 'i', 'label', 'mark', 'q', 's', 'small', 'span', 'strong', 'sub', 'sup', 'u', 'button', 'input', 'img', 'select', 'textarea' );
-        $own = $this->structuralPresentationDeclarations($element);
-        $display = CssValueInspector::comparable((string) ($own['display'] ?? ''));
-        if ( '' === $display ) {
-            $display = in_array(strtolower($element->tagName), $inlineLevelTags, true) ? 'inline' : 'block';
-        }
-        $float = CssValueInspector::comparable((string) ($own['float'] ?? ''));
-        $position = CssValueInspector::comparable((string) ($own['position'] ?? ''));
-        if ( ! in_array($display, array( 'inline', 'inline-block', 'inline-flex', 'inline-grid', 'inline-table' ), true)
-            || ! in_array($float, array( '', 'none' ), true)
-            || in_array($position, array( 'absolute', 'fixed' ), true) ) {
-            return false;
-        }
-        $parentDisplay = CssValueInspector::comparable((string) ($this->structuralPresentationDeclarations($parent)['display'] ?? ''));
-        if ( '' === $parentDisplay ) {
-            $parentDisplay = in_array(strtolower($parent->tagName), $inlineLevelTags, true) ? 'inline' : 'block';
-        }
-
-        return in_array($parentDisplay, array( 'block', 'flow-root', 'list-item', 'table-cell' ), true)
-            && ! $this->hasConditionalStyleFamily($parent, 'layout');
-    }
-
-    /**
-     * The alignment a text wrapper's GENERATED inner RichText blocks must carry
-     * so the source's own alignment survives, or '' when nothing is at risk.
-     *
-     * A wrapper that stays a core/group or core/quote because it owns box chrome
-     * has no native alignment attribute, and its inline `text-align` only reaches
-     * the generated stylesheet when the wrapper already mints a geometry carrier
-     * for some other property. Padding, borders and radii are consumed into block
-     * supports rather than a carrier, so the common "boxed, centred intro copy"
-     * wrapper mints none and the alignment is dropped outright. The inner
-     * paragraph the engine generates for that wrapper's own text is the native
-     * carrier for it.
-     *
-     * The gate is the same one `inlineInheritedTextAlignDeclaration()` applies:
-     * an alignment already reproduced by the wrapper's OWN preserved author rule,
-     * or inherited from a preserved ancestor, is not at risk and is not restated.
-     * Only `left`/`center`/`right` are returned, because `align` is what the
-     * generated block carries and that attribute has no `start`/`end` spelling.
-     */
-    public function generatedRichTextAlignment(DOMElement $element): string
-    {
-        $value = strtolower(CssValueInspector::carriableDeclarationValue((string) ($this->presentationDeclarations($element)['text-align'] ?? '')));
-        if ( ! in_array($value, array( 'left', 'center', 'right' ), true) ) {
-            return '';
-        }
-
-        $rightToLeft = $this->isRightToLeftElement($element);
-        if ( $this->comparableTextAlignment($value, $rightToLeft) === $this->effectiveTextAlignmentWithoutInline($element, $rightToLeft) ) {
-            return '';
-        }
-
-        return $value;
-    }
-
-    /**
-     * What this element's alignment would resolve to if the inline declaration
-     * were removed: its OWN author-declared `text-align` when it has one, and
-     * only otherwise the value inherited from its ancestors.
-     *
-     * Consulting the element's own author rule is the whole point. An element
-     * whose class sets `text-align:center` and whose inline style sets `left` has
-     * no ancestor alignment to compare against, so an ancestor-only walk resolves
-     * to the document default, matches `left`, and skips the carrier — leaving the
-     * class rule to win and render centred where the source rendered left. That is
-     * the same inverted premise the conflict rescue exists to close.
-     *
-     * `structuralPresentationDeclarations()` is deliberately NOT used here: it
-     * merges the inline style in, so comparing against it would always be equal
-     * and would skip every carrier.
-     */
-    private function effectiveTextAlignmentWithoutInline(DOMElement $element, bool $rightToLeft): string
-    {
-        $authorDeclared = $this->authorDeclaredPropertyValues($element, array( 'text-align' ))['text-align'] ?? array();
-        // Later declarations win at equal specificity, so the last match is the
-        // closest available stand-in for the author cascade's own winner.
-        for ( $index = count($authorDeclared) - 1; $index >= 0; $index-- ) {
-            $own = $this->comparableTextAlignment((string) $authorDeclared[ $index ], $rightToLeft);
-            if ( '' !== $own ) {
-                return $own;
-            }
-        }
-
-        return $this->inheritedTextAlignment($element, $rightToLeft);
-    }
-
-    /**
-     * The alignment this element inherits, resolved from its ancestors and
-     * falling back to the tag's own UA default. `text-align` is inherited, so a
-     * carrier is warranted only when the inline value differs from what the
-     * element would have resolved to anyway.
-     */
-    private function inheritedTextAlignment(DOMElement $element, bool $rightToLeft): string
-    {
-        for ( $ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode ) {
-            $inherited = $this->comparableTextAlignment(
-                (string) ($this->structuralPresentationDeclarations($ancestor)['text-align'] ?? ''),
-                $rightToLeft
-            );
-            if ( '' !== $inherited ) {
-                return $inherited;
-            }
-        }
-
-        // The UA stylesheet centers table captions and header cells; every other
-        // element starts at the writing-mode start edge.
-        return in_array(strtolower($element->tagName), array( 'caption', 'th' ), true)
-            ? 'center'
-            : 'start';
-    }
-
-    /** `left` and `start` are one alignment in LTR, as are `right` and `start` in RTL. */
-    private function comparableTextAlignment(string $value, bool $rightToLeft): string
-    {
-        $value = strtolower(trim(preg_replace('/\s*!\s*important\s*$/i', '', trim($value)) ?? $value));
-
-        return $value === ( $rightToLeft ? 'right' : 'left' ) ? 'start' : $value;
-    }
-
-    private function isRightToLeftElement(DOMElement $element): bool
-    {
-        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
-            $direction = strtolower(trim(SourceDom::attr($node, 'dir')));
-            if ( '' !== $direction ) {
-                return 'rtl' === $direction;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * A bare source <img> serializes inside a generated
-     * <figure class="wp-block-image">. An authored percentage height on the
-     * image then resolves against that auto-height figure instead of the
-     * source container and collapses the image to its intrinsic ratio. Carry
-     * height:100% on the injected figure so authored percentage sizing keeps
-     * resolving against the original container box. When the container height
-     * is auto the figure percentage computes back to auto. Responsive heights
-     * instead belong to the projected author cascade, without this carry.
-     *
-     * An image the source links adds a second injected box to that same chain:
-     * core/image serializes it as <figure><a><img></a></figure>, and that <a>
-     * is an inline-level, auto-height element the source never had. Carrying
-     * the height only as far as the figure leaves the authored percentage
-     * resolving against the link instead, so the image still collapses to its
-     * intrinsic ratio while the identical unlinked image renders correctly.
-     * Restate the fill on the injected link so the chain reaches the image
-     * unbroken. The link box is generated, not authored, so sizing it overrides
-     * nothing the source said.
-     */
-    public function injectedFigureHeightClassName(DOMElement $image): string
-    {
-        if ( ! $this->authorStylesDriveImageHeight($image)
-            || $this->imageAxisVariesByViewport($image, 'height') ) {
-            // Responsive figure geometry is already owned by the projected
-            // author rules. A permanent important fill would override them.
-            return '';
-        }
-
-        $rule = 'height:100% !important';
-        $linkRule = $this->hasAncestorLink($image) && ! $this->authorStylesDriveImageBox($this->imageLinkAncestor($image))
-            ? '>a{display:block !important;width:100% !important;' . $rule . '}'
-            : '';
-        $className = $this->session->layoutGeometryState()->allocateCarrier('figure-height' . "\n" . $this->geometryStructuralPath($image) . "\n" . $rule . $linkRule);
-        $this->session->layoutGeometryState()->registerRule(
-            $className,
-            '.' . $className . '{' . $rule . '}' . ('' === $linkRule ? '' : '.' . $className . $linkRule)
-        );
-
-        return $className;
-    }
-
-    /**
-     * Whether a source ancestor link can reach this image, and therefore
-     * whether the generated block can carry one. core/image only ever emits
-     * its link anchor around the <img>, so no other element can appear in
-     * between.
-     */
-    private function hasAncestorLink(DOMElement $element): bool
-    {
-        for ( $ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode ) {
-            if ( 'a' === strtolower($ancestor->tagName) ) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /** The nearest source ancestor anchor of an image, the anchor core/image rebuilds as its link. */
-    private function imageLinkAncestor(DOMElement $image): ?DOMElement
-    {
-        for ( $ancestor = $image->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode ) {
-            if ( 'a' === strtolower($ancestor->tagName) ) {
-                return $ancestor;
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * Whether author stylesheet rules size this element's box: they declare
-     * `width` or `height` on it, so the box survives the conversion and keeps
-     * sizing the element in the rebuilt markup. Such a box is authored, not
-     * generated, so a generated fill must not rest over it (the inline
-     * geometry carrier's premise in reverse).
-     */
-    private function authorStylesDriveImageBox(DOMElement $element): bool
-    {
-        $declared = $this->authorDeclaredPropertyValues($element, array( 'width', 'height' ));
-
-        foreach ( $declared as $values ) {
-            foreach ( $values as $value ) {
-                $value = strtolower(trim(CssValueInspector::withoutImportant((string) $value)));
-                if ( '' !== $value && ! in_array($value, array( 'auto', 'initial', 'unset', 'revert', 'revert-layer' ), true) ) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private function authorStylesDriveImageHeight(DOMElement $image): bool
-    {
-        $declarations = $this->structuralPresentationDeclarations($image);
-        foreach ( array( 'height', 'min-height' ) as $property ) {
-            if ( $this->isCssPercentageValue((string) ($declarations[$property] ?? '')) ) {
-                return true;
-            }
-        }
-
-        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($image, 'conditional') as $rule ) {
-            foreach ( array( 'height', 'min-height' ) as $property ) {
-                if ( $this->isCssPercentageValue((string) ($rule['declarations'][$property] ?? '')) ) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private function isCssPercentageValue(string $value): bool
-    {
-        $value = trim(preg_replace('/\s*!\s*important\s*$/i', '', $value) ?? $value);
-
-        return 1 === preg_match('/^\d+(?:\.\d+)?%$/', $value);
-    }
-
     public function geometryStructuralPath(DOMElement $element): string
     {
         $segments = array();
@@ -3542,194 +1990,6 @@ final class StyleResolver implements ElementPresentationResolver
         }
 
         return implode('/', array_reverse($segments));
-    }
-
-    private function inlineGeometryStyle(DOMElement $element, array $excludedProperties = array(), array $forcedProperties = array()): string
-    {
-        $declarations = SourceDeclarations::inline($element);
-        $style = array();
-        $geometryValues = array();
-        $geometry = $this->inlineGeometry();
-        $properties = $geometry->geometryProperties();
-        if ( $geometry->isNamedFragmentTarget($element) ) {
-            $properties = array_merge($properties, $geometry->namedFragmentTargetProperties());
-        }
-        $properties = array_merge($properties, $geometry->positioningPropertiesFor($element, $declarations));
-        foreach (array_values(array_unique(array_merge($properties, $forcedProperties))) as $property) {
-            if (in_array($property, $excludedProperties, true)) {
-                continue;
-            }
-            $value = trim((string) ($declarations[$property] ?? ''));
-            $geometryValues[] = $value;
-            if (1 === preg_match('/\s*!important\s*$/i', $value)) {
-                $style[] = $property . ':' . $value;
-            }
-        }
-
-        return implode(';', $style);
-    }
-
-    /**
-     * The custom properties an element's inline style defines that something
-     * still reads: an author rule matching it or a descendant, a descendant's
-     * own inline declaration, or one of `$carriedValues`. A carrier that
-     * replaces the element's inline style must keep these, or every reader
-     * falls back to its default.
-     *
-     * @param array<int|string, string> $carriedValues
-     * @return array<string, string>
-     */
-    public function consumedInlineCustomProperties(DOMElement $element, array $carriedValues = array()): array
-    {
-        return $this->inlineCustomPropertyDeclarations($element, SourceDeclarations::inline($element), array_values($carriedValues));
-    }
-
-    /**
-     * A generated carrier class restating the inline custom properties this
-     * element declares and something still reads: an author rule matching it
-     * or a descendant, a descendant's own inline declaration, or one of the
-     * values the caller carries. '' when nothing reads one.
-     *
-     * A carrier that rebuilds an element without its inline style must define
-     * these again in the element's own cascade scope, or every surviving
-     * `var()` reader resolves to its initial value. core/image with a link is
-     * such a carrier: the source anchor is rebuilt from the block's link
-     * attributes alone (`linkClass`), so the class rides the rebuilt anchor
-     * and the reader rules the author stylesheet keeps still match it. The
-     * declarations sit at the important tier, like the inline geometry
-     * carrier's, because the inline declarations they restate outrank any
-     * authored normal rule whatever its specificity.
-     *
-     * @param array<int|string, string> $carriedValues
-     */
-    public function inlineCustomPropertyCarrierClassName(DOMElement $element, array $carriedValues = array()): string
-    {
-        $declarations = array();
-        foreach ( $this->consumedInlineCustomProperties($element, $carriedValues) as $name => $value ) {
-            if ( '' !== $value && ! preg_match('/[{}<>;]/', $value) ) {
-                $declarations[] = $name . ':' . $value;
-            }
-        }
-        if ( array() === $declarations ) {
-            return '';
-        }
-
-        $className = $this->session->layoutGeometryState()->allocateCarrier(
-            $this->geometryStructuralPath($element) . "\ninline-custom-properties\n" . implode(';', $declarations)
-        );
-        $this->session->layoutGeometryState()->registerRule(
-            $className,
-            '.' . $className . '{' . implode(' !important;', $declarations) . ' !important}'
-        );
-
-        return $className;
-    }
-
-    /**
-     * @param array<string, string> $declarations
-     * @param array<int, string> $geometryValues
-     * @return array<string, string>
-     */
-    private function inlineCustomPropertyDeclarations(DOMElement $element, array $declarations, array $geometryValues): array
-    {
-        $required = $this->inlineCustomPropertiesRequired(
-            $declarations,
-            $this->inlineCustomPropertiesConsumedByStyles($element, $declarations) + $this->customPropertiesReferencedByValues($geometryValues)
-        );
-        // Most callers case-fold declaration keys for matching, but custom
-        // property names are case-sensitive: `--headerBg` and `--headerbg` are
-        // different properties, so the carrier must declare the name the
-        // author wrote or every `var(--headerBg)` reader falls back to its
-        // :root default. A key that already is an authored name stays as is.
-        $authoredNames = array();
-        foreach (CssValueSplitter::splitTopLevel(SourceDom::attr($element, 'style'), array(';')) as $declaration) {
-            $name = trim(explode(':', $declaration, 2)[0]);
-            if (str_starts_with($name, '--')) {
-                $authoredNames[$name] = $name;
-                $authoredNames[strtolower($name)] ??= $name;
-            }
-        }
-        // Keyframes are not ordinary selector consumers. Preserve their
-        // variables and entrance motion parameters (including on folded text
-        // children), not unrelated capture layout variables.
-        if ($element->hasAttribute(\Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence::VIEWPORT_ENTRANCE)) {
-            foreach ($declarations as $property => $value) {
-                if (preg_match('/^--motion-/i', $property)) $required[$property] = true;
-            }
-            $required = $this->inlineCustomPropertiesRequired(
-                $declarations,
-                $required + $this->keyframeCustomProperties($this->session->authorStyleAnalysis()->combinedCss())
-            );
-        }
-        $customProperties = array();
-        foreach ($declarations as $property => $value) {
-            if (str_starts_with($property, '--') && isset($required[$property])) {
-                $customProperties[$authoredNames[$property] ?? $property] = CssUrlRewriter::rewrite($value, fn (string $url): string => $this->context->resolvedAssetImageUrl($url));
-            }
-        }
-        ksort($customProperties, SORT_STRING);
-
-        return $customProperties;
-    }
-
-    /**
-     * Custom properties the page's keyframes read. Every entrance element on
-     * a page asks the same question of the same stylesheet, so the answer is
-     * kept for as long as the combined CSS is unchanged.
-     *
-     * @return array<string, true>
-     */
-    private function keyframeCustomProperties(string $css): array
-    {
-        if ($css !== $this->keyframeCustomPropertiesCss) {
-            $readers = array();
-            (new \Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer())->visitKeyframeRules(
-                $css,
-                static function (string $name, string $body) use (&$readers): void { $readers[] = $body; }
-            );
-            $this->keyframeCustomPropertiesCss = $css;
-            $this->keyframeCustomProperties = $this->customPropertiesReferencedByValues($readers);
-        }
-
-        return $this->keyframeCustomProperties;
-    }
-
-    /**
-     * @param array<string, string> $declarations
-     * @return array<string, true>
-     */
-    private function inlineCustomPropertiesConsumedByStyles(DOMElement $element, array $declarations): array
-    {
-        $declared = array_fill_keys(array_filter(array_keys($declarations), static fn (string $property): bool => str_starts_with($property, '--')), true);
-        if (array() === $declared) {
-            return array();
-        }
-
-        $consumed = array();
-        $inspect = function (DOMElement $target) use (&$consumed, $declared, $element): void {
-            // A descendant's inline declarations ride on its own carrier and
-            // read the definitions this element provides through inheritance.
-            if ($target !== $element) {
-                $consumed += array_intersect_key($this->customPropertiesReferencedByValues(array(SourceDom::attr($target, 'style'))), $declared);
-            }
-            foreach ( $this->session->sourceStyleResolutionState()->matchingRules($target, 'static-conditional-pseudo') as $rule ) {
-                // Read the rule's UNFILTERED `var()` references. `declarations`
-                // is the `safeVisualDeclarations()` classification allow-list,
-                // which omits `opacity`, `transform`, `filter` and friends — a
-                // reference from one of those was invisible here, so the inline
-                // definition an ancestor declared was judged unused and dropped,
-                // leaving the reader invalid at computed-value time.
-                $consumed += array_intersect_key(array_fill_keys($rule['customPropertyReferences'] ?? array(), true), $declared);
-            }
-        };
-        $inspect($element);
-        foreach ($element->getElementsByTagName('*') as $descendant) {
-            if ($descendant instanceof DOMElement) {
-                $inspect($descendant);
-            }
-        }
-
-        return $consumed;
     }
 
     /**
@@ -3748,41 +2008,6 @@ final class StyleResolver implements ElementPresentationResolver
         }
 
         return $properties;
-    }
-
-    /**
-     * @param array<string, string> $declarations
-     * @param array<string, true> $required
-     * @return array<string, true>
-     */
-    private function inlineCustomPropertiesRequired(array $declarations, array $required): array
-    {
-        $pending = array_keys($required);
-        while (array() !== $pending) {
-            $property = array_pop($pending);
-            if (! isset($declarations[$property])) {
-                continue;
-            }
-            foreach (array_keys($this->customPropertiesReferencedByValues(array($declarations[$property]))) as $dependency) {
-                if (! isset($required[$dependency])) {
-                    $required[$dependency] = true;
-                    $pending[] = $dependency;
-                }
-            }
-        }
-
-        return $required;
-    }
-
-    /**
-     * An inline `all` reset is the author's explicit opt-out of every
-     * class-owned recipe on this element. The reset itself cannot ride to the
-     * block, so the source classes must not either: the materialized author
-     * stylesheet would reassert the very declarations the reset removed.
-     */
-    private function inlineStyleDeclaresAllReset(DOMElement $element): bool
-    {
-        return SourceDeclarations::isAllReset((string) (SourceDeclarations::inline($element)['all'] ?? ''));
     }
 
     public function mergePresentationClassNames(string ...$classNames): string
@@ -3833,104 +2058,9 @@ final class StyleResolver implements ElementPresentationResolver
         if ( SourceDeclarations::isAllReset((string) ($declarations['all'] ?? '')) ) {
             unset($declarations['all']);
         }
-        $cache->declarations[$cacheKey] = $this->withoutRedundantInheritedTypography($element, $declarations);
+        $cache->declarations[$cacheKey] = $this->typography()->withoutRedundantInheritedTypography($element, $declarations);
 
         return $cache->declarations[$cacheKey];
-    }
-
-    /**
-     * @param array<string, string> $declarations
-     * @return array<string, string>
-     */
-    public function withoutRedundantInheritedTypography(DOMElement $element, array $declarations): array
-    {
-        // These tag defaults override inheritance even when the authored value
-        // equals the parent's value, so removing it would change rendering.
-        $tagDefaults = array(
-            'a' => array( 'color' ),
-            'b' => array( 'font-weight' ),
-            'strong' => array( 'font-weight' ),
-            'th' => array( 'font-weight' ),
-            'em' => array( 'font-style' ),
-            'i' => array( 'font-style' ),
-            'cite' => array( 'font-style' ),
-            'var' => array( 'font-style' ),
-            'dfn' => array( 'font-style' ),
-            'address' => array( 'font-style' ),
-            'h1' => array( 'font-size', 'font-weight' ),
-            'h2' => array( 'font-size', 'font-weight' ),
-            'h3' => array( 'font-size', 'font-weight' ),
-            'h4' => array( 'font-size', 'font-weight' ),
-            'h5' => array( 'font-size', 'font-weight' ),
-            'h6' => array( 'font-size', 'font-weight' ),
-            'small' => array( 'font-size' ),
-            'sub' => array( 'font-size' ),
-            'sup' => array( 'font-size' ),
-            'code' => array( 'font-family' ),
-            'kbd' => array( 'font-family' ),
-            'pre' => array( 'font-family' ),
-            'samp' => array( 'font-family' ),
-        );
-        $ownDefaults = $tagDefaults[strtolower($element->tagName)] ?? array();
-        $parent = $element->parentNode;
-        if ( $parent instanceof DOMElement ) {
-            $own = null;
-            foreach ( array( 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-transform', 'color' ) as $property ) {
-                if ( ! isset($declarations[$property]) || in_array($property, $ownDefaults, true) ) {
-                    continue;
-                }
-                $inherited = $this->resolvedInheritedTypographyValue($parent, $property);
-                $value = $this->customProperties->resolve(CssValueInspector::withoutImportant($declarations[$property]), $element);
-                // The inline value is redundant only if dropping it lets the
-                // element inherit; an own author rule with a different value
-                // would win instead.
-                $own ??= SourceDeclarations::parse($this->specificityResolvedPresentationStyle($element, null, false));
-                $ownValue = trim((string) ($own[$property] ?? ''));
-                if ( '' !== $ownValue && $this->comparableInheritedTypography($this->customProperties->resolve(CssValueInspector::withoutImportant($ownValue), $element)) !== $this->comparableInheritedTypography($value) ) {
-                    continue;
-                }
-                // Equal relative expressions need not compute equally at two
-                // levels (for example font-size:120% or font-weight:bolder).
-                if ( ('font-size' === $property && preg_match('/(?:%|[0-9.](?:em|ex|ch)\b)|^(?:larger|smaller)$/i', $value))
-                    || ('font-weight' === $property && in_array(strtolower(trim($value)), array( 'bolder', 'lighter' ), true)) ) {
-                    continue;
-                }
-                if ( '' !== $inherited && $this->comparableInheritedTypography($value) === $this->comparableInheritedTypography($inherited) ) {
-                    unset($declarations[$property]);
-                }
-            }
-        }
-        return $declarations;
-    }
-
-    private function comparableInheritedTypography(string $value): string
-    {
-        $value = CssValueInspector::comparable($value);
-        $value = str_replace(array( '"', "'" ), '', $value);
-
-        return trim(preg_replace('/\s+/', ' ', $value) ?? $value);
-    }
-
-    /** Read the source cascade, not the presentation declarations we prune. */
-    public function resolvedInheritedTypographyValue(DOMElement $element, string $property): string
-    {
-        for ( $current = $element; $current instanceof DOMElement; $current = $current->parentNode instanceof DOMElement ? $current->parentNode : null ) {
-            $declarations = SourceDeclarations::parse($this->specificityResolvedPresentationStyle($current));
-            $value = CssValueInspector::withoutImportant((string) ($declarations[$property] ?? ''));
-            $value = $this->customProperties->resolve($value, $current);
-            $keyword = strtolower(trim($value));
-            if ( '' === $keyword || in_array($keyword, array( 'inherit', 'unset' ), true) ) {
-                continue;
-            }
-            // Do not guess defaults or compare unresolved values as computed ones.
-            if ( in_array($keyword, array( 'initial', 'revert', 'revert-layer' ), true) || str_contains($value, 'var(') ) {
-                return '';
-            }
-
-            return $value;
-        }
-
-        return '';
     }
 
     /**
@@ -4312,61 +2442,6 @@ final class StyleResolver implements ElementPresentationResolver
      */
     private ?\WeakMap $detachedDocumentRoots = null;
 
-    /**
-     * Resolve the CSS root font size, in px, that `rem` lengths in the source
-     * use. Body-only analysis documents do not retain the `html` element, so
-     * `html` rules resolve against a detached root element through the same
-     * selector and cascade machinery used for source elements.
-     *
-     * The root's own `em`, `rem` and `%` resolve against the 16px initial
-     * value. Values that cannot be resolved statically return null.
-     */
-    public function documentRootFontSize(DOMElement $context): ?float
-    {
-        $root = $this->documentRoot($context);
-        if ( null === $root ) {
-            return null;
-        }
-        if (!$this->hasRootFontSizeRule($root) && !isset(SourceDeclarations::inline($root)['font-size'])) {
-            return 16.0;
-        }
-        $declarations = $this->structuralPresentationDeclarations($root);
-        $fontSize = trim(CssValueInspector::withoutImportant((string) ($declarations['font-size'] ?? '')));
-
-        if ('' !== $fontSize) {
-            return self::rootFontSizePx($fontSize);
-        }
-
-        // Without an unconditional declaration there is no viewport to choose.
-        // Only a consensus of all conditional declarations is safe for rem.
-        $resolved = null;
-        foreach ($this->session->sourceStyleResolutionState()->matchingRules($root, 'conditional') as $rule) {
-            if (!isset($rule['declarations']['font-size'])) continue;
-            $value = self::rootFontSizePx(trim(CssValueInspector::withoutImportant($rule['declarations']['font-size'])));
-            if (null === $value || (null !== $resolved && abs($value - $resolved) > 0.000001)) return null;
-            $resolved = $value;
-        }
-        return $resolved ?? 16.0;
-    }
-
-    /** Root author evidence, including html/:root rules in body-only analysis documents. */
-    public function hasAuthoredHtmlFontSize(DOMElement $body): bool
-    {
-        $root = $this->documentRoot($body);
-        if (null === $root) return false;
-        if (isset(SourceDeclarations::inline($root)['font-size'])) return true;
-        return $this->hasRootFontSizeRule($root);
-    }
-
-    /** Whether a matching root rule declares a font size, under any conditions. */
-    private function hasRootFontSizeRule(DOMElement $root): bool
-    {
-        foreach ($this->session->sourceStyleResolutionState()->matchingRules($root, 'static-conditional') as $rule) {
-            if (isset($rule['declarations']['font-size'])) return true;
-        }
-        return false;
-    }
-
     /** The source's `html` element, or its stand-in when analysis parsed only the body. */
     public function documentRoot(DOMElement $context): ?DOMElement
     {
@@ -4388,31 +2463,6 @@ final class StyleResolver implements ElementPresentationResolver
             $this->detachedDocumentRoots[$document] = $root;
         }
         return $this->detachedDocumentRoots[$document];
-    }
-
-    /**
-     * Resolve a font-size declared on the root element to px. Relative units
-     * on the root resolve against the 16px initial value.
-     */
-    public static function rootFontSizePx(string $fontSize): ?float
-    {
-        $fontSize = trim($fontSize);
-        if ( '' === $fontSize ) {
-            return 16.0;
-        }
-        if ( 1 !== preg_match('/^(\d*\.?\d+)\s*(px|r?em|%)$/i', $fontSize, $matches) ) {
-            return null;
-        }
-        $number = (float) $matches[1];
-        if ( 0 >= $number ) {
-            return null;
-        }
-
-        return match ( strtolower($matches[2]) ) {
-            'px' => $number,
-            '%' => 16 * $number / 100,
-            default => 16 * $number,
-        };
     }
 
     /**
@@ -4912,7 +2962,7 @@ final class StyleResolver implements ElementPresentationResolver
                 'selector'     => SourceDom::elementSelector($element),
                 'editor_selector' => $this->repairSelector($element),
                 'declarations' => $normalized['stripped'],
-                'placed'       => $this->hasInlinePlacementTransform($element),
+                'placed'       => $this->inlineStyle()->hasInlinePlacementTransform($element),
                 'offset'       => ! in_array(CssValueInspector::declared($declarations, 'transform'), array( '', 'none' ), true),
             ));
         }
@@ -5001,14 +3051,6 @@ final class StyleResolver implements ElementPresentationResolver
         }
 
         return $this->unrepairableElements[$document];
-    }
-
-    /** An element's own inline transform is authored placement, such as a carousel slide's track offset. */
-    private function hasInlinePlacementTransform(DOMElement $element): bool
-    {
-        $transform = CssValueInspector::declared(SourceDeclarations::inline($element), 'transform');
-
-        return '' !== $transform && 'none' !== $transform;
     }
 
     /** Source-wired capture panels remain reachable without dialog projection. */
@@ -5821,202 +3863,6 @@ final class StyleResolver implements ElementPresentationResolver
     }
 
     /**
-     * Return the authored cascade winner for an inherited property. Theme and
-     * user-agent defaults are deliberately absent: callers use this only when
-     * preserving a value the source CSS actually states.
-     */
-    public function authoredInheritedPropertyWinner(DOMElement $element, string $property, bool $navigationEditor = false, array $conditions = array()): string
-    {
-        return $this->authoredInheritedPropertyOrigin($element, $property, $navigationEditor, $conditions, false)['value'];
-    }
-
-    /**
-     * The authored inherited winner under exactly one media stack, and how
-     * many boxes above the element declares it (0 is the element itself, -1
-     * when no box does).
-     *
-     * Unlike {@see authoredInheritedPropertyWinner()}, a rule under some other
-     * condition is left out rather than blocking inheritance: the answer is
-     * the value for the part of the stack that condition does not cover. A
-     * caller replaying several stacks orders them by that distance, so where
-     * two stacks overlap the nearer declaration wins, as it does in the source.
-     *
-     * @param list<string> $conditions
-     * @return array{value: string, depth: int}
-     */
-    public function conditionedInheritedPropertyOrigin(DOMElement $element, string $property, array $conditions): array
-    {
-        return $this->authoredInheritedPropertyOrigin($element, $property, true, $conditions, true);
-    }
-
-    /**
-     * @param list<string> $conditions
-     * @return array{value: string, depth: int}
-     */
-    private function authoredInheritedPropertyOrigin(DOMElement $element, string $property, bool $navigationEditor, array $conditions, bool $skipForeignConditions): array
-    {
-        $none = array( 'value' => '', 'depth' => -1 );
-        $property = strtolower(trim($property));
-        if ( ! in_array($property, array(
-            'color',
-            'font-family',
-            'font-size',
-            'font-style',
-            'font-weight',
-            'letter-spacing',
-            'line-height',
-            'text-align',
-            'text-transform',
-            'white-space',
-        ), true) ) {
-            return $none;
-        }
-
-        $depth = -1;
-        for ( $current = $element; $current instanceof DOMElement; $current = $current->parentNode instanceof DOMElement ? $current->parentNode : null ) {
-            ++$depth;
-            $declarations = $this->authoredInheritedDeclarations($current, $navigationEditor, $conditions, $skipForeignConditions);
-            if ( ! array_key_exists($property, $declarations) ) {
-                continue;
-            }
-
-            $rawValue = (string) $declarations[$property];
-            if ( 1 === preg_match('/\s*!\s*important\s*$/i', $rawValue) ) {
-                return $none;
-            }
-            $value = trim($rawValue);
-            $keyword = strtolower($value);
-            if ( in_array($keyword, array( 'inherit', 'unset' ), true) ) {
-                continue;
-            }
-            if ( in_array($keyword, array( 'initial', 'revert', 'revert-layer' ), true) ) {
-                return $none;
-            }
-
-            return array( 'value' => $this->customProperties->resolve($value, $current), 'depth' => $depth );
-        }
-
-        return $none;
-    }
-
-    /** @return list<list<string>> Media stacks needed by omitted navigation boxes. */
-    public function navigationEditorTypographyConditions(DOMElement $element): array
-    {
-        $stacks = array();
-        for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode) {
-            foreach ($this->session->sourceStyleResolutionState()->matchingRules($node, 'conditional') as $rule) {
-                $conditions = $rule['conditions'] ?? array();
-                if (array() === $conditions) continue;
-                foreach ($conditions as $condition) {
-                    if (!preg_match('/^@media\s+(.+)$/is', $condition, $match) || !MediaCondition::targetsScreen($match[1])) continue 2;
-                }
-                $stacks[serialize($conditions)] = $conditions;
-            }
-        }
-        return array_values($stacks);
-    }
-
-    /**
-     * Screen media stacks under which author rules on this element restate any
-     * of the properties (a `font` shorthand restates every font longhand).
-     *
-     * @param list<string> $properties
-     * @return list<list<string>>
-     */
-    public function screenMediaConditionsDeclaring(DOMElement $element, array $properties): array
-    {
-        $stacks = array();
-        foreach ($this->session->sourceStyleResolutionState()->matchingRules($element, 'conditional') as $rule) {
-            $conditions = $rule['conditions'] ?? array();
-            $declared = array_keys($rule['declarations'] ?? array());
-            if (isset($rule['pendingFont'])) $declared[] = 'font';
-            if (in_array('font', $declared, true)) array_push($declared, ...self::FONT_SHORTHAND_LONGHANDS);
-            if (array() === $conditions || array() === array_intersect($properties, $declared)) continue;
-            foreach ($conditions as $condition) {
-                if (!preg_match('/^@media\s*(.+)$/is', $condition, $match) || !MediaCondition::targetsScreen($match[1])) continue 2;
-            }
-            $stacks[serialize($conditions)] = $conditions;
-        }
-        return array_values($stacks);
-    }
-
-    /**
-     * Expand pending font substitutions before choosing inherited longhands.
-     * A shorthand that cannot be expanded still owns (and resets) its family:
-     * it must not expose an ancestor's unrelated reset as an authored winner.
-     * Conditional variants remain owned by the projected author stylesheet,
-     * rather than being appended as unconditional, higher-priority values.
-     *
-     * @return array<string, string>
-     */
-    private function authoredInheritedDeclarations(DOMElement $element, bool $navigationEditor = false, array $conditions = array(), bool $skipForeignConditions = false): array
-    {
-        return $this->session->sourceStyleResolutionState()->authoredInheritedDeclarations(
-            $element,
-            $navigationEditor,
-            $conditions,
-            $skipForeignConditions,
-            fn (DOMElement $element): array => $this->computeAuthoredInheritedDeclarations($element, $navigationEditor, $conditions, $skipForeignConditions)
-        );
-    }
-
-    /**
-     * @param list<string> $conditions
-     * @return array<string, string>
-     */
-    private function computeAuthoredInheritedDeclarations(DOMElement $element, bool $navigationEditor, array $conditions, bool $skipForeignConditions): array
-    {
-        $cascade = array();
-        $sequence = 0;
-        $apply = function (array $declarations, ?string $font, array $following, bool $inline, array $specificity, ?int $layer) use (&$cascade, &$sequence, $element, $navigationEditor): void {
-            if (null !== $font) {
-                $resolvedFont = $this->customProperties->resolve($font, $element);
-                if ($navigationEditor) {
-                    // Preserve unresolved operands inside a fluid size while
-                    // substituting the ancestor-scoped shorthand itself.
-                    $properties = $this->cascade->customProperties($element);
-                    $resolvedFont = CssVariableExpander::expand($font, static fn(string $name): ?string => $properties[$name] ?? null, 0, static fn(string $name): bool => !isset($properties[$name])) ?? $resolvedFont;
-                }
-                $expanded = CssFontShorthand::expand($resolvedFont, $navigationEditor);
-                // CSS-wide values retain their inheritance semantics. Other
-                // unexpandable values deliberately stop the ancestor search.
-                $keyword = CssValueInspector::withoutImportant($font);
-                $fallback = in_array(strtolower($keyword), array('inherit', 'unset', 'initial', 'revert', 'revert-layer'), true) ? $keyword : 'initial';
-                $suffix = CssValueInspector::isImportant($font) ? ' !important' : '';
-                foreach (array('font-family', 'font-size', 'font-style', 'font-weight', 'line-height') as $property) {
-                    $this->applyMediaTextCascadeDeclaration($cascade, $property, $expanded[$property] ?? $fallback . $suffix, $inline, $specificity, ++$sequence, $layer);
-                }
-            }
-            foreach ($declarations as $property => $value) {
-                if ('font' === $property || (null !== $font && in_array($property, array('font-family', 'font-size', 'font-style', 'font-weight', 'line-height'), true) && !in_array($property, $following, true))) continue;
-                $this->applyMediaTextCascadeDeclaration($cascade, (string) $property, (string) $value, $inline, $specificity, ++$sequence, $layer);
-            }
-        };
-        foreach ($this->session->sourceStyleResolutionState()->matchingRules($element, $navigationEditor ? 'static-conditional' : 'static') as $rule) {
-            $declarations = $rule['declarations'];
-            $font = $rule['pendingFont'] ?? null;
-            $ruleConditions = $rule['conditions'] ?? array();
-            // A conditional declaration still owns its longhands. Outside its
-            // projected condition it blocks inheritance, rather than exposing
-            // a body reset. Rank the blocker normally against base declarations.
-            if ($navigationEditor && array() !== $ruleConditions && array() !== array_diff($ruleConditions, $conditions)) {
-                if ($skipForeignConditions) continue;
-                $declarations = array_map(static fn(string $value): string => 'initial' . (CssValueInspector::isImportant($value) ? ' !important' : ''), $declarations);
-                if (null !== $font) $font = 'initial' . (CssValueInspector::isImportant($font) ? ' !important' : '');
-            }
-            $apply($declarations, $font, $rule['pendingFontFollowingProperties'] ?? array(), false, $this->cascade->specificity($rule['selector']), $rule['layerRank'] ?? null);
-        }
-        $inline = SourceDeclarations::inline($element);
-        $order = array_flip(array_keys($inline));
-        $apply($inline, $inline['font'] ?? null, isset($order['font']) ? array_slice(array_keys($inline), $order['font'] + 1) : array(), true, array(PHP_INT_MAX, PHP_INT_MAX, PHP_INT_MAX), null);
-        $declarations = array();
-        foreach ($cascade as $property => $entry) {
-            $declarations[$property] = $entry['value'] . ($entry['important'] ? ' !important' : '');
-        }
-        return $declarations;
-    }
-
-    /**
      * Resolve gap shorthand and longhands as one cascade family.
      *
      * @return array{row-gap?: string, column-gap?: string}
@@ -6284,7 +4130,7 @@ final class StyleResolver implements ElementPresentationResolver
                 ), true)
             ))
             : array();
-        $imageEntries = $this->imageShapeDeclarationEntries($body);
+        $imageEntries = $this->imageBox()->imageShapeDeclarationEntries($body);
         $layer = null;
         foreach ($conditions as $condition) if (preg_match('/^@layer\s+([a-z0-9_-]+(?:\.[a-z0-9_-]+)*)\b/i', trim($condition), $match)) {
             $name = strtolower($match[1]);
@@ -6399,50 +4245,6 @@ final class StyleResolver implements ElementPresentationResolver
                 }
             }
         }
-    }
-
-    /**
-     * Image box and crop declarations, with logical sizes (`inline-size`,
-     * `block-size` and their min/max forms) read as the physical axis they
-     * size in horizontal writing: `.frame img{block-size:100%}` fills the
-     * frame's height exactly as `height:100%` would.
-     *
-     * @return list<array{property: string, value: string}>
-     */
-    public function imageShapeDeclarationEntries(string $style): array
-    {
-        $entries = array();
-        foreach (CssRuleAnalyzer::declarationList($style) as ['name' => $property, 'value' => $value]) {
-            $value = preg_replace('/\s+/', ' ', $value) ?? $value;
-            $property = (string) preg_replace(array('/^((?:min-|max-)?)inline-size$/', '/^((?:min-|max-)?)block-size$/'), array('$1width', '$1height'), $property);
-            if (in_array($property, array('width', 'height', 'min-width', 'max-width', 'min-height', 'max-height', 'aspect-ratio', 'object-fit', 'object-position'), true) && '' !== $value) {
-                $entries[] = array('property' => $property, 'value' => $value);
-            }
-        }
-
-        return $entries;
-    }
-
-    /** Resolve image box and crop declarations at the desktop reference viewport. */
-    public function imageShapeDeclarations(DOMElement $element): array
-    {
-        $facts = array();
-        foreach ($this->session->sourceStyleResolutionState()->imageShapeRules() as $rule) {
-            if (!$this->session->sourceStyleResolutionState()->matches($element, $rule['selector']) || !$this->conditionsApplyAtReferenceViewport($rule['conditions'])) continue;
-            CssCascade::apply($facts, $rule['property'], array(
-                'value' => $rule['value'],
-                'important' => CssValueInspector::isImportant($rule['value']),
-                'specificity' => $this->cascade->specificity($rule['selector']), 'order' => $rule['order'], 'inline' => false, 'layer' => $rule['layer'] ?? null, 'conditions' => $rule['conditions'],
-                'selector' => $rule['selector'],
-            ));
-        }
-        foreach ($this->imageShapeDeclarationEntries(SourceDom::attr($element, 'style')) as $order => $entry) {
-            CssCascade::apply($facts, $entry['property'], array(
-                'value' => $entry['value'], 'important' => CssValueInspector::isImportant($entry['value']), 'conditions' => array(),
-                'specificity' => array(PHP_INT_MAX, PHP_INT_MAX, PHP_INT_MAX), 'order' => PHP_INT_MAX - 1000 + $order, 'inline' => true, 'layer' => null,
-            ));
-        }
-        return $facts;
     }
 
     /**
@@ -7307,28 +5109,6 @@ final class StyleResolver implements ElementPresentationResolver
         return strtolower(trim(CssValueInspector::withoutImportant((string) ($declarations[ $property ] ?? ''))));
     }
 
-    /**
-     * Buttons do not inherit line-height by default. Restate the UA line box
-     * when a generated WordPress control would otherwise inherit page type.
-     * Authored values (including inherit) and existing Core toggles keep theirs.
-     *
-     * @param array<string, string> $declarations Unfiltered source presentation.
-     */
-    public function buttonUserAgentLineHeight(DOMElement $element, array $declarations): ?string
-    {
-        if ( 'button' !== strtolower($element->tagName) || isset($declarations['line-height'])
-            || in_array('wp-block-accordion-heading__toggle', preg_split('/\s+/', $element->getAttribute('class')) ?: array(), true) ) {
-            return null;
-        }
-        // The font shorthand sets line-height too: a global keyword (font:inherit)
-        // or an explicit /line-height is authored; otherwise it resets to normal.
-        $font = strtolower(trim(CssValueInspector::withoutImportant((string) ($declarations['font'] ?? ''))));
-        if ( '' !== $font && ( in_array($font, array( 'inherit', 'unset', 'revert', 'revert-layer' ), true) || str_contains($font, '/') || str_contains($font, 'var(') ) ) {
-            return null;
-        }
-        return 'normal';
-    }
-
     /** SVG/state presentation also needs the unfiltered paint and motion stream. */
     public function resolvedSourceStateDeclarations(DOMElement $element): array
     {
@@ -7423,51 +5203,6 @@ final class StyleResolver implements ElementPresentationResolver
         'alignment-baseline', 'baseline-shift', 'dominant-baseline',
         'font-family', 'font-weight', 'font-style', 'font-size', 'letter-spacing', 'text-anchor',
     );
-
-    /**
-     * Lowercased, unquoted family names the author stylesheets declare through
-     * `@font-face`. These faces exist only in the page document.
-     *
-     * @return array<string, true>
-     */
-    public function authorFontFaceFamilies(): array
-    {
-        $families = array();
-        if ( preg_match_all('/@font-face\s*\{[^{}]*?font-family\s*:\s*([^;{}]+)/i', $this->session->sourceStyleResolutionState()->formLayoutCss(), $matches) ) {
-            foreach ( $matches[1] as $family ) {
-                $family = strtolower(trim(preg_replace('/\s*!\s*important\s*$/i', '', trim($family)) ?? '', " \t\n\r\"'"));
-                if ( '' !== $family ) {
-                    $families[$family] = true;
-                }
-            }
-        }
-
-        return $families;
-    }
-
-    /** Evidence of generated text painted with a captured webfont, not a vendor class convention. */
-    public function hasBeforeFontGlyph(DOMElement $element): bool
-    {
-        return null !== $this->beforeFontGlyphFamily($element);
-    }
-
-    /**
-     * The `@font-face` family that paints the element's generated `::before`
-     * text, read from the cascade-winning pseudo-element declarations and
-     * falling back to the element's own family, which the pseudo inherits.
-     */
-    public function beforeFontGlyphFamily(DOMElement $element): ?string
-    {
-        $families = $this->authorFontFaceFamilies();
-        if (array() === $families) return null;
-        $declarations = $this->beforePseudoDeclarations($element);
-        if (!preg_match('/^([\'"]).+\1$/s', trim($declarations['content'] ?? ''))) return null;
-        $family = $declarations['font-family'] ?? trim(preg_replace('/\s*!\s*important\s*$/i', '', (string) $this->resolvedSvgCascadeValue($element, 'font-family')) ?? '');
-        foreach (CssFontFamily::names($family) as $name) {
-            if (isset($families[strtolower($name)])) return $family;
-        }
-        return null;
-    }
 
     /**
      * Cascade-winning `::before` declarations at the desktop reference
@@ -7568,15 +5303,5 @@ final class StyleResolver implements ElementPresentationResolver
         $parent = $break->parentNode;
         $display = $parent instanceof DOMElement ? strtolower($this->resolvedPresentationDeclarations($parent)['display'] ?? 'block') : 'block';
         return ! in_array($display, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true);
-    }
-
-    /** @return array<string, mixed> */
-    public function positionedInlineCarrierAttributes(DOMElement $element): array
-    {
-        return $this->presentationAttributes($element, array(), array(
-            'position', 'z-index', 'inset', 'inset-block', 'inset-inline',
-            'inset-block-start', 'inset-block-end', 'inset-inline-start',
-            'inset-inline-end', 'top', 'right', 'bottom', 'left',
-        ));
     }
 }

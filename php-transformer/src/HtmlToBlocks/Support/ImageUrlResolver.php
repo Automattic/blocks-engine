@@ -112,13 +112,17 @@ final class ImageUrlResolver
      * The original a referenced image was box-filled from, or ''. A capture
      * that localized the media keeps the rendition's source URL only in its
      * receipt, so the artifact asset carries the original's artifact path; an
-     * unlocalized reference is read from its own URL.
+     * unlocalized reference is read from its own URL. A localized srcset
+     * candidate names its file percent-encoded (a rendition's `w_W%2Ch_H`), so
+     * the decoded path is looked up too.
      */
     public function boxFillOriginalReference(string $url): string
     {
-        $original = $this->assetMetadata($url)['box_fill_original'] ?? null;
-        if ( is_string($original) && '' !== $original ) {
-            return $original;
+        foreach ( array_unique(array( $url, rawurldecode($url) )) as $reference ) {
+            $original = $this->assetMetadata($reference)['box_fill_original'] ?? null;
+            if ( is_string($original) && '' !== $original ) {
+                return $original;
+            }
         }
 
         return self::boxFillOriginal($url);

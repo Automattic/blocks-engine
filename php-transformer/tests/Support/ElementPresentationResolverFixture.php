@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\Tests\Support;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DeclaredPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TypographyPresentation;
 use Closure;
 use DOMElement;
 
@@ -30,11 +31,20 @@ final class ElementPresentationResolverFixture implements ElementPresentationRes
     public function authorStructuralDeclarations(DOMElement $element): array
     { return null === $this->authorStructuralDeclarations ? array() : ($this->authorStructuralDeclarations)($element); }
 
-    public function bakedTypographyFontSize(DOMElement $element): string
-    { return null === $this->bakedTypographyFontSize ? '' : ($this->bakedTypographyFontSize)($element); }
+    public function typography(): TypographyPresentation
+    {
+        $bakedTypographyFontSize = $this->bakedTypographyFontSize;
 
-    public function responsiveTypographyClassName(DOMElement $element): string
-    { return ''; }
+        return new class ($bakedTypographyFontSize) implements TypographyPresentation {
+            public function __construct(private readonly ?Closure $bakedTypographyFontSize) {}
+
+            public function bakedTypographyFontSize(DOMElement $element): string
+            { return null === $this->bakedTypographyFontSize ? '' : ($this->bakedTypographyFontSize)($element); }
+
+            public function responsiveTypographyClassName(DOMElement $element): string
+            { return ''; }
+        };
+    }
 
     public function declaredPresentation(DOMElement $element, string $property): DeclaredPresentation
     { return DeclaredPresentation::none(); }

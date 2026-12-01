@@ -139,7 +139,7 @@ final class ButtonPatternContext
         $declarations = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element));
         // Read before conditional/class-owned declarations are filtered: an
         // authored line-height must stay owned by its projected selector.
-        $uaLineHeight = $this->styleResolver->buttonUserAgentLineHeight($element, $declarations);
+        $uaLineHeight = $this->styleResolver->typography()->buttonUserAgentLineHeight($element, $declarations);
         if ( null !== $uaLineHeight ) {
             $declarations['line-height'] = $uaLineHeight;
         }

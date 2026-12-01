@@ -308,7 +308,7 @@ final class RichTextStylingHookNormalizer
         // paint a second box around the mark that already owns that box.
         $sourceIsFontGlyph = ! $sourceIsLink && '' === trim($element->textContent ?? '')
             && 0 === $element->childElementCount
-            && $this->styleResolver->hasBeforeFontGlyph($element);
+            && $this->styleResolver->typography()->hasBeforeFontGlyph($element);
         $carrierReplacesSource = $sourceIsFontGlyph || in_array(strtolower($element->tagName), array( 'span', 'font', 'mark' ), true) || RichTextInlineTags::isUnknownHtmlElement($element);
 
         $declarations = $this->richTextMaterializer->inlineVisualDeclarations($element);

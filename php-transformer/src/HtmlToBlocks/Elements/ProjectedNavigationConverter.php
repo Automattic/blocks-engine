@@ -84,6 +84,15 @@ final class ProjectedNavigationConverter implements ElementConverter
                 if ( $this->navigationToggleSuppressor->isImplicitDialogNavigationControl($element) ) {
                     $nativeClassNames .= ' blocks-engine-projected-dialog-navigation';
                 }
+                // Core's open button renders inside this navigation, in the
+                // toggle's slot. A menu box that hides itself where the toggle
+                // shows (off-screen, transparent or `display:none` at the
+                // collapsed width) is the box the toggle stands in for: its
+                // own classes would hide that button with it.
+                $sourceClassName = (string) ($block['attrs']['className'] ?? '');
+                if ( $this->navigationToggleSuppressor->hiddenAtCollapsedViewport($projectedNavigation) ) {
+                    $sourceClassName = implode(' ', array_diff(SourceDom::tokens($sourceClassName), SourceDom::classNames($projectedNavigation)));
+                }
                 // The control's own presentation class (its visibility utility,
                 // box sizing, hover states, …) describes the *toggle*, not the
                 // navigation it opens — Core's overlayMenu is the responsive
@@ -99,7 +108,7 @@ final class ProjectedNavigationConverter implements ElementConverter
                 // `hidden md:flex` nav).
                 $block['attrs']['className'] = SourceDom::mergeClassNames(
                     $nativeClassNames,
-                    (string) ($block['attrs']['className'] ?? ''),
+                    $sourceClassName,
                     $this->responsiveNavigationToggleMarker($projectedNavigation),
                     $this->responsiveNavigationOverlayMarker($projectedNavigation)
                 );
@@ -585,9 +594,9 @@ final class ProjectedNavigationConverter implements ElementConverter
         // their existing panel projection within the collapsed range.
         $drawerRules = ! $always && $bindsPanel ? $this->nativeNavigationBoundPanelCss($host, $navigation) : '';
         $drawerRules .= $this->nativeNavigationDrawerCss($host, $navigation, $toggle);
-        $panelRule = $always ? '' : $this->collapsePanelVisibilityRule($host, $navigation);
+        $panelRule = $this->collapsePanelVisibilityRule($host, $navigation, $always);
         if ( $always ) {
-            $rule = $hostRule . $openRule . $extraRules;
+            $rule = $hostRule . $openRule . $extraRules . $panelRule;
         } elseif ( '' === $collapseBoundary ) {
             $rule = '@media(max-width:' . ( self::CORE_OVERLAY_BREAKPOINT - 1 ) . 'px){' . $hostRule . $openRule . $extraRules . $drawerRules . $panelRule . '}';
         } else {
@@ -1022,8 +1031,13 @@ final class ProjectedNavigationConverter implements ElementConverter
      * source closed state, hidden as it was while the source hid the whole
      * panel. Revealing the panel's own box instead would also reveal that
      * content in the header and stack the toggle on a second row behind it.
+     *
+     * A box around only the list can still stay a group of its own (a
+     * geometry class keeps it). When it moves off-screen or turns transparent
+     * where the toggle shows, it is dissolved the same way, at every width
+     * the toggle shows.
      */
-    private function collapsePanelVisibilityRule(string $host, DOMElement $navigation): string
+    private function collapsePanelVisibilityRule(string $host, DOMElement $navigation, bool $always = false): string
     {
         $chain = $this->collapsedPanelChain($navigation);
         // The innermost wrapper that keeps rendered content beside the chain
@@ -1043,13 +1057,20 @@ final class ProjectedNavigationConverter implements ElementConverter
         // The occurrence's own parent is not on the chain unless the collapsed
         // cascade hid it out of flow; when the chain kept no wrapper above the
         // list, that parent is the panel projected around the navigation.
+        $keepsHost = true;
         if ( null === $panel ) {
             $candidate = $navigation->parentNode;
             if ( $candidate instanceof DOMElement && $this->collapsePanelKeepsHost($candidate, $navigation) ) {
                 $panel = $candidate;
+            } elseif ( $candidate instanceof DOMElement && ! SourceDom::isDocumentVariantRoot($candidate)
+                && $this->navigationToggleSuppressor->hiddenAtCollapsedViewport($candidate) ) {
+                // Core's open button renders inside the navigation, so a
+                // box hiding the list where the toggle shows hides it too.
+                $panel = $candidate;
+                $keepsHost = false;
             }
         }
-        if ( null === $panel || ! $this->hiddenAtCollapsedViewport($panel) ) {
+        if ( null === $panel || ( $keepsHost && ( $always || ! $this->hiddenAtCollapsedViewport($panel) ) ) ) {
             return '';
         }
         // The override is `!important`, so it must also outrank the panel's
@@ -1058,6 +1079,11 @@ final class ProjectedNavigationConverter implements ElementConverter
         [$ids] = $this->styleResolver->authorImportantDeclarationSpecificity($panel, array( 'display' ));
         $weight = 0 < $ids ? ':is(.wp-block-group,' . str_repeat('#blocks-engine-panel', $ids + 1) . ')' : '';
         $wrapper = '.wp-block-group' . $weight . ':has(> ' . $host . ')';
+        if ( ! $keepsHost ) {
+            // Only while it still wraps the navigation alone: a box merged
+            // into the navigation leaves no group of its own to unbox.
+            return $wrapper . ':not(:has(> :not(' . $host . '))){display:contents!important}';
+        }
 
         return $wrapper . '{display:contents!important}'
             . $wrapper . '>:not(' . $host . '){display:none!important}';

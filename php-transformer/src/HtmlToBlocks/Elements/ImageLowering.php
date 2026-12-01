@@ -202,7 +202,7 @@ final class ImageLowering
 
         $this->session->requireGeneratedBlockRegistry()->register(ResponsiveMediaBlockGenerator::class, ( new ResponsiveMediaBlockGenerator() )->definition($this->session->requireGeneratedBlockRegistry()->namespace()));
 
-        $overflowClass = $this->styleResolver->responsiveImageOverflowClassName($element);
+        $overflowClass = $this->styleResolver->imageBox()->responsiveImageOverflowClassName($element);
         $contentElement = $element;
         if ( '' !== $overflowClass ) {
             $contentElement = clone $element;
@@ -356,7 +356,7 @@ final class ImageLowering
             }
             $height = strtolower(trim($this->styleResolver->declaredPresentation($element, 'height')->resolvedValue()));
             if ( $element === $image ) {
-                $height = strtolower(trim((string) ($this->styleResolver->imageShapeDeclarations($image)['height']['value'] ?? $height)));
+                $height = strtolower(trim((string) ($this->styleResolver->imageBox()->imageShapeDeclarations($image)['height']['value'] ?? $height)));
             }
             if ( '100%' !== CssValueInspector::withoutImportant($height) ) {
                 return false;
@@ -387,7 +387,7 @@ final class ImageLowering
                 return;
             }
         }
-        $shape = $this->styleResolver->imageShapeDeclarations($image);
+        $shape = $this->styleResolver->imageBox()->imageShapeDeclarations($image);
         $value = fn (string $property): string => strtolower(CssValueInspector::withoutImportant(
             $this->styleResolver->customProperties->resolve((string) ($shape[$property]['value'] ?? ''), $image)
         ));
@@ -513,7 +513,7 @@ final class ImageLowering
             $attrs['className'] = SourceDom::mergeClassNames(
                 (string) ($attrs['className'] ?? ''),
                 'is-style-rounded',
-                $this->styleResolver->inlineGeometryClassName($logo, array(), array_keys($radius), $radius)
+                $this->styleResolver->inlineStyle()->inlineGeometryClassName($logo, array(), array_keys($radius), $radius)
             );
         }
         // Boxes flattened between the figure and the image take their inline
@@ -528,7 +528,7 @@ final class ImageLowering
                 }
             }
             foreach ( $node instanceof DOMElement ? $flattened : array() as $node ) {
-                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $this->styleResolver->inlineCustomPropertyCarrierClassName($node));
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $this->styleResolver->inlineStyle()->inlineCustomPropertyCarrierClassName($node));
             }
         }
         $width = $this->imageDimensions->imageDisplayDimension($image, 'width');
@@ -547,7 +547,7 @@ final class ImageLowering
                 $height = $this->cssPixelValue($fixedSize['height']);
             }
         }
-        if ( array() !== $this->styleResolver->flattenedImageFrameBox($image, $figure) ) {
+        if ( array() !== $this->styleResolver->imageBox()->flattenedImageFrameBox($image, $figure) ) {
             // The folded frame derives height from its ratio. The source's
             // percentage height referred to the wrapper we no longer emit.
             $height = '';
@@ -620,7 +620,7 @@ final class ImageLowering
         // to whichever `width`/`height` core's own block-library stylesheet
         // declares for `.wp-block-image img` in the current rendering
         // context (frontend `width:auto` vs. editor-canvas `width:100%`).
-        $boxCarrier = $this->styleResolver->imageBoxConstraintClassName(
+        $boxCarrier = $this->styleResolver->imageBox()->imageBoxConstraintClassName(
             $image,
             (string) ($attrs['width'] ?? ''),
             (string) ($attrs['height'] ?? ''),
@@ -633,7 +633,7 @@ final class ImageLowering
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $boxCarrier);
         }
 
-        $frameOverflow = $this->styleResolver->flattenedImageFrameOverflowClassName($image, $figure);
+        $frameOverflow = $this->styleResolver->imageBox()->flattenedImageFrameOverflowClassName($image, $figure);
         if ( '' !== $frameOverflow ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $frameOverflow);
         }
@@ -659,7 +659,7 @@ final class ImageLowering
                         }
                     }
                 }
-                $captionMarginClassName = $this->styleResolver->imageCaptionMarginClassName($caption);
+                $captionMarginClassName = $this->styleResolver->imageBox()->imageCaptionMarginClassName($caption);
                 if ( '' !== $captionMarginClassName ) {
                     $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $captionMarginClassName);
                 }
@@ -753,6 +753,10 @@ final class ImageLowering
         $selection = $this->authoredImageSelection($image, (string) $attrs['url'], $picture);
         if ( array() !== $selection ) {
             $attrs['metadata'] = array_merge(ArrayField::array($attrs, 'metadata'), array( 'blocksEngineImageSelection' => $selection ));
+        }
+        $imageMap = $this->imageMap($image, (string) $attrs['url']);
+        if ( array() !== $imageMap ) {
+            $attrs['metadata'] = array_merge(ArrayField::array($attrs, 'metadata'), array( 'blocksEngineImageMap' => $imageMap ));
         }
 
         if ($figure instanceof DOMElement && $link instanceof DOMElement) {
@@ -906,6 +910,41 @@ final class ImageLowering
     }
 
     /**
+     * The client-side image map an image's `usemap` names.
+     *
+     * core/image saves no `usemap` and has no place for a `<map>`, so the map
+     * rides in block metadata and is restored at render while the image still
+     * shows the source `src`. Area hrefs stay in an `href` field, so route
+     * rewriting reaches them as it reaches other links.
+     *
+     * @return array<string, mixed>
+     */
+    private function imageMap(DOMElement $image, string $src): array
+    {
+        $map = SourceDom::imageMap($image);
+        if ( null === $map ) {
+            return array();
+        }
+        $areas = array();
+        foreach ( $map->getElementsByTagName('area') as $area ) {
+            $attributes = array();
+            foreach ( array('shape', 'coords', 'alt', 'title', 'target', 'rel') as $attribute ) {
+                if ( $area->hasAttribute($attribute) ) {
+                    $attributes[$attribute] = $area->getAttribute($attribute);
+                }
+            }
+            // An area without a safe href stays a dead region, as one without href is.
+            $href = $area->hasAttribute('href') ? LinkUrlSanitizer::sanitize($area->getAttribute('href')) : '';
+            if ( '' !== $href ) {
+                $attributes['href'] = $href;
+            }
+            $areas[] = $attributes;
+        }
+
+        return array() === $areas ? array() : array( 'name' => SourceDom::attr($map, 'name') ?: SourceDom::attr($map, 'id'), 'src' => $src, 'areas' => $areas );
+    }
+
+    /**
      * @return array<string, string>
      */
     private function imageLinkAttributes(DOMElement $link): array
@@ -921,8 +960,8 @@ final class ImageLowering
             'rel'             => SourceDom::attr($link, 'rel'),
             'linkClass'       => SourceDom::mergeClassNames(
                 SourceDom::attr($link, 'class'),
-                $this->styleResolver->inlineCustomPropertyCarrierClassName($link),
-                $this->styleResolver->inlineGeometryClassName($link, array_values(array_diff(
+                $this->styleResolver->inlineStyle()->inlineCustomPropertyCarrierClassName($link),
+                $this->styleResolver->inlineStyle()->inlineGeometryClassName($link, array_values(array_diff(
                     array_keys($inline),
                     array_merge(array('display'), $boxProperties)
                 )), $boxProperties),
@@ -1005,7 +1044,7 @@ final class ImageLowering
         // imageBoxConstraintClassName() carries it on the painting leaf instead.
         // Inline background paint likewise rides the leaf
         // (imageLeafPlacementClassName()), not the figure's box.
-        $attrs = $this->styleResolver->presentationAttributes($figure ?? $image, $figure instanceof DOMElement ? array() : array_merge($inlineImagePlacement, $imageBoxProperties, array('aspect-ratio'), $this->styleResolver->imageLeafBackgroundProperties($image)));
+        $attrs = $this->styleResolver->presentationAttributes($figure ?? $image, $figure instanceof DOMElement ? array() : array_merge($inlineImagePlacement, $imageBoxProperties, array('aspect-ratio'), $this->styleResolver->imageBox()->imageLeafBackgroundProperties($image)));
         if ( ! $figure instanceof DOMElement ) {
             // Native spacing is serialized on the figure even when geometry
             // excludes it. Source image margins are carried on the leaf instead.
@@ -1016,11 +1055,11 @@ final class ImageLowering
             // percentage box and crop still belong to the leaf inside that link.
             $attrs['className'] = SourceDom::mergeClassNames(
                 (string) ($attrs['className'] ?? ''),
-                $this->styleResolver->inlineGeometryClassName($link),
-                $this->styleResolver->syntheticFlexImageBoxClassName($image)
+                $this->styleResolver->inlineStyle()->inlineGeometryClassName($link),
+                $this->styleResolver->imageBox()->syntheticFlexImageBoxClassName($image)
             );
         }
-        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $this->styleResolver->imageLeafPlacementClassName($image, $figure instanceof DOMElement));
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $this->styleResolver->imageBox()->imageLeafPlacementClassName($image, $figure instanceof DOMElement));
         if ( $figure instanceof DOMElement ) {
             // Separate source boxes must keep separate selector ownership. Only
             // inert identities retain the historical class transport.
@@ -1028,7 +1067,7 @@ final class ImageLowering
             $marker = $styledLeaf ? $this->session->authorSelectorProjectionState()->ensureImageWrapperMarker($image->getNodePath() ?? '') : '';
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $this->nonCoreImageFigureClassName($figure), $styledLeaf ? $marker : $this->nonCoreImageClassName($image), ...$this->session->authorSelectorProjectionState()->semanticMarkersForElement($image));
         } else {
-            $attrs['className'] = $this->styleResolver->mergePresentationClassNames((string) ($attrs['className'] ?? ''), $this->styleResolver->injectedFigureHeightClassName($image));
+            $attrs['className'] = $this->styleResolver->mergePresentationClassNames((string) ($attrs['className'] ?? ''), $this->styleResolver->imageBox()->injectedFigureHeightClassName($image));
         }
 
         return array_filter($attrs, static fn ($value): bool => is_array($value) ? array() !== $value : '' !== trim((string) $value));

@@ -37,6 +37,93 @@ final class RuntimeDeclarationPromotion
     }
 
     /**
+     * Drop cart-link bindings that overlap an emitted cart or checkout binding
+     * on the same source page. The native cart (or checkout) block replacing
+     * that region renders its own checkout control, and a provider rejects
+     * overlapping bindings on one page. Runs on the final declaration list,
+     * so only bindings actually emitted count as scopes.
+     *
+     * @param array<int,array<string,mixed>> $declarations
+     * @param array<int,array<string,mixed>> $records
+     * @param array<int,array<string,mixed>> $diagnostics
+     * @return array<int,array<string,mixed>>
+     */
+    public function withoutCartLinksInsideCartScopes(array $declarations, array $records, array &$diagnostics): array
+    {
+        $scopes = array();
+        foreach ( $declarations as $declaration ) {
+            if ( 'entity_collection' !== ($declaration['kind'] ?? null) || ! in_array($declaration['type'] ?? null, array('carts', 'checkouts'), true) ) continue;
+            // A manifest whose records this run does not hold cannot name a scope.
+            try {
+                $declaration = RuntimeDeclarations::materialize(array($declaration), $records)[0];
+            } catch (\InvalidArgumentException) {
+                continue;
+            }
+            foreach ( $declaration['payload']['entities'] ?? array() as $entity ) {
+                foreach ( is_array($entity) ? ($entity['bindings'] ?? array()) : array() as $binding ) {
+                    $range = self::bindingRange($binding);
+                    if ( null !== $range ) $scopes[] = $range;
+                }
+            }
+        }
+        if ( array() === $scopes ) return $declarations;
+        $changed = false;
+        foreach ( $declarations as $index => $declaration ) {
+            if ( 'entity_collection' !== ($declaration['kind'] ?? null) || 'cart_links' !== ($declaration['type'] ?? null) || ! is_array($declaration['payload']['entities'] ?? null) ) continue;
+            $entities = array();
+            foreach ( $declaration['payload']['entities'] as $entity ) {
+                $scope = self::overlappingScope(is_array($entity) ? ($entity['bindings'] ?? array()) : array(), $scopes);
+                if ( null === $scope ) {
+                    $entities[] = $entity;
+                    continue;
+                }
+                $diagnostics[] = array(
+                    'code' => 'runtime_binding_declined',
+                    'severity' => 'info',
+                    'message' => 'Declined a cart link binding inside an emitted cart scope; the cart block renders its own checkout.',
+                    'source' => self::class,
+                    'source_path' => $scope['source_path'],
+                    'context' => array('reason' => 'cart_link_inside_cart_scope', 'role' => 'commerce_cart_link', 'scope_role' => $scope['role'], 'selector' => $entity['selector'] ?? ''),
+                );
+            }
+            if ( count($entities) === count($declaration['payload']['entities']) ) continue;
+            $changed = true;
+            if ( array() === $entities ) {
+                unset($declarations[$index]);
+                continue;
+            }
+            $declarations[$index]['payload']['entities'] = $entities;
+            unset($declarations[$index]['payload_hash'], $declarations[$index]['content_hash']);
+        }
+        return $changed ? RuntimeDeclarations::normalizeList(array_values($declarations)) : $declarations;
+    }
+
+    /** @return array{source_path:string,role:string,start:int,end:int}|null */
+    private static function bindingRange(mixed $binding): ?array
+    {
+        if ( ! is_array($binding) || ! is_string($binding['source_path'] ?? null) || ! is_int($binding['position']['offset'] ?? null) || ! is_int($binding['position']['length'] ?? null) ) return null;
+        $start = $binding['position']['offset'];
+        return array('source_path' => $binding['source_path'], 'role' => (string) ($binding['role'] ?? ''), 'start' => $start, 'end' => $start + $binding['position']['length']);
+    }
+
+    /**
+     * @param array<mixed> $bindings
+     * @param list<array{source_path:string,role:string,start:int,end:int}> $scopes
+     * @return array{source_path:string,role:string,start:int,end:int}|null
+     */
+    private static function overlappingScope(array $bindings, array $scopes): ?array
+    {
+        foreach ( $bindings as $binding ) {
+            $range = self::bindingRange($binding);
+            if ( null === $range ) continue;
+            foreach ( $scopes as $scope ) {
+                if ( $scope['source_path'] === $range['source_path'] && $range['start'] < $scope['end'] && $scope['start'] < $range['end'] ) return $scope;
+            }
+        }
+        return null;
+    }
+
+    /**
      * Promote provider-materializable findings into the canonical runtime contract.
      *
      * Caller product commerce data remains authoritative while detection supplies

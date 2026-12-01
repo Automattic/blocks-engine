@@ -38,7 +38,7 @@ $css = implode('', array_map(
     array_filter($out['assets'], static fn (array $asset): bool => 'author-css' === ($asset['source'] ?? ''))
 ));
 if (1 === preg_match('/blocks-engine-semantic-[0-9a-f]+-\d+/', $css)
-    || !str_contains($css, ':where(.blocks-engine-role-semantic.blocks-engine-subject):not(:where(.blocks-engine-synthetic-image-figure))')) {
+    || 1 !== preg_match('/:where\(\.blocks-engine-role-semantic\.blocks-engine-subject\)(?::not\(\.be-c-\d+\))?:not\(:where\(\.blocks-engine-synthetic-image-figure\)\)/', $css)) {
     throw new RuntimeException('Stretched cards must share the reset margin arm instead of one arm per card: ' . $css);
 }
 echo "Badge-led stretched-link card contract passed.\n";

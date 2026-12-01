@@ -247,6 +247,10 @@ parent, membership, and pagination ownership but omits `presentation_markup` and
 its per-term template. The info diagnostic
 `wordpress_site_plan_taxonomy_archive_presentation_template_hierarchy` records
 the source path and route; WordPress's template hierarchy serves the archive.
+A declared term archive marked `generated` (`declared_content.term_archive.generated`)
+is a stand-in listing the exporter wrote for a term the source never rendered:
+it proves the term and its route the same way, but always omits
+`presentation_markup` and its per-term template.
 Neither projected nor fallback archive sources materialize as plan pages, and
 page ancestry skips archive sources so every nonempty `parent_source_path`
 names a materialized page.
