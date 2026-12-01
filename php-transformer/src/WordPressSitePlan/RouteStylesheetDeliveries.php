@@ -127,8 +127,8 @@ final class RouteStylesheetDeliveries
             foreach ($asset['stylesheet_parts'] ?? array() as $path) $partTargets[(string) $path] = true;
             if ('css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null)) $stylesheets[$index] = $asset['content'];
         }
-        $copies = $loose = array();
-        foreach ($assets as $index => &$asset) {
+        $sheets = array();
+        foreach ($assets as $index => $asset) {
             if (!isset($stylesheets[$index]) || isset($asset['payload_reference']) || 'editor' === ($asset['stylesheet_target'] ?? 'both')
                 || empty($asset['stylesheet_instances']) || isset($asset['stylesheet_parts']) || isset($asset['stylesheet_replays']) || isset($asset[self::FIELD])
                 || isset($partTargets[(string) ($asset['target_path'] ?? '')])
@@ -136,9 +136,15 @@ final class RouteStylesheetDeliveries
             preg_match_all('/(?<!\\\\)\.(be-rs?-[0-9a-f]+)(?![\w\\\\-])/', $asset['content'], $matches);
             $named = array_values(array_filter(array_unique($matches[1]), static fn(string $class): bool => isset($routeClasses[$class])));
             $authored = null === $carried ? array() : self::authoredClasses($asset['content'], $carried);
-            if (array() === $named && array() === $authored) continue;
+            if (array() !== $named || array() !== $authored) $sheets[$index] = array($named, $authored);
+        }
+        $guarded = null === $carried || null === $sharedRecords || !str_ends_with((string) $shared, $sharedRecords) ? array() : self::excludedGuardArms($assets, $sheets, $documentsBySource, $carried, substr((string) $shared, 0, strlen((string) $shared) - strlen($sharedRecords)), $sharedRecords, $entities, $templateParts);
+        $copies = array();
+        foreach ($assets as $index => &$asset) {
+            if (!isset($sheets[$index])) continue;
+            [$named, $authored] = $sheets[$index];
             $deliveries = $byAbsent = array();
-            $requirements = $spelled = $reliable = null;
+            $requirements = $spelled = null;
             foreach ($asset['stylesheet_instances'] as $instance) {
                 $source = is_array($instance) ? ($instance['source_path'] ?? null) : null;
                 if (!is_string($source) || !isset($rootClasses[$source]) || isset($deliveries[$source])) continue;
@@ -148,14 +154,7 @@ final class RouteStylesheetDeliveries
                 $tokens = $carried['documents'][$source] ?? null;
                 $uncarried = null === $tokens ? array() : array_keys(array_filter($authored, static fn(string $class): bool => !isset($tokens[$class])));
                 $apart = isset($elements[$source]) ? self::apartRequirements($requirements ??= self::compoundRequirements($asset['content'], $spelled = self::spelledClasses($asset['content'], $authored, $carried)), $elements[$source]) : array();
-                $excluded = null === $tokens || null === $sharedRecords || !str_ends_with((string) $shared, $sharedRecords) ? array() : ExcludedGuardArms::excluded(
-                    (string) $documentsBySource[$source]['canonical_block_markup'] . "\n" . ($templateParts[$source] ?? '') . "\n" . substr((string) $shared, 0, strlen((string) $shared) - strlen($sharedRecords)),
-                    array_diff_key($reliable ??= self::markupOnlyClasses($asset['content'], $carried), $loose[$source] ??= self::tokens($sharedRecords . "\n" . json_encode($documentsBySource[$source]['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n" . ($entities[$source] ?? ''))),
-                    $carried['scripts'],
-                    static fn(string $class): bool => 1 === preg_match(self::GENERATED_CLASS, $class) && !EngineMarker::isSelectorHook($class),
-                    $asset['content']
-                );
-                ksort($excluded, SORT_STRING);
+                $excluded = $guarded[$index][$source] ?? array();
                 $key = implode(' ', $absent) . "\n" . implode(' ', $uncarried) . "\n" . implode(',', array_keys($apart)) . "\n" . hash('sha256', implode("\n", array_keys($excluded)));
                 if (!array_key_exists($key, $byAbsent)) {
                     $required = array_merge($absent, $uncarried);
@@ -182,6 +181,46 @@ final class RouteStylesheetDeliveries
         }
         unset($asset);
         return array_merge(array_values($assets), array_values($copies));
+    }
+
+    /**
+     * Per stylesheet and document whose markup is known, the sorted guarded
+     * arms the document's own values exclude ({@see ExcludedGuardArms}). A
+     * document's markup is indexed once and read against every sheet
+     * delivered to it before the next document's is indexed, so one index
+     * is held at a time; a sheet's arms are read once for every document.
+     *
+     * @param list<array<string,mixed>> $assets
+     * @param array<int,mixed> $sheets The assets a copy can be specialized for, by index.
+     * @param array<string,array<string,mixed>> $documentsBySource
+     * @param array{documents:array<string,array<string,true>>,scripts:string} $carried
+     * @param string $common The block markup every route renders.
+     * @param array<string,string> $entities
+     * @param array<string,string> $templateParts
+     * @return array<int,array<string,array<string,true>>>
+     */
+    private static function excludedGuardArms(array $assets, array $sheets, array $documentsBySource, array $carried, string $common, string $records, array $entities, array $templateParts): array
+    {
+        $bySource = array();
+        foreach ($sheets as $index => $_) {
+            foreach ($assets[$index]['stylesheet_instances'] as $instance) {
+                $source = is_array($instance) ? ($instance['source_path'] ?? null) : null;
+                if (is_string($source) && isset($carried['documents'][$source])) $bySource[$source][$index] = true;
+            }
+        }
+        $generated = static fn(string $class): bool => 1 === preg_match(self::GENERATED_CLASS, $class) && !EngineMarker::isSelectorHook($class);
+        $guarded = $arms = $reliable = array();
+        foreach ($bySource as $source => $indexes) {
+            $document = new ExcludedGuardArms((string) $documentsBySource[$source]['canonical_block_markup'] . "\n" . ($templateParts[$source] ?? '') . "\n" . $common);
+            $loose = self::tokens($records . "\n" . json_encode($documentsBySource[$source]['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n" . ($entities[$source] ?? ''));
+            foreach ($indexes as $index => $_) {
+                $content = (string) $assets[$index]['content'];
+                $excluded = $document->excluded($arms[$index] ??= ExcludedGuardArms::arms($content), array_diff_key($reliable[$index] ??= self::markupOnlyClasses($content, $carried), $loose), $carried['scripts'], $generated);
+                ksort($excluded, SORT_STRING);
+                $guarded[$index][(string) $source] = $excluded;
+            }
+        }
+        return $guarded;
     }
 
     /**
