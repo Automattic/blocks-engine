@@ -77,7 +77,17 @@ final class CssRuleAnalyzer
      * entries accommodates large pages without retaining unbounded streams.
      */
     private const STREAM_CACHE_ENTRY_BUDGET = 100000;
+    /**
+     * Entries do not bound bytes: a projected stylesheet's selectors can be
+     * long marker lists whose parsed form is many times their text, and one
+     * stream per route copy of a shared sheet then retained hundreds of
+     * megabytes. The streams' serialized size bounds the cache too.
+     */
+    private const STREAM_CACHE_BYTE_BUDGET = 33554432;
     private static int $streamEntries = 0;
+    private static int $streamBytes = 0;
+    /** @var array<string, int> */
+    private static array $streamSizes = array();
     private static int $stylesheetWalks = 0;
     private static int $streamedRules = 0;
 
@@ -113,15 +123,19 @@ final class CssRuleAnalyzer
         ++self::$stylesheetWalks;
         $stream = ( new CssStylesheetWalk($this->ruleTrees ??= new CssRuleTreeCache(), $path, $hash, array('*'), $maxCssBytes, $maxConditionDepth) )->stream($css, $condition);
         self::$streamedRules += count(array_filter($stream, static fn (array $entry): bool => isset($entry['selector'])));
-        if ( count($stream) > self::STREAM_CACHE_ENTRY_BUDGET ) {
+        $bytes = strlen(serialize($stream));
+        if ( count($stream) > self::STREAM_CACHE_ENTRY_BUDGET || $bytes > self::STREAM_CACHE_BYTE_BUDGET ) {
             return $stream;
         }
-        while ( self::$streamEntries + count($stream) > self::STREAM_CACHE_ENTRY_BUDGET ) {
-            $oldest                = array_key_first(self::$streams);
+        while ( self::$streamEntries + count($stream) > self::STREAM_CACHE_ENTRY_BUDGET || self::$streamBytes + $bytes > self::STREAM_CACHE_BYTE_BUDGET ) {
+            $oldest                = (string) array_key_first(self::$streams);
             self::$streamEntries -= count(self::$streams[ $oldest ]);
-            unset(self::$streams[ $oldest ]);
+            self::$streamBytes   -= self::$streamSizes[ $oldest ];
+            unset(self::$streams[ $oldest ], self::$streamSizes[ $oldest ]);
         }
-        self::$streamEntries += count($stream);
+        self::$streamEntries         += count($stream);
+        self::$streamBytes           += $bytes;
+        self::$streamSizes[ $key ]    = $bytes;
         return self::$streams[ $key ] = $stream;
     }
 
