@@ -559,6 +559,13 @@ final class GeneratedBlockStyleProjector
         $wrapperDisplayRules = '';
         if ( $sourceControl instanceof DOMElement ) {
             $displayRules = $this->styleResolver->authoredControlPresentation($sourceControl, array('display'));
+            foreach ( $displayRules as $conditions => $properties ) {
+                // A display read from a custom property hides the control as
+                // surely as a literal none, so compare the value it resolves to.
+                if ( isset($properties['display']) ) {
+                    $displayRules[$conditions]['display'] = $this->styleResolver->customProperties->resolve($properties['display'], $sourceControl);
+                }
+            }
             $hasHiddenState = false;
             foreach ( $displayRules as $properties ) {
                 if ( 'none' === CssValueInspector::comparable($properties['display'] ?? '') ) $hasHiddenState = true;
