@@ -388,6 +388,12 @@ final class ListingQueryLoops
             $slice = substr($markup, $range['offset'], $range['length']);
             // A single reciprocal card must not swallow the archive heading.
             if (1 === count($routes) && preg_match('/<h1\b/i', $slice)) continue;
+            // A card is one post's teaser inside the page's content. A range
+            // that also holds the main landmark or a search form is the page
+            // (or a captured device copy of it) around the card. With a single
+            // listed post nothing else bounds the card, so a range holding a
+            // menu (the archive's own category menu) is not the card either.
+            if (preg_match('/<main\b|<!-- wp:search\b/i', $slice) || (1 === count($routes) && str_contains($slice, '<!-- wp:navigation'))) continue;
             // A materialized query loop, and everything in it, is not a card
             // of a further listing.
             if (str_contains($slice, '<!-- wp:query ') || array_filter($queryRanges, static fn(array $query): bool => $range['offset'] >= $query['offset'] && $range['offset'] < $query['offset'] + $query['length'])) continue;
