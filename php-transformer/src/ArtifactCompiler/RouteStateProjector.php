@@ -189,6 +189,8 @@ final class RouteStateProjector
                     // three or more single-link items, apart from a brand link.
                     $navigation = $label->parentNode;
                     if (!$navigation instanceof DOMElement || $navigation->getElementsByTagName('a')->length < 3) continue;
+                    // A navigation-shaped run lowers to core/navigation, as a landmark's does.
+                    $landmark = MenuVocabulary::isHeaderLinkRun($navigation);
                 }
                 $menu = (string) $navigation->getNodePath();
                 // A dialog's role="navigation" menu keeps its own markup rather
@@ -324,8 +326,8 @@ final class RouteStateProjector
                         if (null === $value) $node->removeAttribute($name); else $node->setAttribute($name, $value);
                     }
                     $changed[$row['index']] = true;
-                    // A link run outside navigation lowers to plain links,
-                    // which have no current-item hook: it only rests.
+                    // Any other link run outside navigation lowers to plain
+                    // links, which have no current-item hook: it only rests.
                     if (!$row['landmark']) continue;
                     $node->setAttribute('data-blocks-engine-route-state', (string) json_encode($binding, JSON_UNESCAPED_SLASHES));
                 }

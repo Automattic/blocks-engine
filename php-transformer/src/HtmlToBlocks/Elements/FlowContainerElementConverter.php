@@ -24,6 +24,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\SocialLinksPatt
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\SpacerPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\TabsPattern;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use DOMElement;
 
 /** Converts flow containers through their ordered runtime, pattern, layout, and child strategies. */
@@ -473,6 +474,7 @@ final class FlowContainerElementConverter implements ElementConverter
             return false;
         }
         if ( $this->isRepeatedLinkItemCluster($element)
+            || MenuVocabulary::isHeaderLinkRun($element)
             || $this->navigationPattern->ownsToggledPanelList($element, $this->context->patternContext()->navigationContext()) ) {
             return false;
         }
