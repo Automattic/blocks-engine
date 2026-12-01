@@ -58,22 +58,30 @@ final class ExcludedGuardArms
     private array $wrappers = array();
     /** @var array<int,bool> */
     private array $dynamic = array();
+    /** @var array<string,true> Classes a dynamic block renders from its attributes: never reliable here. */
+    private array $unreliable = array();
+    /**
+     * Every element, held so each keeps its object id (the key of the maps
+     * above) for as long as the index serves stylesheets.
+     *
+     * @var list<DOMElement>
+     */
+    private array $elements = array();
 
     /**
+     * The index of one document's block markup. It depends on the markup
+     * alone, so one index serves every stylesheet the document is delivered.
+     *
      * @param string $markup Everything the document renders as block markup.
-     * @param array<string,true> $reliable Classes only markup puts on an element (see the class summary); those a dynamic block renders are dropped here.
-     * @param string $scripts Every shipped script's text.
-     * @param callable(string):bool $generated Whether WordPress or the engine may add a class at render.
-     * @return array<string,true> Trimmed arm text => true.
      */
-    public static function excluded(string $markup, array $reliable, string $scripts, callable $generated, string $css): array
+    public function __construct(string $markup)
     {
-        $self = new self();
         $dom = HtmlSerialization::parseDocument('<html><body>' . $markup . '</body></html>');
         foreach ($dom->getElementsByTagName('*') as $element) {
+            $this->elements[] = $element;
             $classes = preg_split('/\s+/', (string) $element->getAttribute('class'), -1, PREG_SPLIT_NO_EMPTY) ?: array();
-            $self->classLists[spl_object_id($element)] = array_fill_keys($classes, true);
-            foreach (array_unique($classes) as $class) $self->byClass[$class][] = $element;
+            $this->classLists[spl_object_id($element)] = array_fill_keys($classes, true);
+            foreach (array_unique($classes) as $class) $this->byClass[$class][] = $element;
         }
         // A class a dynamic block renders from its attributes is spelled in
         // more `className` attributes than elements carry it.
@@ -84,47 +92,82 @@ final class ExcludedGuardArms
                 foreach (is_string($value) ? array_unique(preg_split('/\s+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: array()) : array() as $class) $counts[$class] = ($counts[$class] ?? 0) + 1;
             }
             foreach ($counts as $class => $count) {
-                if ($count > count($self->byClass[(string) $class] ?? array())) unset($reliable[(string) $class]);
+                if ($count > count($this->byClass[(string) $class] ?? array())) $this->unreliable[(string) $class] = true;
             }
         }
-        $excluded = $verdicts = array();
-        (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $prelude, string $body, array $ancestors) use ($self, $reliable, $scripts, $generated, &$excluded, &$verdicts): void {
+    }
+
+    /**
+     * The distinct selector arms of a stylesheet's style rules outside
+     * `@scope` that {@see self::excluded()} can decide, each read once: its
+     * subject's guards and every compound's type and required classes. What
+     * the arm reads depends on the sheet alone, so one reading serves every
+     * document the sheet is delivered.
+     *
+     * @return list<array{arm:string,guards:list<array{0:string,1:string}>,compounds:list<array{type:?string,classes:list<string>,combinator:string}>}>
+     */
+    public static function arms(string $css): array
+    {
+        $texts = array();
+        (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $prelude, string $body, array $ancestors) use (&$texts): void {
             foreach ($ancestors as $ancestor) if (1 === preg_match('/^@scope\b/i', ltrim($ancestor))) return;
             foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $arm) {
                 $arm = trim($arm);
-                if ('' === $arm || isset($verdicts[$arm])) continue;
-                $verdicts[$arm] = $self->excludes($arm, $reliable, $scripts, $generated);
-                if ($verdicts[$arm]) $excluded[$arm] = true;
+                if ('' !== $arm) $texts[$arm] = true;
             }
         });
+        $arms = array();
+        foreach (array_keys($texts) as $arm) {
+            $arm = (string) $arm;
+            if (str_contains($arm, '&') || !str_contains($arm, ':not(')) continue;
+            $tokens = CssSelectorTokenizer::tokenize($arm);
+            if (!$tokens['supported'] || array() === $tokens['compounds']) continue;
+            $guards = self::guards((string) end($tokens['compounds']));
+            if (array() === $guards) continue;
+            $compounds = array();
+            foreach ($tokens['compounds'] as $index => $compound) {
+                $compounds[] = array(
+                    'type' => 1 === preg_match('/^[a-zA-Z][\w-]*/', $compound, $type) ? strtolower($type[0]) : null,
+                    'classes' => RouteStylesheetDeliveries::requiredClasses($compound),
+                    'combinator' => trim($tokens['combinators'][$index - 1] ?? ' '),
+                );
+            }
+            $arms[] = array('arm' => $arm, 'guards' => $guards, 'compounds' => $compounds);
+        }
+        return $arms;
+    }
+
+    /**
+     * @param list<array{arm:string,guards:list<array{0:string,1:string}>,compounds:list<array{type:?string,classes:list<string>,combinator:string}>}> $arms A stylesheet's arms (see {@see self::arms()}).
+     * @param array<string,true> $reliable Classes only markup puts on an element (see the class summary); those a dynamic block renders are dropped here.
+     * @param string $scripts Every shipped script's text.
+     * @param callable(string):bool $generated Whether WordPress or the engine may add a class at render.
+     * @return array<string,true> Trimmed arm text => true.
+     */
+    public function excluded(array $arms, array $reliable, string $scripts, callable $generated): array
+    {
+        $reliable = array_diff_key($reliable, $this->unreliable);
+        $excluded = array();
+        foreach ($arms as $arm) {
+            if ($this->excludes($arm, $reliable, $scripts, $generated)) $excluded[$arm['arm']] = true;
+        }
         return $excluded;
     }
 
     /**
+     * @param array{arm:string,guards:list<array{0:string,1:string}>,compounds:list<array{type:?string,classes:list<string>,combinator:string}>} $arm
      * @param array<string,true> $reliable
      * @param callable(string):bool $generated
      */
-    private function excludes(string $arm, array $reliable, string $scripts, callable $generated): bool
+    private function excludes(array $arm, array $reliable, string $scripts, callable $generated): bool
     {
-        if (str_contains($arm, '&') || !str_contains($arm, ':not(')) return false;
-        $tokens = CssSelectorTokenizer::tokenize($arm);
-        if (!$tokens['supported'] || array() === $tokens['compounds']) return false;
-        $guards = self::guards((string) end($tokens['compounds']));
-        $guards = array_values(array_filter($guards, static fn(array $guard): bool => 'style' === $guard[0] || !str_contains($scripts, $guard[1])));
+        $guards = array_values(array_filter($arm['guards'], static fn(array $guard): bool => 'style' === $guard[0] || !str_contains($scripts, $guard[1])));
         if (array() === $guards) return false;
         $compounds = array();
-        $first = null;
-        foreach ($tokens['compounds'] as $index => $compound) {
-            $classes = RouteStylesheetDeliveries::requiredClasses($compound);
-            if (null === $first && array() === array_filter($classes, static fn(string $class): bool => isset($reliable[$class]))) continue;
-            $combinator = null === $first ? null : trim($tokens['combinators'][$index - 1] ?? ' ');
-            if (null !== $combinator && !in_array($combinator, array('', '>'), true)) return false;
-            $first ??= $index;
-            $compounds[] = array(
-                'type' => 1 === preg_match('/^[a-zA-Z][\w-]*/', $compound, $type) ? strtolower($type[0]) : null,
-                'classes' => $classes,
-                'child' => '>' === $combinator,
-            );
+        foreach ($arm['compounds'] as $compound) {
+            if (array() === $compounds && array() === array_filter($compound['classes'], static fn(string $class): bool => isset($reliable[$class]))) continue;
+            if (array() !== $compounds && !in_array($compound['combinator'], array('', '>'), true)) return false;
+            $compounds[] = array('type' => $compound['type'], 'classes' => $compound['classes'], 'child' => array() !== $compounds && '>' === $compound['combinator']);
         }
         if (array() === $compounds) return false;
         $holds = function (DOMElement $element, array $compound) use ($reliable, $scripts, $generated): bool {

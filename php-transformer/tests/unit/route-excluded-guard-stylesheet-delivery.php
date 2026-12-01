@@ -40,14 +40,19 @@ $documents = array(
     'menu/index.html' => $document('menu/index.html', 'menu', $menu),
     'about/index.html' => $document('about/index.html', 'about', $about),
 );
-$assets = array(array(
+// A second sheet delivered to the same documents is decided against the
+// same markup: each route's copy of it leaves out what its links exclude.
+$hover = '.cta{cursor:pointer}';
+for ($i = 0; $i < 40; ++$i) $hover .= '.cta.cta-' . $i . '>:where(.wp-block-button__link):focus:not(.has-background){outline-color:#0f3d2e;--focus-' . $i . ':1}';
+$sheet = static fn(string $name, string $content): array => array(
     'kind' => 'css',
-    'source_path' => 'assets/app.css',
-    'target_path' => 'assets/website/assets/app.css',
-    'path' => 'assets/website/assets/app.css',
-    'content' => $css,
+    'source_path' => 'assets/' . $name,
+    'target_path' => 'assets/website/assets/' . $name,
+    'path' => 'assets/website/assets/' . $name,
+    'content' => $content,
     'stylesheet_instances' => array_map(static fn(string $source): array => array('source_path' => $source), array_keys($documents)),
-));
+);
+$assets = array($sheet('app.css', $css), $sheet('focus.css', $hover));
 $specialized = RouteStylesheetDeliveries::specialize($assets, $documents, '', array(), '');
 $byTarget = array_column($specialized, null, 'target_path');
 $deliveries = $byTarget['assets/website/assets/app.css'][RouteStylesheetDeliveries::FIELD] ?? array();
@@ -59,4 +64,7 @@ $assert(!str_contains($copy, ':not(.has-background)') && !str_contains($copy, ':
 foreach (array('.cta{display:inline-flex}', ':not(.has-text-color){color:#f6efe0}') as $kept) $assert(str_contains($copy, $kept), 'The menu copy keeps ' . $kept . ': ' . $copy);
 $about = isset($deliveries['about/index.html']) ? (string) $byTarget[$deliveries['about/index.html']]['content'] : $css;
 $assert(str_contains($about, '.cta.cta-39>:where(.wp-block-button__link):not(.has-background)') && str_contains($about, '.cta.cta-39>:where(.wp-block-button__link):hover:not([style*="padding"])'), 'The page whose links carry no own value keeps the guarded arms');
+$focus = $byTarget['assets/website/assets/focus.css'][RouteStylesheetDeliveries::FIELD] ?? array();
+$assert(isset($focus['menu/index.html'], $byTarget[$focus['menu/index.html']]) && '.cta{cursor:pointer}' === $byTarget[$focus['menu/index.html']]['content'], 'The menu copy of a second sheet ships no arm its links exclude either');
+$assert(!isset($focus['about/index.html']), 'The page whose links carry no own value keeps the whole second sheet');
 echo "Route excluded-guard stylesheet delivery passed\n";
