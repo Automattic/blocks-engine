@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\SocialLinksPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
@@ -2124,6 +2125,14 @@ final class NavigationToggleSuppressor
             // when its class reads as navigation on its own (a drawer's
             // `li.nav-item` rows repeating the links).
             if ( ! $candidate instanceof DOMElement || 'li' === strtolower($candidate->tagName) || ! $this->ownsCoreNavigation($candidate) ) {
+                continue;
+            }
+            // A row of social icon links (in a drawer beside the toggle, for
+            // example) becomes core/social-links, not a second menu, unless
+            // it holds the navigation itself.
+            if ( SocialLinksPattern::hasSocialRowCandidate($candidate)
+                && ! $candidate->isSameNode($navigation)
+                && ! SourceDom::elementContains($candidate, $navigation) ) {
                 continue;
             }
 
