@@ -864,6 +864,12 @@ final class NavigationPatternContext
         return false;
     }
 
+    /**
+     * Navigation inner blocks core renders as one list item each, in order,
+     * inside the menu's list.
+     */
+    private const NAVIGATION_LIST_ITEM_BLOCKS = array('core/navigation-link', 'core/navigation-submenu', 'core/home-link', 'core/site-title', 'core/site-logo', 'core/social-links');
+
     /** @var array<string, array{marker: string, target: string, source?: string}> */
     private array $pendingNavigationSubjects = array();
 
@@ -885,10 +891,14 @@ final class NavigationPatternContext
         $targets = $levelCounts = array();
         $collect = static function (array $items, string $parent) use (&$collect, &$targets, &$levelCounts): void {
             $position = 0;
-            $levelCounts[$parent] = count(array_filter($items, static fn(array $item): bool => in_array($item['blockName'] ?? '', array('core/navigation-link', 'core/navigation-submenu'), true)));
-            foreach ($items as $block) {
+            // Core renders other items, such as a social icons row, as list
+            // items too. They take a position but carry no item subject.
+            $listItems = array_values(array_filter($items, static fn(array $item): bool => in_array($item['blockName'] ?? '', self::NAVIGATION_LIST_ITEM_BLOCKS, true)));
+            $levelCounts[$parent] = count($listItems);
+            foreach ($listItems as $block) {
+                ++$position;
                 if (!in_array($block['blockName'] ?? '', array('core/navigation-link', 'core/navigation-submenu'), true)) continue;
-                $item = $parent . '>.wp-block-navigation-item:nth-child(' . (++$position) . ')';
+                $item = $parent . '>.wp-block-navigation-item:nth-child(' . $position . ')';
                 foreach (SourceDom::tokens($block['attrs']['className'] ?? '') as $marker) {
                     if (!str_starts_with($marker, 'blocks-engine-navigation-')) continue;
                     $targets[$marker][$item] = true;

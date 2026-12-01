@@ -10,6 +10,8 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 // (several icon-only links in wrapper divs) and a call-to-action link. The
 // social item is not one link, but it must not stop the other items from
 // becoming one menu: core/navigation keeps core/social-links as an item.
+// Core renders that row as a list item too, so the button-styled item after
+// it must keep its authored button paint at its real list position.
 
 $assert = static function (bool $condition, string $message): void {
     if ( ! $condition ) {
@@ -71,3 +73,16 @@ foreach ( array( 0 => array( 'Lorem', '/#one' ), 1 => array( 'Ipsum', '/#two' ),
 }
 $services = array_map(static fn (array $block): string => (string) ( $block['attrs']['service'] ?? '' ), $items[3]['innerBlocks'] ?? array());
 $assert(array( 'instagram', 'facebook', 'linkedin' ) === $services, 'social row must keep its three services');
+
+// The call-to-action is the fifth list item core renders (three links, the
+// social row, then the CTA). Its authored button paint must address that
+// position, not the fourth item, which is the social row.
+$css = '';
+foreach ( $result->toArray()['assets'] ?? array() as $asset ) {
+    $css .= (string) ( $asset['content'] ?? '' );
+}
+preg_match_all('/([^{}]*)\{[^{}]*background:#c33[^{}]*\}/', $css, $paint);
+$assert(array() !== $paint[1], 'the button-styled item must keep its authored button paint');
+foreach ( $paint[1] as $selector ) {
+    $assert(str_contains($selector, '.wp-block-navigation-item:nth-child(5)') && ! str_contains($selector, ':nth-child(4)'), 'button paint must address the fifth menu item: ' . trim($selector));
+}
