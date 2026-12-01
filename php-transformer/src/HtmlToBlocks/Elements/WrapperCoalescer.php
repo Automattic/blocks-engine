@@ -1505,7 +1505,10 @@ final class WrapperCoalescer
         $parts = array();
         foreach ($declarations as $declaration) if (is_array($declaration)) $parts[] = $declaration['property'] . ':' . $declaration['value'];
         if (array() === $parts) return '';
-        $className = 'be-layout-proof-' . substr(hash('sha256', (string) $proof['source_hash'] . "\n" . (string) $proof['wrapper_selector'] . "\n" . implode(';', $parts)), 0, 32);
+        // The class names its rule, not the route or node that proved it: the
+        // same chrome on every route then carries the same class, so shared
+        // shell identity does not split on per-route proof provenance.
+        $className = 'be-layout-proof-' . substr(hash('sha256', implode(';', $parts)), 0, 32);
         $this->session->layoutGeometryState()->registerRule($className, ':root .' . $className . '{' . implode(';', $parts) . '}');
         return $className;
     }
