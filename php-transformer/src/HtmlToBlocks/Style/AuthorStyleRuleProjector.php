@@ -1197,7 +1197,7 @@ final class AuthorStyleRuleProjector
         }
         $pixels = (float) $matches[1];
         if ( 'px' !== strtolower($matches[2]) ) {
-            $rootFontSize = $this->styleResolver->documentRootFontSize($element);
+            $rootFontSize = $this->styleResolver->typography()->documentRootFontSize($element);
             if ( null === $rootFontSize ) {
                 return false;
             }

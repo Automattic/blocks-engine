@@ -466,7 +466,7 @@ final class GeneratedBlockStyleProjector
                     $guardedDeclarations[':not([style*="border-width"]):not([style*="border-top-width"])'][] = 'border-width:0!important';
                 }
             }
-            $rootFontSize = $this->styleResolver->documentRootFontSize($sourceControl) ?? 16.0;
+            $rootFontSize = $this->styleResolver->typography()->documentRootFontSize($sourceControl) ?? 16.0;
             $controlOwnsHeight = (new ButtonStyleResolver())->heightNeedsControlBox($resolvedBox, CssLength::toPx($height, $rootFontSize) ?? INF, $rootFontSize);
             if (ButtonStyleResolver::sharesAnchorContainer($sourceControl, $this->styleResolver)) {
                 // The shared bar cannot provide an individual percentage height.
