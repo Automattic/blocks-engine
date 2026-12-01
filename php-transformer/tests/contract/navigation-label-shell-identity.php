@@ -143,6 +143,38 @@ foreach (array('label', 'url') as $difference) {
     $assert(str_contains($pages['different/index.html']['canonical_block_markup'], '<header'), 'Changed ' . $difference . ' keeps its own header.');
 }
 
+// A header menu can mark the current page only with paint on the link itself
+// (#7637), in a <nav> or in a plain run of links inside <header>. The shared
+// header rests every link; native navigation wears the current paint again.
+$restPaint = 'color:#fff;text-align:center;border:2px solid #223';
+$currentPaint = 'color:#223;background-color:#fff;border:2px solid #fff';
+foreach (array('nav', 'div') as $runTag) {
+    $paintFiles = array();
+    foreach (array('index.html' => 'Home', 'about/index.html' => 'About', 'contact/index.html' => 'Contact') as $path => $title) {
+        $links = '';
+        foreach (array('index.html' => 'Home', 'about/index.html' => 'About', 'contact/index.html' => 'Contact') as $target => $label) {
+            $links .= '<div class="item"><a href="/' . $target . '" class="link" style="' . ($target === $path ? $currentPaint : $restPaint) . '"><span>' . $label . '</span></a></div>';
+        }
+        $paintFiles[] = array('path' => $path, 'kind' => 'html', 'content' => '<!doctype html><html><head><title>' . $title . '</title><style>.bar{display:flex;background:#223}.run{display:flex;gap:16px}</style></head><body><header class="bar"><a href="/index.html" class="brand">Acme</a><' . $runTag . ' class="menu"><div class="run">' . $links . '</div></' . $runTag . '></header><main><h1>' . $title . '</h1><p>Body of ' . $title . '.</p></main></body></html>');
+    }
+    $paintPlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $paintFiles))->toWordPressSitePlanView()['wordpress_site_plan'];
+    $paintHeaders = array_values(array_filter($paintPlan['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)));
+    $assert(1 === count($paintHeaders), "A {$runTag} run marked current only by link paint shares one header part.");
+    foreach ($paintPlan['pages'] as $page) $assert(!str_contains($page['canonical_block_markup'], '<header'), "A {$runTag} run marked current only by link paint leaves no header in page content.");
+    // A plain run rests every link; its paragraphs have no current-item hook.
+    preg_match_all('/<div class="wp-block-group item[^"]*">(<!-- wp:[a-z-]+ .*?-->)/s', $paintHeaders[0]['canonical_block_markup'], $restingItems);
+    $assert('nav' === $runTag || (3 === count($restingItems[1]) && 1 === count(array_unique($restingItems[1]))), "The shared {$runTag} run lowers every link with the same resting paint.");
+    if ('nav' !== $runTag) continue;
+    $paintMenu = implode('', array_column($paintPlan['menus'], 'block_markup'));
+    preg_match_all('/<!-- wp:navigation-link (\{.*?\}) \/-->/s', $paintMenu, $paintLinks);
+    $assert(3 === count($paintLinks[1]), 'The painted run lowers to three navigation links.');
+    foreach ($paintLinks[1] as $json) {
+        $anchorPresentation = json_decode($json, true)['metadata']['blocksEngineNavigationAnchor'] ?? array();
+        $assert(!str_contains((string) ($anchorPresentation['style'] ?? ''), 'background-color'), 'Each shared navigation link rests.');
+        $assert($currentPaint === ($anchorPresentation['currentStyle'] ?? null), 'Each navigation link carries the paint its current route wears.');
+    }
+}
+
 class WP_HTML_Tag_Processor
 {
     private DOMDocument $document;
@@ -206,3 +238,4 @@ foreach (array('/' => 'Home', '/services' => 'Services', '/blog' => 'Blog') as $
         $assert(str_contains($html, 'position:relative;z-index:' . $zIndex . '"'), 'Every item restores its route-specific stacking order, including resting items.');
     }
 }
+
