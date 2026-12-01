@@ -235,6 +235,116 @@ final class CssStylesheetTransformer
     }
 
     /**
+     * The stylesheet without each selector arm a later rule in the same
+     * conditional groups restates: the later rule has that arm, or the arm
+     * relaxed of its zero-weight `:where(…)`/`:not(:where(…))` restrictions
+     * ({@see CssSelectorListCompactor::coveringForms()}), and repeats every
+     * declaration of the earlier rule. For any element the dropped arm
+     * matches, the later rule matches with the same specificity, later in
+     * the cascade, setting every property the earlier rule sets, so that arm
+     * never decides a computed value. A rule left with no arm is dropped.
+     * {@see withoutDominatedUnits()} only drops a whole rule; this drops the
+     * arms a later rule restates even when the rest of the list stays, as it
+     * does once a route's decided gates leave two route variants of one
+     * source rule spelling the same arm. A later rule a browser could reject
+     * as a whole (vendor pseudos, `:has()`) stands in for nothing, and an
+     * arm a browser could reject is never dropped, so no list changes
+     * validity. Malformed input is returned unchanged.
+     */
+    public function withoutRestatedArms(string $css): string
+    {
+        if ( ! str_contains($css, ',') || ! $this->isWellFormedStylesheet($css) ) {
+            return $css;
+        }
+        $units = array();
+        $this->collectRuleUnits($css, array(), $units);
+        $later = array();
+        $changed = false;
+        for ( $index = count($units) - 1; $index >= 0; --$index ) {
+            $rule = $this->restatableRule($units[ $index ]);
+            if ( null === $rule ) {
+                continue;
+            }
+            $kept = array();
+            foreach ( $rule['arms'] as $arm ) {
+                $restated = false;
+                if ( 1 !== preg_match('/::?-|:has\(/i', $arm) ) {
+                    foreach ( CssSelectorListCompactor::coveringForms($arm) as $form ) {
+                        foreach ( $later[ $rule['context'] . "\0" . $form ] ?? array() as $declarations ) {
+                            if ( array() === array_diff_key($rule['declarations'], $declarations) ) {
+                                $restated = true;
+                                break 2;
+                            }
+                        }
+                    }
+                }
+                if ( ! $restated ) {
+                    $kept[] = $arm;
+                }
+            }
+            if ( count($kept) !== count($rule['arms']) ) {
+                $changed = true;
+                $units[ $index ]['text'] = array() === $kept ? '' : $rule['lead'] . implode(',', $kept) . $rule['block'];
+            }
+            if ( $rule['safe'] ) {
+                foreach ( $kept as $arm ) {
+                    $canonical = CssSelectorListCompactor::coveringForms($arm)[0] ?? null;
+                    if ( null !== $canonical ) {
+                        $later[ $rule['context'] . "\0" . $canonical ][] = $rule['declarations'];
+                    }
+                }
+            }
+        }
+        if ( ! $changed ) {
+            return $css;
+        }
+        return $this->serializeRuleUnits(array_values(array_filter($units, static fn(array $unit): bool => '' !== $unit['text'])));
+    }
+
+    /**
+     * A plain style rule's context key, leading comments, arms, declaration
+     * block and declaration set, and whether a browser accepts its list
+     * wherever it accepts each arm; null for anything else.
+     *
+     * @param array{context: list<string>, text: string, dedupable: bool} $unit
+     * @return array{context: string, lead: string, arms: list<string>, block: string, declarations: array<string, true>, safe: bool}|null
+     */
+    private function restatableRule(array $unit): ?array
+    {
+        if ( null === $this->repeatableSelectorRuleKey($unit) ) {
+            return null;
+        }
+        [$lead, $rule] = self::splitLeadingComments($unit['text']);
+        if ( str_contains($rule, '/*') ) {
+            return null;
+        }
+        $brace = (int) strpos($rule, '{');
+        $arms = self::splitSelectorList(trim(substr($rule, 0, $brace)));
+        if ( null === $arms || array() === $arms ) {
+            return null;
+        }
+        $declarations = array();
+        foreach ( CssValueSplitter::splitTopLevel(substr(rtrim($rule), $brace + 1, -1), array( ';' )) as $declaration ) {
+            $declaration = self::normalizedCss($declaration);
+            if ( '' !== $declaration ) {
+                $declarations[ $declaration ] = true;
+            }
+        }
+        if ( array() === $declarations ) {
+            return null;
+        }
+        $arms = array_map('trim', $arms);
+        return array(
+            'context' => implode("\0", array_map(self::normalizedCss(...), $unit['context'])),
+            'lead' => $lead,
+            'arms' => $arms,
+            'block' => substr($rule, $brace),
+            'declarations' => $declarations,
+            'safe' => 1 !== preg_match('/::?-|:has\(/i', implode(',', $arms)),
+        );
+    }
+
+    /**
      * The stylesheet with each later rule whose selector list repeats an
      * earlier rule's, in the same conditional groups, folded into that
      * earlier rule. Projection can give several source rules one long

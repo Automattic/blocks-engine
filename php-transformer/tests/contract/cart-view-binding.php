@@ -104,4 +104,52 @@ $cartOnlyPlan = $cartOnly['source_reports']['wordpress_site_plan'] ?? array();
 $assert(1 <= count($findings($cartOnly, 'html_cart_view_fallback')), 'The cart view is still reported without products.');
 $assert(null === $declaration($cartOnlyPlan, 'carts') && null === $declaration($cartOnlyPlan, 'products'), 'Without products no cart is declared, so no store is requested for nothing to sell.');
 
+// A dedicated cart page (#7573): `<main>` holds the line items, the totals and
+// the checkout submit. The cart binding covers `<main>`, and the native cart
+// block renders its own checkout, so the checkout control must not also be
+// emitted as an overlapping cart-link binding on the same page.
+$cartPageShop = '<!doctype html><html><head><title>Shop</title></head><body><header><a href="/">Store</a></header><main><h1>Shop</h1><div class="grid">'
+    . $card('Canvas tote', '20.00') . $card('Cotton cap', '15.00') . $card('Wool scarf', '30.00')
+    . '</div></main><footer>Our store</footer></body></html>';
+$cartPage = <<<'HTML'
+<!doctype html><html><head><title>Your cart</title></head><body>
+<header><a href="/">Store</a></header>
+<main id="MainContent">
+ <h1>Your cart</h1>
+ <div class="cart-item"><h2>Canvas tote</h2><span>$20.00</span></div>
+ <div class="cart-item"><h2>Cotton cap</h2><span>$15.00</span></div>
+ <div class="totals"><span>Subtotal</span> <strong>$35.00</strong></div>
+ <button type="submit" id="checkout" name="checkout" class="cart__checkout-button">Check out</button>
+</main>
+<footer>Our store</footer>
+</body></html>
+HTML;
+$cartPageResult = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $cartPageShop, 'cart/index.html' => $cartPage)))->toArray();
+$assert('failed' !== $cartPageResult['status'], 'The site compiles.');
+
+// Only the cart page's bindings: a product grid on the shop page nests its
+// item controls by design.
+$cartPageBindings = array();
+foreach ($cartPageResult['source_reports']['wordpress_site_plan']['runtime_declarations'] ?? array() as $cartPageDeclaration) {
+    foreach ($cartPageDeclaration['payload']['entities'] ?? array() as $entity) {
+        foreach ($entity['bindings'] ?? array() as $binding) {
+            if (is_array($binding['position'] ?? null) && 'cart/index.html' === ($binding['source_path'] ?? null)) $cartPageBindings[] = $binding;
+        }
+    }
+}
+$cartPageCarts = array_values(array_filter($cartPageBindings, static fn (array $binding): bool => 'commerce_cart' === ($binding['role'] ?? null)));
+$assert(1 === count($cartPageCarts), 'The cart page still emits its cart binding, got ' . count($cartPageCarts) . '.');
+$assert(str_contains($cartPageCarts[0]['search_block_markup'] ?? '', 'id="checkout"'), 'The cart binding covers the checkout control.');
+foreach ($cartPageBindings as $cartPageIndex => $binding) {
+    $start = $binding['position']['offset'];
+    $end = $start + $binding['position']['length'];
+    foreach (array_slice($cartPageBindings, $cartPageIndex + 1) as $other) {
+        $otherStart = $other['position']['offset'];
+        $otherEnd = $otherStart + $other['position']['length'];
+        $assert($end <= $otherStart || $otherEnd <= $start, sprintf('Plan bindings %s %d-%d and %s %d-%d overlap.', $binding['role'], $start, $end, $other['role'], $otherStart, $otherEnd));
+    }
+}
+$cartPageDeclined = array_filter($cartPageResult['diagnostics'] ?? array(), static fn (array $diagnostic): bool => 'runtime_binding_declined' === ($diagnostic['code'] ?? null) && 'cart_link_inside_cart_scope' === ($diagnostic['context']['reason'] ?? null));
+$assert(1 === count($cartPageDeclined), 'The dropped cart link records one runtime_binding_declined diagnostic.');
+
 echo "cart-view-binding: ok\n";

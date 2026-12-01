@@ -131,7 +131,7 @@ final class AuthorSelectorSemanticPreparer
     /**
      * A lone `html` compound. Body-only analysis documents do not keep the
      * root element, yet its rules still own document facts such as the root
-     * font size that `rem` resolves against (StyleResolver::documentRootFontSize()).
+     * font size that `rem` resolves against (TypographyResolver::documentRootFontSize()).
      * They match no element in a body-rooted document.
      *
      * @param array<string, mixed> $parsed
@@ -378,7 +378,7 @@ final class AuthorSelectorSemanticPreparer
                     }
                     $path = $element->getNodePath() ?? '';
                     if ( '' !== $path ) {
-                        $marker = $projections->ensureAttributeMarker($path, $selector);
+                        $marker = $projections->ensureAttributeMarker($path, $selector, true);
                         $element->setAttribute('class', SourceDom::mergeClassNames($element->getAttribute('class'), $marker));
                     }
                 }

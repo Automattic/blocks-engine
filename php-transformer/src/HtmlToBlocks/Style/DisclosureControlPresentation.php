@@ -459,7 +459,7 @@ final class DisclosureControlPresentation
         if ( ! $clone instanceof DOMElement ) return array();
         $inline = SourceDeclarations::parse($clone->getAttribute('style'));
         unset($inline['transform'], $inline['rotate']);
-        $color = (string) ($declarations['color'] ?? $this->styles->authoredInheritedPropertyWinner($svg, 'color'));
+        $color = (string) ($declarations['color'] ?? $this->styles->typography()->authoredInheritedPropertyWinner($svg, 'color'));
         if ( '' !== $color ) {
             $color = $this->styles->customProperties->resolve($color, $svg);
             $paint = $this->styles->safeVisualDeclarations(array('color' => $color));
@@ -555,7 +555,7 @@ final class DisclosureControlPresentation
         if ( ! $isNativeSummary ) {
             $carried = array_merge($this->disclosureSummaryLabelTypography($summary), $carried);
         }
-        $uaLineHeight = $this->styles->buttonUserAgentLineHeight($control, $declarations);
+        $uaLineHeight = $this->styles->typography()->buttonUserAgentLineHeight($control, $declarations);
         if ( ! $carrySummaryLayout && null !== $uaLineHeight ) {
             $carried['line-height'] = $uaLineHeight;
         }
@@ -565,7 +565,7 @@ final class DisclosureControlPresentation
         // remain live through details, including on the summary content carrier.
         foreach ( $isNativeSummary ? array() : array('font-family', 'line-height') as $property ) {
             if ( ! isset($carried[$property]) || in_array(strtolower(trim($carried[$property])), array('inherit', 'unset'), true) ) {
-                $value = $this->styles->authoredInheritedPropertyWinner($control, $property);
+                $value = $this->styles->typography()->authoredInheritedPropertyWinner($control, $property);
                 if ( '' !== $value ) {
                     $carried[$property] = $this->styles->customProperties->resolve($value, $control);
                 }

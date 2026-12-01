@@ -22,6 +22,12 @@ foreach (array('<!-- wp:post-title {"level":1} /-->', '"contentSize":"1240px"', 
     if (!str_contains($authored, $needle)) $fail("new-page template lacks {$needle}");
 }
 
+// Without captured posts, single.html would only repeat that template's title
+// block for posts authored later, so the new-page template serves them too.
+if (isset($templates['single'])) $fail('a site without captured posts repeats the new-page title in single.html');
+$custom = array_column(json_decode(array_column($plan['writes'], null, 'target_path')['theme.json']['payload']['data'], true)['customTemplates'] ?? array(), 'postTypes', 'name');
+if (array('page', 'post') !== ($custom['authored-page'] ?? null)) $fail('the new-page template is assignable to posts');
+
 // The bootstrap selects that template only for pages without a captured
 // identity, captured route or assigned template, below page-<slug> and page-<id>.
 $filters = array();
@@ -41,5 +47,11 @@ foreach (array(20 => $hierarchy, 21 => $hierarchy, 23 => $hierarchy, 22 => array
     $actual = $hierarchy;
     foreach ($filters['page_template_hierarchy'] ?? array() as $callback) $actual = $callback($actual);
     if ($actual !== $expected) $fail("page {$id} resolves " . implode(',', $actual));
+}
+foreach (array(22 => array('single-post-new.php', 'single-post.php', 'authored-page.php', 'single.php'), 21 => array('single-post-new.php', 'single-post.php', 'single.php')) as $id => $expected) {
+    $GLOBALS['queried'] = $id;
+    $actual = array('single-post-new.php', 'single-post.php', 'single.php');
+    foreach ($filters['single_template_hierarchy'] ?? array() as $callback) $actual = $callback($actual);
+    if ($actual !== $expected) $fail("post {$id} resolves " . implode(',', $actual));
 }
 echo "authored-page-template: passed\n";

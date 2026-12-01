@@ -53,7 +53,7 @@ final class LayoutParticipation
 
     public static function resolve(DOMElement $element, StyleResolver $styleResolver): self
     {
-        $positioned = $styleResolver->hasChildOwnedPositionedOffsets($element);
+        $positioned = $styleResolver->inlineStyle()->hasChildOwnedPositionedOffsets($element);
         $parent = $element->parentNode;
         $parentDisplays = array();
         if ( $parent instanceof DOMElement ) {
@@ -118,7 +118,7 @@ final class LayoutParticipation
             // An inline control alone on a line its wrapper aligns: the
             // synthesized core/buttons wrapper restates that alignment as
             // justifyContent, which needs the wrapper's flex box.
-            self::INLINE === $context && ! $positioned && $styleResolver->inheritedTextAlignmentNeedsLineBox($element)
+            self::INLINE === $context && ! $positioned && $styleResolver->typography()->inheritedTextAlignmentNeedsLineBox($element)
         );
     }
 

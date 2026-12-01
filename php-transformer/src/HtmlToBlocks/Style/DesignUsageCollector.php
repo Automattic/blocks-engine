@@ -159,7 +159,7 @@ final class DesignUsageCollector
         }
         if (array() === $viewports) $this->proseColumns = DeclarativeProseColumns::collect($body, $this->resolver);
         $this->headingTypography = $this->buttonLooks = $this->buttonContextFamilies = $this->schemeColors = array();
-        $resolvedRootPx = $this->resolver->documentRootFontSize($body);
+        $resolvedRootPx = $this->resolver->typography()->documentRootFontSize($body);
         $this->rootPx = $resolvedRootPx ?? 16.0;
         $html = $body->parentNode instanceof DOMElement && 'html' === strtolower($body->parentNode->tagName) ? $body->parentNode : null;
         $htmlDeclarations = null !== $html ? $this->declarations($html) : array();
@@ -197,7 +197,7 @@ final class DesignUsageCollector
             'font_family' => $bodyContext['family'],
             'font_size_px' => self::number($bodyContext['size']),
             'line_height' => $bodyContext['line_height'],
-            'font_size_authored' => isset($bodyDeclarations['font-size']) || isset($htmlDeclarations['font-size']) || $this->resolver->hasAuthoredHtmlFontSize($body),
+            'font_size_authored' => isset($bodyDeclarations['font-size']) || isset($htmlDeclarations['font-size']) || $this->resolver->typography()->hasAuthoredHtmlFontSize($body),
             'conditional' => array_values(array_filter(
                 array('color', 'background', 'font-family', 'font-size', 'line-height'),
                 fn(string $family): bool => $this->conditionalRootFamily($body, $family) || (null !== $html && $this->conditionalRootFamily($html, $family))
@@ -220,7 +220,7 @@ final class DesignUsageCollector
         return array(
             'schema' => self::SCHEMA,
             'root_font_size_px' => null !== $resolvedRootPx ? self::number($resolvedRootPx) : null,
-            'root_font_size_authored' => $this->resolver->hasAuthoredHtmlFontSize($body),
+            'root_font_size_authored' => $this->resolver->typography()->hasAuthoredHtmlFontSize($body),
             'root' => $root,
             'root_color_tokens' => $rootColorTokens,
             'root_design_tokens' => $rootDesignTokens,
@@ -379,7 +379,7 @@ final class DesignUsageCollector
         if (isset(self::HEADING_EM[$tag])) {
             $own = $this->declarations($element, true);
             $ownFamily = self::clean($own['font-family'] ?? '');
-            $ownFont = $this->resolver->restingFontShorthand($element);
+            $ownFont = $this->resolver->typography()->restingFontShorthand($element);
             if (null !== $ownFont) $ownFamily = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($ownFont, $element))['font-family'] ?? '';
             $observation = array(
                 'level' => (int) $tag[1],
@@ -445,7 +445,7 @@ final class DesignUsageCollector
         // Pending font substitutions are absent from the classified cascade.
         // Family and leading have independent longhand winners: a later family
         // does not prevent the shorthand from setting (or resetting) leading.
-        $leadingFont = $this->resolver->restingFontShorthand($element, 'line-height');
+        $leadingFont = $this->resolver->typography()->restingFontShorthand($element, 'line-height');
         if (null !== $leadingFont) {
             $expanded = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($leadingFont, $element));
             if (isset($expanded['line-height'])) $declarations['line-height'] = $expanded['line-height'];
@@ -511,7 +511,7 @@ final class DesignUsageCollector
         // system font) resets the family without a classified longhand. Read
         // the family it substitutes to; one it cannot state is unknown, never
         // the ancestor's.
-        $shorthand = $this->resolver->restingFontShorthand($element);
+        $shorthand = $this->resolver->typography()->restingFontShorthand($element);
         if (null === $shorthand && isset($fontDeclarations['font'])) {
             // Pending shorthands in media rules are absent from the resting
             // classified cascade. The author declarations retain them and

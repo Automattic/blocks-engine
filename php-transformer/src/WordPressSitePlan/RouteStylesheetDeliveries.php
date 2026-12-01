@@ -3,8 +3,10 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorListCompactor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 
 /**
  * Route-variant projection gates a shared stylesheet's rules with root
@@ -41,6 +43,18 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
  * sheet's rules for it stay live wherever source evidence names it: no route
  * can carry it, so every copy leaves its arms out too, unless WordPress may
  * mint it at render ({@see self::RENDERED_CLASS}).
+ * A template part only some documents' templates render (a front page's
+ * header variant) is not something every route renders: its classes count
+ * as the markup of the documents whose template renders it
+ * ({@see self::templatePartMarkups()}), so other routes' copies leave its
+ * arms out.
+ * An arm can also name only classes the document carries, yet require
+ * them on one element where none of its elements combines them: a compound
+ * requiring an authored class (one only the document's own elements carry)
+ * beside other classes only markup spells. When each of those classes is
+ * spelled in the document only in element class lists, and no one list
+ * holds them all, the arm matches another route's element, and the copy
+ * leaves it out ({@see self::apartRequirements()}).
  *
  * Only a sheet whose bytes are its own is copied: not one delivered through
  * parts or replays, a part itself, one another sheet imports, or one with
@@ -86,10 +100,16 @@ final class RouteStylesheetDeliveries
      * @param string|null $shared Everything any route renders beside its own document: parts, templates, patterns, menus, runtime records and the theme. Null leaves authored class arms alone.
      * @param array<string,string> $owned Per document source path, what only that document renders beside its markup (its own runtime entities, see {@see self::documentOwnedEntities()}).
      * @param string|null $sharedRecords The records within $shared (runtime records, the theme, root documents) as opposed to its block markup, whose classes sit inside the body, never on a document root. Null reads all of $shared as records.
+     * @param array<string,string> $templateParts Per document source path, the markup of the template parts its template renders that not every document renders (see {@see self::templatePartMarkups()}).
      * @return list<array<string,mixed>>
      */
-    public static function specialize(array $assets, array $documentsBySource, ?string $shared = null, array $owned = array(), ?string $sharedRecords = null): array
+    public static function specialize(array $assets, array $documentsBySource, ?string $shared = null, array $owned = array(), ?string $sharedRecords = null, array $templateParts = array()): array
     {
+        // Template parts render inside the body like a document's own markup:
+        // their classes are never on a document root.
+        $entities = $owned;
+        foreach ($templateParts as $source => $markup) $owned[(string) $source] = ($owned[(string) $source] ?? '') . "\n" . $markup;
+        $partMarkup = implode("\n", $templateParts);
         $rootClasses = $routeClasses = array();
         foreach ($documentsBySource as $source => $document) {
             $classes = preg_split('/\s+/', trim((string) ($document['document_metadata']['root_attributes']['class'] ?? '')), -1, PREG_SPLIT_NO_EMPTY) ?: array();
@@ -98,7 +118,8 @@ final class RouteStylesheetDeliveries
             $routeClasses += array_fill_keys($classes, true);
         }
         $carried = null === $shared ? null : self::carriedClasses($assets, $documentsBySource, $shared, $owned);
-        $rootTokens = self::rootTokens($assets, $documentsBySource, (string) $shared, $sharedRecords ?? (string) $shared, $owned);
+        $elements = null === $carried ? array() : self::elementClassSets($documentsBySource, $carried, $entities, $templateParts);
+        $rootTokens = self::rootTokens($assets, $documentsBySource, $shared . "\n" . $partMarkup, $sharedRecords ?? (string) $shared, $entities);
         if (array() === $routeClasses && null === $carried) return $assets;
         $stylesheets = $partTargets = $targets = array();
         foreach ($assets as $index => $asset) {
@@ -106,8 +127,8 @@ final class RouteStylesheetDeliveries
             foreach ($asset['stylesheet_parts'] ?? array() as $path) $partTargets[(string) $path] = true;
             if ('css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null)) $stylesheets[$index] = $asset['content'];
         }
-        $copies = array();
-        foreach ($assets as $index => &$asset) {
+        $sheets = array();
+        foreach ($assets as $index => $asset) {
             if (!isset($stylesheets[$index]) || isset($asset['payload_reference']) || 'editor' === ($asset['stylesheet_target'] ?? 'both')
                 || empty($asset['stylesheet_instances']) || isset($asset['stylesheet_parts']) || isset($asset['stylesheet_replays']) || isset($asset[self::FIELD])
                 || isset($partTargets[(string) ($asset['target_path'] ?? '')])
@@ -115,8 +136,15 @@ final class RouteStylesheetDeliveries
             preg_match_all('/(?<!\\\\)\.(be-rs?-[0-9a-f]+)(?![\w\\\\-])/', $asset['content'], $matches);
             $named = array_values(array_filter(array_unique($matches[1]), static fn(string $class): bool => isset($routeClasses[$class])));
             $authored = null === $carried ? array() : self::authoredClasses($asset['content'], $carried);
-            if (array() === $named && array() === $authored) continue;
+            if (array() !== $named || array() !== $authored) $sheets[$index] = array($named, $authored);
+        }
+        $guarded = null === $carried || null === $sharedRecords || !str_ends_with((string) $shared, $sharedRecords) ? array() : self::excludedGuardArms($assets, $sheets, $documentsBySource, $carried, substr((string) $shared, 0, strlen((string) $shared) - strlen($sharedRecords)), $sharedRecords, $entities, $templateParts);
+        $copies = array();
+        foreach ($assets as $index => &$asset) {
+            if (!isset($sheets[$index])) continue;
+            [$named, $authored] = $sheets[$index];
             $deliveries = $byAbsent = array();
+            $requirements = $spelled = null;
             foreach ($asset['stylesheet_instances'] as $instance) {
                 $source = is_array($instance) ? ($instance['source_path'] ?? null) : null;
                 if (!is_string($source) || !isset($rootClasses[$source]) || isset($deliveries[$source])) continue;
@@ -125,14 +153,21 @@ final class RouteStylesheetDeliveries
                 // A document whose markup is not known (an archive root) keeps every authored arm.
                 $tokens = $carried['documents'][$source] ?? null;
                 $uncarried = null === $tokens ? array() : array_keys(array_filter($authored, static fn(string $class): bool => !isset($tokens[$class])));
-                $key = implode(' ', $absent) . "\n" . implode(' ', $uncarried);
+                $apart = isset($elements[$source]) ? self::apartRequirements($requirements ??= self::compoundRequirements($asset['content'], $spelled = self::spelledClasses($asset['content'], $authored, $carried)), $elements[$source]) : array();
+                $excluded = $guarded[$index][$source] ?? array();
+                $key = implode(' ', $absent) . "\n" . implode(' ', $uncarried) . "\n" . implode(',', array_keys($apart)) . "\n" . hash('sha256', implode("\n", array_keys($excluded)));
                 if (!array_key_exists($key, $byAbsent)) {
                     $required = array_merge($absent, $uncarried);
                     // A set lookup, not an alternation: a framework sheet's
                     // uncarried classes outgrow PCRE's pattern size.
                     $set = array_fill_keys($required, true);
                     $content = array() === $required ? $asset['content'] : AbsentCarrierSelectors::withoutArmsRequiring($asset['content'], static fn(string $text): bool => preg_match_all(self::CLASS_SPELLING, $text, $found) > 0 && array() !== array_intersect_key(array_flip($found[1]), $set));
+                    $content = self::withoutArmsRequiringApart($content, $apart, $spelled ?? array());
+                    $content = self::withoutArms($content, $excluded);
                     $content = self::withoutSatisfiedRootGuards(self::withoutDecidedRootGates(self::withoutArmsExcludingRoot($content, $present), $present, $absent), $rootTokens);
+                    // Written-out gates can leave two route variants of one
+                    // source rule spelling the same arm: ship it once.
+                    $content = (new CssStylesheetTransformer())->withoutRestatedArms(CssSelectorListCompactor::withoutSubsumedArmsInStylesheet($content));
                     $byAbsent[$key] = strlen($asset['content']) - strlen($content) < self::MIN_SAVED_BYTES || '' === trim($content) ? null : self::copy($asset, $content, $targets, $copies);
                 }
                 if (null === $byAbsent[$key]) continue;
@@ -146,6 +181,46 @@ final class RouteStylesheetDeliveries
         }
         unset($asset);
         return array_merge(array_values($assets), array_values($copies));
+    }
+
+    /**
+     * Per stylesheet and document whose markup is known, the sorted guarded
+     * arms the document's own values exclude ({@see ExcludedGuardArms}). A
+     * document's markup is indexed once and read against every sheet
+     * delivered to it before the next document's is indexed, so one index
+     * is held at a time; a sheet's arms are read once for every document.
+     *
+     * @param list<array<string,mixed>> $assets
+     * @param array<int,mixed> $sheets The assets a copy can be specialized for, by index.
+     * @param array<string,array<string,mixed>> $documentsBySource
+     * @param array{documents:array<string,array<string,true>>,scripts:string} $carried
+     * @param string $common The block markup every route renders.
+     * @param array<string,string> $entities
+     * @param array<string,string> $templateParts
+     * @return array<int,array<string,array<string,true>>>
+     */
+    private static function excludedGuardArms(array $assets, array $sheets, array $documentsBySource, array $carried, string $common, string $records, array $entities, array $templateParts): array
+    {
+        $bySource = array();
+        foreach ($sheets as $index => $_) {
+            foreach ($assets[$index]['stylesheet_instances'] as $instance) {
+                $source = is_array($instance) ? ($instance['source_path'] ?? null) : null;
+                if (is_string($source) && isset($carried['documents'][$source])) $bySource[$source][$index] = true;
+            }
+        }
+        $generated = static fn(string $class): bool => 1 === preg_match(self::GENERATED_CLASS, $class) && !EngineMarker::isSelectorHook($class);
+        $guarded = $arms = $reliable = array();
+        foreach ($bySource as $source => $indexes) {
+            $document = new ExcludedGuardArms((string) $documentsBySource[$source]['canonical_block_markup'] . "\n" . ($templateParts[$source] ?? '') . "\n" . $common);
+            $loose = self::tokens($records . "\n" . json_encode($documentsBySource[$source]['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n" . ($entities[$source] ?? ''));
+            foreach ($indexes as $index => $_) {
+                $content = (string) $assets[$index]['content'];
+                $excluded = $document->excluded($arms[$index] ??= ExcludedGuardArms::arms($content), array_diff_key($reliable[$index] ??= self::markupOnlyClasses($content, $carried), $loose), $carried['scripts'], $generated);
+                ksort($excluded, SORT_STRING);
+                $guarded[$index][(string) $source] = $excluded;
+            }
+        }
+        return $guarded;
     }
 
     /**
@@ -185,6 +260,96 @@ final class RouteStylesheetDeliveries
         $documents = array();
         foreach ($owned as $source => $entities) $documents[(string) $source] = (string) json_encode($entities, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         return array('shared' => $declarations, 'documents' => $documents);
+    }
+
+    /**
+     * Template part markup split into what every route renders and, per
+     * document, the parts only some documents' templates render. Each
+     * document's template is resolved through the template hierarchy (the
+     * front page's `front-page`, then its assigned template, `page-<slug>`
+     * or `single-<type>-<slug>`, `page` or `single-<type>` and `single`,
+     * `singular`, `index`), and the parts it references, through nested
+     * parts too, are the parts it renders. A part stays shared when every
+     * document renders it, when no template references it, or when
+     * $referencing (pages, patterns, menus: markup outside templates and
+     * parts) does. A document whose template is not known (an archive root)
+     * renders every part.
+     *
+     * @param list<array<string,mixed>> $parts
+     * @param list<array<string,mixed>> $templates
+     * @param array<string,array<string,mixed>> $documentsBySource
+     * @return array{shared:list<string>,documents:array<string,string>}
+     */
+    public static function templatePartMarkups(array $parts, array $templates, array $documentsBySource, string $referencing): array
+    {
+        $markups = $references = array();
+        foreach ($parts as $part) {
+            if (is_string($part['slug'] ?? null) && is_string($part['canonical_block_markup'] ?? null)) $markups[$part['slug']] = $part['canonical_block_markup'];
+        }
+        $templateMarkups = array();
+        foreach ($templates as $template) {
+            if (is_string($template['slug'] ?? null) && is_string($template['canonical_block_markup'] ?? null)) $templateMarkups[$template['slug']] = $template['canonical_block_markup'];
+        }
+        $direct = static function (string $markup): array {
+            preg_match_all('/<!--\s+wp:template-part\s+(\{.*?\})\s+\/?-->/s', $markup, $matches);
+            $slugs = array();
+            foreach ($matches[1] as $json) {
+                $attributes = json_decode($json, true);
+                if (is_string($attributes['slug'] ?? null)) $slugs[$attributes['slug']] = true;
+            }
+            return $slugs;
+        };
+        foreach ($markups as $slug => $markup) $references[$slug] = $direct($markup);
+        $closure = static function (array $slugs) use ($references): array {
+            $queue = array_keys($slugs);
+            while (array() !== $queue) {
+                $slug = (string) array_pop($queue);
+                foreach ($references[$slug] ?? array() as $nested => $_) {
+                    if (isset($slugs[$nested])) continue;
+                    $slugs[$nested] = true;
+                    $queue[] = (string) $nested;
+                }
+            }
+            return $slugs;
+        };
+        $rendered = $templated = array();
+        foreach ($templateMarkups as $slug => $markup) $templated += $closure($direct($markup));
+        $shared = $closure($direct($referencing)) + array_diff_key($markups, $templated);
+        foreach ($documentsBySource as $source => $document) {
+            $template = self::documentTemplate($document, $templateMarkups);
+            $rendered[(string) $source] = null === $template ? $markups : $closure($direct($templateMarkups[$template]));
+        }
+        foreach ($markups as $slug => $_) {
+            if (array() !== array_filter($rendered, static fn(array $slugs): bool => !isset($slugs[$slug]))) continue;
+            $shared[$slug] = true;
+        }
+        $documents = array();
+        foreach ($rendered as $source => $slugs) {
+            $own = array_intersect_key($markups, array_diff_key($slugs, $shared));
+            if (array() !== $own) $documents[$source] = implode("\n", $own);
+        }
+        return array('shared' => array_values(array_intersect_key($markups, $shared)), 'documents' => $documents);
+    }
+
+    /**
+     * The template slug WordPress renders $document with, or null when the
+     * document is not a page or post (an archive root).
+     *
+     * @param array<string,mixed> $document
+     * @param array<string,string> $templates By slug.
+     */
+    private static function documentTemplate(array $document, array $templates): ?string
+    {
+        $type = $document['post_type'] ?? null;
+        $slug = $document['slug'] ?? null;
+        if (!is_string($type) || '' === $type || !is_string($slug) || '' === $slug) return null;
+        $chain = array();
+        if (!empty($document['entrypoint'])) $chain[] = 'front-page';
+        $assigned = $document['route_template'] ?? $document['metadata']['post_meta']['_wp_page_template'] ?? null;
+        if (is_string($assigned) && !in_array($assigned, array('', 'default'), true)) $chain[] = $assigned;
+        $chain = array_merge($chain, 'page' === $type ? array('page-' . $slug, 'page') : array('single-' . $type . '-' . $slug, 'single-' . $type, 'single'), array('singular', 'index'));
+        foreach ($chain as $candidate) if (isset($templates[$candidate])) return $candidate;
+        return null;
     }
 
     /**
@@ -495,12 +660,276 @@ final class RouteStylesheetDeliveries
         $classes = array();
         foreach (array_unique($matches[1]) as $spelling) {
             $class = (string) preg_replace('/\\\\(.)/s', '$1', $spelling);
-            if (1 === preg_match('/^-?\d/', $class) || 1 === preg_match(self::GENERATED_CLASS, $class) || isset($carried['shared'][$class]) || str_contains($carried['scripts'], $class)) continue;
+            if (1 === preg_match('/^-?\d/', $class) || (1 === preg_match(self::GENERATED_CLASS, $class) && !EngineMarker::isSelectorHook($class)) || isset($carried['shared'][$class]) || str_contains($carried['scripts'], $class)) continue;
             // Named by no document: consumed by conversion, unless WordPress renders it.
             if (!isset($carried['elsewhere'][$class]) && 1 === preg_match(self::RENDERED_CLASS, $class)) continue;
             $classes[$spelling] = $class;
         }
         return $classes;
+    }
+
+    /**
+     * Per document whose markup is known, the class sets its elements carry:
+     * each `class` attribute and each block `className` of its own markup
+     * and of the template parts only its template renders is one element's
+     * classes. A class spelled anywhere else in what the document renders
+     * (its root and metadata, its own runtime entities, markup outside those
+     * attributes) is loose: it may sit on an element beside any other class.
+     *
+     * @param array<string,array<string,mixed>> $documentsBySource
+     * @param array{documents:array<string,array<string,true>>} $carried
+     * @param array<string,string> $entities
+     * @param array<string,string> $templateParts
+     * @return array<string,array{sets:list<array<string,true>>,loose:array<string,true>}>
+     */
+    private static function elementClassSets(array $documentsBySource, array $carried, array $entities, array $templateParts): array
+    {
+        $elements = array();
+        foreach ($carried['documents'] as $source => $_) {
+            $document = $documentsBySource[$source] ?? null;
+            if (!is_array($document) || !is_string($document['canonical_block_markup'] ?? null)) continue;
+            $sets = array();
+            $rest = preg_replace_callback(
+                '/(?<![\w-])class\s*=\s*(?:"([^"]*)"|\'([^\']*)\')|"className"\s*:\s*"((?:[^"\\\\]|\\\\.)*)"/i',
+                static function (array $match) use (&$sets): string {
+                    $value = isset($match[3]) ? json_decode('"' . $match[3] . '"') : html_entity_decode('' !== $match[1] ? $match[1] : ($match[2] ?? ''), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                    if (!is_string($value)) return $match[0];
+                    $sets[] = array_fill_keys(preg_split('/\s+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: array(), true);
+                    return ' ';
+                },
+                $document['canonical_block_markup'] . "\n" . ($templateParts[$source] ?? '')
+            );
+            if (null === $rest) continue;
+            $rest .= "\n" . json_encode($document['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n" . ($entities[$source] ?? '');
+            $elements[(string) $source] = array('sets' => $sets, 'loose' => self::tokens($rest));
+        }
+        return $elements;
+    }
+
+    /**
+     * The classes the sheet's selectors name that only markup spelling them
+     * puts on an element (true for an authored class, false for one shared
+     * markup spells too): not ones WordPress or the engine add at render,
+     * and none a shipped script names.
+     *
+     * @param array<string,string> $authored Spelling => class.
+     * @param array{scripts:string} $carried
+     * @return array<string,bool>
+     */
+    private static function spelledClasses(string $css, array $authored, array $carried): array
+    {
+        $spelled = array_fill_keys(array_values($authored), true);
+        if (array() === $spelled) return $spelled;
+        $preludes = '';
+        (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $prelude) use (&$preludes): void {
+            $preludes .= $prelude . "\n";
+        });
+        preg_match_all(self::CLASS_SPELLING, $preludes, $matches);
+        foreach (array_unique($matches[1]) as $spelling) {
+            $class = (string) preg_replace('/\\\\(.)/s', '$1', $spelling);
+            if (isset($spelled[$class]) || 1 === preg_match('/^-?\d/', $class) || (1 === preg_match(self::GENERATED_CLASS, $class) && !EngineMarker::isSelectorHook($class))
+                || 1 === preg_match(self::RENDERED_CLASS, $class) || str_contains($carried['scripts'], $class)) continue;
+            $spelled[$class] = false;
+        }
+        return $spelled;
+    }
+
+    /**
+     * The spelled classes each compound of the sheet's selector arms
+     * requires together, where it requires two or more and one of them is
+     * authored: only this document's own elements can carry an authored
+     * class, so one of them must carry all the others too. A required class
+     * is one outside any functional pseudo-class or attribute test, or one
+     * of a lone `:is()`/`:where()` alternative that is itself one compound.
+     *
+     * @param array<string,bool> $spelled See {@see self::spelledClasses()}.
+     * @return array<string,list<string>> Sorted classes joined by a space => the classes.
+     */
+    private static function compoundRequirements(string $css, array $spelled): array
+    {
+        $requirements = array();
+        if (!in_array(true, $spelled, true)) return $requirements;
+        (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $prelude) use ($spelled, &$requirements): void {
+            foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $arm) {
+                foreach (self::armRequirements(trim($arm), $spelled) as $key => $classes) $requirements[$key] = $classes;
+            }
+        });
+        return $requirements;
+    }
+
+    /**
+     * @param array<string,bool> $spelled
+     * @return array<string,list<string>>
+     */
+    private static function armRequirements(string $arm, array $spelled): array
+    {
+        if (str_contains($arm, '&')) return array();
+        $tokens = CssSelectorTokenizer::tokenize($arm);
+        if (!$tokens['supported']) return array();
+        $requirements = array();
+        foreach ($tokens['compounds'] as $compound) {
+            $classes = array_intersect_key($spelled, self::compoundClasses($compound));
+            if (count($classes) < 2 || !in_array(true, $classes, true)) continue;
+            $classes = array_map('strval', array_keys($classes));
+            sort($classes, SORT_STRING);
+            $requirements[implode(' ', $classes)] = $classes;
+        }
+        return $requirements;
+    }
+
+    /**
+     * The classes an element matching $compound must carry.
+     *
+     * @return list<string>
+     */
+    public static function requiredClasses(string $compound): array
+    {
+        return array_values(self::compoundClasses($compound));
+    }
+
+    /**
+     * The classes the sheet's selectors name that only markup spelling them
+     * puts on an element: not ones WordPress or the engine add at render
+     * and none a shipped script names.
+     *
+     * @param array{scripts:string} $carried
+     * @return array<string,true>
+     */
+    private static function markupOnlyClasses(string $css, array $carried): array
+    {
+        $preludes = '';
+        (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $prelude) use (&$preludes): void {
+            $preludes .= $prelude . "\n";
+        });
+        preg_match_all(self::CLASS_SPELLING, $preludes, $matches);
+        $classes = array();
+        foreach (array_unique($matches[1]) as $spelling) {
+            $class = (string) preg_replace('/\\\\(.)/s', '$1', $spelling);
+            if (1 === preg_match('/^-?\d/', $class) || (1 === preg_match(self::GENERATED_CLASS, $class) && !EngineMarker::isSelectorHook($class))
+                || 1 === preg_match(self::RENDERED_CLASS, $class) || str_contains($carried['scripts'], $class)) continue;
+            $classes[$class] = true;
+        }
+        return $classes;
+    }
+
+    /**
+     * The stylesheet without the selector arms in $arms (trimmed text).
+     *
+     * @param array<string,true> $arms
+     */
+    private static function withoutArms(string $css, array $arms): string
+    {
+        if (array() === $arms) return $css;
+        return (new CssStylesheetTransformer())->transformStyleRules($css, static function (string $prelude, string $body) use ($arms): string {
+            $list = CssStylesheetTransformer::splitSelectorList($prelude);
+            if (null === $list) return $prelude . '{' . $body . '}';
+            $kept = array_values(array_filter(array_map('trim', $list), static fn(string $arm): bool => !isset($arms[$arm])));
+            if (array() === $kept) return '';
+            if (count($kept) === count($list)) return $prelude . '{' . $body . '}';
+            return implode(',', $kept) . '{' . $body . '}';
+        });
+    }
+
+    /**
+     * The classes an element matching $compound must carry.
+     *
+     * @return array<string,string> Class => class.
+     */
+    private static function compoundClasses(string $compound): array
+    {
+        $top = '';
+        $classes = array();
+        $length = strlen($compound);
+        for ($i = 0; $i < $length; ++$i) {
+            $char = $compound[$i];
+            if ('\\' === $char) {
+                $top .= substr($compound, $i, 2);
+                ++$i;
+                continue;
+            }
+            $function = ':' === $char && 1 === preg_match('/\G:{1,2}([\w-]+)\(/A', $compound, $match, 0, $i);
+            if ('[' !== $char && '(' !== $char && !$function) {
+                $top .= $char;
+                continue;
+            }
+            // Skip the bracketed group, honouring escapes and quotes.
+            $open = $function ? $i + strlen($match[0]) : $i + 1;
+            $depth = 1;
+            $quote = null;
+            for ($end = $open; $end < $length && $depth > 0; ++$end) {
+                $c = $compound[$end];
+                if ('\\' === $c) ++$end;
+                elseif (null !== $quote) { if ($c === $quote) $quote = null; }
+                elseif ('"' === $c || "'" === $c) $quote = $c;
+                elseif ('(' === $c || '[' === $c) ++$depth;
+                elseif (')' === $c || ']' === $c) --$depth;
+            }
+            // An unbalanced group: claim nothing about it.
+            if (0 !== $depth) return array();
+            if ($function && in_array(strtolower($match[1]), array('is', 'where', 'matches', '-webkit-any', '-moz-any'), true)) {
+                $alternatives = CssStylesheetTransformer::splitSelectorList(substr($compound, $open, $end - 1 - $open));
+                if (null !== $alternatives && 1 === count($alternatives)) {
+                    $inner = CssSelectorTokenizer::tokenize(trim($alternatives[0]));
+                    if ($inner['supported'] && 1 === count($inner['compounds']) && array() === $inner['combinators']) $classes += self::compoundClasses($inner['compounds'][0]);
+                }
+            }
+            $i = $end - 1;
+        }
+        preg_match_all(self::CLASS_SPELLING, $top, $matches);
+        foreach ($matches[1] as $spelling) {
+            $class = (string) preg_replace('/\\\\(.)/s', '$1', $spelling);
+            $classes[$class] = $class;
+        }
+        return $classes;
+    }
+
+    /**
+     * The requirements no element of the document can meet: each of their
+     * classes is spelled only in element class lists, and no one element's
+     * list holds them all.
+     *
+     * @param array<string,list<string>> $requirements
+     * @param array{sets:list<array<string,true>>,loose:array<string,true>} $elements
+     * @return array<string,true>
+     */
+    private static function apartRequirements(array $requirements, array $elements): array
+    {
+        $apart = array();
+        foreach ($requirements as $key => $classes) {
+            $need = array_fill_keys($classes, true);
+            if (array() !== array_intersect_key($need, $elements['loose'])) continue;
+            foreach ($elements['sets'] as $set) {
+                if (array() === array_diff_key($need, $set)) continue 2;
+            }
+            $apart[$key] = true;
+        }
+        ksort($apart, SORT_STRING);
+        return $apart;
+    }
+
+    /**
+     * The stylesheet without selector arms one of whose compounds requires
+     * authored classes no element of the document carries together: each
+     * class names some element, so pruning by absence keeps the arm, yet the
+     * arm matches nothing there (another route's element combines them).
+     *
+     * @param array<string,true> $apart
+     * @param array<string,bool> $spelled See {@see self::spelledClasses()}.
+     */
+    private static function withoutArmsRequiringApart(string $css, array $apart, array $spelled): string
+    {
+        if (array() === $apart) return $css;
+        return (new CssStylesheetTransformer())->transformStyleRules($css, static function (string $prelude, string $body) use ($apart, $spelled): string {
+            $arms = CssStylesheetTransformer::splitSelectorList($prelude);
+            if (null === $arms) return $prelude . '{' . $body . '}';
+            $kept = array();
+            foreach ($arms as $arm) {
+                if (array() === array_intersect_key(self::armRequirements(trim($arm), $spelled), $apart)) $kept[] = trim($arm);
+            }
+            if (array() === $kept) return '';
+            if (count($kept) === count($arms)) return $prelude . '{' . $body . '}';
+            return implode(',', $kept) . '{' . $body . '}';
+        });
     }
 
     /**

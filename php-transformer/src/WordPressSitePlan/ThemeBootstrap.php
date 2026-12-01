@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
 
 /**
@@ -374,6 +375,10 @@ PHP;
         if (self::markupContains($documents, 'blocksEngineImageSelection')) {
             $lines[] = self::IMAGE_SELECTION_RENDERER;
         }
+        // An image map is render state core/image cannot save, like a selection.
+        if (self::markupContains($documents, 'blocksEngineImageMap')) {
+            $lines[] = ImageMapRuntime::source();
+        }
         self::serve($lines, $served, $units, 'image_selection');
         $iframeEmbeds = IframeEmbedRuntime::source($documents);
         if ('' !== $iframeEmbeds) $lines[] = $iframeEmbeds;
@@ -619,6 +624,18 @@ PHP;
             $lines[] = "    \$id = get_queried_object_id();";
             $lines[] = "    if ( ! \$id || '' !== get_page_template_slug( \$id ) || '' !== (string) get_post_meta( \$id, '_blocks_engine_reconciliation_identity', true ) || isset( " . BootstrapData::literal($capturedPaths) . "[ trim( (string) get_page_uri( \$id ), '/' ) ] ) ) return \$templates;";
             $lines[] = "    \$generic = array_search( 'page.php', \$templates, true );";
+            $lines[] = "    if ( false !== \$generic ) array_splice( \$templates, \$generic, 0, array( '" . ThemeTemplates::AUTHORED_PAGE . ".php' ) );";
+            $lines[] = "    return \$templates;";
+            $lines[] = "} );";
+        }
+        // Without captured posts the theme ships no single.html: a post
+        // without an assigned template renders through the new-page template
+        // where single.html would sit; single-<type> templates still outrank it.
+        if (ThemeTemplates::authoredPageServesPosts($templates)) {
+            $lines[] = "add_filter( 'single_template_hierarchy', static function ( array \$templates ): array {";
+            $lines[] = "    \$id = get_queried_object_id();";
+            $lines[] = "    if ( ! \$id || '' !== get_page_template_slug( \$id ) ) return \$templates;";
+            $lines[] = "    \$generic = array_search( 'single.php', \$templates, true );";
             $lines[] = "    if ( false !== \$generic ) array_splice( \$templates, \$generic, 0, array( '" . ThemeTemplates::AUTHORED_PAGE . ".php' ) );";
             $lines[] = "    return \$templates;";
             $lines[] = "} );";
@@ -1127,7 +1144,8 @@ PHP;
             $imported = false;
             foreach (ArrayField::array($asset, 'references') as $reference) {
                 if (!is_array($reference)) continue;
-                if ('link' === ($reference['element'] ?? null)) $linked = true;
+                // A preload hint fetches the sheet early but does not apply it.
+                if ('link' === ($reference['element'] ?? null) && StyleTagScanner::isStylesheetRel((string) ($reference['rel'] ?? ''))) $linked = true;
                 $importer = (string) ($reference['source_path'] ?? '');
                 if ('css-import' === ($reference['context'] ?? null) && isset($stylesheets[$importer]) && $importer !== $asset['source_path'] && self::importResolvesTo((string) ($reference['url'] ?? ''), $importer, (string) $asset['source_path'])) $imported = true;
             }
