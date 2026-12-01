@@ -50,6 +50,13 @@ final class PostChrome
      */
     private array $renderedRelatedScopes = array();
 
+    /**
+     * Shared chrome identities by evidence posts (keys, titles and markup).
+     *
+     * @var array<string,array<string,true>>
+     */
+    private array $sharedIdentities = array();
+
     /** @var array<int,array<string,mixed>> The plan's taxonomy entities. */
     private array $taxonomyEntities = array();
 
@@ -333,6 +340,8 @@ final class PostChrome
             // Grouping is speculative; only the final factoring pass owns findings.
             $this->orderRetained = $finalFindings;
             $collected = array();
+            // Each pair of singleton layouts is compared from both sides.
+            $withoutSections = array();
             foreach ($groups as $identity => $group) {
                 // Peer evidence is only valid for a missing whole section, not
                 // for a replacement menu, widget or header. A singleton keeps
@@ -345,7 +354,7 @@ final class PostChrome
                 if (1 === count($group)) {
                     $mergeOnly = true;
                     foreach ($groups as $peerIdentity => $peerGroup) {
-                        if ($peerIdentity !== $identity && (self::identityWithoutSections($identity, $peerIdentity) || self::identityWithoutSections($peerIdentity, $identity))) {
+                        if ($peerIdentity !== $identity && (($withoutSections[$identity][$peerIdentity] ??= self::identityWithoutSections($identity, $peerIdentity)) || ($withoutSections[$peerIdentity][$identity] ??= self::identityWithoutSections($peerIdentity, $identity)))) {
                             $mergeOnly = false;
                             break;
                         }
@@ -842,6 +851,19 @@ final class PostChrome
     }
 
     private function sharedIdentities(array $posts): array
+    {
+        // Every singleton layout proves its boundary against the same peers,
+        // so the same evidence is asked for once per layout. The identities
+        // depend only on each post's key, title and markup.
+        $key = hash('xxh128', serialize(array_map(static fn(array $post): array => array((string) ($post['title'] ?? ''), hash('xxh128', $post['canonical_block_markup'])), $posts)));
+        return $this->sharedIdentities[$key] ??= $this->collectSharedIdentities($posts);
+    }
+
+    /**
+     * @param array<int,array<string,mixed>> $posts
+     * @return array<string,true>
+     */
+    private function collectSharedIdentities(array $posts): array
     {
         // Identity normalization rewrites attributes and block comments, never
         // rendered text. A range whose text or URL values differ cannot be
