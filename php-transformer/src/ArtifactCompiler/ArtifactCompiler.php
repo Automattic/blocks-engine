@@ -2806,14 +2806,33 @@ final class ArtifactCompiler
         return preg_replace('/\s' . preg_quote(\Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::NODE_ATTRIBUTE, '/') . '="[^"]*"/', '', $markup) ?? $markup;
     }
 
+    private const STYLE_TAG_PATTERN = '/<(?:link\b[^>]*|style\b[^>]*>.*?<\/style)\s*>/is';
+
+    /**
+     * A document's style and link tags without capture node ids. A document
+     * the pattern cannot scan keeps its whole markup for a substring check.
+     *
+     * @return array<string,true>|string
+     */
+    private static function styleTagSet(string $content): array|string
+    {
+        $content = self::withoutBoxTreeNodeIds($content);
+        return false === preg_match_all(self::STYLE_TAG_PATTERN, $content, $matches) ? $content : array_fill_keys($matches[0], true);
+    }
+
+    /** @param array<string,true>|string $styles */
+    private static function hasStyleTag(array|string $styles, string $style): bool
+    {
+        return is_string($styles) ? str_contains($styles, $style) : isset($styles[$style]);
+    }
+
     private function membersSharingLandmarkStyles(array $members, string $area, int|string $variant, array $files, string $entryPath): array
     {
         $counts = array();
         $loaded = array();
         foreach ($members as $path => $document) {
             preg_match_all('/\bid="([^"]+)"/', (string) $document['rows'][$area][$variant]['markup'], $idMatches);
-            $head = preg_match('/<head\b[^>]*>(.*?)<\/head>/is', $document['content'], $headMatch) ? $headMatch[1] : '';
-            preg_match_all('/<(?:link\b[^>]*|style\b[^>]*>.*?<\/style)\s*>/is', $head, $styleMatches);
+            preg_match_all(self::STYLE_TAG_PATTERN, $document['head'], $styleMatches);
             $loaded[$path] = array();
             // Capture node ids on head elements are route-local evidence.
             foreach (array_unique(array_map(self::withoutBoxTreeNodeIds(...), $styleMatches[0])) as $style) {
@@ -2868,8 +2887,16 @@ final class ArtifactCompiler
                 // same compilation group and its canonical support assets.
             }
             unset($areaRows, $row);
-            // Shared stylesheet comparison must not see route-specific capture IDs.
-            $documents[(string) $file['path']] = array('content' => $dom->documentElement instanceof DOMElement ? SourceDom::outerHtml($dom->documentElement) : (string) $file['content'], 'rows' => $rows);
+            // Keep the head and the document's style and link tags, not the
+            // whole document: holding every route's markup at once does not
+            // fit a site of a hundred large pages in memory. Shared stylesheet
+            // comparison must not see route-specific capture IDs.
+            $content = $dom->documentElement instanceof DOMElement ? SourceDom::outerHtml($dom->documentElement) : (string) $file['content'];
+            $documents[(string) $file['path']] = array(
+                'head' => preg_match('/<head\b[^>]*>(.*?)<\/head>/is', $content, $headMatch) ? $headMatch[1] : '',
+                'styles' => self::styleTagSet($content),
+                'rows' => $rows,
+            );
         }
         if (count($documents) < 2) return array('artifacts' => array(), 'assets' => array(), 'author_stylesheet_projections' => array(), 'runtime_script_projections' => array());
 
@@ -2906,15 +2933,14 @@ final class ArtifactCompiler
                     }
                 }
                 $canonicalMarkup = SourceShells::identity($canonicalSource, false);
-                $head = preg_match('/<head\b[^>]*>(.*?)<\/head>/is', $members[$sourcePath]['content'], $headMatch) ? $headMatch[1] : '';
+                $head = $members[$sourcePath]['head'];
                 // A route-only stylesheet must not seed the shared part, even
                 // when that route is the entrypoint. Only style sources common
                 // to this source group shape the shell; carried CSS stays local.
-                $memberContents = array_map(static fn(array $document): string => self::withoutBoxTreeNodeIds($document['content']), $styleMembers);
-                $head = preg_replace_callback('/<(?:link\b[^>]*|style\b[^>]*>.*?<\/style)\s*>/is', static function (array $match) use ($memberContents): string {
+                $head = preg_replace_callback(self::STYLE_TAG_PATTERN, static function (array $match) use ($styleMembers): string {
                     $style = self::withoutBoxTreeNodeIds($match[0]);
-                    foreach ($memberContents as $content) {
-                        if (!str_contains($content, $style)) return '';
+                    foreach ($styleMembers as $member) {
+                        if (!self::hasStyleTag($member['styles'], $style)) return '';
                     }
                     return $match[0];
                 }, $head) ?? $head;

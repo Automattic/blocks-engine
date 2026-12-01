@@ -850,6 +850,9 @@ trait StagedTransport
         // Reference-backed callers receive the same whole-artifact
         // normalization and captured-dialog projection as inline callers.
         $partition = $this->stagePartition($hydratedArtifact, $scope, $pageId);
+        // The partition owns the file bodies now. Later steps read only the
+        // envelope (block namespace), so the hydrated copies can go.
+        $hydratedArtifact['files'] = array();
         $stageFiles = 'shared' === $scope ? $partition['shared'] : ($partition['pages'][$pageId] ?? array());
         $planArtifact = $this->artifactEnvelope($partition, $stageFiles);
         $normalized = (new ArtifactNormalizer())->normalizeExpanded($planArtifact);
