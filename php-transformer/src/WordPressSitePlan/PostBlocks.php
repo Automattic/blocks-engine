@@ -286,6 +286,18 @@ final class PostBlocks
     /** @return array<string,mixed> */
     public static function sourceAttributes(string $slice): array
     {
+        // A slice that opens with a comment needs no full tokenization: that
+        // comment is the first node the parser would yield. An unterminated
+        // one stops the parser before any node, so it yields no attributes.
+        $start = strpos($slice, '<');
+        if (false !== $start && 0 === substr_compare($slice, '<!--', $start, 4)) {
+            $end = strpos($slice, '-->', $start + 4);
+            if (false === $end) {
+                return array();
+            }
+            $attributes = BlockAttributes::decodeComment(substr($slice, $start + 4, $end - $start - 4));
+            return is_array($attributes) ? $attributes : array();
+        }
         foreach (HtmlMarkupParser::htmlMarkupNodes($slice) as $node) {
             if ('comment' !== ($node['kind'] ?? null)) {
                 continue;
