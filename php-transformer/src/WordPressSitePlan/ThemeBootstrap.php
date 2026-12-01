@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
 
 /**
@@ -1139,7 +1140,8 @@ PHP;
             $imported = false;
             foreach (ArrayField::array($asset, 'references') as $reference) {
                 if (!is_array($reference)) continue;
-                if ('link' === ($reference['element'] ?? null)) $linked = true;
+                // A preload hint fetches the sheet early but does not apply it.
+                if ('link' === ($reference['element'] ?? null) && StyleTagScanner::isStylesheetRel((string) ($reference['rel'] ?? ''))) $linked = true;
                 $importer = (string) ($reference['source_path'] ?? '');
                 if ('css-import' === ($reference['context'] ?? null) && isset($stylesheets[$importer]) && $importer !== $asset['source_path'] && self::importResolvesTo((string) ($reference['url'] ?? ''), $importer, (string) $asset['source_path'])) $imported = true;
             }
