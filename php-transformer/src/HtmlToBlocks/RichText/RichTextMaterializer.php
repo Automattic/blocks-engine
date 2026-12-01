@@ -130,7 +130,7 @@ final class RichTextMaterializer implements RichTextMaterialization
     public function content(DOMElement $element, array $excludedTags = array(), bool $includeElement = false): string
     {
         $serialized = $this->styleResolver->richTextSerializationSource($element);
-        $content = $includeElement ? SourceDom::outerHtml($serialized) : (array() === $excludedTags ? SourceDom::innerHtml($serialized) : SourceDom::innerHtmlWithoutTags($serialized, $excludedTags));
+        $content = $includeElement ? SourceDom::outerHtml($serialized) : (array() === $excludedTags ? $this->innerHtml($element, $serialized) : SourceDom::innerHtmlWithoutTags($serialized, $excludedTags));
         // `<wbr>` is a void presentation hint, not editable RichText markup.
         // Browsers can serialize malformed source as a closing `</wbr>` too;
         // remove both forms so it cannot become structural HTML in a block.
@@ -239,6 +239,19 @@ final class RichTextMaterializer implements RichTextMaterialization
         }
 
         return SourceDom::innerHtml($body);
+    }
+
+    /**
+     * Inner markup for an element lowered to its own RichText value.
+     *
+     * Edge spaces are dropped as insignificant, except under a cascade that
+     * preserves spaces: there they are painted, as in a `white-space: pre`
+     * separator such as "  |  ".
+     */
+    public function innerHtml(DOMElement $element, ?DOMElement $serialized = null): string
+    {
+        $serialized ??= $element;
+        return $this->preservesInlineSpaces($element) ? SourceDom::innerHtmlPreservingWhitespace($serialized) : SourceDom::innerHtml($serialized);
     }
 
     /** A space-only run is not empty when its inherited source cascade preserves spaces. */

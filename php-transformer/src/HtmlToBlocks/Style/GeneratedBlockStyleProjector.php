@@ -533,7 +533,7 @@ final class GeneratedBlockStyleProjector
             // keep it on the saved link, not its synthetic formatting wrappers.
             $inlineLayout = array_intersect_key(
                 SourceDeclarations::parse($sourceControl->getAttribute('style')),
-                array_flip(array( 'display', 'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'gap', 'column-gap', 'row-gap', 'width', 'min-width', 'max-width' ))
+                array_flip(array( 'display', 'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'gap', 'column-gap', 'row-gap', 'width', 'min-width', 'max-width', 'min-height' ))
             );
             if ( array() !== $inlineLayout ) {
                 $inlineLayout = array_intersect_key(
@@ -559,6 +559,13 @@ final class GeneratedBlockStyleProjector
         $wrapperDisplayRules = '';
         if ( $sourceControl instanceof DOMElement ) {
             $displayRules = $this->styleResolver->authoredControlPresentation($sourceControl, array('display'));
+            foreach ( $displayRules as $conditions => $properties ) {
+                // A display read from a custom property hides the control as
+                // surely as a literal none, so compare the value it resolves to.
+                if ( isset($properties['display']) ) {
+                    $displayRules[$conditions]['display'] = $this->styleResolver->customProperties->resolve($properties['display'], $sourceControl);
+                }
+            }
             $hasHiddenState = false;
             foreach ( $displayRules as $properties ) {
                 if ( 'none' === CssValueInspector::comparable($properties['display'] ?? '') ) $hasHiddenState = true;

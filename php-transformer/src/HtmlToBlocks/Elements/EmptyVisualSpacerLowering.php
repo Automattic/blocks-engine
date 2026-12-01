@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
@@ -96,6 +97,13 @@ final class EmptyVisualSpacerLowering
                 return $attrs;
             }
         }
+        // The compatibility box also zeroes main-axis margins, which only
+        // removes margins core adds. Margins the source authors on that axis
+        // (a divider's `margin:0 10px` between a date and a location) are
+        // part of the source footprint, so they keep the item out of the box.
+        if ( $this->hasAuthoredMainAxisMargin($element, $isColumnAxis) ) {
+            return $attrs;
+        }
         foreach ( $this->session->sourceStyleResolutionState()->pseudoElementRules() as $rule ) {
             if ( $this->session->sourceStyleResolutionState()->matches($element, $rule['selector']) && array_intersect_key($rule['declarations'], array_flip(array( 'content', 'display', 'width', 'min-width' ))) ) {
                 return $attrs;
@@ -108,6 +116,40 @@ final class EmptyVisualSpacerLowering
             $this->session->runtimeBehaviorState()->markEmptyRuntimeTargetGenerated();
         }
         return $attrs;
+    }
+
+    private function hasAuthoredMainAxisMargin(DOMElement $element, bool $isColumnAxis): bool
+    {
+        $sides = $isColumnAxis ? array( 0, 2 ) : array( 1, 3 );
+        $longhands = $isColumnAxis
+            ? array( 'margin-top', 'margin-bottom', 'margin-block', 'margin-block-start', 'margin-block-end' )
+            : array( 'margin-left', 'margin-right', 'margin-inline', 'margin-inline-start', 'margin-inline-end' );
+        foreach ( $this->styleResolver->authorDeclaredValuesAtAnyViewport($element, array_merge(array( 'margin' ), $longhands)) as $property => $values ) {
+            foreach ( $values as $value ) {
+                $value = trim((string) preg_replace('/\s*!important\s*$/i', '', $value));
+                if ( '' === $value ) {
+                    continue;
+                }
+                if ( 'margin' !== $property ) {
+                    $edges = in_array($property, array( 'margin-inline', 'margin-block' ), true)
+                        ? CssValueSplitter::splitTopLevelWhitespace($value)
+                        : array( $value );
+                } elseif ( ! CssValueInspector::hasPositionalSides($value) ) {
+                    $edges = array( $value );
+                } else {
+                    $box = CssValueInspector::expandBoxShorthand($value);
+                    $edges = array( $box[ $sides[0] ], $box[ $sides[1] ] );
+                }
+                foreach ( $edges as $edge ) {
+                    if ( '' !== trim($edge) && ! CssValueInspector::isZeroLength($edge)
+                        && ! in_array(strtolower(trim($edge)), array( 'initial', 'unset', 'revert', 'revert-layer' ), true)
+                    ) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     /** @return array<string, mixed> */
