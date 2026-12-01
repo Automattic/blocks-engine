@@ -1709,6 +1709,10 @@
       "InvalidArgumentException('Re-anchored runtime declarations no longer fit the plan.')": {
         "class": "integrity",
         "count": 1
+      },
+      "InvalidArgumentException('Runtime declarations with published carrier classes no longer fit the plan.')": {
+        "class": "integrity",
+        "count": 1
       }
     },
     "src/WordPressSitePlan/CompiledAssets.php": {
