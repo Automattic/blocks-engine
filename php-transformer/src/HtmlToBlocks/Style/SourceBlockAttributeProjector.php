@@ -418,7 +418,7 @@ final class SourceBlockAttributeProjector
             // The carrier holds the wrapper's lifted alignment for a line it
             // fills alone. Boxless, that alignment would apply to no line box.
             $alignedLineBox = in_array($attrs['style']['typography']['textAlign'] ?? '', array( 'left', 'center', 'right' ), true)
-                && $this->styleResolver->inheritedTextAlignmentNeedsLineBox($sourceElement);
+                && $this->styleResolver->typography()->inheritedTextAlignmentNeedsLineBox($sourceElement);
             if ( $alignedLineBox ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SOURCE_BOX_PARAGRAPH_CLASS);
             }
@@ -1381,7 +1381,7 @@ final class SourceBlockAttributeProjector
         $direct = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($anchor));
         $declarations = array();
         if ( 'inherit' === strtolower(trim((string) ($direct['color'] ?? ''))) ) {
-            $inheritedColor = $this->styleResolver->authoredInheritedPropertyWinner($anchor, 'color');
+            $inheritedColor = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, 'color');
             if ( '' !== $inheritedColor ) {
                 $declarations['color'] = $inheritedColor;
             }

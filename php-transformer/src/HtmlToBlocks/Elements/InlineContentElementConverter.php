@@ -208,7 +208,7 @@ final class InlineContentElementConverter implements ElementConverter
         // Generated icon text is absent from textContent. Offer its source
         // markup to the same RichText mark lowering used for icons in text,
         // before the empty-inline omission path can discard it.
-        if ('' === trim($element->textContent ?? '') && 0 === $element->childElementCount && $this->styleResolver->hasBeforeFontGlyph($element)) {
+        if ('' === trim($element->textContent ?? '') && 0 === $element->childElementCount && $this->styleResolver->typography()->hasBeforeFontGlyph($element)) {
             $carrier = $element->cloneNode(true);
             $declarations = $this->richTextMaterializer->inlineVisualDeclarations($element);
             // Pseudo typography no longer matches the lowered mark. Carry
@@ -217,7 +217,7 @@ final class InlineContentElementConverter implements ElementConverter
                 $this->styleResolver->beforePseudoDeclarations($element),
                 array_flip(array( 'font-family', 'font-size', 'font-style', 'font-weight', 'font-variant', 'font-stretch', 'line-height', 'letter-spacing', 'word-spacing', 'text-transform' ))
             ));
-            $declarations['font-family'] = (string) $this->styleResolver->beforeFontGlyphFamily($element);
+            $declarations['font-family'] = (string) $this->styleResolver->typography()->beforeFontGlyphFamily($element);
             $carrier->setAttribute('style', $this->styleResolver->cssDeclarationString($declarations));
             $content = SourceDom::outerHtml($carrier);
             if ($this->richTextMaterializer->requiresHtmlFallbackForElement($element, $content)) {
@@ -281,7 +281,7 @@ final class InlineContentElementConverter implements ElementConverter
             $presentation = $this->styleResolver->presentationAttributes($element);
             // The glyph sits in its parent's line box, so the alignment it
             // inherits is what positions it once the wrappers are gone.
-            $textAlign = $presentation['style']['typography']['textAlign'] ?? $this->styleResolver->inheritedTextAlignmentDeclaration($element);
+            $textAlign = $presentation['style']['typography']['textAlign'] ?? $this->styleResolver->typography()->inheritedTextAlignmentDeclaration($element);
             if ('' !== $textAlign) {
                 $attrs['style']['typography']['textAlign'] = $textAlign;
             }

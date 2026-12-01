@@ -315,7 +315,7 @@ final class NavigationPatternContext
         }
         $declarations = $hasElementChildren
             ? $this->styleResolver->presentationDeclarations($element)
-            : $this->styleResolver->withoutRedundantInheritedTypography($element, SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element)));
+            : $this->styleResolver->typography()->withoutRedundantInheritedTypography($element, SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element)));
         foreach ( array( 'font-family', 'font-size', 'font-weight', 'letter-spacing', 'text-transform', 'color', 'line-height', 'font-style' ) as $property ) {
             if ( '' !== trim((string) ($declarations[ $property ] ?? '')) ) {
                 return true;
@@ -823,8 +823,8 @@ final class NavigationPatternContext
     {
         $declarations = array();
         foreach ( array( 'font-family' => '', 'font-size' => '', 'font-weight' => 'normal', 'font-style' => 'normal' ) as $property => $initial ) {
-            $own = $this->styleResolver->resolvedInheritedTypographyValue($indicator, $property);
-            $label = $this->styleResolver->resolvedInheritedTypographyValue($control, $property);
+            $own = $this->styleResolver->typography()->resolvedInheritedTypographyValue($indicator, $property);
+            $label = $this->styleResolver->typography()->resolvedInheritedTypographyValue($control, $property);
             $own = '' === $own ? $initial : $own;
             if ( '' !== $own && '' !== $label && $own !== $label && ! preg_match('/[{}<>;"]/', $own) ) $declarations[] = $property . ':' . $own;
         }
@@ -1512,10 +1512,10 @@ final class NavigationPatternContext
         if (array() !== $boxes) {
             // These carriers exist only at frontend render time. Resolve the
             // link's own cascade too, so a link override beats box inheritance.
-            foreach (array_merge(array(array()), $this->styleResolver->navigationEditorTypographyConditions($anchor)) as $conditions) {
+            foreach (array_merge(array(array()), $this->styleResolver->typography()->navigationEditorTypographyConditions($anchor)) as $conditions) {
                 $typography = array();
                 foreach (array('font-family', 'font-size', 'font-weight', 'letter-spacing', 'line-height', 'color', 'text-transform', 'text-align') as $property) {
-                    $value = $this->styleResolver->authoredInheritedPropertyWinner($anchor, $property, true, $conditions);
+                    $value = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, $property, true, $conditions);
                     if ('' !== $value) $typography[$property] = $value;
                 }
                 $typography = $this->styleResolver->safeVisualDeclarations($typography);
@@ -1654,9 +1654,9 @@ final class NavigationPatternContext
             }
             // Relative units are computed on the source owner. Repeating them
             // on the anchor is equivalent only when both used the same font size.
-            if ($this->styleResolver->authoredInheritedPropertyWinner($anchor, 'font-size')
-                !== $this->styleResolver->authoredInheritedPropertyWinner($sourceItem, 'font-size')
-                || '' === $this->styleResolver->authoredInheritedPropertyWinner($anchor, 'line-height')
+            if ($this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, 'font-size')
+                !== $this->styleResolver->typography()->authoredInheritedPropertyWinner($sourceItem, 'font-size')
+                || '' === $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, 'line-height')
             ) {
                 return '';
             }
@@ -2101,7 +2101,7 @@ final class NavigationPatternContext
      */
     public function inheritedListPackingAlignment(DOMElement $list, array &$attrs): string
     {
-        $alignment = strtolower($this->styleResolver->authoredInheritedPropertyWinner($list, 'text-align'));
+        $alignment = strtolower($this->styleResolver->typography()->authoredInheritedPropertyWinner($list, 'text-align'));
         $justify = static fn (string $value): string => match ( strtolower($value) ) {
             'right', 'end' => 'flex-end',
             'center' => 'center',
@@ -2116,11 +2116,11 @@ final class NavigationPatternContext
         // Once any stack changes the packing, every stack that states one is
         // replayed, farthest declaration first, so where stacks overlap the
         // nearer box wins as it does in the source.
-        $base = $justify($this->styleResolver->authoredInheritedPropertyWinner($list, 'text-align', true));
+        $base = $justify($this->styleResolver->typography()->authoredInheritedPropertyWinner($list, 'text-align', true));
         $packings = array();
         $changes = false;
         foreach ( $this->styleResolver->inheritedBoxMediaConditions($list) as $stack ) {
-            $origin = $this->styleResolver->conditionedInheritedPropertyOrigin($list, 'text-align', $stack);
+            $origin = $this->styleResolver->typography()->conditionedInheritedPropertyOrigin($list, 'text-align', $stack);
             if ( '' === $origin['value'] ) continue;
             $packing = $justify($origin['value']);
             $changes = $changes || $packing !== $base;
@@ -2346,7 +2346,7 @@ final class NavigationPatternContext
         $stacks = array();
         foreach ( $anchors as $anchor ) {
             for ( $node = $anchor; $node instanceof DOMElement; $node = $node->parentNode ) {
-                foreach ( $this->styleResolver->screenMediaConditionsDeclaring($node, $properties) as $conditions ) {
+                foreach ( $this->styleResolver->typography()->screenMediaConditionsDeclaring($node, $properties) as $conditions ) {
                     $stacks[ serialize($conditions) ] = $conditions;
                 }
                 if ( $node->isSameNode($navigation) ) {
@@ -2360,8 +2360,8 @@ final class NavigationPatternContext
             foreach ( $properties as $property ) {
                 $values = $resting = array();
                 foreach ( $anchors as $anchor ) {
-                    $values[] = $this->styleResolver->authoredInheritedPropertyWinner($anchor, $property, true, $conditions);
-                    $resting[] = $this->styleResolver->authoredInheritedPropertyWinner($anchor, $property);
+                    $values[] = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, $property, true, $conditions);
+                    $resting[] = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, $property);
                 }
                 $values = array_unique($values);
                 if ( 1 === count($values) && '' !== $values[0] && array( $values[0] ) !== array_unique($resting) ) {

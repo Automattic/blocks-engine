@@ -677,7 +677,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this,
             function (DOMElement $element): array {
                 $attrs = $this->styleResolver->presentationAttributes($element);
-                $alignment = $this->styleResolver->inheritedTextAlignmentDeclaration($element);
+                $alignment = $this->styleResolver->typography()->inheritedTextAlignmentDeclaration($element);
                 if (in_array($alignment, array('left', 'center', 'right'), true)) {
                     $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), 'has-text-align-' . $alignment);
                 }
@@ -1312,7 +1312,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this->styleResolver,
                 $this->blockFactory,
                 $this->session,
-                $this->styleResolver->documentRootFontSize($body) ?? 16.0
+                $this->styleResolver->typography()->documentRootFontSize($body) ?? 16.0
             ))->encode($blocks);
         }
         // A fallback's readable tree is the content a provider puts on the page
@@ -2098,7 +2098,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SYNTHETIC_PARAGRAPH_CLASS);
         }
         if ( $sourceElement instanceof DOMElement && in_array($name, array( 'core/paragraph', 'core/heading' ), true) ) {
-            $textAlign = $this->styleResolver->inheritedTextAlignmentDeclaration($sourceElement);
+            $textAlign = $this->styleResolver->typography()->inheritedTextAlignmentDeclaration($sourceElement);
             if ( in_array($textAlign, array( 'left', 'center', 'right' ), true) ) {
                 $attrs['style']['typography']['textAlign'] = $textAlign;
             }
@@ -2225,7 +2225,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
      * A wrapper that owns box chrome stays a core/group, and a quoted wrapper
      * stays a core/quote; neither carries a native text alignment, and the source
      * alignment reaches neither the block tree nor the generated stylesheet (see
-     * StyleResolver::generatedRichTextAlignment()). The paragraph generated for
+     * TypographyResolver::generatedRichTextAlignment()). The paragraph generated for
      * the wrapper's own text is where the alignment belongs natively.
      *
      * Scoped to phrasing-only wrappers, so the inner blocks ARE that wrapper's own
@@ -2242,7 +2242,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             return $innerBlocks;
         }
 
-        $alignment = $this->styleResolver->generatedRichTextAlignment($sourceElement);
+        $alignment = $this->styleResolver->typography()->generatedRichTextAlignment($sourceElement);
         if ( '' === $alignment ) {
             return $innerBlocks;
         }

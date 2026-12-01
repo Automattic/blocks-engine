@@ -535,7 +535,7 @@ final class ImageDimensionResolver
         }
         $length = (float) $matches[1];
         if ( 'rem' === strtolower($matches[2]) ) {
-            $root = $this->styles->documentRootFontSize($context);
+            $root = $this->styles->typography()->documentRootFontSize($context);
             if ( null === $root ) {
                 return null;
             }
