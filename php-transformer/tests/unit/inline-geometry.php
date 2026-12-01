@@ -12,6 +12,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\InlineGeometry;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\InlineStyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutGeometryState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolutionContext;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
@@ -110,10 +111,12 @@ $assert(str_contains($source, 'CssCascade::'), 'InlineGeometry uses CssCascade e
 $assert(str_contains($source, 'CssValueInspector::'), 'InlineGeometry uses CssValueInspector explicitly');
 
 $resolver = new ReflectionClass(StyleResolver::class);
-$method = $resolver->getMethod('inlineGeometryClassName');
-$lines = array_slice(file((string) $resolver->getFileName()), $method->getStartLine() - 1, $method->getEndLine() - $method->getStartLine() + 1);
+$inlineStyle = new ReflectionClass(InlineStyleResolver::class);
+$method = $inlineStyle->getMethod('inlineGeometryClassName');
+$lines = array_slice(file((string) $inlineStyle->getFileName()), $method->getStartLine() - 1, $method->getEndLine() - $method->getStartLine() + 1);
 $body = implode('', $lines);
-$assert(str_contains($body, 'inlineGeometry()->className('), 'StyleResolver::inlineGeometryClassName delegates to InlineGeometry');
+$assert(str_contains($body, '($this->inlineGeometry)()->className('), 'InlineStyleResolver::inlineGeometryClassName delegates to InlineGeometry');
+$assert(false === $resolver->hasMethod('inlineGeometryClassName'), 'inlineGeometryClassName left StyleResolver');
 $assert(! str_contains($body, 'allocateCarrier'), 'carrier allocation left inlineGeometryClassName');
 
 $layoutCall = false;

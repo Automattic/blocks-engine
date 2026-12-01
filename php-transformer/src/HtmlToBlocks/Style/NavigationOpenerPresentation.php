@@ -224,7 +224,7 @@ final class NavigationOpenerPresentation
                     continue;
                 }
                 foreach ('font' === $property ? $defaults : array($property => $defaults[$property]) as $longhand => $fallback) {
-                    $resolved = $this->styles->conditionedInheritedPropertyOrigin($parent, $longhand, $conditions)['value'];
+                    $resolved = $this->styles->typography()->conditionedInheritedPropertyOrigin($parent, $longhand, $conditions)['value'];
                     $result[$condition][$longhand] = '' === $resolved ? $fallback : $resolved;
                 }
             }

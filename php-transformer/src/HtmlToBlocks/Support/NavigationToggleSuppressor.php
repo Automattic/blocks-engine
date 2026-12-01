@@ -696,7 +696,7 @@ final class NavigationToggleSuppressor
     }
 
     /** Resolve resting panel/control hiding through the same author cascade as the collapse boundary. */
-    private function hiddenAtCollapsedViewport(DOMElement $element, bool $includeAncestors = false): bool
+    public function hiddenAtCollapsedViewport(DOMElement $element, bool $includeAncestors = false): bool
     {
         for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
             $values = $this->styleResolver->authorViewport->collapsed($node, array('display', 'visibility', 'opacity'));
@@ -2120,7 +2120,10 @@ final class NavigationToggleSuppressor
     {
         $candidates = array();
         foreach ( $scope->getElementsByTagName('*') as $candidate ) {
-            if ( ! $candidate instanceof DOMElement || ! $this->ownsCoreNavigation($candidate) ) {
+            // A list item is one entry of a menu, never a second menu, even
+            // when its class reads as navigation on its own (a drawer's
+            // `li.nav-item` rows repeating the links).
+            if ( ! $candidate instanceof DOMElement || 'li' === strtolower($candidate->tagName) || ! $this->ownsCoreNavigation($candidate) ) {
                 continue;
             }
 

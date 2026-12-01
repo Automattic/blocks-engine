@@ -18,7 +18,7 @@ final class DeclarativeProseColumns
         // A paragraph authored later carries no source class: only the rules a
         // bare paragraph matches style it.
         $bare = $body->ownerDocument?->createElement('p') ?: null;
-        $rem = $resolver->documentRootFontSize($body);
+        $rem = $resolver->typography()->documentRootFontSize($body);
         foreach (array(390, 1440) as $viewport) {
             $best = null;
             $visit = function (DOMElement $element, float $left, float $available, bool $inGrid = false, bool $flexItem = false) use (&$visit, &$best, $resolver, $viewport, $bare, $rem): void {

@@ -80,4 +80,31 @@ $assert(str_contains($local[1], 'abc_IMG_0601-3.webp"'), 'A captured off-centre 
 $assert(str_contains($local[2], 'abc_IMG_0601.webp"') && !str_contains($local[2], '.JPG'), 'A captured image sized by its file keeps its rendition, got ' . $local[2]);
 $assert(str_contains($local[3], 'abc_IMG_0601.webp"') && !str_contains($local[3], '.JPG'), 'A box of fixed shape keeps its rendition, got ' . $local[3]);
 
+// A capture keeps the renditions it fetched only for other viewports under
+// `/external/<host>/<path>`, with the rendition's commas percent-encoded in the
+// page's srcset. Those candidates are cut from the same original, so they must
+// not keep the desktop strip (which zooms into the 390x420 mobile box once the
+// browser holds it).
+$externalPath = static fn (string $box): string => 'external/9e25bf2d159667cd/images/public/site/abc_IMG_0601.JPG/v1/fill/' . $box . ',al_c,q_90,usm_0.66_1.00_0.01,enc_webp,quality_auto/abc_IMG_0601.webp';
+$externalSrc = static fn (string $box): string => '/' . str_replace(',', '%2C', $externalPath($box));
+$externalReceipt = $receipt;
+$externalReceipt['assets'][] = array('path' => 'website/' . $externalPath('w_390,h_420'), 'source_url' => $fill('w_390,h_420'));
+$externalReceipt['assets'][] = array('path' => 'website/' . $externalPath('w_768,h_520'), 'source_url' => $fill('w_768,h_520'));
+$externalHtml = '<!doctype html><html><head>' . $style . '</head><body><main>'
+    . '<section class="hero"><span class="fill"><img src="/media/abc_IMG_0601.webp" srcset="' . $externalSrc('w_390,h_420') . ' 390w, ' . $externalSrc('w_768,h_520') . ' 768w, /media/abc_IMG_0601.webp 1440w" sizes="(width: 390px) 390px, (width: 768px) 768px, 1440px" class="w-full h-full inset-0 absolute object-cover" alt="Spread"></span></section>'
+    . '</main></body></html>';
+$external = $images((new ArtifactCompiler())->compile(array(
+    'entrypoint' => 'website/index.html',
+    'files' => array(
+        'website/index.html' => $externalHtml,
+        'website/media/abc_IMG_0601.JPG' => array('content_base64' => $jpeg, 'mime_type' => 'image/jpeg'),
+        'website/media/abc_IMG_0601.webp' => array('content_base64' => $webp, 'mime_type' => 'image/webp'),
+        'website/' . $externalPath('w_390,h_420') => array('content_base64' => $webp, 'mime_type' => 'image/webp'),
+        'website/' . $externalPath('w_768,h_520') => array('content_base64' => $webp, 'mime_type' => 'image/webp'),
+        'capture-receipt.json' => json_encode($externalReceipt, JSON_UNESCAPED_SLASHES),
+    ),
+))->toArray());
+$assert(1 === count($external), 'The captured responsive image remains a native image.');
+$assert(str_contains($external[0], 'abc_IMG_0601.JPG"') && !str_contains($external[0], '.webp') && !str_contains($external[0], 'srcset'), 'Percent-encoded external renditions of one original lower that original, got ' . $external[0]);
+
 echo "Box fill rendition image original passed.\n";

@@ -289,7 +289,7 @@ final class InlineTextWrapperLowering
             $children = $this->positionedInlineCarrierChildren($element, $fallbacks);
             return array() === $children
                 ? null
-                : $this->blocks->createBlock('core/group', $this->styleResolver->positionedInlineCarrierAttributes($element), $children, $element);
+                : $this->blocks->createBlock('core/group', $this->styleResolver->inlineStyle()->positionedInlineCarrierAttributes($element), $children, $element);
         }
 
         $content = $this->richTextMaterializer->content($element);
@@ -297,7 +297,7 @@ final class InlineTextWrapperLowering
             return null;
         }
 
-        return $this->blocks->createBlock('core/group', $this->styleResolver->positionedInlineCarrierAttributes($element), array(
+        return $this->blocks->createBlock('core/group', $this->styleResolver->inlineStyle()->positionedInlineCarrierAttributes($element), array(
             $this->blocks->createBlock('core/paragraph', array(
                 'content' => $content,
                 'className' => SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS,

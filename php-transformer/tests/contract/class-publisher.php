@@ -211,8 +211,13 @@ $unsafeArtifact['files']['site.css'] .= '.be-fold-a.be-fold-b{outline-width:6px}
 $unsafe = $compile($unsafeArtifact + array('class_namespace' => 'acme'));
 $assert($unsafe[ClassPublisher::MAP_KEY]['be-fold-a'] !== $unsafe[ClassPublisher::MAP_KEY]['be-fold-b'], 'A competing compound keeps the delivered hooks separate.');
 $guard = new ReflectionMethod(ClassPublisher::class, 'foldPreservesCascade');
-$assert(!$guard->invoke(null, array('.be-a.be-b{color:red}', '.source.other{color:blue}'), array('be-a' => 'x', 'be-b' => 'x')), 'A specificity-order change in another stylesheet vetoes folding.');
-$assert($guard->invoke(null, array('.be-a.be-b{color:red}'), array('be-a' => 'x', 'be-b' => 'x')), 'An uncontested compound can fold.');
+$cascade = new ReflectionMethod(ClassPublisher::class, 'cascadeSelectors');
+$proves = static function (array $sheets, array $map) use ($guard, $cascade): bool {
+    $selectors = $cascade->invoke(null, $sheets);
+    return $guard->invokeArgs(null, array(&$selectors, $map));
+};
+$assert(!$proves(array('.be-a.be-b{color:red}', '.source.other{color:blue}'), array('be-a' => 'x', 'be-b' => 'x')), 'A specificity-order change in another stylesheet vetoes folding.');
+$assert($proves(array('.be-a.be-b{color:red}'), array('be-a' => 'x', 'be-b' => 'x')), 'An uncontested compound can fold.');
 $foldGroups = new ReflectionMethod(ClassPublisher::class, 'folds');
 $assert(array() === $foldGroups->invoke(null, array('be-a' => array(0, 1), 'be-b' => array(0)), array('be-a' => 0, 'be-b' => 1), array('.be-a{color:red}.be-b{color:blue}')), 'One extra occurrence in another document prevents folding.');
 $assert(array() === $foldGroups->invoke(null, array(), array('be-a' => 0, 'be-b' => 1), array('.be-a{color:red}.be-b{color:blue}')), 'CSS-only hooks have no equal element set to fold.');

@@ -4,7 +4,7 @@ The parity harness uses JSON fixtures to lock the shared contract for PHP transf
 
 php-transformer is a product-level primitive and downstream repositories are consumers. Migration comparison fixtures are downstream evidence; they do not make downstream repositories part of the canonical package identity and they do not require `php-transformer` to carry permanent compatibility code.
 
-Fixture files live in `php-transformer/tests/fixtures/parity/*.json` and use schema `blocks-engine/php-transformer/parity-fixture/v1`. The JSON Schema is documented in `docs/contracts/php-transformer-parity-fixture.schema.json`.
+Fixture files live in `php-transformer/tests/fixtures/parity/*.json` and use schema `blocks-engine/php-transformer/parity-fixture/v1`. See the [fixture JSON Schema](php-transformer-parity-fixture.schema.json).
 
 Each fixture declares:
 

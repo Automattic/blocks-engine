@@ -14,7 +14,7 @@ php scripts/production-acceptance-matrix.php --profile=manifest --manifest=path/
 
 The default `production` profile requires `fse-pilot-build-theme`, `twenty-twenty-five-community`, and `fisiostetic`. The `manifest` profile evaluates every supplied fixture in manifest order. Fixture IDs are unique lowercase slugs. Input paths may remain outside the repository; `summary.json` never includes them.
 
-Each fixture supplies a deployable `blocks-engine/wordpress-site-plan/v2` and evidence for three independently measured conversion boundaries:
+Each fixture supplies a deployable [`blocks-engine/wordpress-site-plan/v3`](wordpress-site-plan-v3.md) and evidence for three independently measured conversion boundaries:
 
 1. **Figma to HTML:** `decode`, `normalize`, `emit`, `figma_html_desktop_parity`, and `figma_html_mobile_parity`.
 2. **HTML to WordPress blocks:** `import`, `editor_validity`, `fallback`, `html_wordpress_desktop_parity`, and `html_wordpress_mobile_parity`.

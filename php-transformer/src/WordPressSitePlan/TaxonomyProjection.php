@@ -199,7 +199,7 @@ final class TaxonomyProjection
             if (!is_string($source) || null === $declared) continue;
             if (isset($declared['term_archive'])) {
                 $route = $routeBySource[$source] ?? null;
-                if (is_string($route)) $archives[$declared['term_archive']['name']][] = array('source' => $source, 'route' => $route, 'archive' => $document);
+                if (is_string($route)) $archives[$declared['term_archive']['name']][] = array('source' => $source, 'route' => $route, 'archive' => $document, 'generated' => isset($declared['term_archive']['generated']));
                 continue;
             }
             if ('post' !== ($document['metadata']['post_type'] ?? null)) continue;
@@ -241,6 +241,12 @@ final class TaxonomyProjection
                 'presentation_markup' => (string) ($term['archive']['archive']['block_markup'] ?? ''),
                 'query' => array('post_type' => 'post', 'taxonomy' => 'post_tag', 'term' => (string) $slug),
             );
+            // A generated archive proves the term and its route but carries no
+            // source presentation: the template hierarchy serves it.
+            if ($term['archive']['generated']) {
+                unset($entity['archive']['presentation_markup']);
+                $entity['_generated_archive'] = true;
+            }
             $result['entities'][] = $entity + array('evidence' => array('membership' => true, 'name' => true, 'archive' => true), 'provenance' => DeclaredContent::PROVENANCE);
         }
         return $result;
@@ -395,6 +401,11 @@ final class TaxonomyProjection
                 continue;
             }
             foreach ($pages as $page) if (($page['source_path'] ?? null) === $taxonomyEntity['archive']['source_path']) {
+                if (isset($taxonomyEntity['_generated_archive'])) {
+                    unset($taxonomyEntity['_generated_archive']);
+                    $projectedTaxonomyEntities[] = $taxonomyEntity;
+                    continue 2;
+                }
                 if (!str_contains((string) ($page['canonical_block_markup'] ?? ''), '<!-- wp:query ')) {
                     $projection['diagnostics'][] = array('code' => 'wordpress_site_plan_' . ('author' === $taxonomyEntity['kind'] ? 'author' : 'taxonomy') . '_archive_presentation_static', 'severity' => 'warning', 'message' => 'The archive renders its captured presentation and static cards rather than a live query because the listing could not be converted to an inherited native query loop.', 'source_path' => $taxonomyEntity['archive']['source_path'], 'source_route' => $taxonomyEntity['archive']['source_route']);
                 }
