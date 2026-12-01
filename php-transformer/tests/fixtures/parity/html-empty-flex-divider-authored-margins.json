@@ -1,0 +1,41 @@
+{
+  "schema": "blocks-engine/php-transformer/parity-fixture/v1",
+  "name": "html-empty-flex-divider-authored-margins",
+  "description": "An empty flex item that the source spaces with authored main-axis margins (a 1px divider with `margin:0 10px` between a date and a location) keeps those margins. The empty-flex-item compatibility box zeroes horizontal margins with !important to remove a footprint core adds; applied to this divider it also removed the source's own spacing and glued the date, the divider and the location together. An empty flex item without authored main-axis margins still gets the compatibility box.",
+  "source_reference": {
+    "repo": "php-transformer",
+    "path": "tests/fixtures/parity/html-empty-flex-divider-authored-margins.json",
+    "notes": "Product-neutral reduction of an events list date/location row. The row lowered natively once its image hosts stopped falling back to raw HTML, and lost the divider's spacing."
+  },
+  "legacy_comparison": {
+    "skip": true,
+    "reason": "This upstream primitive fixture has no downstream legacy comparison."
+  },
+  "operation": "html_transformer.transform",
+  "input": {
+    "content": "<!doctype html><html><head><style>.meta{display:flex;align-items:center}.divider{border-inline-end:1px solid;height:.8em;margin:0 10px;flex-shrink:0}.spacer{height:4px}</style></head><body><div class=\"meta\"><p class=\"date\">Sat, 18 Oct</p><div class=\"divider\"></div><p class=\"place\">Silverwater</p><div class=\"spacer\"></div></div></body></html>"
+  },
+  "expected_fallbacks": [],
+  "expect": [
+    {
+      "path": "status",
+      "assert": "equals",
+      "value": "success"
+    },
+    {
+      "path": "blocks.0.innerBlocks.1.attrs.className",
+      "assert": "contains",
+      "value": "divider"
+    },
+    {
+      "path": "blocks.0.innerBlocks.1.attrs.className",
+      "assert": "not_contains",
+      "value": "blocks-engine-empty-flex-item"
+    },
+    {
+      "path": "blocks.0.innerBlocks.3.attrs.className",
+      "assert": "contains",
+      "value": "spacer blocks-engine-empty-flex-item"
+    }
+  ]
+}
