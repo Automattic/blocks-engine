@@ -1622,7 +1622,9 @@ final class ShellExtraction
             if (is_array($attrs) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? ''), (string) ($attrs['role'] ?? ''))) $landmarks[] = $token['offset'];
         }
         $uniqueLandmark = 1 === count($landmarks) ? $landmarks[0] : null;
-        $rows = array(); $stack = array(); $shellMains = null; $documentEnds = array();
+        // Shell mains are recorded per capture document: each device copy of
+        // an app-shell page wraps its own header and footer in its own main.
+        $rows = array(); $stack = array(); $shellMains = array(); $documentEnds = array();
         foreach ($index->topLevel() as $range) $documentEnds[$range['offset']] = $range['offset'] + $range['length'];
         foreach ($tokens as $token) {
             $offset = $token['offset']; $closing = $token['closing']; $selfClosing = $token['self_closing'];
@@ -1633,7 +1635,7 @@ final class ShellExtraction
                 // A section/div named footer is the route's footer only when no
                 // block follows it in its top-level document block.
                 if (!empty($open['named_footer']) && 1 === preg_match('/<!--\s*wp:/', substr($markup, $offset + strlen($token['token']), $open['document_end'] - $offset - strlen($token['token'])))) continue;
-                $rows[] = array('document_edge' => $open['document_edge'], 'main_ancestors' => $open['main_ancestors'], 'area' => $area, 'markup' => $candidateMarkup, 'identity_markup' => ChromeIdentity::markup($candidateMarkup), 'source_path' => $sourcePath, 'source_hash' => hash('sha256', $candidateMarkup), 'offset' => $open['offset'], 'length' => $length, 'document_level' => empty($stack), 'wrapper_contract_shell' => !empty($open['wrapper_contract_shell']), 'ancestor_context' => self::ancestorContext($stack) + array('preceded' => !empty($open['preceded'])) + (array() !== ($open['backdrop_ids'] ?? array()) ? array('backdrop_ids' => $open['backdrop_ids']) : array()) + array('static_start_ids' => $open['static_start_ids'] ?? array()));
+                $rows[] = array('document_edge' => $open['document_edge'], 'main_ancestors' => $open['main_ancestors'], 'document_scope' => $open['document_scope'], 'area' => $area, 'markup' => $candidateMarkup, 'identity_markup' => ChromeIdentity::markup($candidateMarkup), 'source_path' => $sourcePath, 'source_hash' => hash('sha256', $candidateMarkup), 'offset' => $open['offset'], 'length' => $length, 'document_level' => empty($stack), 'wrapper_contract_shell' => !empty($open['wrapper_contract_shell']), 'ancestor_context' => self::ancestorContext($stack) + array('preceded' => !empty($open['preceded'])) + (array() !== ($open['backdrop_ids'] ?? array()) ? array('backdrop_ids' => $open['backdrop_ids']) : array()) + array('static_start_ids' => $open['static_start_ids'] ?? array()));
                 continue;
             }
             $name = $token['name']; $attributes = $token['attributes']; $attrs = '' === $attributes ? array() : json_decode($attributes, true);
@@ -1656,7 +1658,8 @@ final class ShellExtraction
                     }
                 }
             }
-            $disallowedAncestor = false; $mainAncestors = array();
+            $disallowedAncestor = false; $mainAncestors = array(); $documentScope = -1;
+            foreach ($stack as $ancestor) if ($ancestor['capture_document']) $documentScope = $ancestor['offset'];
             foreach ($stack as $ancestor) {
                 if ('main' === ($ancestor['tag_name'] ?? null)) $mainAncestors[] = $ancestor['offset'];
                 elseif (ShellLandmarkPolicy::isContentRegionTag((string) ($ancestor['tag_name'] ?? ''))) { $disallowedAncestor = true; break; }
@@ -1715,7 +1718,7 @@ final class ShellExtraction
             $footerClass = $hasShellWrapperContract ? $footerName : null;
             $tagName = $landmark ?: ($footerClass ?? $tagName);
             $kind = $namedFooter ? 'footer' : $tagName;
-            if (null === $shellMains && !$disallowedAncestor && 'header' === $landmark && self::isShellLandmarkBlock($name)) $shellMains = $mainAncestors;
+            if (!isset($shellMains[$documentScope]) && !$disallowedAncestor && 'header' === $landmark && self::isShellLandmarkBlock($name)) $shellMains[$documentScope] = $mainAncestors;
             $candidate = (!$includeCaptureEdges || 'header' === $area || 0 < count($stack)) && (!$disallowedAncestor || $edgeLandmark) && $area === $kind && (self::isShellLandmarkBlock($name) || ('footer' === $area && $hasShellWrapperContract && 'footer' === $footerClass));
             // Whether page content precedes the landmark inside its ancestors: a
             // block other than the enclosing openings started or ended before it.
@@ -1726,9 +1729,9 @@ final class ShellExtraction
                 $preceded = preg_match_all('/<!--\s*wp:/', $between) > count($stack) || 0 < preg_match_all('/<!--\s*\/wp:/', $between);
                 if ($preceded) $backdropIds = self::backdropAncestorIds($markup, $stack, $offset);
             }
-            if (!$selfClosing) $stack[] = array('document_edge' => $edgeLandmark && (array() !== $mainAncestors || $disallowedAncestor), 'offset' => $offset, 'inner_offset' => $offset + strlen($token['token']), 'tag_name' => $tagName, 'candidate' => $candidate, 'named_footer' => $candidate && $namedFooter, 'document_end' => $stack[0]['document_end'] ?? $documentEnds[$offset] ?? strlen($markup), 'main_ancestors' => $edgeLandmark ? array() : $mainAncestors, 'wrapper_contract_shell' => $candidate && $hasShellWrapperContract && 'footer' === $area && 'footer' === $footerClass, 'preceded' => $preceded, 'backdrop_ids' => $backdropIds, 'static_start_ids' => $candidate ? self::precedingStaticStartIds($index, $stack, $offset) : array(), 'anchor' => $anchor, 'class_name' => $className, 'variant_scope_classes' => $variantScopeClasses, 'variant_scope_shells' => $variantScopeShells);
+            if (!$selfClosing) $stack[] = array('document_edge' => $edgeLandmark && (array() !== $mainAncestors || $disallowedAncestor), 'offset' => $offset, 'inner_offset' => $offset + strlen($token['token']), 'tag_name' => $tagName, 'candidate' => $candidate, 'named_footer' => $candidate && $namedFooter, 'document_end' => $stack[0]['document_end'] ?? $documentEnds[$offset] ?? strlen($markup), 'main_ancestors' => $edgeLandmark ? array() : $mainAncestors, 'capture_document' => str_contains($attributes, CaptureEvidence::DOCUMENT_SCOPE), 'document_scope' => $documentScope, 'wrapper_contract_shell' => $candidate && $hasShellWrapperContract && 'footer' === $area && 'footer' === $footerClass, 'preceded' => $preceded, 'backdrop_ids' => $backdropIds, 'static_start_ids' => $candidate ? self::precedingStaticStartIds($index, $stack, $offset) : array(), 'anchor' => $anchor, 'class_name' => $className, 'variant_scope_classes' => $variantScopeClasses, 'variant_scope_shells' => $variantScopeShells);
         }
-        $rows = array_values(array_filter($rows, static fn(array $row): bool => array() === array_diff($row['main_ancestors'], $shellMains ?? array())));
+        $rows = array_values(array_filter($rows, static fn(array $row): bool => array() === array_diff($row['main_ancestors'], $shellMains[$row['document_scope']] ?? array())));
         usort($rows, static fn(array $left, array $right): int => $left['offset'] <=> $right['offset']);
         // Block-tree ranges are either nested or disjoint. A same-area landmark
         // inside another belongs to that outer shell, not to a responsive variant.
@@ -1742,7 +1745,7 @@ final class ShellExtraction
             $outerEnd = $end;
         }
         $rows = $includeCaptureEdges ? $this->captureScopeEdges($index, $disjoint, $area) : $disjoint;
-        foreach ($rows as $variant => &$row) { unset($row['main_ancestors']); $row['variant'] = $variant; } unset($row);
+        foreach ($rows as $variant => &$row) { unset($row['main_ancestors'], $row['document_scope']); $row['variant'] = $variant; } unset($row);
         return $rows;
     }
 
