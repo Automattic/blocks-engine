@@ -789,21 +789,97 @@ final class SharedChromeStylesheets
                 if (!$scroll && !$height) return;
                 foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array($selector) as $candidate) {
                     $parsed = CssSelectorMatcher::parse(trim($candidate));
-                    foreach ($elements as [$element, $hook]) {
+                    foreach ($elements as [$element]) {
                         if (!CssSelectorMatcher::matches($element, $parsed, true)['matches']) continue;
-                        if ($scroll) $scrolls[$hook] = true;
-                        if ($height) $heights[$hook] = true;
+                        if ($scroll) $scrolls[spl_object_id($element)] = $element;
+                        if ($height) $heights[spl_object_id($element)] = $element;
                     }
                 }
             });
         }
         if (array() === $scrolls) return '';
-        $hooks = array_keys($scrolls + $heights);
+        // The resets must reach the frames and nothing else: a hook shared
+        // with ordinary content (a core block class, an author utility) would
+        // collapse every box sized by its height. Each frame is named by its
+        // id or by a class only frames carry on every route, else not at all.
+        $frameElements = $scrolls + $heights;
+        // The frames that enclosed a part nest: one chain per route document
+        // (per device copy in a capture, marked by its scope attribute or
+        // class). Matches side by side are content boxes the same rules
+        // reach, so no frame can be told apart from them: emit nothing.
+        // The documents are held so their object ids stay distinct.
+        $documents = array_map(static fn(\DOMElement $element): ?\DOMDocument => $element->ownerDocument, $frameElements);
+        $chains = array();
+        foreach ($frameElements as $element) {
+            $scope = $element;
+            while ($scope instanceof \DOMElement && !$scope->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && array() === array_filter(preg_split('/\s+/', $scope->getAttribute('class')) ?: array(), array(CaptureEvidence::class, 'isDeviceDocumentClass'))) $scope = $scope->parentNode;
+            $key = spl_object_id($element->ownerDocument) . ($scope instanceof \DOMElement ? $scope->getNodePath() : '');
+            foreach ($chains[$key] ?? array() as $other) {
+                if (!self::containsNode($other, $element) && !self::containsNode($element, $other)) return '';
+            }
+            $chains[$key][] = $element;
+        }
+        $hooks = $scrollHooks = array();
+        foreach ($frameElements as $id => $element) {
+            $hook = self::uniqueFrameHook($element, $frameElements);
+            if (null === $hook) continue;
+            $hooks[$hook] = true;
+            if (isset($scrolls[$id])) $scrollHooks[$hook] = true;
+        }
+        if (array() === $scrollHooks) return '';
+        $hooks = array_keys($hooks);
         $frames = implode(',', array_map(static fn(string $hook): string => '.wp-site-blocks .wp-block-post-content ' . $hook, $hooks));
         // The editor canvas scrolls its own document; the frames stay open there too.
         $editorFrames = implode(',', array_map(static fn(string $hook): string => '.editor-styles-wrapper ' . $hook, $hooks));
         return ':root:has(' . $frames . '),:root:has(' . $frames . ') body{height:auto;overflow-y:visible}'
             . $frames . ',' . $editorFrames . '{height:auto!important;overflow-y:visible!important}';
+    }
+
+    /**
+     * A selector naming the frame and no element outside the frame set on
+     * any route: its id, or one of its own classes that every carrier is a
+     * frame. Core block, state and engine classes are never frame hooks,
+     * because pages added later carry them on ordinary content.
+     *
+     * @param array<int,\DOMElement> $frames
+     */
+    private static function uniqueFrameHook(\DOMElement $element, array $frames): ?string
+    {
+        $id = $element->getAttribute('id');
+        $candidates = '' !== $id ? array('id' => $id) : array();
+        foreach (preg_split('/\s+/', trim($element->getAttribute('class'))) ?: array() as $class) {
+            if ('' === $class || 1 === preg_match('/^(?:wp-|has-|is-|be-|' . preg_quote(CaptureEvidence::ATTRIBUTE_PREFIX, '/') . '|blocks-engine-(?!editor-anchor-)|align(?:wide|full|left|right|center)$)/', $class)) continue;
+            $candidates[] = $class;
+        }
+        $documents = array();
+        foreach ($frames as $frame) if (null !== $frame->ownerDocument) $documents[spl_object_id($frame->ownerDocument)] = $frame->ownerDocument;
+        foreach ($candidates as $kind => $name) {
+            $byId = 'id' === $kind;
+            $query = $byId ? '//*[@id=' . self::xpathLiteral($name) . ']' : '//*[contains(concat(" ", normalize-space(@class), " "), ' . self::xpathLiteral(' ' . $name . ' ') . ')]';
+            $unique = true;
+            foreach ($documents as $document) {
+                foreach ((new \DOMXPath($document))->query($query) ?: array() as $carrier) {
+                    $framed = false;
+                    foreach ($frames as $frame) $framed = $framed || $frame->isSameNode($carrier);
+                    if (!$framed) { $unique = false; break 2; }
+                }
+            }
+            if ($unique) return ($byId ? '#' : '.') . CssIdent::escape($name);
+        }
+        return null;
+    }
+
+    private static function containsNode(\DOMNode $ancestor, \DOMNode $node): bool
+    {
+        for ($current = $node->parentNode; null !== $current; $current = $current->parentNode) if ($current->isSameNode($ancestor)) return true;
+        return false;
+    }
+
+    private static function xpathLiteral(string $value): string
+    {
+        if (!str_contains($value, '"')) return '"' . $value . '"';
+        if (!str_contains($value, "'")) return "'" . $value . "'";
+        return 'concat("' . str_replace('"', '", \'"\', "', $value) . '")';
     }
 
     /**
