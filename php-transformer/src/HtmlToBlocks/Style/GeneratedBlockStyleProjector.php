@@ -533,7 +533,7 @@ final class GeneratedBlockStyleProjector
             // keep it on the saved link, not its synthetic formatting wrappers.
             $inlineLayout = array_intersect_key(
                 SourceDeclarations::parse($sourceControl->getAttribute('style')),
-                array_flip(array( 'display', 'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'gap', 'column-gap', 'row-gap', 'width', 'min-width', 'max-width' ))
+                array_flip(array( 'display', 'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'gap', 'column-gap', 'row-gap', 'width', 'min-width', 'max-width', 'min-height' ))
             );
             if ( array() !== $inlineLayout ) {
                 $inlineLayout = array_intersect_key(
