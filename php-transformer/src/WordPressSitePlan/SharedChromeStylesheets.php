@@ -1186,7 +1186,7 @@ final class SharedChromeStylesheets
             'class' => array_intersect_key($detachedHooks['class'], $routeHooks['class']),
             'id' => array_intersect_key($detachedHooks['id'], $routeHooks['id']),
         );
-        if (!$hasSharedNavigation && array() === $classes && array() === $routeOwnedControls && array() === $authored['class'] && array() === $authored['id'] && array() === $detachedRouteHooks['class'] && array() === $detachedRouteHooks['id']) return $assets;
+        if (!$hasSharedNavigation && array() === $classes && array() === $routeOwnedControls && array() === $authored['class'] && array() === $authored['id'] && array() === $detachedRouteHooks['class'] && array() === $detachedRouteHooks['id'] && array() === $inheritedContexts) return $assets;
         $classMatcher = self::generatedClassMatcher($classes);
         // Current state is assigned by core on the served route, not saved in
         // the shared part. Projected selectors using only native navigation
@@ -1360,6 +1360,23 @@ final class SharedChromeStylesheets
     }
 
     /**
+     * The selectors of a part's root blocks: the anchor, else the classes.
+     *
+     * @return list<string>
+     */
+    private static function detachedPartRoots(string $markup): array
+    {
+        $roots = array();
+        foreach (self::partRootBlocks($markup) as $root) {
+            $anchor = (string) ($root['attrs']['anchor'] ?? '');
+            $tokens = preg_split('/\s+/', trim((string) ($root['attrs']['className'] ?? ''))) ?: array();
+            if ('' !== $anchor) $roots[] = '#' . CssIdent::escape($anchor);
+            elseif ('' !== ($tokens[0] ?? '')) $roots[] = '.' . implode('.', array_map(array(CssIdent::class, 'escape'), $tokens));
+        }
+        return $roots;
+    }
+
+    /**
      * What the shared parts carry: generated and authored hooks, the routes
      * each hook and control renders on, detached roots and the ancestor
      * context they were hoisted out of.
@@ -1381,6 +1398,15 @@ final class SharedChromeStylesheets
         $detachedHooks = array('class' => array(), 'id' => array());
         $hasSharedNavigation = false;
         foreach ($parts as $part) {
+            // A one-page site's entry shell renders from its template too, out
+            // of the wrappers that gave it its font and line height. Its own
+            // rules already reach it from the page stylesheet every template
+            // loads; only the text styles it inherited must follow it.
+            if ('entry_shell' === ($part['placement']['kind'] ?? null) && is_array($part['ancestor_context'] ?? null)) {
+                $roots = self::detachedPartRoots((string) ($part['canonical_block_markup'] ?? ''));
+                if (array() !== $roots) $inheritedContexts[] = array(self::selectorHooks((array) ($part['ancestor_context']['classes'] ?? array()), (array) ($part['ancestor_context']['ids'] ?? array())), $roots);
+                continue;
+            }
             if (!in_array($part['placement']['kind'] ?? '', array('shared_shell', 'inline_shared_shell'), true)) continue;
             // A one-page inline part still lives under its authored page layout.
             // Its ancestor-scoped rules belong to that page, not global chrome.
@@ -1429,13 +1455,7 @@ final class SharedChromeStylesheets
             $context['class'] += $ancestors['class'];
             $context['id'] += $ancestors['id'];
             if ('shared_shell' === ($part['placement']['kind'] ?? null) && is_array($part['ancestor_context'] ?? null)) {
-                $roots = array();
-                foreach (self::partRootBlocks($markup) as $root) {
-                    $anchor = (string) ($root['attrs']['anchor'] ?? '');
-                    $tokens = preg_split('/\s+/', trim((string) ($root['attrs']['className'] ?? ''))) ?: array();
-                    if ('' !== $anchor) $roots[] = '#' . CssIdent::escape($anchor);
-                    elseif ('' !== ($tokens[0] ?? '')) $roots[] = '.' . implode('.', array_map(array(CssIdent::class, 'escape'), $tokens));
-                }
+                $roots = self::detachedPartRoots($markup);
                 foreach ($roots as $root) $detachedRoots[$root] = true;
                 if (array() !== $roots) {
                     $inheritedContexts[] = array($ancestors, $roots);
