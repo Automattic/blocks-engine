@@ -37,7 +37,9 @@ use InvalidArgumentException;
  * A class runtime declarations or document roots
  * name is part of a contract this pass cannot see into, so it keeps its
  * internal name; a binding's search markup is not such a contract, since it
- * is the shipped block itself and is published with it. When the published plan would not validate, the plan ships
+ * is the shipped block itself and is published with it, except for a class
+ * only its inner elements spell and no shipped block supplies, which the
+ * runtime re-renders. When the published plan would not validate, the plan ships
  * unpublished with a finding instead.
  */
 final class ClassPublisher
@@ -144,12 +146,16 @@ final class ClassPublisher
         $listed = array();
         $outside = array();
         $carriers = array();
+        $blockClasses = array();
         $element = 0;
         foreach ($markups as $markup) {
             // Include block attributes as well as rendered elements: dynamic
             // blocks may have no saved HTML. Each document has its own IDs.
             foreach (self::classLists($markup) as $list) {
-                foreach (array_unique(self::tokens($list['value'])) as $token) $carriers[$token][] = $element;
+                foreach (array_unique(self::tokens($list['value'])) as $token) {
+                    $carriers[$token][] = $element;
+                    if ('comment' === $list['context']) $blockClasses[$token] = true;
+                }
                 ++$element;
             }
             foreach (self::occurrences($markup) as $occurrence) {
@@ -166,6 +172,7 @@ final class ClassPublisher
             if (1 === preg_match(self::ENGINE_CLASS, $class)) $order[$class] ??= count($order);
             else $taken[$class] = true;
         }
+        $pinned += array_diff_key(self::bindingAnchorClasses(array($plan['runtime_declarations'], $plan['runtime_records'] ?? array(), $plan['runtime_entity_records'])), $blockClasses);
         foreach ($order as $token => $_) {
             if (self::predicateNames($token, $predicates)) $pinned[$token] = true;
         }
@@ -363,7 +370,8 @@ final class ClassPublisher
      * A binding's `search_block_markup` is a copy of a block the shipped
      * document carries, not a contract of its own: publishing rewrites it
      * with that document and re-anchors the binding (BindingAnchors), so the
-     * classes it spells need not keep their internal names.
+     * classes block attributes supply in it are published with their blocks.
+     * What else it spells is read by bindingAnchorClasses().
      */
     private static function withoutBindingAnchors(mixed $value): mixed
     {
@@ -371,6 +379,35 @@ final class ClassPublisher
         if ('generic/block-binding/v1' === ($value['schema'] ?? null)) unset($value['search_block_markup']);
         foreach ($value as $key => $child) if (is_array($child)) $value[$key] = self::withoutBindingAnchors($child);
         return $value;
+    }
+
+    /**
+     * Engine classes bound blocks' anchors spell only on elements inside
+     * their saved HTML, never in a block attribute of the anchor.
+     *
+     * Such a class (a cart opener's icon geometry) is markup a runtime takes
+     * over when it renders the binding, so it stays pinned unless shipped
+     * blocks also supply it as a block class, which publishing renames
+     * everywhere it appears, anchors included.
+     *
+     * @return array<string,true>
+     */
+    private static function bindingAnchorClasses(mixed $value): array
+    {
+        if (!is_array($value)) return array();
+        $classes = array();
+        if ('generic/block-binding/v1' === ($value['schema'] ?? null) && is_string($value['search_block_markup'] ?? null)) {
+            $markup = $value['search_block_markup'];
+            $supplied = array();
+            foreach (BlockCommentClasses::values($markup) as $list) foreach (self::tokens($list) as $token) $supplied[$token] = true;
+            if (preg_match_all(self::HTML_CLASS, $markup, $matches)) foreach ($matches[2] as $list) {
+                foreach (self::tokens(html_entity_decode($list, ENT_QUOTES | ENT_HTML5)) as $token) {
+                    if (1 === preg_match(self::ENGINE_CLASS, $token) && !isset($supplied[$token])) $classes[$token] = true;
+                }
+            }
+        }
+        foreach ($value as $child) if (is_array($child)) $classes += self::bindingAnchorClasses($child);
+        return $classes;
     }
 
     /**

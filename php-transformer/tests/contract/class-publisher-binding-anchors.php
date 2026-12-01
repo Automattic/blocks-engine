@@ -72,4 +72,18 @@ foreach (array_keys($map) as $engine) {
 }
 $assert(str_contains($readableJson, $map['blocks-engine-css-owned-layout']), 'The readable form blocks carry the published layout name.');
 
+// A class only an element inside a bound block spells, never a block class
+// (a cart opener's icon geometry), is markup the runtime re-renders: it keeps
+// its internal name, and the binding still finds its block.
+$shop = '<!doctype html><html lang="en"><head><title>Shop</title></head><body><header><nav><a href="/">Shop</a></nav><button class="cart-btn" data-cart-open aria-label="Open cart"><svg viewBox="0 0 24 24"><path d="M5 8h14"/></svg><span class="cart-count" data-cart-count hidden>0</span></button></header><main><h1>Products</h1></main></body></html>';
+$shopPlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $shop, 'about.html' => str_replace('<h1>Products</h1>', '<h1>About</h1>', $shop)), 'class_namespace' => 'acme'))->toWordPressSitePlanView()['wordpress_site_plan'];
+$cartAnchors = array();
+array_walk_recursive($shopPlan['runtime_declarations'], static function (mixed $value, mixed $key) use (&$cartAnchors): void {
+    if ('search_block_markup' === $key && is_string($value) && str_contains($value, 'cart-btn')) $cartAnchors[] = $value;
+});
+$assert(1 === count($cartAnchors), 'The cart opener has one runtime binding.');
+$assert(1 === preg_match('/<img[^>]*class="(be-inline-geometry-[0-9a-f]+)"/', $cartAnchors[0], $icon), 'The cart opener icon keeps its internal geometry class: ' . $cartAnchors[0]);
+$assert(!isset($shopPlan[ClassPublisher::MAP_KEY][$icon[1]]), 'The icon geometry class is not renamed.');
+BindingAnchors::assertAnchored($shopPlan['runtime_declarations'], $shopPlan['pages'], $shopPlan['template_parts'], $shopPlan['assets']);
+
 echo "class-publisher-binding-anchors: ok\n";
