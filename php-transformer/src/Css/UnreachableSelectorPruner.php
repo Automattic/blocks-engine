@@ -49,7 +49,8 @@ final class UnreachableSelectorPruner
     private array $markupNames = array();
     /** @var list<string> */
     private array $livePrefixes = array();
-    private string $evidenceText;
+    /** @var list<string> The caller's evidence texts, searched in place rather than joined into a second copy. */
+    private array $evidence = array();
     /** @var array<string, bool> */
     private array $typeNamed = array();
     /** @var array<string, bool> */
@@ -64,10 +65,10 @@ final class UnreachableSelectorPruner
     public function __construct(array $texts, private bool $pruneTypes = false, ?array $stylesheets = null)
     {
         if (array() !== $texts) ++self::$evidenceIndexBuildCount;
-        $this->evidenceText = implode("\n", $texts);
+        $this->evidence = array_values($texts);
         // Source documents that are not WordPress output never receive
         // WordPress's runtime state classes before conversion.
-        if ($pruneTypes && 1 === preg_match('/<html\b/i', $this->evidenceText)) $this->wordPressStates = 1 === preg_match(self::WORDPRESS_OUTPUT, $this->evidenceText);
+        if ($pruneTypes && $this->evidenceMatches('/<html\b/i')) $this->wordPressStates = $this->evidenceMatches(self::WORDPRESS_OUTPUT);
         $prefixes = $markup = array();
         foreach ($texts as $text) {
             // Set keys in place: a property union (`+=`) copies the whole set per text.
@@ -105,7 +106,7 @@ final class UnreachableSelectorPruner
     public static function fromState(array $texts, array $state): self
     {
         $pruner = new self(array(), true);
-        $pruner->evidenceText = implode("\n", $texts);
+        $pruner->evidence = array_values($texts);
         $pruner->live = array_fill_keys($state['live'], true);
         $pruner->markupNames = array_fill_keys($state['markup_names'], true);
         $pruner->livePrefixes = $state['prefixes'];
@@ -231,7 +232,7 @@ final class UnreachableSelectorPruner
         // Only the source-side pass opts into type pruning. After conversion,
         // native block wrappers may legitimately introduce new element types.
         // Fragments do not prove absence outside their supplied subtree.
-        if ($this->pruneTypes && !str_contains($selector, 'BEESC') && preg_match('/<html\b/i', $this->evidenceText)) {
+        if ($this->pruneTypes && !str_contains($selector, 'BEESC') && $this->evidenceMatches('/<html\b/i')) {
             $host = CssSelectorMatcher::pseudoElementHost($selector);
             $parsed = CssSelectorMatcher::parse($host['selector'] ?? $selector);
             if ($parsed['supported']) {
@@ -257,7 +258,7 @@ final class UnreachableSelectorPruner
                 // Custom data/ARIA attributes have no implicit browser state;
                 // runtime and metadata mentions (including constructed prefixes)
                 // conservatively keep them live. Never inspect :not() arguments.
-                if ($this->pruneTypes && preg_match('/<html\b/i', $this->evidenceText)) {
+                if ($this->pruneTypes && $this->evidenceMatches('/<html\b/i')) {
                     $attribute = CssSelectorMatcher::parse('*' . substr($selector, $i, $close - $i + 1));
                     foreach ($attribute['compounds'][0]['attributes'] ?? array() as $requirement) {
                         $name = strtolower($requirement['name']);
@@ -292,7 +293,16 @@ final class UnreachableSelectorPruner
      */
     private function typeNamed(string $type): bool
     {
-        return $this->typeNamed[$type = strtolower($type)] ??= 1 === preg_match('/(?<![\w-])' . preg_quote($type, '/') . '(?![\w-])/i', $this->evidenceText);
+        return $this->typeNamed[$type = strtolower($type)] ??= $this->evidenceMatches('/(?<![\w-])' . preg_quote($type, '/') . '(?![\w-])/i');
+    }
+
+    /** Whether any evidence text matches a pattern that cannot span two texts. */
+    private function evidenceMatches(string $pattern): bool
+    {
+        foreach ($this->evidence as $text) {
+            if (1 === preg_match($pattern, $text)) return true;
+        }
+        return false;
     }
 
     /**
@@ -301,7 +311,14 @@ final class UnreachableSelectorPruner
      */
     private function evidenceContains(string $needle): bool
     {
-        return $this->evidenceContains[$needle] ??= str_contains($this->evidenceText, $needle);
+        if (isset($this->evidenceContains[$needle])) return $this->evidenceContains[$needle];
+        // Only a needle with a line break can span the joint between two
+        // texts; it and the empty needle still read the joined evidence.
+        if ('' === $needle || str_contains($needle, "\n")) return $this->evidenceContains[$needle] = str_contains(implode("\n", $this->evidence), $needle);
+        foreach ($this->evidence as $text) {
+            if (str_contains($text, $needle)) return $this->evidenceContains[$needle] = true;
+        }
+        return $this->evidenceContains[$needle] = false;
     }
 
     /** @param bool $classOrId Whether the token must name a class or id rather than an attribute. */
