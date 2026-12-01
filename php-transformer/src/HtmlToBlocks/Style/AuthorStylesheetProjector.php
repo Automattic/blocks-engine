@@ -1231,10 +1231,21 @@ final class AuthorStylesheetProjector
             return $projected;
         }
 
+        return implode(',', $this->marginShimmedSelectors($selectors, $context));
+    }
+
+    /**
+     * Authored margin arms one class tier above Gutenberg's flow resets.
+     *
+     * @param list<string> $selectors
+     * @return list<string>
+     */
+    private function marginShimmedSelectors(array $selectors, AuthorStylesheetProjectionContext $context): array
+    {
         // Linked author CSS precedes Gutenberg's inline flow resets, so authored margins cannot rely on source order.
         $shim = ':not(.' . $context->authorStyles->classSpecificityShim() . ')';
         $nativeFlex = 1 === preg_match('/class="(?=[^"]*\bis-layout-flex\b)(?=[^"]*\b' . AuthorLayoutOwnership::CSS_OWNED_FLOW_CLASS . '\b)[^"]*"/', $context->emittedMarkup);
-        return implode(',', array_map(static function (string $selector) use ($shim, $nativeFlex): string {
+        return array_map(static function (string $selector) use ($shim, $nativeFlex): string {
             $selector = trim($selector);
             // Legacy single-colon pseudo-elements must remain last. Appending the
             // shim after :before/:after invalidates their entire selector list.
@@ -1246,7 +1257,7 @@ final class AuthorStylesheetProjector
                 return $selector . $shim . ($nativeFlex ? ',' . $selector . $shim . $flexItem . $shim : '');
             }
             return preg_replace('/((?:::[A-Za-z_-][A-Za-z0-9_-]*|:(?:before|after|first-letter|first-line))(?:\([^)]*\))?)$/', $shim . '$1', $selector, 1) ?? $selector;
-        }, $selectors));
+        }, $selectors);
     }
 
     /** @param list<DOMElement>|null $controls Limit a partition to these matched controls. */
@@ -2374,9 +2385,20 @@ final class AuthorStylesheetProjector
         // Only an arm whose subject can be the synthetic figure (a figure,
         // an untyped compound, or an image whose identity moved to it) needs
         // the guard; a typed `body`/`p` subject never matches that wrapper.
-        $original = array_map(static fn (string $selector): string => self::canMatchSyntheticImageFigure($selector)
+        $guard = static fn (array $selectors): array => array_map(static fn (string $selector): string => self::canMatchSyntheticImageFigure($selector)
             ? rtrim($selector) . ':not(:where(.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . '))'
-            : rtrim($selector), $original);
+            : rtrim($selector), $selectors);
+        // The rule's other subjects keep their margins: like every authored
+        // margin, they need the class tier that outranks Core's flow resets.
+        $margins = array_filter($placement, static fn (string $property): bool => 'margin' === $property || str_starts_with($property, 'margin-'), ARRAY_FILTER_USE_KEY);
+        $others = array_diff_key($placement, $margins);
+        $originalRules = '';
+        if ( array() !== $margins ) {
+            $originalRules .= implode(',', $guard($this->marginShimmedSelectors(array_map('trim', $original), $context))) . '{' . $this->styleResolver->cssDeclarationString($margins) . '}';
+        }
+        if ( array() !== $others ) {
+            $originalRules .= implode(',', $guard($original)) . '{' . $this->styleResolver->cssDeclarationString($others) . '}';
+        }
         $leaves = array();
         foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
             $parsed = $context->sourceStyles->parsedSelector($selector);
@@ -2390,7 +2412,7 @@ final class AuthorStylesheetProjector
         $placed = $this->styleResolver->cssDeclarationString($placement);
         return array(
             'body' => implode(';', $retained),
-            'rules' => implode(',', $original) . '{' . $placed . '}' . implode(',', $leaves) . '{' . $placed . '}',
+            'rules' => $originalRules . implode(',', $leaves) . '{' . $placed . '}',
         );
     }
 
