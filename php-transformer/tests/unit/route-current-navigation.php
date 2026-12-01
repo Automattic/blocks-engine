@@ -65,6 +65,21 @@ $aboutPart = (string) $part->invoke(null, $headerOf($about));
 $booksPart = (string) $part->invoke(null, $headerOf($books));
 $assert(! str_contains($aboutPart, 'is-on') && ! str_contains($booksPart, 'is-on'), 'the shared part does not freeze one page\'s selected classes', $aboutPart);
 
+// The resting peer is the most common item. A current item keeps classes
+// another item rests in; a class only the current item drops is route state.
+foreach (array(
+    'own classes beside wider peers' => static fn (string $label, bool $current): string => in_array($label, array( 'Servers', 'Storage' ), true) ? 'wide item' : 'item',
+    'a class the current item drops' => static fn (string $label, bool $current): string => $current ? 'link' : 'link inactive',
+) as $case => $class) {
+    $identities = array();
+    foreach (array( 'index' => '/', 'contact/index' => '/contact/', 'policies/index' => null ) as $path => $served) {
+        $items = '';
+        foreach (array( 'Home' => '/', 'Servers' => '/servers/', 'Storage' => '/storage/', 'Contact' => '/contact/' ) as $label => $href) $items .= '<li class="' . $class($label, $href === $served) . '"><a href="' . $href . '">' . $label . '</a></li>';
+        $identities[] = $identity->invoke(null, $headerOf((string) (( new HtmlTransformer() )->transform('<header><nav><ul>' . $items . '</ul></nav></header><main><p>Body</p></main>', array( 'source' => 'website/' . $path . '.html' ))->toArray()['serialized_blocks'] ?? '')));
+    }
+    $assert(1 === count(array_unique($identities)), 'every route shares one menu identity: ' . $case, implode("\n", array_unique($identities)));
+}
+
 // Exercise the emitted runtime, including the importer seam for non-page
 // documents. The native page route deliberately disagrees with the filter.
 // The source has a submenu, so the submenu item pass is emitted too.
