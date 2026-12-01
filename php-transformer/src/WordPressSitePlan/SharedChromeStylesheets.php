@@ -471,9 +471,11 @@ final class SharedChromeStylesheets
         $rules .= self::detachedViewportShellRules($parts, $assets, $pages);
         $rules .= self::detachedMinimumWidthRules($parts, $assets, $pages);
         $rules .= self::detachedStaticStartRules($parts, $assets, $pages);
+        // Every part reads the same positioning rules; collect them once.
+        $positionRules = null;
         foreach ($parts as $part) {
             if ('shared_shell' !== ($part['placement']['kind'] ?? null) || !in_array($part['area'] ?? null, array('header', 'footer'), true)) continue;
-            if (!self::leftPositionedAncestor($part, $assets, $pages)) continue;
+            if (!self::leftPositionedAncestor($part, $assets, $pages, $positionRules)) continue;
             $selectors = array();
             foreach (self::partAllRootBlocks((string) ($part['canonical_block_markup'] ?? '')) as $root) {
                 $anchor = $root['attrs']['anchor'] ?? '';
@@ -571,25 +573,20 @@ final class SharedChromeStylesheets
      * inline styles and selector context still exist. Only actual matching
      * positioning rules count; a positioned sibling is not evidence.
      *
+     * The positioning rules depend only on the assets, so the caller keeps
+     * them in $rules across parts: they are collected on first use, once.
+     *
      * @param array<string,mixed> $part
      * @param array<int,array<string,mixed>> $assets
      * @param array<int,array<string,mixed>> $pages
+     * @param array<string,array<string,mixed>>|null $rules
      */
-    private static function leftPositionedAncestor(array $part, array $assets, array $pages): bool
+    private static function leftPositionedAncestor(array $part, array $assets, array $pages, ?array &$rules): bool
     {
         $context = $part['ancestor_context'] ?? array();
         $classes = (array) ($context['classes'] ?? array());
         $ids = (array) ($context['ids'] ?? array());
         if (array() === $classes && array() === $ids) return false;
-        $rules = array();
-        $transformer = new CssStylesheetTransformer();
-        foreach ($assets as $asset) {
-            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
-            $transformer->visitStyleRules($asset['content'], static function (string $prelude, string $body) use (&$rules): void {
-                if (!self::declaresPosition($body)) return;
-                foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) $rules[] = CssSelectorMatcher::parse(trim($selector));
-            });
-        }
         foreach ($pages as $page) {
             $sourcePaths = $part['placement']['source_paths'] ?? array();
             if (array() !== $sourcePaths && !in_array($page['source_path'] ?? '', $sourcePaths, true)) continue;
@@ -599,10 +596,36 @@ final class SharedChromeStylesheets
                 $elementClasses = preg_split('/\s+/', trim($element->getAttribute('class'))) ?: array();
                 if (!in_array($element->getAttribute('id'), $ids, true) && array() === array_intersect($elementClasses, $classes)) continue;
                 if (self::declaresPosition($element->getAttribute('style'))) return true;
+                $rules ??= self::positionRules($assets);
                 foreach ($rules as $rule) if (CssSelectorMatcher::matches($element, $rule, true)['matches']) return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Parsed selectors of every style rule that declares a position. Route
+     * stylesheet projections repeat the same selector many times; one parse
+     * per distinct selector gives the same verdict.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     * @return array<string,array<string,mixed>>
+     */
+    private static function positionRules(array $assets): array
+    {
+        $rules = array();
+        $transformer = new CssStylesheetTransformer();
+        foreach ($assets as $asset) {
+            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
+            $transformer->visitStyleRules($asset['content'], static function (string $prelude, string $body) use (&$rules): void {
+                if (!self::declaresPosition($body)) return;
+                foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
+                    $selector = trim($selector);
+                    $rules[$selector] ??= CssSelectorMatcher::parse($selector);
+                }
+            });
+        }
+        return $rules;
     }
 
     /**
