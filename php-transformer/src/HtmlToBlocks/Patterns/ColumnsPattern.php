@@ -262,7 +262,7 @@ final class ColumnsPattern implements PatternRecognizerInterface
         // Split-layout names describe two-pane structures. Multi-child content
         // stacks such as hero copy must stay groups so source CSS controls flow.
         return $this->namesColumnsContainer($element)
-            || ( $this->looksLikeSplitLayout($element) && 2 === SourceDom::childElementCount($element) && ! $this->hasFullWidthChild($element, $referenceViewportStyle) )
+            || ( $this->looksLikeSplitLayout($element) && 2 === SourceDom::childElementCount($element) && ( $flexRow || ! $this->hasFullWidthChild($element, $referenceViewportStyle) ) )
             || ( $this->looksLikeDocumentationLayout($element) && $this->hasSidebarAndContentChildren($element, $referenceViewportStyle, $referenceFloat, $flexRow) )
             || $this->hasSidebarAndContentChildren($element, $referenceViewportStyle, $referenceFloat, $flexRow)
             || in_array(CssValueInspector::declared(SourceDeclarations::parse($inlineStyle), 'display'), array( 'flex', 'inline-flex' ), true);
@@ -295,9 +295,11 @@ final class ColumnsPattern implements PatternRecognizerInterface
 
     /**
      * Whether a child declares `width:100%` at the desktop reference viewport.
-     * Such a child fills the line, so the source stacks its sibling below it
-     * (a section heading above a row of cards) rather than pairing the two
-     * side by side, whatever the container's split-layout name says.
+     * Outside a flex row such a child fills the line, so the source stacks its
+     * sibling below it (a section heading above a row of cards) rather than
+     * pairing the two side by side, whatever the container's split-layout name
+     * says. In a non-wrapping flex row the same child shrinks to share the row,
+     * so the caller only asks this of containers that are not flex rows.
      *
      * @param callable(DOMElement): string $referenceViewportStyle
      */
