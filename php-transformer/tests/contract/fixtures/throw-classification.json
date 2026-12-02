@@ -539,6 +539,10 @@
         "class": "integrity",
         "count": 1
       },
+      "InvalidArgumentException('Runtime entity manifest references an undeclared anchor record.')": {
+        "class": "integrity",
+        "count": 1
+      },
       "InvalidArgumentException('Runtime entity manifest references an undeclared record.')": {
         "class": "integrity",
         "count": 1
