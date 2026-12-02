@@ -214,6 +214,8 @@ final class PresetBinding
     private array $stateTokens = array();
     /** @var array<string,array<string,string>> Authored class list => property => the one observation every element agreed on, or `!`. */
     private array $classStyles = array();
+    /** @var array<string,true> Classes that only a page wrapper setting the root font carries, on every document that uses them. */
+    private array $rootFontWrapperClasses = array();
     /** @var array<string,array<string,list<string>>> Unconditional single-class colour and font-size declarations. */
     private array $classColors = array();
     /** @var array<string,array<string,array<string,list<int>>>> Rule indexes by kind, family and required subject token. */
@@ -393,6 +395,7 @@ final class PresetBinding
             if (!array_key_exists($name, $this->variables)) $this->variables[$name] = false;
         }
         $this->classStyles = self::mergeClassStyles($usageBySource);
+        $this->rootFontWrapperClasses = self::rootFontWrapperClasses($usageBySource);
         $this->documentRoots = DesignSystem::renderedRoots($usageBySource);
         $this->siteRootPx = $this->rootPx = array() === $this->documentRoots ? $this->system->rootPx : $this->rootOf(array_map('strval', array_keys($this->documentRoots)));
     }
@@ -1623,11 +1626,13 @@ final class PresetBinding
                     // the plain `h1` rule does above.
                     $kept = self::declarationText(array_values(array_filter(self::declarations($kept), static fn(array $pair): bool => 'font-family' !== $pair[0])));
                 } elseif (!str_contains($subject = self::subjectCompound($selector), '::') && 1 !== preg_match('/^(?:html|:root|:host)(?![\w-])|\.editor-styles-wrapper(?![\w-])/i', $subject) && !(preg_match(self::TYPE_SELECTOR, $subject, $subjectType) && in_array(strtolower($subjectType[1]), self::FONT_RESET_TAGS, true))
-                    && $this->rendersDefaultFont('body', $rawValue) && !$this->hasInheritedFontCompetitor()) {
+                    && $this->rendersDefaultFont('body', $rawValue) && (!$this->hasInheritedFontCompetitor() || $this->selectsRootFontWrapper($selector))) {
                     // The rule restates the root Global Styles font, and no
                     // other author font can sit between its elements and
                     // body: they inherit that font, so the rule yields it
-                    // to Global Styles. Targets that would render another
+                    // to Global Styles. A page wrapper's own class qualifies
+                    // even beside other author fonts: it only selects that
+                    // wrapper, which sits directly under body. Targets that would render another
                     // font without it keep it (rootFontKeepers()); a rule
                     // on elements with their own font (`code`, `button`)
                     // is what gives them the root font, so it stays. The
@@ -1937,6 +1942,38 @@ final class PresetBinding
             $matched = true;
         }
         return $matched;
+    }
+
+    /**
+     * Whether a class-only rule selects nothing but page wrappers that set
+     * the root font (DesignUsageCollector::pageWrapperFont()): its targets
+     * inherit from body, so no other author font can reach them.
+     */
+    private function selectsRootFontWrapper(string $selector): bool
+    {
+        if (!preg_match('/^(?:\.[a-zA-Z_][a-zA-Z0-9_-]*)+$/', trim($selector))) return false;
+        foreach (explode('.', substr(trim($selector), 1)) as $class) if (isset($this->rootFontWrapperClasses[$class])) return true;
+        return false;
+    }
+
+    /**
+     * Page wrapper classes from every document's usage, less any class a
+     * document renders on another element.
+     *
+     * @param array<string,array<string,mixed>> $usageBySource
+     * @return array<string,true>
+     */
+    private static function rootFontWrapperClasses(array $usageBySource): array
+    {
+        $wrappers = $used = array();
+        foreach ($usageBySource as $usage) {
+            $own = array_fill_keys(array_map('strval', ArrayField::array($usage, 'root_font_wrapper_classes')), true);
+            $wrappers += $own;
+            foreach (ArrayField::array($usage, 'class_styles') as $row) {
+                foreach (explode(' ', (string) ($row['classes'] ?? '')) as $class) if ('' !== $class && !isset($own[$class])) $used[$class] = true;
+            }
+        }
+        return array_diff_key($wrappers, $used);
     }
 
     /**

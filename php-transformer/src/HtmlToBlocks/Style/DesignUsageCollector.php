@@ -189,12 +189,13 @@ final class DesignUsageCollector
         $mass = $this->walkChildren($body, $bodyContext);
         $this->addBackground($canvas, 'root', max(1, $mass), $rootBackground ?? $canvas);
         $this->spacingFrom($body, $bodyDeclarations, $bodyContext['size']);
+        [$wrapperFamily, $wrapperClasses] = $this->pageWrapperFont($body, $bodyContext);
 
         $root = array(
             'background' => $canvas,
             'background_authored' => null !== $rootBackground,
             'color' => $bodyContext['color'],
-            'font_family' => $bodyContext['family'],
+            'font_family' => $wrapperFamily ?? $bodyContext['family'],
             'font_size_px' => self::number($bodyContext['size']),
             'line_height' => $bodyContext['line_height'],
             'font_size_authored' => isset($bodyDeclarations['font-size']) || isset($htmlDeclarations['font-size']) || $this->resolver->typography()->hasAuthoredHtmlFontSize($body),
@@ -222,6 +223,7 @@ final class DesignUsageCollector
             'root_font_size_px' => null !== $resolvedRootPx ? self::number($resolvedRootPx) : null,
             'root_font_size_authored' => $this->resolver->typography()->hasAuthoredHtmlFontSize($body),
             'root' => $root,
+            'root_font_wrapper_classes' => $wrapperClasses,
             'root_color_tokens' => $rootColorTokens,
             'root_design_tokens' => $rootDesignTokens,
             'text' => self::rows($this->text),
@@ -237,6 +239,61 @@ final class DesignUsageCollector
             'total_mass' => max(1, $mass),
             'element_count' => $this->elements,
         ) + (array() === $this->proseColumns ? array() : array('prose_columns' => array_values($this->proseColumns)));
+    }
+
+    /**
+     * The family a page wrapper renders for all of the body's content: a
+     * builder canvas (`body > div.canvas > ...`) that sets the font every
+     * text run inherits, so body's own family is never seen. Walks the
+     * chain of sole rendered children down from body; every element on it
+     * that changes the family must set the same one. Also returns the
+     * classes of those elements that no other element in the document
+     * carries: a class rule there restates the root font for its only
+     * targets.
+     *
+     * @param array<string,mixed> $context
+     * @return array{0:?string,1:list<string>}
+     */
+    private function pageWrapperFont(DOMElement $body, array $context): array
+    {
+        $family = null;
+        $carriers = array();
+        for ($element = $this->soleRenderedChild($body); null !== $element; $element = $this->soleRenderedChild($element)) {
+            $inherited = $context['family'];
+            $context = $this->inherit($context, $element, $this->declarations($element));
+            if ($context['family'] === $inherited) continue;
+            if (null === $context['family'] || (null !== $family && $family !== $context['family'])) return array(null, array());
+            $family = $context['family'];
+            $carriers[] = $element;
+        }
+        if (null === $family || in_array('font-family', $context['conditional'], true)) return array(null, array());
+        $counts = array();
+        foreach ($body->getElementsByTagName('*') as $element) {
+            foreach (array_unique(SourceDom::tokens($element->getAttribute('class'))) as $class) $counts[$class] = ($counts[$class] ?? 0) + 1;
+        }
+        $classes = array();
+        foreach ($carriers as $element) {
+            foreach (SourceDom::tokens($element->getAttribute('class')) as $class) if ('' !== $class && 1 === $counts[$class]) $classes[$class] = true;
+        }
+        $classes = array_keys($classes);
+        sort($classes, SORT_STRING);
+        return array($family, $classes);
+    }
+
+    /** The only rendered element child of `$element` beside blank text, or null. */
+    private function soleRenderedChild(DOMElement $element): ?DOMElement
+    {
+        $sole = null;
+        foreach ($element->childNodes as $child) {
+            if ($child instanceof DOMText) {
+                if ('' !== trim($child->data)) return null;
+                continue;
+            }
+            if (!$child instanceof DOMElement || in_array(strtolower($child->tagName), self::SKIPPED_TAGS, true) || $child->hasAttribute('hidden') || 'none' === strtolower(trim($this->declarations($child)['display'] ?? ''))) continue;
+            if (null !== $sole) return null;
+            $sole = $child;
+        }
+        return $sole;
     }
 
     /**
