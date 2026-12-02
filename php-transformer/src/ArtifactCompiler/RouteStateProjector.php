@@ -162,7 +162,15 @@ final class RouteStateProjector
             if ('html' !== ($file['kind'] ?? null) || !is_string($file['content'] ?? null) || !preg_match('/<nav\b|\brole=["\']?navigation\b/i', $file['content'])) continue;
             $document = HtmlSerialization::parseFragment($file['content']);
             $documents[$index] = $document;
-            foreach ((new DOMXPath($document))->query('//*[self::nav or @role="navigation"]//a[@href]') ?: array() as $link) {
+            $xpath = new DOMXPath($document);
+            // A menu is keyed by its place among the document's navigation
+            // landmarks, not its absolute path: a route that wraps the same
+            // header (a sticky or pinned layer) still holds the same menu.
+            $menuKeys = new \SplObjectStorage();
+            foreach ($xpath->query('//*[self::nav or @role="navigation"]') ?: array() as $ordinal => $landmark) {
+                if ($landmark instanceof DOMElement) $menuKeys[$landmark] = $ordinal . ':' . strtolower($landmark->tagName);
+            }
+            foreach ($xpath->query('//*[self::nav or @role="navigation"]//a[@href]') ?: array() as $link) {
                 if (!$link instanceof DOMElement) continue;
                 $label = $link;
                 while ($label->parentNode instanceof DOMElement && !self::isNavigationLandmark($label->parentNode) && 'label' !== strtolower($label->tagName) && 1 === $label->parentNode->getElementsByTagName('a')->length) $label = $label->parentNode;
@@ -182,7 +190,7 @@ final class RouteStateProjector
                 $target = ArtifactPath::resolveRelativePath(ltrim($href, '/'), str_starts_with($href, '/') ? $entryPath : (string) ($file['path'] ?? ''));
                 $navigation = $link->parentNode;
                 while ($navigation instanceof DOMElement && !self::isNavigationLandmark($navigation)) $navigation = $navigation->parentNode;
-                $menu = (string) $navigation->getNodePath();
+                $menu = (string) ($menuKeys[$navigation] ?? $navigation->getNodePath());
                 // A dialog's role="navigation" menu keeps its own markup rather
                 // than lowering as navigation links (a <nav> still lowers as
                 // core/navigation), so its links carry their route state like a label.
