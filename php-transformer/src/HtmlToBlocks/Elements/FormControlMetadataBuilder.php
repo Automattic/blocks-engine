@@ -1177,7 +1177,7 @@ final class FormControlMetadataBuilder
             }
             // Provider help is rendered independently of the source CSS box.
             // Preserve resolved hidden state as well as inherited aria-hidden.
-            $hidden = ($this->styleResolver?->isVisuallyHiddenAtRest($node) ?? false)
+            $hidden = ($this->styleResolver?->hiddenState()->isVisuallyHiddenAtRest($node) ?? false)
                 || null !== $this->hiddenState($node, $wrapper);
             for ( $ancestor = $node; $ancestor instanceof DOMElement && ! $ancestor->isSameNode($wrapper); $ancestor = $ancestor->parentNode ) {
                 if ( $ancestor->hasAttribute('hidden')
@@ -1743,7 +1743,7 @@ final class FormControlMetadataBuilder
         }
         if ( ! $node instanceof DOMElement || $node->hasAttribute('hidden') || FormControlClassifier::isControlElement($node)
             || in_array(strtolower($node->tagName), array( 'script', 'style', 'template', 'svg' ), true)
-            || ($this->styleResolver?->isVisuallyHiddenAtRest($node) ?? false) ) {
+            || ($this->styleResolver?->hiddenState()->isVisuallyHiddenAtRest($node) ?? false) ) {
             return '';
         }
         $text = '';

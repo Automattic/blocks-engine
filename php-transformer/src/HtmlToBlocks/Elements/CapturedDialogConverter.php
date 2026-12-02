@@ -104,7 +104,7 @@ final class CapturedDialogConverter implements ElementConverter
         if ( 'dialog' !== strtolower($element->tagName) || '' !== SourceDom::attr($element, 'data-blocks-engine-presentation') ) {
             return $style;
         }
-        foreach ( $this->styleResolver->capturedDialogOpenStateValues($element) as $property => $value ) {
+        foreach ( $this->styleResolver->hiddenState()->capturedDialogOpenStateValues($element) as $property => $value ) {
             if ( array() !== CssRuleAnalyzer::declarations($style, array( $property )) ) {
                 continue;
             }

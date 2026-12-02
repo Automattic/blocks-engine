@@ -526,7 +526,7 @@ final class NavigationPatternContext
             $excluded = false;
             for ( $node = $svg; $node instanceof DOMElement; $node = $node->parentNode ) {
                 if ( $node->isSameNode($item) ) break;
-                if ( $node->isSameNode($anchor) || $node->isSameNode($submenu) || $this->styleResolver->isVisuallyHiddenAtRest($node) ) { $excluded = true; break; }
+                if ( $node->isSameNode($anchor) || $node->isSameNode($submenu) || $this->styleResolver->hiddenState()->isVisuallyHiddenAtRest($node) ) { $excluded = true; break; }
             }
             if ( ! $excluded ) $candidates[] = $svg;
         }
@@ -780,7 +780,7 @@ final class NavigationPatternContext
     /** Whether the source paints nothing for this control at rest (a focus-only affordance). */
     public function isVisuallyHiddenControl(DOMElement $control): bool
     {
-        return $this->styleResolver->isVisuallyHiddenAtRest($control);
+        return $this->styleResolver->hiddenState()->isVisuallyHiddenAtRest($control);
     }
 
     /** Whether a toggle under this source element paints its own indicator. */
