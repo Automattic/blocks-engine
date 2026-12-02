@@ -59,7 +59,7 @@ final class RouteLinks
         return preg_replace_callback('/(\b(?:href|data-[a-z0-9_-]*url)\s*=\s*\\\\?["\']|"url"\s*:\s*")#([A-Za-z][\w:.-]*)(\\\\?["\'])/i', $qualify, $content) ?? $content;
     }
 
-    /** @internal Exposed for ShellExtraction, which canonicalizes shell-candidate links through the same route table as page content. */
+    /** @internal Exposed for ShellCandidateDiscovery, which canonicalizes shell-candidate links through the same route table as page content. */
     public function markup(string $content, string $origin): string
     {
         $content = $this->capturedPanelSnapshots($content, $origin);
