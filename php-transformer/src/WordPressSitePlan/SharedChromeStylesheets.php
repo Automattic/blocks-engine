@@ -1560,7 +1560,18 @@ final class SharedChromeStylesheets
                 $keep($asset);
                 continue;
             }
-            $shared = self::sharedChromeRules($asset['content'], $liftsToChrome, $reanchor, $inheritedContexts, $liveElementMarkers, $classMatcher, $liftsGated($asset));
+            // A copy lifted only for a detached route-kept hook still carries
+            // the source ancestor arm, which can match content on other routes.
+            // Limit that copy to the source routes. Route-owned controls use
+            // a separate fallback copy, gated away from the source routes.
+            $sourceRoutes = array() === $detachedRouteHooks['class'] && array() === $detachedRouteHooks['id'] ? null : self::partialStylesheetRouteClasses($asset, $routeClasses);
+            $assetReanchor = $reanchor;
+            if (null !== $sourceRoutes) {
+                sort($sourceRoutes, SORT_STRING);
+                $gate = ':where(:root:is(.' . implode(',.', $sourceRoutes) . '))';
+                $assetReanchor = static fn (string $selector): string => $targetsChrome($selector) || self::routeGated($selector) ? $reanchor($selector) : $reanchor($gate . ' ' . trim($selector));
+            }
+            $shared = self::sharedChromeRules($asset['content'], $liftsToChrome, $assetReanchor, $inheritedContexts, $liveElementMarkers, $classMatcher, $liftsGated($asset));
             if (null === $shared) {
                 $keep($asset);
                 continue;
@@ -1602,6 +1613,34 @@ final class SharedChromeStylesheets
     }
 
     /**
+     * The stamped classes for a stylesheet loaded by only some known routes,
+     * or null when all routes load it or its scope is global or unknown.
+     *
+     * @param array<string,mixed> $asset
+     * @param array<string,string> $routeClasses Stamped route class by page source path.
+     * @return list<string>|null
+     */
+    private static function partialStylesheetRouteClasses(array $asset, array $routeClasses): ?array
+    {
+        foreach ($asset['scopes'] ?? array() as $scope) if ('global' === ($scope['kind'] ?? null)) return null;
+        $routes = array_column($asset['stylesheet_instances'] ?? array(), 'source_path');
+        if (array() === $routes) $routes = array_column($asset['scopes'] ?? array(), 'source_path');
+        $gate = array();
+        foreach (array_unique(array_map('strval', $routes)) as $route) {
+            if (!isset($routeClasses[$route])) return null;
+            $gate[$routeClasses[$route]] = true;
+        }
+        return array() === $gate || count($gate) === count(array_unique($routeClasses)) ? null : array_keys($gate);
+    }
+
+    /** Whether a selector already leads with a compiler route gate. */
+    private static function routeGated(string $selector): bool
+    {
+        $tokens = CssSelectorTokenizer::tokenize(trim($selector));
+        return $tokens['supported'] && 1 === preg_match(self::ROUTE_GATE, (string) ($tokens['compounds'][0] ?? ''));
+    }
+
+    /**
      * The route classes a shared copy of a route-owned control's rules must
      * not match, or null when the stylesheet holding them needs no copy.
      *
@@ -1625,15 +1664,7 @@ final class SharedChromeStylesheets
     private static function routeOwnedRulesGate(array $asset, array $routeClasses): ?array
     {
         if ('editor-static-state' === ($asset['source'] ?? null)) return null;
-        foreach ($asset['scopes'] ?? array() as $scope) if ('global' === ($scope['kind'] ?? null)) return null;
-        $routes = array_column($asset['stylesheet_instances'] ?? array(), 'source_path');
-        if (array() === $routes) $routes = array_column($asset['scopes'] ?? array(), 'source_path');
-        $gate = array();
-        foreach (array_unique(array_map('strval', $routes)) as $route) {
-            if (!isset($routeClasses[$route])) return null;
-            $gate[$routeClasses[$route]] = true;
-        }
-        return array() === $gate || count($gate) === count(array_unique($routeClasses)) ? null : array_keys($gate);
+        return self::partialStylesheetRouteClasses($asset, $routeClasses);
     }
 
     /**
@@ -2040,7 +2071,7 @@ final class SharedChromeStylesheets
             $gate = ':where(:root:is(.' . implode(',.', array_keys($scopeClasses)) . '))';
             $shared = (new CssStylesheetTransformer())->transformStyleRules($shared, static function (string $prelude, string $body) use ($gate): string {
                 $arms = CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude);
-                return implode(',', array_map(static fn(string $arm): string => preg_match('/\\[\\s*(?:' . preg_quote(EngineMarker::DEVICE_SCOPE_ATTRIBUTE, '/') . '|' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . ')\\b/i', $arm) ? $gate . ' ' . $arm : $arm, $arms)) . '{' . $body . '}';
+                return implode(',', array_map(static fn(string $arm): string => !self::routeGated($arm) && preg_match('/\\[\\s*(?:' . preg_quote(EngineMarker::DEVICE_SCOPE_ATTRIBUTE, '/') . '|' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . ')\\b/i', $arm) ? $gate . ' ' . $arm : $arm, $arms)) . '{' . $body . '}';
             });
             $sharedAsset['path'] = $sharedAsset['target_path'] = 'assets/css/shared-chrome-' . substr(hash('sha256', $contract . "\0" . $shared), 0, 16) . '.css';
         }
