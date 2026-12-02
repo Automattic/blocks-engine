@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontFamily;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -586,6 +587,99 @@ final class TypographyResolver implements TypographyPresentation
         $value = str_replace(array( '"', "'" ), '', $value);
 
         return trim(preg_replace('/\s+/', ' ', $value) ?? $value);
+    }
+
+    /**
+     * The line height, in px, a text host must keep when the font size of its
+     * sole content span moves onto the host.
+     *
+     * In the source the host's own font and line height still set a minimum
+     * line box (the strut), even when all of its text sits in a span with a
+     * different size. Once the span's size is on the host, a line height
+     * that follows the host's font size (a unitless factor, or an em/% length
+     * declared on the host) scales with the span's size instead, so the
+     * block's lines shrink or grow. This returns the source line box height
+     * when it differs from what the block would get, or null when nothing
+     * changes or the values are not statically resolvable.
+     *
+     * @param list<string> $contentFontSizes the font sizes of the peeled spans, outermost first
+     */
+    public function preservedLineBoxHeight(DOMElement $host, array $contentFontSizes): ?string
+    {
+        $chain = array();
+        for ( $node = $host; $node instanceof DOMElement; $node = $node->parentNode instanceof DOMElement ? $node->parentNode : null ) {
+            $chain[] = $node;
+        }
+        $root   = $this->documentRootFontSize($host) ?? 16.0;
+        $font   = $root;
+        $factor = null;
+        $line   = null;
+        $scales = false;
+        foreach ( array_reverse($chain) as $node ) {
+            $declarations = SourceDeclarations::parse(($this->specificityResolvedPresentationStyle)($node));
+            $size         = $this->resolvedTypographyDeclaration($declarations, 'font-size', $node);
+            if ( '' !== $size && 'html' !== strtolower($node->tagName) ) {
+                $font = self::fontSizePx($size, $root, $font);
+                if ( null === $font ) {
+                    return null;
+                }
+            } elseif ( '' === $size && $node === $host && 1 === preg_match('/^h[1-6]$/i', $node->tagName) ) {
+                // A heading's size is a user-agent default this cascade does not see.
+                return null;
+            }
+            $value = $this->resolvedTypographyDeclaration($declarations, 'line-height', $node);
+            if ( '' === $value ) {
+                continue;
+            }
+            $factor = is_numeric($value) ? (float) $value : null;
+            $line   = null !== $factor ? null : ( str_ends_with($value, '%') ? self::fontSizePx($value, $root, $font) : CssLength::toPx($value, $root, $font) );
+            $scales = $node === $host && 1 === preg_match('/(?<!r)em$|%$/', $value);
+        }
+
+        $content = $font;
+        foreach ( $contentFontSizes as $size ) {
+            $content = self::fontSizePx($size, $root, $content);
+            if ( null === $content ) {
+                return null;
+            }
+        }
+        if ( null !== $factor ) {
+            // Inline content inherits the factor, so the taller of the strut
+            // and the span's own line sets the source line box.
+            $source = max($factor * $font, $factor * $content);
+            $moved  = $factor * $content;
+        } elseif ( null !== $line && $scales ) {
+            $source = $line;
+            $moved  = $line / $font * $content;
+        } else {
+            return null;
+        }
+
+        return $source > 0 && abs($source - $moved) >= 0.5 ? CssLength::format($source) : null;
+    }
+
+    /**
+     * A declared typography value with custom properties resolved, or '' when
+     * the element only inherits it.
+     *
+     * @param array<string, string> $declarations
+     */
+    private function resolvedTypographyDeclaration(array $declarations, string $property, DOMElement $element): string
+    {
+        $value = strtolower(trim($this->customProperties->resolve(CssValueInspector::withoutImportant((string) ($declarations[$property] ?? '')), $element)));
+
+        return in_array($value, array( 'inherit', 'unset' ), true) ? '' : $value;
+    }
+
+    /** A font size in px against its parent's size, or null when not static. */
+    private static function fontSizePx(string $size, float $root, float $parent): ?float
+    {
+        if ( 1 === preg_match('/^(\d*\.?\d+)%$/', $size, $percent) ) {
+            return $parent * (float) $percent[1] / 100;
+        }
+        $px = CssLength::FONT_SIZE_KEYWORDS[$size] ?? CssLength::toPx($size, $root, $parent);
+
+        return null !== $px && $px > 0 ? $px : null;
     }
 
     /** Read the source cascade, not the presentation declarations we prune. */

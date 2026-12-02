@@ -507,7 +507,7 @@ final class RichTextStylingHookNormalizer
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
      */
-    public function hoistContentWrappingSpans(string $name, array $attrs): array
+    public function hoistContentWrappingSpans(string $name, array $attrs, ?DOMElement $sourceElement = null): array
     {
         $richTextAttribute = 'core/file' === $name ? 'fileName' : 'content';
         if ( ! in_array($name, array( 'core/file', 'core/paragraph', 'core/heading', 'core/list-item' ), true) ) {
@@ -530,6 +530,7 @@ final class RichTextStylingHookNormalizer
 
         $hoistedClasses      = '';
         $hoistedDeclarations = array();
+        $hoistedFontSizes    = array();
 
         // Peel a single styling-hook span wrapping the whole content, hoisting it
         // onto the block. A source identity needs to remain on the inline node so
@@ -549,6 +550,9 @@ final class RichTextStylingHookNormalizer
                 if ( in_array($size, array( 'inherit', 'unset' ), true)
                     || 1 === preg_match('/^(?:100(?:\.0+)?%|1(?:\.0+)?em)$/', $size) ) {
                     unset($wrapperDeclarations['font-size']);
+                }
+                if ( isset($wrapperDeclarations['font-size']) ) {
+                    $hoistedFontSizes[] = $size;
                 }
                 $hoistedDeclarations = array_merge($hoistedDeclarations, $wrapperDeclarations);
             }
@@ -580,6 +584,16 @@ final class RichTextStylingHookNormalizer
                 // cascade too, even when the host carries a reset such as 100%.
                 if ( isset($mapped['typography']['fontSize']) ) {
                     $attrs['style']['typography']['fontSize'] = $mapped['typography']['fontSize'];
+                }
+                // The host's own font still sets the source line box, so a
+                // line height that would follow the moved size keeps its
+                // source height instead.
+                if ( $sourceElement instanceof DOMElement && array() !== $hoistedFontSizes && '' === $hoistedClasses
+                    && ! isset($hoistedDeclarations['line-height']) && ! isset($attrs['style']['typography']['lineHeight']) ) {
+                    $lineHeight = $this->styleResolver->typography()->preservedLineBoxHeight($sourceElement, $hoistedFontSizes);
+                    if ( null !== $lineHeight ) {
+                        $attrs['style']['typography']['lineHeight'] = $lineHeight;
+                    }
                 }
             }
         }
