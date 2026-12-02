@@ -45,9 +45,11 @@ if ('--contract' === ($argv[1] ?? '')) {
     // the paragraph's source class instead of a `:where()` and a class shim.
     // Re-pinned: theme.json opts into appearanceTools.
     // Re-pinned for #7528: navigation runtime also matches the document's own permalink.
+    // Re-pinned for #7356: sprite-use admission changes the emitted navigation
+    // runtime, even for text-only menus; blocks and navigation entities remain unchanged.
     // Re-pinned for #7216: editor presentation file rows drop the dead
     // per-file `scopes` and `template_part_slugs` aggregates.
-    if ('fe173828cdd7e193bd41a01abb55108d0ac06fb2e8bfef4754997886d78513b1' !== $hash) throw new RuntimeException('Generated fixture differs from pre-optimization blocks/site plan');
+    if ('379d17d25841380994d5949c9d1820973f9d9a8e8f6713c116431971908ddb47' !== $hash) throw new RuntimeException('Generated fixture differs from pre-optimization blocks/site plan');
 } elseif (isset($argv[1])) {
     $encoded = json_encode($output, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
     if (is_file($argv[1]) && file_get_contents($argv[1]) !== $encoded) throw new RuntimeException('Compile output differs from baseline');
