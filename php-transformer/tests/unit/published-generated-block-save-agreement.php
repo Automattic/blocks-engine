@@ -11,8 +11,9 @@ use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ClassPublisher;
 // block in the published plan must still be exactly what its shipped save()
 // produces, or the editor reports it invalid. This runs each block's own
 // save() against the published content: a carousel, whose save() composes
-// classes from attributes, and a copy-to-clipboard control, whose save() writes
-// a fixed inner class.
+// classes from attributes, a copy-to-clipboard control, whose save() writes
+// a fixed inner class, and an icon-only button, whose save() writes its inner
+// SVG from an HTML string attribute that shares a class with its wrapper.
 $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
 };
@@ -20,8 +21,10 @@ $source = require dirname(__DIR__) . '/fixtures/gallery-stage-controls.php';
 $compiled = (new ArtifactCompiler())->compile(array(
     'entrypoint' => 'index.html',
     'class_namespace' => 'catalog',
-    'files' => array('index.html' => '<!doctype html><html><head><title>Gallery</title><style>' . $source['css'] . '</style></head><body><main>' . $source['html']
-        . '<div class="code"><p>npm install blocks</p><button type="button" data-clipboard-text="npm install blocks">Copy</button></div></main></body></html>'),
+    'files' => array('index.html' => '<!doctype html><html><head><title>Gallery</title><style>' . $source['css']
+        . '[data-hook="more"],[data-hook="more"] *{fill:#333}</style></head><body><main>' . $source['html']
+        . '<div class="code"><p>npm install blocks</p><button type="button" data-clipboard-text="npm install blocks">Copy</button></div>'
+        . '<button type="button" aria-label="More actions" data-hook="more"><span class="icon"><svg width="19" viewBox="0 0 19 19" aria-hidden="true"><path d="M2 5h3v3H2z"></path></svg></span></button></main></body></html>'),
 ));
 $plan = $compiled->toWordPressSitePlanView()['wordpress_site_plan'];
 $assert(isset($plan[ClassPublisher::MAP_KEY]), 'the public site-plan path published the plan');
@@ -41,7 +44,7 @@ $visit = static function (array $blocks) use (&$visit, &$generated, $definitions
 };
 $runtime = new Runtime();
 foreach (array('pages', 'templates', 'template_parts') as $group) foreach ($plan[$group] as $unit) $visit($runtime->parseBlocks($unit['canonical_block_markup'] ?? $unit['block_markup'] ?? ''));
-foreach (array('authored-carousel', 'copy-to-clipboard') as $local) {
+foreach (array('authored-carousel', 'copy-to-clipboard', 'authored-button') as $local) {
     $assert(array() !== array_filter(array_keys($generated), static fn (string $name): bool => str_ends_with($name, '/' . $local)), "the published plan contains a $local block");
 }
 
