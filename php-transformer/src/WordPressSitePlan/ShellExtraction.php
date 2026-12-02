@@ -1409,11 +1409,15 @@ final class ShellExtraction
             foreach ($candidates as $index => $rows) {
                 usort($rows, static fn(array $left, array $right): int => $right['offset'] <=> $left['offset']);
                 $markup = $pages[$index]['canonical_block_markup'];
+                $edits = array();
                 foreach ($rows as $candidate) {
                     $variant = $candidate['variant']; $slug = $slugs[$variant];
                     $reference = '<!-- wp:template-part {"slug":"' . $slug . '","area":"' . $area . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';
                     $markup = substr($markup, 0, $candidate['offset']) . $reference . substr($markup, $candidate['offset'] + $candidate['length']);
+                    $edits[] = array('end' => $candidate['offset'] + $candidate['length'], 'delta' => strlen($reference) - $candidate['length']);
                 }
+                // Later areas remove their shells by recorded offsets.
+                if (is_array($pages[$index]['shell_candidates'] ?? null)) $pages[$index]['shell_candidates'] = self::withShiftedCandidateOffsets($pages[$index]['shell_candidates'], $edits);
                 $pages[$index]['canonical_block_markup'] = $markup;
                 $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($markup);
             }
@@ -1439,6 +1443,35 @@ final class ShellExtraction
             $diagnostics[] = array('code' => 'wordpress_site_plan_shell_inline_extracted', 'severity' => 'info', 'message' => "Extracted nested responsive {$area} variants at their authored page positions.", 'area' => $area, 'variant_count' => $variantCount, 'page_count' => count($applicable), 'source_paths' => $sourcePaths);
         }
         return array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $runtimeDeclarations, 'diagnostics' => $diagnostics);
+    }
+
+    /**
+     * Move the recorded positions of shell candidates that follow replaced
+     * page ranges, so a candidate still addresses its own bytes after an
+     * earlier shell was swapped for a shorter template-part reference.
+     * Positions inside a replaced range are left as they were.
+     *
+     * @param array<int,array<string,mixed>> $candidates
+     * @param list<array{end:int,delta:int}> $edits
+     * @return array<int,array<string,mixed>>
+     */
+    private static function withShiftedCandidateOffsets(array $candidates, array $edits): array
+    {
+        $shift = static function (mixed $position) use ($edits): mixed {
+            if (!is_int($position)) return $position;
+            $moved = $position;
+            foreach ($edits as $edit) if ($position >= $edit['end']) $moved += $edit['delta'];
+            return $moved;
+        };
+        foreach ($candidates as &$candidate) {
+            if (!is_array($candidate)) continue;
+            if (array_key_exists('offset', $candidate)) $candidate['offset'] = $shift($candidate['offset']);
+            if (is_array($candidate['additional_ranges'] ?? null)) foreach ($candidate['additional_ranges'] as &$range) if (is_array($range) && array_key_exists('offset', $range)) $range['offset'] = $shift($range['offset']);
+            unset($range);
+            if (is_array($candidate['shared_leading'] ?? null)) foreach (array('end', 'closing') as $key) if (array_key_exists($key, $candidate['shared_leading'])) $candidate['shared_leading'][$key] = $shift($candidate['shared_leading'][$key]);
+        }
+        unset($candidate);
+        return $candidates;
     }
 
     /**
