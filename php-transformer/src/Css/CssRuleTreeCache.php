@@ -23,8 +23,22 @@ final class CssRuleTreeCache
     /** One result larger than the former whole budget is never retained. */
     public const MAX_MEMO_ENTRY_BYTES = 4194304;
 
+    /**
+     * Source bytes of the trees one cache keeps for text it was not asked to
+     * retain. A compose step parses every route's copy of a shared stylesheet
+     * at every pass; keeping all of them held each copy's text and offsets
+     * until the step ended, so memory grew with routes times sheet size.
+     * Trees are pure functions of their text, so an evicted one is reparsed.
+     */
+    public const MAX_TREE_BYTES = 33554432;
+
     /** @var array<string, CssRuleTree> */
     private array $trees = array();
+
+    /** @var array<string, true> Exact shared-plan sources, never evicted. */
+    private array $retained = array();
+
+    private int $treeBytes = 0;
 
     /** @var array<string, int> Counts have the same lifetime as their trees. */
     private array $counts = array();
@@ -78,6 +92,7 @@ final class CssRuleTreeCache
     /** Register exact shared-plan source bytes, never transformed or page-owned CSS. */
     public function retain(string $stylesheet): void
     {
+        $this->retained[$stylesheet] = true;
         if (isset($this->trees[$stylesheet])) return;
         $this->trees[$stylesheet] = self::$current?->trees[$stylesheet] ?? new CssRuleTree($stylesheet);
         $this->counts[$stylesheet] = self::$current?->counts[$stylesheet] ?? 1;
@@ -86,11 +101,21 @@ final class CssRuleTreeCache
     public function tree(string $stylesheet): CssRuleTree
     {
         if (isset($this->shared->trees[$stylesheet])) return $this->shared->trees[$stylesheet];
-        if (!isset($this->trees[$stylesheet])) {
-            $this->counts[$stylesheet] = ($this->counts[$stylesheet] ?? 0) + 1;
-            $this->trees[$stylesheet] = new CssRuleTree($stylesheet);
+        if (isset($this->trees[$stylesheet])) return $this->trees[$stylesheet];
+        $tree = new CssRuleTree($stylesheet);
+        $bytes = strlen($stylesheet);
+        if ($bytes > self::MAX_TREE_BYTES) return $tree;
+        $this->counts[$stylesheet] = ($this->counts[$stylesheet] ?? 0) + 1;
+        // Evict the oldest unretained trees, so the budget bounds this cache
+        // whatever the number of distinct stylesheets a step reads.
+        foreach ($this->trees as $source => $_) {
+            if ($this->treeBytes + $bytes <= self::MAX_TREE_BYTES) break;
+            if (isset($this->retained[$source])) continue;
+            $this->treeBytes -= strlen((string) $source);
+            unset($this->trees[$source], $this->counts[$source]);
         }
-        return $this->trees[$stylesheet];
+        $this->treeBytes += $bytes;
+        return $this->trees[$stylesheet] = $tree;
     }
 
     public static function parse(string $stylesheet, ?self $fallback = null): CssRuleTree

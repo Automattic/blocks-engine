@@ -145,4 +145,14 @@ foreach ($properties as $entries) {
         }
     }
 }
+// Trees of text the cache was not asked to retain are bounded by bytes. A
+// compose step parses each route's copy of a shared stylesheet at every pass.
+$early = null;
+(new CssRuleTreeCache())->runPage(static function () use (&$early): void {
+    $early = WeakReference::create(CssRuleTreeCache::parse('.early{color:red}'));
+    for ($i = 0; $i < 40; ++$i) {
+        CssRuleTreeCache::parse('.copy-' . $i . '{--v:"' . str_repeat('x', 1048576) . '"}');
+    }
+    if (null !== $early->get()) throw new RuntimeException('Forty 1 MB stylesheet trees did not evict an older tree.');
+});
 echo "Staged CSS tokenization contract passed\n";
