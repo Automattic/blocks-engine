@@ -58,11 +58,12 @@ final class ListingQueryLoops
     /**
      * @param array<int,array<string,mixed>> $pages
      * @param array<string,list<string>> $foldedListingRoutes Captured numbered routes by owning source.
+     * @param array<string,list<string>> $foldedListingMarkup Captured numbered pages' markup by owning source.
      * @param bool $postChromeSettled Whether shared shells and article chrome
      *        have been factored out, so post content is final.
      * @return array<int,array<string,mixed>>
      */
-    public function materialize(array $pages, array $runtimeDeclarations = array(), array $taxonomyEntities = array(), bool $postChromeSettled = false, array $foldedListingRoutes = array()): array
+    public function materialize(array $pages, array $runtimeDeclarations = array(), array $taxonomyEntities = array(), bool $postChromeSettled = false, array $foldedListingRoutes = array(), array $foldedListingMarkup = array()): array
     {
         $postsByParent = array();
         $postsByArchive = array();
@@ -99,6 +100,12 @@ final class ListingQueryLoops
                 continue;
             }
             $posts = $postsByArchive[$page['source_path']] ?? ($postsByParent[$sectionRoute ?? $page['route']['path']] ?? array());
+            // A listing can page through posts that live in another folder
+            // (`/journal/` listing `/notes/...`). It lists every post when it
+            // and its numbered captures show each post exactly once.
+            if (array() === $posts && null === $sectionRoute && is_string($page['canonical_block_markup'] ?? null) && array() !== ($foldedListingMarkup[$page['source_path']] ?? array())) {
+                $posts = $this->pagedPostsListing($page['canonical_block_markup'], $foldedListingMarkup[$page['source_path']], array_merge(...array_values($postsByParent)));
+            }
             if (count($posts) < (isset($postsByArchive[$page['source_path']]) ? 1 : 2) || !is_string($page['canonical_block_markup'] ?? null) || (null === $sectionRoute && str_contains($page['canonical_block_markup'], '<!-- wp:query'))) {
                 continue;
             }
@@ -194,6 +201,30 @@ final class ListingQueryLoops
         foreach ($pages as &$page) if (isset($postMeta[$page['source_path']])) $page['metadata']['post_meta'] = ($page['metadata']['post_meta'] ?? array()) + $postMeta[$page['source_path']];
         unset($page);
         return $pages;
+    }
+
+    /**
+     * All posts when a listing and its numbered captures, a full page each but
+     * the last, show every post exactly once; else none.
+     *
+     * @param list<string> $captures
+     * @param array<int,array<string,mixed>> $posts
+     * @return array<int,array<string,mixed>>
+     */
+    private function pagedPostsListing(string $markup, array $captures, array $posts): array
+    {
+        $listed = array();
+        foreach (array_merge(array($markup), $captures) as $pageMarkup) {
+            $cards = $this->cardRanges(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($pageMarkup), $posts, 1);
+            if (null === $cards) return array();
+            $listed[] = array_column($cards, 'route');
+        }
+        $perPage = count($listed[0]);
+        $routes = array_merge(...$listed);
+        $sizes = array_map('count', $listed);
+        sort($sizes);
+        if ($perPage < 2 || count($routes) !== count($posts) || count(array_unique($routes)) !== count($posts) || $sizes[0] !== count($posts) - $perPage * (count($listed) - 1) || max($sizes) !== $perPage) return array();
+        return $posts;
     }
 
     /**
