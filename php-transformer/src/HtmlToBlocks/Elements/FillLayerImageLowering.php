@@ -183,8 +183,8 @@ final class FillLayerImageLowering
             return false;
         }
         $parent = $layer->parentNode;
-        $parentCustom = $parent instanceof DOMElement ? $this->styleResolver->authorDeclaredValuesAtAnyViewport($parent, null) : array();
-        foreach ($this->styleResolver->authorDeclaredValuesAtAnyViewport($layer, null) as $property => $values) {
+        $parentCustom = $parent instanceof DOMElement ? $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($parent, null) : array();
+        foreach ($this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($layer, null) as $property => $values) {
             if (str_starts_with($property, '--')) {
                 // A custom property the layer restates as its parent does
                 // reaches the overlays unchanged from the parent.
@@ -230,7 +230,7 @@ final class FillLayerImageLowering
     /** At every viewport the element is absolutely positioned at four zero insets. */
     private function isPinnedToAllEdges(DOMElement $element): bool
     {
-        $declared = $this->styleResolver->authorDeclaredValuesAtAnyViewport($element, array_merge(array('position'), self::INSETS));
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array_merge(array('position'), self::INSETS));
         foreach ($declared['position'] ?? array() as $value) {
             if ('absolute' !== CssValueInspector::comparable(CssValueInspector::withoutImportant($value))) {
                 return false;
@@ -266,7 +266,7 @@ final class FillLayerImageLowering
     /** The image is in flow, at its full size, with no margin, at every viewport. */
     private function fillsInFlow(DOMElement $image): bool
     {
-        $declared = $this->styleResolver->authorDeclaredValuesAtAnyViewport($image, array('position', 'float', 'width', 'height', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'max-height', 'min-height'));
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($image, array('position', 'float', 'width', 'height', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'max-height', 'min-height'));
         foreach ($declared['position'] ?? array() as $value) {
             if (!in_array(CssValueInspector::comparable(CssValueInspector::withoutImportant($value)), array('static', 'relative'), true)) {
                 return false;

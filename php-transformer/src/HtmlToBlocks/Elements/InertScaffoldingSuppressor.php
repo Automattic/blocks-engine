@@ -69,7 +69,7 @@ final class InertScaffoldingSuppressor implements ElementConverter
     /** A measurement copy, read through the resolved cascade. */
     public function isCascadedMeasurementCopy(DOMElement $element): bool
     {
-        return self::isMeasurementCopy($element, $this->styleResolver->isDisplayNoneAtEveryViewport(...));
+        return self::isMeasurementCopy($element, $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport(...));
     }
 
     /**
@@ -192,7 +192,7 @@ final class InertScaffoldingSuppressor implements ElementConverter
     /** Does the author stylesheet ever give this empty box something to render? */
     private function statesRenderedEmptyBox(DOMElement $element): bool
     {
-        $declared = $this->styleResolver->authorDeclaredValuesAtAnyViewport($element, self::RENDERED_EMPTY_BOX_PROPERTIES);
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, self::RENDERED_EMPTY_BOX_PROPERTIES);
         $zeroBorder = $this->borderWidthRemainsZero($declared);
         foreach ( $declared as $property => $values ) {
             if ( $zeroBorder && str_starts_with($property, 'border') ) {
@@ -242,7 +242,7 @@ final class InertScaffoldingSuppressor implements ElementConverter
      */
     private function occupiesAuthorLayoutSlot(DOMElement $element): bool
     {
-        $positions = $this->styleResolver->authorDeclaredValuesAtAnyViewport($element, array( 'position' ))['position'] ?? array();
+        $positions = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'position' ))['position'] ?? array();
         $inlinePosition = SourceDeclarations::inline($element)['position'] ?? '';
         if ( '' !== $inlinePosition ) {
             $positions[] = $inlinePosition;
@@ -260,7 +260,7 @@ final class InertScaffoldingSuppressor implements ElementConverter
             return false;
         }
 
-        $declared = $this->styleResolver->authorDeclaredValuesAtAnyViewport($parent, array(
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($parent, array(
             'aspect-ratio', 'column-gap', 'display', 'flex-direction', 'gap', 'height', 'justify-content', 'min-height', 'row-gap',
         ));
         if ( $this->declaresAny($declared, 'display', array( 'grid', 'inline-grid' )) ) {
@@ -371,13 +371,13 @@ final class InertScaffoldingSuppressor implements ElementConverter
                 || $this->runtimeIslands->isRuntimeDomTarget($candidate)
                 || array() !== SourceDom::eventMetadata($candidate)
                 || $this->sourceElementClassifier->hasMotionStructureToken($candidate)
-                || $this->styleResolver->hasConditionalStyleFamily($candidate, 'layout')
-                || $this->styleResolver->hasConditionalStyleFamily($candidate, 'visibility')
-                || $this->styleResolver->hasConditionalStyleFamily($candidate, 'opacity') ) {
+                || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($candidate, 'layout')
+                || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($candidate, 'visibility')
+                || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($candidate, 'opacity') ) {
                 return false;
             }
             if ( $hiddenOutOfFlow ) {
-                $values = $this->styleResolver->authorDeclaredValuesAtAnyViewport($candidate, array( 'visibility', 'position' ));
+                $values = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($candidate, array( 'visibility', 'position' ));
                 foreach ( $values['visibility'] ?? array() as $value ) {
                     if ( ! in_array(CssValueInspector::comparable($value), array( 'hidden', 'inherit', 'unset' ), true) ) {
                         return false;
@@ -413,9 +413,9 @@ final class InertScaffoldingSuppressor implements ElementConverter
     public function isInertHiddenCaptureIframe(DOMElement $element): bool
     {
         if ( ! $this->sourceElementStartsHidden($element)
-            || $this->styleResolver->hasConditionalStyleFamily($element, 'layout')
-            || $this->styleResolver->hasConditionalStyleFamily($element, 'visibility')
-            || $this->styleResolver->hasConditionalStyleFamily($element, 'opacity')
+            || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, 'layout')
+            || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, 'visibility')
+            || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, 'opacity')
             || $this->runtimeIslands->isRuntimeDomTarget($element)
             || '' !== trim(SourceDom::attr($element, 'src'))
             || '' !== trim(SourceDom::attr($element, 'srcdoc'))

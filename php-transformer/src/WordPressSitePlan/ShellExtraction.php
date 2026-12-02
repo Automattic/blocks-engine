@@ -504,6 +504,34 @@ final class ShellExtraction
     private array $manifestEntities = array();
     /** @var array<string,array{position:array<string,mixed>,occurrence:mixed}> Source-markup anchors of bindings re-anchored while shells leave routes, by their current anchor. */
     private array $reanchoredOrigins = array();
+    /** @var array<string,\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex> Block indexes of page markup this extraction has read, by markup. */
+    private array $markupIndexes = array();
+    /** @var array<string,array<string,array<int,array<string,mixed>>>> Unattributed landmark rows of page markup, by area and markup. */
+    private array $documentLandmarks = array();
+    private static int $landmarkScans = 0;
+
+    /** Landmark scans run since process start, observable for bounded-work tests. */
+    public static function landmarkScans(): int
+    {
+        return self::$landmarkScans;
+    }
+
+    /** One block index per distinct markup for the life of this extraction (one site-plan run). */
+    private function markupIndex(string $markup): \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex
+    {
+        return $this->markupIndexes[$markup] ??= new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup);
+    }
+
+    /**
+     * Landmark rows of one markup and area without a source path. The scan is
+     * a pure function of both, so areas, clusters and type populations share it.
+     *
+     * @return array<int,array<string,mixed>>
+     */
+    private function documentLandmarks(string $markup, string $area): array
+    {
+        return $this->documentLandmarks[$area][$markup] ??= $this->nestedLandmarkCandidates($this->markupIndex($markup), '', $area);
+    }
 
     /**
      * Bind producer-owned parts to equivalent landmarks at their authored
@@ -1381,11 +1409,15 @@ final class ShellExtraction
             foreach ($candidates as $index => $rows) {
                 usort($rows, static fn(array $left, array $right): int => $right['offset'] <=> $left['offset']);
                 $markup = $pages[$index]['canonical_block_markup'];
+                $edits = array();
                 foreach ($rows as $candidate) {
                     $variant = $candidate['variant']; $slug = $slugs[$variant];
                     $reference = '<!-- wp:template-part {"slug":"' . $slug . '","area":"' . $area . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';
                     $markup = substr($markup, 0, $candidate['offset']) . $reference . substr($markup, $candidate['offset'] + $candidate['length']);
+                    $edits[] = array('end' => $candidate['offset'] + $candidate['length'], 'delta' => strlen($reference) - $candidate['length']);
                 }
+                // Later areas remove their shells by recorded offsets.
+                if (is_array($pages[$index]['shell_candidates'] ?? null)) $pages[$index]['shell_candidates'] = self::withShiftedCandidateOffsets($pages[$index]['shell_candidates'], $edits);
                 $pages[$index]['canonical_block_markup'] = $markup;
                 $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($markup);
             }
@@ -1411,6 +1443,35 @@ final class ShellExtraction
             $diagnostics[] = array('code' => 'wordpress_site_plan_shell_inline_extracted', 'severity' => 'info', 'message' => "Extracted nested responsive {$area} variants at their authored page positions.", 'area' => $area, 'variant_count' => $variantCount, 'page_count' => count($applicable), 'source_paths' => $sourcePaths);
         }
         return array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $runtimeDeclarations, 'diagnostics' => $diagnostics);
+    }
+
+    /**
+     * Move the recorded positions of shell candidates that follow replaced
+     * page ranges, so a candidate still addresses its own bytes after an
+     * earlier shell was swapped for a shorter template-part reference.
+     * Positions inside a replaced range are left as they were.
+     *
+     * @param array<int,array<string,mixed>> $candidates
+     * @param list<array{end:int,delta:int}> $edits
+     * @return array<int,array<string,mixed>>
+     */
+    private static function withShiftedCandidateOffsets(array $candidates, array $edits): array
+    {
+        $shift = static function (mixed $position) use ($edits): mixed {
+            if (!is_int($position)) return $position;
+            $moved = $position;
+            foreach ($edits as $edit) if ($position >= $edit['end']) $moved += $edit['delta'];
+            return $moved;
+        };
+        foreach ($candidates as &$candidate) {
+            if (!is_array($candidate)) continue;
+            if (array_key_exists('offset', $candidate)) $candidate['offset'] = $shift($candidate['offset']);
+            if (is_array($candidate['additional_ranges'] ?? null)) foreach ($candidate['additional_ranges'] as &$range) if (is_array($range) && array_key_exists('offset', $range)) $range['offset'] = $shift($range['offset']);
+            unset($range);
+            if (is_array($candidate['shared_leading'] ?? null)) foreach (array('end', 'closing') as $key) if (array_key_exists($key, $candidate['shared_leading'])) $candidate['shared_leading'][$key] = $shift($candidate['shared_leading'][$key]);
+        }
+        unset($candidate);
+        return $candidates;
     }
 
     /**
@@ -1613,6 +1674,7 @@ final class ShellExtraction
         // Keep the existing shell-main rule, with an exception for a unique
         // document-edge landmark inside main/section. Article/aside landmarks
         // remain content even when they happen to sit at a document edge.
+        ++self::$landmarkScans;
         $markup = $index->markup;
         $tokens = $index->tokens();
         $landmarks = array();
@@ -1622,7 +1684,9 @@ final class ShellExtraction
             if (is_array($attrs) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? ''), (string) ($attrs['role'] ?? ''))) $landmarks[] = $token['offset'];
         }
         $uniqueLandmark = 1 === count($landmarks) ? $landmarks[0] : null;
-        $rows = array(); $stack = array(); $shellMains = null; $documentEnds = array();
+        // Shell mains are recorded per capture document: each device copy of
+        // an app-shell page wraps its own header and footer in its own main.
+        $rows = array(); $stack = array(); $shellMains = array(); $documentEnds = array();
         foreach ($index->topLevel() as $range) $documentEnds[$range['offset']] = $range['offset'] + $range['length'];
         foreach ($tokens as $token) {
             $offset = $token['offset']; $closing = $token['closing']; $selfClosing = $token['self_closing'];
@@ -1631,9 +1695,11 @@ final class ShellExtraction
                 if (!is_array($open) || empty($open['candidate'])) continue;
                 $length = $offset + strlen($token['token']) - $open['offset']; $candidateMarkup = substr($markup, $open['offset'], $length);
                 // A section/div named footer is the route's footer only when no
-                // block follows it in its top-level document block.
-                if (!empty($open['named_footer']) && 1 === preg_match('/<!--\s*wp:/', substr($markup, $offset + strlen($token['token']), $open['document_end'] - $offset - strlen($token['token'])))) continue;
-                $rows[] = array('document_edge' => $open['document_edge'], 'main_ancestors' => $open['main_ancestors'], 'area' => $area, 'markup' => $candidateMarkup, 'identity_markup' => ChromeIdentity::markup($candidateMarkup), 'source_path' => $sourcePath, 'source_hash' => hash('sha256', $candidateMarkup), 'offset' => $open['offset'], 'length' => $length, 'document_level' => empty($stack), 'wrapper_contract_shell' => !empty($open['wrapper_contract_shell']), 'ancestor_context' => self::ancestorContext($stack) + array('preceded' => !empty($open['preceded'])) + (array() !== ($open['backdrop_ids'] ?? array()) ? array('backdrop_ids' => $open['backdrop_ids']) : array()) + array('static_start_ids' => $open['static_start_ids'] ?? array()));
+                // block follows it in its top-level document block, or only its
+                // own responsive copy does (checked once every row is known).
+                $tailStart = $offset + strlen($token['token']);
+                $followed = !empty($open['named_footer']) && 1 === preg_match('/<!--\s*wp:/', substr($markup, $tailStart, $open['document_end'] - $tailStart));
+                $rows[] = ($followed ? array('followed_tail' => array($tailStart, $open['document_end'])) : array()) + array('document_edge' => $open['document_edge'], 'main_ancestors' => $open['main_ancestors'], 'document_scope' => $open['document_scope'], 'area' => $area, 'markup' => $candidateMarkup, 'identity_markup' => ChromeIdentity::markup($candidateMarkup), 'source_path' => $sourcePath, 'source_hash' => hash('sha256', $candidateMarkup), 'offset' => $open['offset'], 'length' => $length, 'document_level' => empty($stack), 'wrapper_contract_shell' => !empty($open['wrapper_contract_shell']), 'ancestor_context' => self::ancestorContext($stack) + array('preceded' => !empty($open['preceded'])) + (array() !== ($open['backdrop_ids'] ?? array()) ? array('backdrop_ids' => $open['backdrop_ids']) : array()) + array('static_start_ids' => $open['static_start_ids'] ?? array()));
                 continue;
             }
             $name = $token['name']; $attributes = $token['attributes']; $attrs = '' === $attributes ? array() : json_decode($attributes, true);
@@ -1656,7 +1722,8 @@ final class ShellExtraction
                     }
                 }
             }
-            $disallowedAncestor = false; $mainAncestors = array();
+            $disallowedAncestor = false; $mainAncestors = array(); $documentScope = -1;
+            foreach ($stack as $ancestor) if ($ancestor['capture_document']) $documentScope = $ancestor['offset'];
             foreach ($stack as $ancestor) {
                 if ('main' === ($ancestor['tag_name'] ?? null)) $mainAncestors[] = $ancestor['offset'];
                 elseif (ShellLandmarkPolicy::isContentRegionTag((string) ($ancestor['tag_name'] ?? ''))) { $disallowedAncestor = true; break; }
@@ -1715,7 +1782,7 @@ final class ShellExtraction
             $footerClass = $hasShellWrapperContract ? $footerName : null;
             $tagName = $landmark ?: ($footerClass ?? $tagName);
             $kind = $namedFooter ? 'footer' : $tagName;
-            if (null === $shellMains && !$disallowedAncestor && 'header' === $landmark && self::isShellLandmarkBlock($name)) $shellMains = $mainAncestors;
+            if (!isset($shellMains[$documentScope]) && !$disallowedAncestor && 'header' === $landmark && self::isShellLandmarkBlock($name)) $shellMains[$documentScope] = $mainAncestors;
             $candidate = (!$includeCaptureEdges || 'header' === $area || 0 < count($stack)) && (!$disallowedAncestor || $edgeLandmark) && $area === $kind && (self::isShellLandmarkBlock($name) || ('footer' === $area && $hasShellWrapperContract && 'footer' === $footerClass));
             // Whether page content precedes the landmark inside its ancestors: a
             // block other than the enclosing openings started or ended before it.
@@ -1726,9 +1793,10 @@ final class ShellExtraction
                 $preceded = preg_match_all('/<!--\s*wp:/', $between) > count($stack) || 0 < preg_match_all('/<!--\s*\/wp:/', $between);
                 if ($preceded) $backdropIds = self::backdropAncestorIds($markup, $stack, $offset);
             }
-            if (!$selfClosing) $stack[] = array('document_edge' => $edgeLandmark && (array() !== $mainAncestors || $disallowedAncestor), 'offset' => $offset, 'inner_offset' => $offset + strlen($token['token']), 'tag_name' => $tagName, 'candidate' => $candidate, 'named_footer' => $candidate && $namedFooter, 'document_end' => $stack[0]['document_end'] ?? $documentEnds[$offset] ?? strlen($markup), 'main_ancestors' => $edgeLandmark ? array() : $mainAncestors, 'wrapper_contract_shell' => $candidate && $hasShellWrapperContract && 'footer' === $area && 'footer' === $footerClass, 'preceded' => $preceded, 'backdrop_ids' => $backdropIds, 'static_start_ids' => $candidate ? self::precedingStaticStartIds($index, $stack, $offset) : array(), 'anchor' => $anchor, 'class_name' => $className, 'variant_scope_classes' => $variantScopeClasses, 'variant_scope_shells' => $variantScopeShells);
+            if (!$selfClosing) $stack[] = array('document_edge' => $edgeLandmark && (array() !== $mainAncestors || $disallowedAncestor), 'offset' => $offset, 'inner_offset' => $offset + strlen($token['token']), 'tag_name' => $tagName, 'candidate' => $candidate, 'named_footer' => $candidate && $namedFooter, 'document_end' => $stack[0]['document_end'] ?? $documentEnds[$offset] ?? strlen($markup), 'main_ancestors' => $edgeLandmark ? array() : $mainAncestors, 'capture_document' => str_contains($attributes, CaptureEvidence::DOCUMENT_SCOPE), 'document_scope' => $documentScope, 'wrapper_contract_shell' => $candidate && $hasShellWrapperContract && 'footer' === $area && 'footer' === $footerClass, 'preceded' => $preceded, 'backdrop_ids' => $backdropIds, 'static_start_ids' => $candidate ? self::precedingStaticStartIds($index, $stack, $offset) : array(), 'anchor' => $anchor, 'class_name' => $className, 'variant_scope_classes' => $variantScopeClasses, 'variant_scope_shells' => $variantScopeShells);
         }
-        $rows = array_values(array_filter($rows, static fn(array $row): bool => array() === array_diff($row['main_ancestors'], $shellMains ?? array())));
+        $rows = array_values(array_filter($rows, static fn(array $row): bool => array() === array_diff($row['main_ancestors'], $shellMains[$row['document_scope']] ?? array())));
+        $rows = array_values(array_filter($rows, static fn(array $row): bool => !isset($row['followed_tail']) || self::endsWithOwnCopies($index, $row, $rows)));
         usort($rows, static fn(array $left, array $right): int => $left['offset'] <=> $right['offset']);
         // Block-tree ranges are either nested or disjoint. A same-area landmark
         // inside another belongs to that outer shell, not to a responsive variant.
@@ -1742,7 +1810,7 @@ final class ShellExtraction
             $outerEnd = $end;
         }
         $rows = $includeCaptureEdges ? $this->captureScopeEdges($index, $disjoint, $area) : $disjoint;
-        foreach ($rows as $variant => &$row) { unset($row['main_ancestors']); $row['variant'] = $variant; } unset($row);
+        foreach ($rows as $variant => &$row) { unset($row['main_ancestors'], $row['document_scope'], $row['followed_tail']); $row['variant'] = $variant; } unset($row);
         return $rows;
     }
 
@@ -2475,7 +2543,7 @@ final class ShellExtraction
      */
     private function sharesInlineShell(array $pages, array $applicable, array $clusterIndexes, array $candidates, string $area): bool
     {
-        $inlineShell = (bool) array_filter($clusterIndexes, fn(int $index): bool => (count($applicable) > 1 || empty($candidates[$index][0]['document_edge'])) && $this->hasLayoutAncestor(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($pages[$index]['canonical_block_markup']), $candidates[$index][0], $area));
+        $inlineShell = (bool) array_filter($clusterIndexes, fn(int $index): bool => (count($applicable) > 1 || empty($candidates[$index][0]['document_edge'])) && $this->hasLayoutAncestor($this->markupIndex($pages[$index]['canonical_block_markup']), $candidates[$index][0], $area));
         foreach ($clusterIndexes as $index) {
             if (!empty($candidates[$index][0]['device_document_bundle'])) return false;
             $variants = $this->scopedVariantLandmarks($pages[$index]['canonical_block_markup'], $area);
@@ -3130,7 +3198,7 @@ final class ShellExtraction
             // Main content, an existing part, or a block a binding blocks ends
             // the edge with content beyond it; the other area's landmark ends
             // it without.
-            if (str_contains($block, 'wp:template-part') || preg_match('/"tagName":"main"|<main\b/', $block)) { $contentFollows = true; break; }
+            if (str_contains($block, 'wp:template-part') || self::containsMainLandmark($block)) { $contentFollows = true; break; }
             if (preg_match('/"tagName":"' . $other . '"|<' . $other . '\b/', $block)) break;
             if ($this->runtimeBindingsInRanges($runtimeDeclarations, $page, array(array('offset' => $offset, 'length' => $range['length'])))['blocked']) { $contentFollows = true; break; }
             $edge[] = array('offset' => $offset, 'length' => $range['length'], 'identity' => self::edgeBlockIdentity($block), 'nested' => 0 < $depth);
@@ -3143,12 +3211,17 @@ final class ShellExtraction
 
     /**
      * Whether a block is chrome rather than page content: it carries site
-     * navigation, its own element is a dialog, drawer or hidden layer, or it
-     * holds no text or media at all (an overlay or scrim).
+     * navigation beside nothing but links and controls, its own element is a
+     * dialog, drawer or hidden layer, or it holds no text or media at all (an
+     * overlay or scrim). A region holding navigation beside its own copy, such
+     * as a page body opening with breadcrumbs, is page content.
      */
     private static function isOutOfFlowChrome(string $block): bool
     {
-        if (1 === preg_match('/<!--\s*wp:navigation\b/', $block)) return true;
+        if (1 === preg_match('/<!--\s*wp:navigation\b/', $block)) {
+            $rest = preg_replace('/<!--\s*\/?wp:navigation(?:-[a-z]+)?\b.*?-->/s', '', $block) ?? $block;
+            return self::hasEmptyContent(preg_replace('#<(a|button)\b[^>]*>.*?</\1\s*>#is', '', $rest) ?? $rest);
+        }
         $html = preg_replace('/<!--.*?-->/s', '', $block) ?? '';
         if (1 !== preg_match('/<([a-z][a-z0-9-]*)\b([^>]*)>/i', $html, $tag)) return false;
         if (self::hasEmptyContent($block)) return true;
@@ -3370,18 +3443,31 @@ final class ShellExtraction
         }
         $capturedCount = count(array_filter($pages, static fn(array $page): bool => empty($page['synthetic'])));
         $invariant = $capturedCount >= 2 && count($invariant) === $capturedCount && 1 === count(array_unique(array_map(self::frameIdentity(...), $invariant))) ? $invariant : array();
+        // A header that some routes render bare at the top level and others
+        // inside a wrapper is inline only because of that wrapper. On those
+        // routes the header leading the page or its sole-child wrapper chain
+        // bounds the content, as it does when a top-level header leaves pages.
+        $placements = array();
+        foreach ($pages as $page) {
+            if (!empty($page['synthetic'])) continue;
+            foreach (self::blockNodes(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex((string) ($page['canonical_block_markup'] ?? ''))) as $node) {
+                if ('template-part' === $node['name'] && preg_match('/"slug":"([^"]+)"/', $node['attributes'], $match) && 'header' === ($areas[$match[1]] ?? null)) $placements[$match[1]][null === $node['parent'] ? 'bare' : 'wrapped'] = true;
+            }
+        }
+        $mixedHeaders = array_keys(array_filter($placements, static fn(array $kinds): bool => 2 === count($kinds)));
         $frames = array();
         $split = array();
         foreach ($pages as $index => $page) {
             if (!empty($page['synthetic'])) continue;
-            $frame = $this->shellFrame((string) ($page['canonical_block_markup'] ?? ''), $areas) ?? ($invariant[$index] ?? null);
+            $leadingHeader = (bool) array_filter($mixedHeaders, static fn(string $slug): bool => str_contains((string) ($page['canonical_block_markup'] ?? ''), '"slug":"' . $slug . '"'));
+            $frame = $this->shellFrame((string) ($page['canonical_block_markup'] ?? ''), $areas, false, true, $leadingHeader) ?? ($invariant[$index] ?? null);
             if (null === $frame) continue;
             $ranges = array(array('offset' => 0, 'length' => strlen($frame['opening'])), array('offset' => strlen($page['canonical_block_markup']) - strlen($frame['closing']), 'length' => strlen($frame['closing'])));
             $found = $this->runtimeBindingsInRanges($runtimeDeclarations, $page, $ranges);
             // A route-owned footer with a runtime binding stays page content;
             // the header frame can still move without it.
             if (($found['blocked'] || array() !== $found['refs']) && !empty($frame['route_footer'])) {
-                $frame = $this->shellFrame((string) $page['canonical_block_markup'], $areas, false, false);
+                $frame = $this->shellFrame((string) $page['canonical_block_markup'], $areas, false, false, $leadingHeader);
                 if (null === $frame) continue;
                 $ranges = array(array('offset' => 0, 'length' => strlen($frame['opening'])), array('offset' => strlen($page['canonical_block_markup']) - strlen($frame['closing']), 'length' => strlen($frame['closing'])));
                 $found = $this->runtimeBindingsInRanges($runtimeDeclarations, $page, $ranges);
@@ -3707,7 +3793,7 @@ final class ShellExtraction
      * @param array<string,string> $areas Inline shell part slug to its area.
      * @return array{opening:string,closing:string,content:string,route_footer?:true}|null
      */
-    private function shellFrame(string $markup, array $areas, bool $allowInvariantChain = false, bool $foldRouteFooter = true): ?array
+    private function shellFrame(string $markup, array $areas, bool $allowInvariantChain = false, bool $foldRouteFooter = true, bool $allowLeadingHeader = false): ?array
     {
         $nodes = self::blockNodes(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup));
         if (array() === $nodes) return null;
@@ -3741,6 +3827,8 @@ final class ShellExtraction
             // A footer at the end of a sole-child wrapper chain also has an
             // unambiguous content gap, provided other routes prove that frame.
             $chain = $allowInvariantChain && isset($positions['footer']) && !isset($positions['header']) && $positions['footer'] === count($siblings) - 1 && null !== $parent;
+            // So does a header leading the page or such a chain, where allowed.
+            $chain = $chain || ($allowLeadingHeader && isset($positions['header']) && !isset($positions['footer']) && 0 === $positions['header']);
             for ($up = $parent; $chain && null !== $up; $up = $nodes[$up]['parent']) {
                 $peers = null === $nodes[$up]['parent'] ? self::topLevelNodeIds($nodes) : $nodes[$nodes[$up]['parent']]['children'];
                 if (1 !== count($peers) || 'group' !== $nodes[$up]['name']) $chain = false;
@@ -4179,7 +4267,7 @@ final class ShellExtraction
         if (1 !== preg_match('/(?:' . preg_quote(CaptureEvidence::ATTRIBUTE_PREFIX, '/') . '[a-z][a-z0-9_-]{0,63}-document|' . preg_quote(CaptureEvidence::DESKTOP_ONLY_CLASS, '/') . '|' . preg_quote(CaptureEvidence::MOBILE_ONLY_CLASS, '/') . '|site-document-variant-[a-z][a-z0-9_-]{0,31})/', $markup)) {
             return false;
         }
-        return array() !== $this->nestedLandmarkCandidates(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup), '', $area);
+        return array() !== $this->documentLandmarks($markup, $area);
     }
 
     /**
@@ -4362,7 +4450,7 @@ final class ShellExtraction
     private function scopedVariantLandmarks(string $markup, string $area): ?array
     {
         $scoped = array();
-        foreach ($this->nestedLandmarkCandidates(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup), '', $area) as $row) {
+        foreach ($this->documentLandmarks($markup, $area) as $row) {
             $class = self::responsiveVariantClass($row);
             if (null === $class) return null;
             $scoped[$class][] = $row;
@@ -4619,6 +4707,34 @@ final class ShellExtraction
         return 'group' === $name || str_ends_with($name, '/scroll-state');
     }
 
+    /**
+     * A named footer followed only by its responsive copies still ends the
+     * page: a desktop copy and a mobile copy of one footer, each in its own
+     * visibility wrapper. Every block after it must sit inside a later
+     * candidate with the same identity, or be a wrapper around one.
+     *
+     * @param array<string,mixed> $row
+     * @param list<array<string,mixed>> $rows
+     */
+    private static function endsWithOwnCopies(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $row, array $rows): bool
+    {
+        [$from, $to] = $row['followed_tail'];
+        $copies = array_filter($rows, static fn(array $copy): bool => $copy['document_scope'] === $row['document_scope'] && $copy['offset'] >= $from && $copy['offset'] < $to && $copy['identity_markup'] === $row['identity_markup']);
+        if (array() === $copies) return false;
+        $ends = array();
+        foreach ($index->ranges() as $range) $ends[$range['offset']] = $range['offset'] + $range['length'];
+        foreach ($index->tokens() as $token) {
+            if ($token['closing'] || $token['offset'] < $from || $token['offset'] >= $to) continue;
+            foreach ($copies as $copy) {
+                $copyEnd = $copy['offset'] + $copy['length'];
+                if ($token['offset'] >= $copy['offset'] && $token['offset'] < $copyEnd) continue 2;
+                if ($token['offset'] < $copy['offset'] && ($ends[$token['offset']] ?? 0) >= $copyEnd) continue 2;
+            }
+            return false;
+        }
+        return true;
+    }
+
     /** An element named footer by one of its classes or by its id. */
     private static function footerAreaFromName(string $className, string $anchor): ?string
     {
@@ -4626,7 +4742,7 @@ final class ShellExtraction
         // of the authored landmark name (block JSON has already been decoded).
         $anchor = preg_replace('/' . preg_quote(CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX, '/') . '[a-z][a-z0-9_-]*$/', '', $anchor) ?? $anchor;
         foreach (preg_split('/\s+/', trim($className . ' ' . $anchor)) ?: array() as $class) {
-            if (in_array(strtolower($class), array('footer', 'site-footer', 'widget-footer', 'colophon', 'site-info'), true)) return 'footer';
+            if (in_array(strtolower($class), array('footer', 'site-footer', 'page-footer', 'widget-footer', 'colophon', 'site-info'), true)) return 'footer';
         }
         return null;
     }
@@ -4645,9 +4761,13 @@ final class ShellExtraction
     private static function withWordmarkRouteState(array $pages, array $assets): array
     {
         $properties = array('color', 'text-decoration', 'text-decoration-line', 'font-size', 'font-family', 'font-style', 'font-weight', 'letter-spacing', 'line-height', 'text-transform');
+        // A truncated analysis leaves the pages as they are, so neither stops
+        // short of the rule limit nor walks the stylesheets past it: every
+        // scanned selector is retained, so scanning one more than the limit
+        // is exactly when the rule limit would truncate.
         $analysis = (new \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer())->analyze(
             array_values(array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))),
-            '', array('*'), 4000000, 50000, 100000, 16
+            '', array('*'), 4000000, 50000, 100000, 16, null, 50000
         );
         if ($analysis['truncated']) return $pages;
         $entry = null;
@@ -4661,7 +4781,7 @@ final class ShellExtraction
         $subjectIndex = \Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::build($analysis['rules']);
         $visibility = (new \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer())->analyze(
             array_values(array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))),
-            '', array('display'), 4000000, 50000, 100000, 16
+            '', array('display'), 4000000, 50000, 100000, 16, null, 50000
         );
         if ($visibility['truncated']) return $pages;
         $visibilityIndex = \Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::build($visibility['rules']);

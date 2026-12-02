@@ -149,8 +149,8 @@ final class RouteStateProjector
      * Compare the same single-link item across captures. Only a demonstrated
      * current/resting pair can own a binding; unrelated label differences remain
      * authored content. Retained labels bind attributes; ordinary navigation
-     * labels bind descendant inline paint, leaving anchor projection unchanged.
-     * The binding travels with labelMarkup or navigation-link label HTML.
+     * labels bind inline paint on the link and its descendants. A plain header
+     * run only rests, since its links have no navigation render hook.
      */
     private static function bindRetainedLabels(array $files, string $entryPath): array
     {
@@ -162,8 +162,25 @@ final class RouteStateProjector
             if ('html' !== ($file['kind'] ?? null) || !is_string($file['content'] ?? null) || !preg_match('/<nav\b|<header\b|\brole=["\']?(?:navigation|banner)\b/i', $file['content'])) continue;
             $document = HtmlSerialization::parseFragment($file['content']);
             $documents[$index] = $document;
-            // A header's run of links is a menu too, even outside a landmark.
-            foreach ((new DOMXPath($document))->query('//*[self::nav or @role="navigation" or self::header or @role="banner"]//a[@href]') ?: array() as $link) {
+            $xpath = new DOMXPath($document);
+            // A menu is keyed by its place among the navigation landmarks of
+            // its own capture document and chrome region, not its absolute
+            // path: a route that wraps the same header (a sticky or pinned
+            // layer) still holds the same menu, and a route's own body
+            // navigation does not shift a later document's header menu.
+            $menuKeys = new \SplObjectStorage();
+            $ordinals = array();
+            foreach ($xpath->query('//*[self::nav or @role="navigation"]') ?: array() as $landmark) {
+                if (!$landmark instanceof DOMElement) continue;
+                $scope = $xpath->query('ancestor::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '][1]', $landmark)?->item(0);
+                $scope = $scope instanceof DOMElement ? (int) $xpath->evaluate('count(preceding::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '])', $scope) : -1;
+                $chrome = $xpath->query('ancestor::*[self::header or self::footer or @role="banner" or @role="contentinfo"][not(ancestor::main or ancestor::article)][1]', $landmark)?->item(0);
+                $region = $scope . ':' . (!$chrome instanceof DOMElement ? 'body' : ('footer' === strtolower($chrome->tagName) || 'contentinfo' === SourceDom::role($chrome) ? 'footer' : 'header'));
+                $ordinals[$region] = ($ordinals[$region] ?? -1) + 1;
+                $menuKeys[$landmark] = $region . ':' . $ordinals[$region] . ':' . strtolower($landmark->tagName);
+            }
+            // A header's run of links is a menu too, even outside a navigation landmark.
+            foreach ($xpath->query('//*[self::nav or @role="navigation" or self::header or @role="banner"]//a[@href]') ?: array() as $link) {
                 if (!$link instanceof DOMElement) continue;
                 $label = $link;
                 while ($label->parentNode instanceof DOMElement && !self::isNavigationLandmark($label->parentNode) && 'label' !== strtolower($label->tagName) && 1 === $label->parentNode->getElementsByTagName('a')->length) $label = $label->parentNode;
@@ -179,8 +196,12 @@ final class RouteStateProjector
                 // Translation and authored content are not route state. Peers
                 // must keep the same link text as well as structural ownership.
                 $href = trim($link->getAttribute('href'));
-                if ('' === $href || ArtifactPath::namesSection($href) || str_starts_with($href, '//') || preg_match('~^[a-z][a-z0-9+.-]*:~i', $href)) continue;
-                $target = ArtifactPath::resolveRelativePath(ltrim($href, '/'), str_starts_with($href, '/') ? $entryPath : (string) ($file['path'] ?? ''));
+                if ('' === $href || ArtifactPath::namesSection($href) || str_starts_with($href, '//')) continue;
+                // An absolute URL names a route outside the capture: the item
+                // never targets its own route, yet still rests like its peers.
+                $absolute = 1 === preg_match('~^https?://~i', $href);
+                if (!$absolute && preg_match('~^[a-z][a-z0-9+.-]*:~i', $href)) continue;
+                $target = $absolute ? $href : ArtifactPath::resolveRelativePath(ltrim($href, '/'), str_starts_with($href, '/') ? $entryPath : (string) ($file['path'] ?? ''));
                 $navigation = $link->parentNode;
                 while ($navigation instanceof DOMElement && !self::isNavigationLandmark($navigation)) $navigation = $navigation->parentNode;
                 $landmark = $navigation instanceof DOMElement;
@@ -190,7 +211,7 @@ final class RouteStateProjector
                     $navigation = $label->parentNode;
                     if (!$navigation instanceof DOMElement || $navigation->getElementsByTagName('a')->length < 3) continue;
                 }
-                $menu = (string) $navigation->getNodePath();
+                $menu = (string) ($menuKeys[$navigation] ?? $navigation->getNodePath());
                 // A dialog's role="navigation" menu keeps its own markup rather
                 // than lowering as navigation links (a <nav> still lowers as
                 // core/navigation), so its links carry their route state like a label.
@@ -209,17 +230,18 @@ final class RouteStateProjector
         foreach ($groups as $rows) {
             // Explicit state owns the menu. Href inference is only a candidate:
             // every capture must have at most one self-targeting peer, and the
-            // same item's descendant paint must demonstrate a stable pair.
+            // same item's inline paint must demonstrate a stable pair.
             $menuRows = $menus[$rows[0]['menu']];
-            if (!array_filter($menuRows, static fn(array $menu): bool => $menu['explicit'] || $menu['self'] > 1)
-                && self::hasSelfTargetPaintPair($rows)) {
+            $inferredCurrent = !array_filter($menuRows, static fn(array $menu): bool => $menu['explicit'] || $menu['self'] > 1)
+                && self::hasSelfTargetPaintPair($rows);
+            if ($inferredCurrent) {
                 foreach ($rows as &$row) $row['current'] = $row['self'];
                 unset($row);
             }
             $resting = array_values(array_filter($rows, static fn(array $row): bool => !$row['current']));
             $selected = array_values(array_filter($rows, static fn(array $row): bool => $row['current']));
             if (array() === $resting || array() === $selected) continue;
-            foreach ($rows[0]['nodes'] as $position => $unused) {
+            foreach ($rows[0]['nodes'] as $position => $sourceNode) {
                 $names = array();
                 foreach ($rows as $row) foreach ($row['nodes'][$position]->attributes as $attr) $names[$attr->name] = true;
                 $binding = array('rest' => array(), 'current' => array());
@@ -234,9 +256,11 @@ final class RouteStateProjector
                             $restingItem['current'] += $restingState['current'];
                         }
                     }
-                    // Ordinary links already project anchor classes; inline
-                    // paint, on the link or inside it, needs this binding.
-                    if (!$rows[0]['retained'] && 'style' !== $name) continue;
+                    // Explicitly marked navigation anchors already project
+                    // their paint as scoped current-item CSS. Only bind the
+                    // anchor itself when its paint was the current-state cue.
+                    if (!$rows[0]['retained'] && ('style' !== $name
+                        || (!$inferredCurrent && 'a' === strtolower($sourceNode->tagName)))) continue;
                     $values = static function (array $peers) use ($position, $name): array {
                         return array_values(array_unique(array_map(static fn(array $row): ?string => $row['nodes'][$position]->hasAttribute($name) ? $row['nodes'][$position]->getAttribute($name) : null, $peers), SORT_REGULAR));
                     };
@@ -472,7 +496,8 @@ final class RouteStateProjector
      * on others is route state. When its own link does not name exactly the
      * captures that mark it (a URL-less dropdown toggle, a section parent that
      * stays current on its child pages), the served URL cannot re-derive it, so
-     * every capture's copy of the item records the captures that marked it.
+     * every capture's copy of the item records the captures that marked it:
+     * none, for an item a marking navigation never marks.
      * An item is the same item across captures at the same position in the
      * same-ordered navigation, with the same label. A navigation is a `<nav>`,
      * a `role="navigation"` landmark, or a WAI-ARIA `menu`/`menubar` list
@@ -490,8 +515,14 @@ final class RouteStateProjector
             $document = HtmlSerialization::parseFragment($file['content']);
             $documents[$index] = $document;
             $xpath = new DOMXPath($document);
-            foreach ($xpath->query('//*[' . self::NAVIGATION_ROOT . '][not(ancestor::*[' . self::NAVIGATION_ROOT . '])]') ?: array() as $position => $navigation) {
+            $positions = array();
+            foreach ($xpath->query('//*[' . self::NAVIGATION_ROOT . '][not(ancestor::*[' . self::NAVIGATION_ROOT . '])]') ?: array() as $navigation) {
                 if (!$navigation instanceof DOMElement) continue;
+                // Navigations count within their captured document: a page's own
+                // navigations in one document do not shift the next one's chrome.
+                $scope = $xpath->query('ancestor::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '][1]', $navigation)?->item(0);
+                $scope = $scope instanceof DOMElement ? (int) $xpath->evaluate('count(preceding::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '])', $scope) : -1;
+                $position = $scope . ':' . ($positions[$scope] = ($positions[$scope] ?? -1) + 1);
                 $root = (string) $navigation->getNodePath();
                 foreach ($xpath->query('.//li | .//a[not(ancestor::li)]', $navigation) ?: array() as $item) {
                     if (!$item instanceof DOMElement) continue;
@@ -516,12 +547,17 @@ final class RouteStateProjector
                     }
                     if (null === $link) continue;
                     $key = $position . substr((string) $item->getNodePath(), strlen($root)) . ':' . trim((string) preg_replace('/\s+/', ' ', $link->textContent));
-                    $items[$key][$index] = array('node' => $item, 'current' => $current, 'href' => trim($link->getAttribute('href')), 'classes' => $link->getAttribute('class'), 'section' => $item !== $link && null !== $xpath->query('.//ul | .//ol | .//*[@role="menu"]', $item)?->item(0));
+                    $items[$key][$index] = array('navigation' => $position, 'node' => $item, 'current' => $current, 'href' => trim($link->getAttribute('href')), 'classes' => $link->getAttribute('class'), 'section' => $item !== $link && null !== $xpath->query('.//ul | .//ol | .//*[@role="menu"]', $item)?->item(0));
                     if ($boxed) $items[$key][$index]['current'] = false;
                 }
             }
         }
         $route = static fn(string $path): string => trim((string) preg_replace('~(?:^|/)index(?:\.html?)?$|\.html?$~i', '', ArtifactPath::stripQueryAndFragment($path)), '/');
+        // A navigation that marks its served item in some capture marks it in
+        // every capture: an item it never marks is never current, even on the
+        // route its own link names (a store's Home on the front page).
+        $marking = array();
+        foreach ($items as $rows) foreach ($rows as $row) if ($row['current']) $marking[$row['navigation']] = true;
         $changed = array();
         foreach ($items as $rows) {
             // A URL-less submenu parent whose own link reads differently by
@@ -535,16 +571,17 @@ final class RouteStateProjector
                 }
             }
             $current = array_keys(array_filter($rows, static fn(array $row): bool => $row['current']));
-            if (array() === $current || count($current) === count($rows)) continue;
-            $named = array();
+            if (count($current) === count($rows) || (array() === $current && !isset($marking[$first['navigation']]))) continue;
+            $named = array(); $targeted = false;
             foreach ($rows as $index => $row) {
                 $path = (string) ($files[$index]['path'] ?? '');
                 $href = $row['href'];
                 if ('' === $href || ArtifactPath::namesSection($href) || str_starts_with($href, '//') || preg_match('~^[a-z][a-z0-9+.-]*:~i', $href)) continue;
                 $target = str_starts_with($href, '/') ? ltrim($href, '/') : ArtifactPath::resolveRelativePath($href, $path);
                 if ($route($target) === $route($path)) $named[] = $index;
+                $targeted = $targeted || $route($target) === $route($path) || ArtifactPath::targetsDocument($href, $path);
             }
-            if ($named === $current) continue;
+            if (array() === $current ? !$targeted : $named === $current) continue;
             $sources = (string) json_encode(array_values(array_map(static fn(int $index): string => (string) ($files[$index]['path'] ?? ''), $current)), JSON_UNESCAPED_SLASHES);
             foreach ($rows as $index => $row) {
                 $row['node']->setAttribute(self::CURRENT_SOURCES_ATTRIBUTE, $sources);

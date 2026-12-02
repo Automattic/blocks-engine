@@ -502,6 +502,13 @@ final class AuthorSelectorProjector
         if ( array() === $matches ) {
             return $arms;
         }
+        // The figure arm already gave those images' box to their core/image
+        // figure. The authored arm kept for the other matches (an image left
+        // in a responsive-media block) must not also reach the figure's own
+        // <img>: a positioned leaf would collapse its figure to no height.
+        $figureLeafExclusion = array() === $figureArms
+            ? ''
+            : ':not(:where(' . implode(',', array_map(static fn (string $path): string => '.wp-block-image' . $path, NativeImageLeafPresentation::LEAF_PATHS)) . '))';
 
         $navigationRole = $this->projectNavigationRoleSelector($selector, $parsed, $matches, $context);
         if ( null !== $navigationRole ) {
@@ -509,7 +516,7 @@ final class AuthorSelectorProjector
             return $arms;
         }
 
-        array_push($arms, ...$this->projectMarkerCarriers($selector, $parsed, $matches, $context, $controlWrapper, $subjectArms, $semanticSubjectArms));
+        array_push($arms, ...$this->projectMarkerCarriers($selector, $parsed, $matches, $context, $controlWrapper, $subjectArms, $semanticSubjectArms, $figureLeafExclusion));
         return $arms;
     }
 
@@ -1078,7 +1085,7 @@ final class AuthorSelectorProjector
      * @param array<int, DOMElement> $matches
      * @return array<int, string>
      */
-    private function projectMarkerCarriers(string $selector, array $parsed, array $matches, AuthorStylesheetProjectionContext $context, bool $controlWrapper, bool $subjectArms, bool $semanticSubjectArms): array
+    private function projectMarkerCarriers(string $selector, array $parsed, array $matches, AuthorStylesheetProjectionContext $context, bool $controlWrapper, bool $subjectArms, bool $semanticSubjectArms, string $authoredArmExclusion = ''): array
     {
         $arms = array();
         $controls = array();
@@ -1157,7 +1164,7 @@ final class AuthorSelectorProjector
                     ? self::NAVIGATION_TOGGLE_CHROME_EXCLUSION
                     : ':where(.' . AuthorStylesheetProjector::SUPERSEDED_MENU_TOGGLE_CLASS . ')';
             }
-            return array($this->rewriteSourceTagTypes($selector, $parsed, $context, $insertion . self::sourceResolvedSiblingExclusion($parsed)));
+            return array($this->rewriteSourceTagTypes($selector, $parsed, $context, $insertion . $authoredArmExclusion . self::sourceResolvedSiblingExclusion($parsed)));
         }
         $projectedMarkers = array_merge($controls, $semanticLeaves, $richTextLeaves);
         // Shared stylesheets are projected once per document into that
@@ -1196,7 +1203,7 @@ final class AuthorSelectorProjector
                 $selector,
                 $parsed,
                 $context,
-                ( array() === $exclusion ? '' : ':not(:where(' . implode(',', $exclusion) . '))' ) . ( $supersededToggles ? self::NAVIGATION_TOGGLE_CHROME_EXCLUSION : '' )
+                ( array() === $exclusion ? '' : ':not(:where(' . implode(',', $exclusion) . '))' ) . $authoredArmExclusion . ( $supersededToggles ? self::NAVIGATION_TOGGLE_CHROME_EXCLUSION : '' )
                     . ( in_array('.' . self::SEMANTIC_ROLE_CLASS, $exclusion, true) ? '' : self::sourceResolvedSiblingExclusion($parsed) )
             );
         }

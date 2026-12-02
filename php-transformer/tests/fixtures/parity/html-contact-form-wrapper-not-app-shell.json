@@ -27,7 +27,7 @@
   "expect": [
     { "path": "status", "assert": "equals", "value": "success" },
     { "path": "serialized_blocks", "assert": "contains", "value": "<!-- wp:columns {\"className\":\"contact-content\"} -->" },
-    { "path": "serialized_blocks", "assert": "contains", "value": "<!-- wp:column {\"className\":\"contact-sidebar\"} -->" },
+    { "path": "serialized_blocks", "assert": "contains", "value": "<!-- wp:column {\"className\":\"contact-sidebar\",\"metadata\":{\"name\":\"Aside\"}} -->" },
     { "path": "serialized_blocks", "assert": "not_contains", "value": "<!-- wp:html {\"content\":\"\\u003csection class=\\u0022contact-content" },
     { "path": "serialized_blocks", "assert": "contains", "value": "<form class=\"contact-form\" action=\"/contact\" method=\"post\">" },
     { "path": "serialized_blocks", "assert": "contains", "value": "<textarea id=\"message\" name=\"message\"></textarea>" },

@@ -23,7 +23,7 @@ final class IntrinsicVisualMediaHeight
             }
             $family = ResponsivePropertyFamily::of($property);
             if ( array() !== $this->sourceStyleResolutionState->conditionalRules()
-                && $this->styleResolver->hasConditionalStyleFamily($element, $family)
+                && $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, $family)
                 && ! $this->styleResolver->inlineStyle()->inlineOwnsResponsiveProperty($property, $family, $inline)
             ) {
                 continue;

@@ -45,4 +45,25 @@ foreach ( array( 'rgb(0, 0, 0)' => true, 'rgba(0, 0, 0, 0)' => false, 'rgb(0 0 0
     $assert($survives === str_contains($markup, 'underlay fill'), $color . ' underlay ' . ($survives ? 'survives' : 'drops'));
 }
 
+// A gradient paints when any one of its stops does. Wix section backgrounds
+// paint a pastel glow through an ancestor `--bg-gradient` whose radial stops
+// fade to `rgba(r,g,b,0)`: that fade-out stop must not make the whole
+// gradient read as transparent and drop the underlay. A gradient whose every
+// stop is transparent still paints nothing.
+$glow = 'radial-gradient(circle at 4% 7%, rgba(0,158,160,0.25) 0%, 11.55%, rgba(0,158,160,0) 35%), radial-gradient(circle at 93% 10%, rgba(250,170,99,0.25) 0%, rgba(250,170,99,0) 35%)';
+foreach ( array( $glow => true, 'linear-gradient(to right, transparent, #0000)' => false, 'radial-gradient(circle, rgba(0,0,0,0) 0%, rgba(0,0,0,0) 50%)' => false ) as $gradient => $survives ) {
+    $result = ( new HtmlTransformer() )->transform(
+        '<style>#sec{--bg-gradient:' . $gradient . ';--bg-overlay-color:rgba(0,0,0,0);position:relative} .underlay{background-color:var(--bg-overlay-color);background-image:var(--bg-gradient)} .layers{position:absolute;inset:0;overflow:hidden} .layers .fill{width:100%;height:100%;position:absolute;top:0}</style>'
+        . '<section id="sec"><div class="layers"><div class="underlay fill"></div></div><div><h2>Upcoming Events</h2><p>Text here.</p></div></section>'
+    )->toArray();
+    $markup = (string) ($result['serialized_blocks'] ?? '');
+    $assert($survives === str_contains($markup, 'underlay fill'), $gradient . ' underlay ' . ($survives ? 'survives' : 'drops'));
+    if ( $survives ) {
+        $css = implode("\n", array_column(array_filter($result['assets'], static fn (array $asset): bool => 'css' === $asset['kind']), 'content'));
+        $assert(str_contains($css, '--bg-gradient:' . $gradient), 'the section keeps the gradient it paints through its underlay');
+        $assert(str_contains($css, 'background-image:var(--bg-gradient)'), 'the underlay keeps painting the inherited gradient');
+        $assert('pass' === ($result['source_reports']['wp_block_validity']['status'] ?? ''), 'the underlay group stays editor-valid');
+    }
+}
+
 echo "Empty CSS-sized paint passed.\n";

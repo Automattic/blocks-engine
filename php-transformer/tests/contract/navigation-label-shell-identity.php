@@ -147,7 +147,8 @@ foreach (array('label', 'url') as $difference) {
 // (#7637), in a <nav> or in a plain run of links inside <header>. The shared
 // header rests every link; native navigation wears the current paint again.
 $restPaint = 'color:#fff;text-align:center;border:2px solid #223';
-$currentPaint = 'color:#223;background-color:#fff;border:2px solid #fff';
+$currentPaint = "color:#223;background-color:#fff;border:2px\tsolid\t#fff";
+$paintedNavigationLinks = array();
 foreach (array('nav', 'div') as $runTag) {
     $paintFiles = array();
     foreach (array('index.html' => 'Home', 'about/index.html' => 'About', 'contact/index.html' => 'Contact') as $path => $title) {
@@ -169,9 +170,11 @@ foreach (array('nav', 'div') as $runTag) {
     preg_match_all('/<!-- wp:navigation-link (\{.*?\}) \/-->/s', $paintMenu, $paintLinks);
     $assert(3 === count($paintLinks[1]), 'The painted run lowers to three navigation links.');
     foreach ($paintLinks[1] as $json) {
-        $anchorPresentation = json_decode($json, true)['metadata']['blocksEngineNavigationAnchor'] ?? array();
+        $attrs = json_decode($json, true);
+        $anchorPresentation = $attrs['metadata']['blocksEngineNavigationAnchor'] ?? array();
         $assert(!str_contains((string) ($anchorPresentation['style'] ?? ''), 'background-color'), 'Each shared navigation link rests.');
-        $assert($currentPaint === ($anchorPresentation['currentStyle'] ?? null), 'Each navigation link carries the paint its current route wears.');
+        $assert(str_replace("\t", ' ', $currentPaint) === ($anchorPresentation['currentStyle'] ?? null), 'Each navigation link carries the paint its current route wears, with valid border spacing.');
+        $paintedNavigationLinks[] = $attrs;
     }
 }
 
@@ -187,10 +190,16 @@ class WP_HTML_Tag_Processor
         libxml_clear_errors(); libxml_use_internal_errors($previous);
         $this->nodes = iterator_to_array((new DOMXPath($this->document))->query('//body//*'));
     }
-    public function next_tag(?string $tag = null): bool {
-        while (isset($this->nodes[++$this->position])) if (null === $tag || strtolower($tag) === strtolower($this->nodes[$this->position]->tagName)) return true;
+    public function next_tag(array $query = array()): bool {
+        while (isset($this->nodes[++$this->position])) {
+            $node = $this->nodes[$this->position];
+            if (isset($query['tag_name']) && strcasecmp($query['tag_name'], $node->tagName) !== 0) continue;
+            if (isset($query['class_name']) && !in_array($query['class_name'], explode(' ', $node->getAttribute('class')), true)) continue;
+            return true;
+        }
         return false;
     }
+    public function add_class(string $class): void { $this->set_attribute('class', trim($this->get_attribute('class') . ' ' . $class)); }
     public function get_tag(): string { return strtoupper($this->nodes[$this->position]->tagName); }
     public function get_attribute(string $name): ?string { $node = $this->nodes[$this->position]; return $node->hasAttribute($name) ? $node->getAttribute($name) : null; }
     public function set_attribute(string $name, string $value): void { $this->nodes[$this->position]->setAttribute($name, $value); }
@@ -206,7 +215,19 @@ function get_queried_object_id(): int { return 1; }
 function is_front_page(): bool { return '/' === $GLOBALS['served']; }
 function get_post_type(int $id): string { return 'page'; }
 function get_page_uri(int $id): string { return trim($GLOBALS['served'], '/'); }
+function safecss_filter_attr(string $css): string { return str_replace(array("\t", "\n", "\r"), '', $css); }
 eval(NavigationAnchorRuntime::retainedLabelSource());
+eval(NavigationAnchorRuntime::source());
+
+foreach ($paintedNavigationLinks as $attrs) {
+    foreach (array(false, true) as $current) {
+        $html = '<a class="wp-block-navigation-item__content"' . ($current ? ' aria-current="page"' : '') . '>Link</a>';
+        foreach ($filters['render_block_core/navigation-link'] as $filter) $html = $filter($html, array('attrs' => $attrs));
+        $assert(str_contains($html, $current ? 'border:2px solid #fff' : 'border:2px solid #223'), 'The navigation anchor runtime selects the right border without collapsing token gaps.');
+        $assert($current === str_contains($html, 'background-color:#fff'), 'Only the current navigation anchor gets the active background.');
+        $assert(!$current || !str_contains($html, 'text-align:center'), 'Current paint replaces, rather than merges with, the resting paint.');
+    }
+}
 
 $assert(3 === count($plan['pages']), 'All three route bodies are retained.');
 foreach (array('/' => 'Home', '/services' => 'Services', '/blog' => 'Blog') as $route => $expected) {

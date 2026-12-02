@@ -35,6 +35,17 @@ final class FormFallbackFindingBuilder
     {
         $controlElements = FormWorkflowControlInventory::elements($element, $this->metadataBuilder, $this->session);
         $controls = $this->metadataBuilder->controls($element, array(), $controlElements);
+        // A contact group's lone closing button submits it, so a provider
+        // maps it to the form's submit rather than a plain button.
+        $implicitSubmit = 'form' !== strtolower($element->tagName) ? $this->pseudoFormAnalyzer->implicitSubmitControl($element) : null;
+        if ( null !== $implicitSubmit ) {
+            $submitSelector = SourceDom::elementSelector($implicitSubmit);
+            foreach ( $controls as $index => $control ) {
+                if ( $submitSelector === ($control['selector'] ?? null) ) {
+                    $controls[$index]['type'] = 'submit';
+                }
+            }
+        }
         $layoutGraph ??= FormBuildScope::layoutGraph($element, null, $this->session->authorStyleAnalysis()->stylesheetAssets(true), $this->session->sourceStyleResolutionState()->formLayoutCss());
         $presentationBuilder = new FormPresentationGraphBuilder(
             fn (DOMElement $control, string $value): string => $this->context->resolvePresentationValue($control, $value),

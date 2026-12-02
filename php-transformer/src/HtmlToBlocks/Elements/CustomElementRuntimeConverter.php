@@ -47,7 +47,7 @@ final class CustomElementRuntimeConverter implements ElementConverter
             $disposition = WrapperDecision::unprovenCustomElement(
                 fn (): bool => $this->renderNeutral->isEmptyRenderNeutralConfiguredHost($element),
                 fn (): bool => $this->renderNeutral->isRenderNeutralWrapper($element, true, true),
-                fn (): bool => $this->styleResolver->isDisplayNoneAtEveryViewport($element)
+                fn (): bool => $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport($element)
             );
             if ( in_array($disposition->reason, array( 'empty_render_neutral_configured_host', 'paint_free_runtime_placeholder' ), true) ) {
                 $omit = $disposition->isDrop();

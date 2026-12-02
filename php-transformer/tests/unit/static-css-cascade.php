@@ -83,7 +83,7 @@ $resolvedAuthorColor = static function (string $html, string $css, string $xpath
         ( new StylesheetAnalysisComposer($resolver, $analysisCache) )->composedStyleAnalysis(array( $css ))
     );
 
-    return $resolver->declaredPresentation($element, 'color')->resolvedValue();
+    return $resolver->conditionalStyle()->declaredPresentation($element, 'color')->resolvedValue();
 };
 
 $page = '<html><body><footer class="site-footer"><div class="col"><ul><li><a href="#">Link</a></li></ul></div></footer><nav class="main-nav">nav</nav></body></html>';

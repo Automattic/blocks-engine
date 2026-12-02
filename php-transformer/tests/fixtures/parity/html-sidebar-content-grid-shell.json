@@ -29,6 +29,6 @@
     { "path": "blocks.0.innerBlocks", "assert": "count", "count": 3 },
     { "path": "serialized_blocks", "assert": "not_contains", "value": "<!-- wp:html" },
     { "path": "serialized_blocks", "assert": "contains", "value": "<!-- wp:columns {\"className\":\"layout\"} -->" },
-    { "path": "serialized_blocks", "assert": "contains", "value": "<!-- wp:column {\"className\":\"sidebar\"} -->" }
+    { "path": "serialized_blocks", "assert": "contains", "value": "<!-- wp:column {\"className\":\"sidebar\",\"metadata\":{\"name\":\"Aside\"}} -->" }
   ]
 }
