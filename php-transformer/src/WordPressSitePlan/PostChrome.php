@@ -34,11 +34,11 @@ final class PostChrome
     private array $relatedSectionProjections = array();
 
     /**
-     * Each post's related sections, keyed by its markup and the shared
-     * identities that lead a section. Indexed once per group rather than
-     * once per post and shared heading.
+     * Each post's related sections, keyed by shared section identities,
+     * then by post markup. Indexed once per group rather than once per
+     * post and shared heading.
      *
-     * @var array<string,array{index:\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex,sections:list<array{owner:array{offset:int,length:int},section:array{heading:string,items:list<array{offset:int,length:int}>}}>}>
+     * @var array<string,array<string,array{index:\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex,sections:list<array{owner:array{offset:int,length:int},section:array{heading:string,items:list<array{offset:int,length:int}>}}>}>>
      */
     private array $peerSections = array();
 
@@ -1260,17 +1260,17 @@ final class PostChrome
      */
     private function peerSections(string $markup, array $shared, string $sharedKey, callable $sectionItems): array
     {
-        $key = hash('sha256', $markup) . ':' . $sharedKey;
-        if (!isset($this->peerSections[$key])) {
+        // PHP caches the hash on the string itself, so reuse the raw markup key.
+        if (!isset($this->peerSections[$sharedKey][$markup])) {
             $index = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup);
             $sections = array();
             foreach ($index->ranges() as $owner) {
                 $section = $sectionItems($index, $owner, $shared);
                 if (null !== $section) $sections[] = array('owner' => $owner, 'section' => $section);
             }
-            $this->peerSections[$key] = array('index' => $index, 'sections' => $sections);
+            $this->peerSections[$sharedKey][$markup] = array('index' => $index, 'sections' => $sections);
         }
-        return $this->peerSections[$key];
+        return $this->peerSections[$sharedKey][$markup];
     }
 
     /**
