@@ -36,4 +36,30 @@ foreach ($shims as $engine => $published) {
 }
 $assert(!str_contains($css, 'apex-atelier-weight-'), 'No shim ships under the long namespaced name.');
 
+// Real stylesheets carry tens of thousands of selectors, few of which name a
+// fold candidate. The fold proof must read the sheets once and weigh only the
+// selectors naming folded classes, unless the fold changes specificity.
+$unrelated = '';
+for ($i = 0; $i < 5000; ++$i) $unrelated .= '.site-' . $i . ' :is(.a,.b) > p{margin:' . $i . 'px}';
+$sheets = array($unrelated . '.be-a{color:red}.be-b{outline:0}');
+
+$folds = new ReflectionMethod(ClassPublisher::class, 'folds');
+$assert(
+    array('be-a' => 'be-a', 'be-b' => 'be-a') === $folds->invoke(null, array('be-a' => array(0, 1), 'be-b' => array(0, 1)), array('be-a' => 0, 'be-b' => 1), $sheets),
+    'An equal-carrier pair amid unrelated selectors still folds.'
+);
+
+$cascadeIndex = new ReflectionMethod(ClassPublisher::class, 'cascadeIndex');
+$index = $cascadeIndex->invoke(null, $sheets);
+$assert(5002 === count($index['selectors']), 'Every selector is read once: ' . count($index['selectors']));
+$proof = new ReflectionMethod(ClassPublisher::class, 'foldPreservesCascade');
+$assert($proof->invokeArgs(null, array(&$index, array('be-a' => 'x', 'be-b' => 'x'))), 'A weight-preserving fold is proven.');
+$weighed = array_keys($index['weights']);
+$assert(array(5000, 5001) === $weighed, 'Only the selectors naming folded classes are weighed: ' . count($weighed));
+
+// A specificity-changing fold still compares against every selector.
+$index = $cascadeIndex->invoke(null, array($unrelated . '.be-a.be-b{color:red}'));
+$assert($proof->invokeArgs(null, array(&$index, array('be-a' => 'x', 'be-b' => 'x'))), 'An uncontested compound can fold.');
+$assert(count($index['selectors']) === count($index['weights']), 'A weight-changing fold keeps the full pairwise proof.');
+
 echo "published-specificity-shim-width: ok\n";

@@ -85,7 +85,8 @@ final class RestingNavigation
                 }
             }
         }
-        $restingPeers = self::restingNavigationPeers($markup);
+        $restingSignatures = array();
+        $restingPeers = self::restingNavigationPeers($markup, $restingSignatures);
         $sharedLinkColors = array_keys(array_filter($linkColorCounts, static fn(int $count): bool => 1 < $linkCount && $linkCount - 1 === $count));
         $restingColorBySignature = array();
         foreach ($restingColorCountsBySignature as $signature => $counts) {
@@ -95,7 +96,7 @@ final class RestingNavigation
         $routeState = self::navigationRouteState($markup);
         $navigationIndex = -1; $submenuDepth = 0;
         $blockIndex = -1;
-        $markup = preg_replace_callback('/<!--\s*(?:\/wp:navigation-submenu|wp:(navigation(?:-link|-submenu)?)\s+(\{.*?\})\s*(\/)?)\s*-->/s', static function (array $match) use ($semanticIdentity, $stateCarrierCounts, $sharedLinkColors, $restingColorBySignature, $restingPeers, $routeState, &$navigationIndex, &$blockIndex, &$submenuDepth): string {
+        $markup = preg_replace_callback('/<!--\s*(?:\/wp:navigation-submenu|wp:(navigation(?:-link|-submenu)?)\s+(\{.*?\})\s*(\/)?)\s*-->/s', static function (array $match) use ($semanticIdentity, $stateCarrierCounts, $sharedLinkColors, $restingColorBySignature, $restingPeers, $restingSignatures, $routeState, &$navigationIndex, &$blockIndex, &$submenuDepth): string {
             if (!isset($match[1])) { $submenuDepth = max(0, $submenuDepth - 1); return $match[0]; }
             ++$blockIndex;
             if ('navigation' === $match[1]) { ++$navigationIndex; $submenuDepth = 0; }
@@ -153,6 +154,9 @@ final class RestingNavigation
                 $own = array_diff_key($attrs, array_flip(array('className', 'style', 'color', 'typography', 'anchor', 'anchorClassName')));
                 $attrs = array_merge($peer, $own);
                 $peerClasses = preg_split('/\s+/', trim((string) ($attrs['className'] ?? ''))) ?: array();
+                // Another item rests in exactly this item's classes, so they are
+                // a resting look of their own, not the route's repaint of the peer.
+                if (isset($restingSignatures[$navigationIndex . ':' . $depth][self::navigationClassSignature($classes)])) $peerClasses = array_values(array_filter($classes, static fn(string $class): bool => '' !== $class && !self::isCurrentPageClass($class)));
                 // A current item may swap arbitrary author utilities rather
                 // than name its state. Match the producer's structural proof:
                 // shared presentation plus missing resting classes identifies
@@ -435,7 +439,8 @@ final class RestingNavigation
      *
      * @return array<string,array<string,mixed>|false|null> false marks a level with a single link
      */
-    private static function restingNavigationPeers(string $markup): array
+    /** @param array<string,array<string,true>> $restingSignatures Class signatures of the resting items, by level. */
+    private static function restingNavigationPeers(string $markup, array &$restingSignatures = array()): array
     {
         $peers = array(); $index = -1; $groups = array(); $currentSignatures = array(); $depth = 0; $linkCounts = array();
         preg_match_all('/<!--\s*(\/)?wp:(navigation(?:-link|-submenu)?)(?:\s+(\{.*?\}))?\s*(\/)?-->/s', $markup, $matches, PREG_SET_ORDER);
@@ -459,6 +464,7 @@ final class RestingNavigation
                 $currentSignatures[$level][] = self::navigationClassSignature($classes);
                 continue;
             }
+            $restingSignatures[$level][self::navigationClassSignature($classes)] = true;
             $presentation = array_intersect_key($attrs, array_flip(array('className', 'style', 'color', 'typography')));
             if (is_string($presentation['className'] ?? null)) {
                 $classes = array_values(array_filter($classes, static fn(string $class): bool => !preg_match('/^blocks-engine-attribute-[a-f0-9]{6,}(?:-\d+)?$/', $class)));

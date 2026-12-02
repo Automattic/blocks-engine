@@ -76,7 +76,7 @@ final class CustomImageHostLowering implements ElementConverter
             || SourceDom::ancestorElement($host, 'button') instanceof DOMElement
             || $this->runtimeIslands->isRuntimeDomTarget($host)
             || array() !== $this->sourceElementDescription->interactiveAttributes($host)
-            || array() !== $this->session->authorSelectorProjectionState()->semanticMarkersForElement($host)) {
+            || $this->hasHostSemanticMarker($host)) {
             return null;
         }
         // Unknown host data may describe presentation that native media does
@@ -114,7 +114,7 @@ final class CustomImageHostLowering implements ElementConverter
             return null;
         }
         if ($this->hasCropFocusThatCoreImageCannotCarry($image)) {
-            $shape = $this->styleResolver->imageShapeDeclarations($image);
+            $shape = $this->styleResolver->imageBox()->imageShapeDeclarations($image);
             $position = CssValueInspector::carriableDeclarationValue((string) ($shape['object-position']['value'] ?? ''));
             if ('' !== $position) {
                 $carrier = $this->session->layoutGeometryState()->allocateCarrier('custom-host-image-position' . "\n" . $position);
@@ -152,6 +152,21 @@ final class CustomImageHostLowering implements ElementConverter
             $block['_native_custom_wrapper_hook'] = true;
         }
         return $block;
+    }
+
+    /**
+     * Author selector semantics that depend on the host itself. A marker placed
+     * only because an ancestor matched an attribute test (a captured device
+     * document's `[data-…] .host`) is a class on the host's own class list,
+     * which the retained host box keeps like any other class.
+     */
+    private function hasHostSemanticMarker(DOMElement $host): bool
+    {
+        $projections = $this->session->authorSelectorProjectionState();
+        return array() !== array_diff(
+            $projections->semanticMarkersForElement($host),
+            $projections->ancestorContextAttributeMarkers(SourceDom::sourceElementIdentity($host))
+        );
     }
 
     /**
@@ -198,7 +213,7 @@ final class CustomImageHostLowering implements ElementConverter
             || in_array($this->positionOf($image), array('absolute', 'fixed', 'sticky'), true)) {
             return false;
         }
-        $shape = $this->styleResolver->imageShapeDeclarations($image);
+        $shape = $this->styleResolver->imageBox()->imageShapeDeclarations($image);
         foreach (array('width', 'height') as $axis) {
             if ('100%' !== strtolower(trim(CssValueInspector::withoutImportant((string) ($shape[$axis]['value'] ?? ''))))) {
                 return false;
@@ -355,7 +370,7 @@ final class CustomImageHostLowering implements ElementConverter
 
     private function hasCropFocusThatCoreImageCannotCarry(DOMElement $image): bool
     {
-        $declarations = $this->styleResolver->imageShapeDeclarations($image);
+        $declarations = $this->styleResolver->imageBox()->imageShapeDeclarations($image);
         $scale = strtolower(CssValueInspector::withoutImportant((string) ($declarations['object-fit']['value'] ?? '')));
         if ( ! in_array($scale, array( 'cover', 'contain' ), true) ) {
             return false;

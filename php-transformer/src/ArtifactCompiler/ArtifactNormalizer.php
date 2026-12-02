@@ -26,6 +26,17 @@ final class ArtifactNormalizer
     public const CAPTURE_REPORT_ROLE = 'capture-report';
 
     public const DEFAULT_MAX_FILES = 500;
+
+    /** Labels the WHATWG Encoding Standard maps to windows-1252. */
+    private const WINDOWS_1252_LABELS = array('ansi_x3.4-1968', 'ascii', 'cp1252', 'cp819', 'csisolatin1', 'ibm819', 'iso-8859-1', 'iso-ir-100', 'iso8859-1', 'iso88591', 'iso_8859-1', 'iso_8859-1:1987', 'l1', 'latin1', 'us-ascii', 'windows-1252', 'x-cp1252');
+
+    private const UTF8_LABELS = array('unicode-1-1-utf-8', 'unicode11utf8', 'unicode20utf8', 'utf-8', 'utf8', 'x-unicode20utf8');
+
+    /** Windows-1252 code points for bytes 0x80-0x9F; unassigned bytes keep their C1 control, as browsers decode them. */
+    private const WINDOWS_1252_C1 = array(
+        0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8D, 0x017D, 0x8F,
+        0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D, 0x017E, 0x0178,
+    );
     public const DEFAULT_MAX_FILE_BYTES = 5242880;
     public const DEFAULT_MAX_TOTAL_BYTES = 52428800;
     public const MAX_FILES = 5000;
@@ -988,6 +999,13 @@ final class ArtifactNormalizer
 
             $binary = $this->looksBinary($decoded);
             $diagnostics = array();
+            if ( ! $binary ) {
+                $transcoded = $this->utf8Text($file, $path, $decoded) ?? $decoded;
+                if ( $transcoded !== $decoded ) {
+                    $decoded = $transcoded;
+                    $base64 = base64_encode($decoded);
+                }
+            }
             if ( ! $binary && is_string($file['content'] ?? null) && '' !== $file['content'] && $file['content'] !== $decoded ) {
                 $diagnostics[] = ArtifactDiagnostics::make('content_base64_preferred', 'info', 'Both content and content_base64 were provided; decoded content_base64 was used as the canonical payload.', array('path' => $path));
             }
@@ -1000,15 +1018,88 @@ final class ArtifactNormalizer
             return array('accepted' => false, 'content' => '', 'content_base64' => '', 'encoding' => 'text', 'binary' => false, 'bytes' => 0, 'diagnostics' => array(ArtifactDiagnostics::make('missing_file_payload', 'warning', 'An artifact file was ignored because it has no explicit text or base64 payload.', array('path' => $path))));
         }
         $content = $file[$contentKey];
-        $mimeType = $this->mimeType((string) ($file['mime_type'] ?? $file['mime'] ?? $file['media_type'] ?? (str_contains((string) ($file['type'] ?? ''), '/') ? $file['type'] : '')), $path);
-        $kind = $this->kind((string) ($file['kind'] ?? $file['type'] ?? ''), $path, $content, $mimeType);
-        // Resource payloads belong to the capture: importers verify their raw
-        // bytes against recorded digests, even when the payload is text (SVG).
-        $resourceMime = preg_match('#^(image|font|audio|video)/#', $mimeType);
-        if ($this->isTextKind($kind) && !$resourceMime && empty($file['metadata']['compilation']['resolved_html_includes'])) {
-            $content = $this->normalizeContent($content);
+        $text = $this->utf8Text($file, $path, $content);
+        if ( null !== $text ) {
+            $content = $this->normalizeContent($text);
         }
         return array('accepted' => true, 'content' => $content, 'content_base64' => '', 'encoding' => 'text', 'binary' => false, 'bytes' => strlen($content), 'diagnostics' => array());
+    }
+
+    /**
+     * The single text-intake boundary: a text artifact's bytes decoded to
+     * UTF-8 (see toUtf8()), or null when the file is not text. Resource
+     * payloads belong to the capture: importers verify their raw bytes
+     * against recorded digests, even when the payload is text (SVG), so they
+     * and non-text kinds are left alone. Resolved includes were already
+     * normalized when their fragments were read.
+     *
+     * @param array<string, mixed> $file
+     */
+    private function utf8Text(array $file, string $path, string $content): ?string
+    {
+        $mimeType = $this->mimeType((string) ($file['mime_type'] ?? $file['mime'] ?? $file['media_type'] ?? (str_contains((string) ($file['type'] ?? ''), '/') ? $file['type'] : '')), $path);
+        $kind = $this->kind((string) ($file['kind'] ?? $file['type'] ?? ''), $path, $content, $mimeType);
+        if ( ! $this->isTextKind($kind) || preg_match('#^(image|font|audio|video)/#', $mimeType) || ! empty($file['metadata']['compilation']['resolved_html_includes']) ) {
+            return null;
+        }
+        return self::toUtf8($content, $kind);
+    }
+
+    /**
+     * Decodes a text artifact's bytes to UTF-8 once, at intake, so everything
+     * downstream (DOM parsing, JSON encoding, digests) can assume UTF-8.
+     *
+     * Valid UTF-8 is returned byte-identical, BOM included. Other bytes are
+     * decoded with the encoding the text declares: a UTF-16 byte order mark,
+     * an HTML `<meta charset>` in the first 1024 bytes, or a leading CSS
+     * `@charset`. Undeclared bytes are decoded as Windows-1252, the superset
+     * of Latin-1 browsers use for undeclared legacy pages.
+     *
+     * @param string $kind The artifact kind (`html`, `css`, `js`, ...), which decides where a declaration may appear.
+     */
+    private static function toUtf8(string $bytes, string $kind): string
+    {
+        if (1 === preg_match('//u', $bytes)) return $bytes;
+
+        if (str_starts_with($bytes, "\xFF\xFE")) return self::convertEncoding(substr($bytes, 2), 'UTF-16LE') ?? self::fromWindows1252($bytes);
+        if (str_starts_with($bytes, "\xFE\xFF")) return self::convertEncoding(substr($bytes, 2), 'UTF-16BE') ?? self::fromWindows1252($bytes);
+        if (str_starts_with($bytes, "\xEF\xBB\xBF")) return mb_scrub($bytes, 'UTF-8');
+
+        $label = self::declaredCharset($bytes, $kind);
+        if (null === $label || in_array($label, self::WINDOWS_1252_LABELS, true)) return self::fromWindows1252($bytes);
+        if (in_array($label, self::UTF8_LABELS, true)) return mb_scrub($bytes, 'UTF-8');
+
+        return self::convertEncoding($bytes, $label) ?? self::fromWindows1252($bytes);
+    }
+
+    /** The lowercase encoding label the text declares for itself, if any. */
+    private static function declaredCharset(string $bytes, string $kind): ?string
+    {
+        if ('html' === $kind && 1 === preg_match('/<meta\b[^>]*?\bcharset\s*=\s*["\']?\s*([a-z0-9._:-]+)/i', substr($bytes, 0, 1024), $match)) {
+            return strtolower($match[1]);
+        }
+        if ('css' === $kind && 1 === preg_match('/^@charset "([^"]{1,64})";/', $bytes, $match)) {
+            return strtolower(trim($match[1]));
+        }
+        return null;
+    }
+
+    private static function convertEncoding(string $bytes, string $encoding): ?string
+    {
+        try {
+            $decoded = mb_convert_encoding($bytes, 'UTF-8', $encoding);
+        } catch (\ValueError) {
+            return null;
+        }
+        return is_string($decoded) && 1 === preg_match('//u', $decoded) ? $decoded : null;
+    }
+
+    private static function fromWindows1252(string $bytes): string
+    {
+        return (string) preg_replace_callback('/[\x80-\xFF]/', static function (array $match): string {
+            $byte = ord($match[0]);
+            return (string) mb_chr($byte < 0xA0 ? self::WINDOWS_1252_C1[$byte - 0x80] : $byte, 'UTF-8');
+        }, $bytes);
     }
 
     private function kind(string $kind, string $path, string $content, string $mimeType): string

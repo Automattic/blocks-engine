@@ -78,4 +78,24 @@ foreach (array(null, 'absent', 'meisner', 42) as $invalidParent) {
     try { ArchiveEntities::assertTerms($invalid['taxonomy_entities'], array_column($invalid['pages'], null, 'source_path')); } catch (InvalidArgumentException) { continue; }
     throw new RuntimeException('Invalid parent was accepted.');
 }
+// A captured term listing with a numbered pager becomes an inherited archive
+// query; its empty state must satisfy the archive presentation contract.
+$files = array('index.html' => '<h1>Home</h1>');
+$capture = static function (string $path, string $route, string $html, array $metadata = array()) use (&$files): void {
+    $files[] = array('path' => $path, 'content' => $html, 'metadata' => array_merge($metadata, array('route_path' => $route)));
+};
+$card = static fn(string $slug): string => '<article><h2><a href="/' . $slug . '">' . ucfirst($slug) . '</a></h2><p>' . ucfirst($slug) . ' summary.</p></article>';
+$capture('category/news.html', '/category/news', '<main><h1>News</h1><section>' . $card('first') . $card('second') . '</section><ul class="pager"><li><a href="/category/news/page/2">2</a></li><li><a href="/category/news/page/3">3</a></li></ul></main>');
+$capture('category/news/page-two.html', '/category/news/page/2', '<main><h1>News</h1><section>' . $card('third') . $card('fourth') . '</section></main>');
+$capture('category/news/page-three.html', '/category/news/page/3', '<main><h1>News</h1><section>' . $card('fifth') . '</section></main>');
+foreach (array('first', 'second', 'third', 'fourth', 'fifth') as $day => $slug) {
+    $capture($slug . '.html', '/' . $slug, '<html><head><meta property="article:published_time" content="2026-01-0' . ($day + 1) . 'T00:00:00Z"></head><body><article><h1>' . ucfirst($slug) . '</h1><p>' . ucfirst($slug) . ' full story.</p><a href="/category/news">News</a></article></body></html>', array('post_type' => 'post'));
+}
+$compiled = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray();
+$paged = $compiled['source_reports']['wordpress_site_plan'] ?? null;
+$assert(is_array($paged), 'Paginated term listing yields a plan: ' . substr((string) json_encode(array_column($compiled['diagnostics'], 'message')), -400));
+WordPressSitePlan::assertValid($paged);
+$presentation = array_column($paged['taxonomy_entities'], null, 'slug')['news']['archive']['presentation_markup'] ?? '';
+$assert(str_contains($presentation, '"inherit":true') && str_contains($presentation, '<!-- wp:query-pagination-numbers /-->'), 'Term listing becomes an inherited, numbered archive query.');
+$assert(str_contains($presentation, '<!-- wp:query-no-results -->') && strpos($presentation, '<!-- wp:query-no-results -->') < strpos($presentation, '<!-- /wp:query -->'), 'Inherited archive query carries its no-results block.');
 echo "Hierarchical and single-member taxonomy assertions passed.\n";

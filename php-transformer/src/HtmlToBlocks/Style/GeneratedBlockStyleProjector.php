@@ -142,7 +142,7 @@ final class GeneratedBlockStyleProjector
         if ( preg_match('/(?:^|\s)be-inline-geometry-[^\s]+/', (string) ($attrs['className'] ?? '')) ) {
             // The source geometry carrier preserves declaration priority and
             // custom-property case. Do not add a lossy mapped duplicate.
-            foreach ( $this->styleResolver->inlineGeometryProperties() as $property ) {
+            foreach ( $this->styleResolver->inlineStyle()->inlineGeometryProperties() as $property ) {
                 unset($fallbackDeclarations[$property]);
             }
             // `box-shadow` stays: the geometry carrier deliberately excludes it
@@ -154,9 +154,9 @@ final class GeneratedBlockStyleProjector
         if ( array() === $fallbackDeclarations ) {
             return $attrs;
         }
-        $carrier = $this->styleResolver->inlineGeometryClassName(
+        $carrier = $this->styleResolver->inlineStyle()->inlineGeometryClassName(
             $sourceElement,
-            array_diff($this->styleResolver->inlineGeometryProperties(), array_keys($fallbackDeclarations)),
+            array_diff($this->styleResolver->inlineStyle()->inlineGeometryProperties(), array_keys($fallbackDeclarations)),
             array_keys($fallbackDeclarations),
             $fallbackDeclarations,
             false,
@@ -466,7 +466,7 @@ final class GeneratedBlockStyleProjector
                     $guardedDeclarations[':not([style*="border-width"]):not([style*="border-top-width"])'][] = 'border-width:0!important';
                 }
             }
-            $rootFontSize = $this->styleResolver->documentRootFontSize($sourceControl) ?? 16.0;
+            $rootFontSize = $this->styleResolver->typography()->documentRootFontSize($sourceControl) ?? 16.0;
             $controlOwnsHeight = (new ButtonStyleResolver())->heightNeedsControlBox($resolvedBox, CssLength::toPx($height, $rootFontSize) ?? INF, $rootFontSize);
             if (ButtonStyleResolver::sharesAnchorContainer($sourceControl, $this->styleResolver)) {
                 // The shared bar cannot provide an individual percentage height.
@@ -533,7 +533,7 @@ final class GeneratedBlockStyleProjector
             // keep it on the saved link, not its synthetic formatting wrappers.
             $inlineLayout = array_intersect_key(
                 SourceDeclarations::parse($sourceControl->getAttribute('style')),
-                array_flip(array( 'display', 'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'gap', 'column-gap', 'row-gap', 'width', 'min-width', 'max-width' ))
+                array_flip(array( 'display', 'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'gap', 'column-gap', 'row-gap', 'width', 'min-width', 'max-width', 'min-height' ))
             );
             if ( array() !== $inlineLayout ) {
                 $inlineLayout = array_intersect_key(
@@ -559,6 +559,13 @@ final class GeneratedBlockStyleProjector
         $wrapperDisplayRules = '';
         if ( $sourceControl instanceof DOMElement ) {
             $displayRules = $this->styleResolver->authoredControlPresentation($sourceControl, array('display'));
+            foreach ( $displayRules as $conditions => $properties ) {
+                // A display read from a custom property hides the control as
+                // surely as a literal none, so compare the value it resolves to.
+                if ( isset($properties['display']) ) {
+                    $displayRules[$conditions]['display'] = $this->styleResolver->customProperties->resolve($properties['display'], $sourceControl);
+                }
+            }
             $hasHiddenState = false;
             foreach ( $displayRules as $properties ) {
                 if ( 'none' === CssValueInspector::comparable($properties['display'] ?? '') ) $hasHiddenState = true;

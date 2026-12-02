@@ -285,7 +285,7 @@ final class ArtifactCompiler
      */
     private function sourceHasPurchaseAffordance(array $files): bool
     {
-        return $this->sourceHasPurchaseAffordance ??= \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer::sourceHasPurchaseAffordance($files);
+        return $this->sourceHasPurchaseAffordance ??= \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer::sourceHasPurchaseAffordance($files, static fn (string $path): array => self::boxTreeForSource($files, $path));
     }
 
     private function compileArtifact(array $artifact): TransformerResult
@@ -447,6 +447,7 @@ final class ArtifactCompiler
         $runtimeEntityRecords = array();
         $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->cartLinkRuntimeDeclarations($normalized['runtime_declarations'], $allDiagnostics, $entryPath);
         $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->runtimeDeclarationsFromFallbacks($normalized['runtime_declarations'], $allFallbacks, $entryPath, $normalized['files'], fn (): bool => $this->sourceHasPurchaseAffordance($normalized['files']), $runtimeDeclarationDiagnostics, $runtimeEntityRecords);
+        $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->withoutCartLinksInsideCartScopes($normalized['runtime_declarations'], $runtimeEntityRecords, $runtimeDeclarationDiagnostics);
         // Internal fallback markers are consumed above and never part of the
         // published contract. Ambiguous description candidates were used to
         // build the unrepresented-text diagnostic; remove them from findings
@@ -1486,8 +1487,9 @@ final class ArtifactCompiler
     }
 
     /**
-     * The route's box-tree evidence (ADR 0006): the `box-tree/**.json`
-     * sidecar whose `source_path` names this document and whose
+     * The route's box-tree evidence for wrapper folds and the purchase-affordance
+     * visibility check (ADR 0006): the `box-tree/**.json` sidecar whose
+     * `source_path` names this document and whose
      * `source_hash` is the SHA-256 of the document's original artifact
      * bytes. That digest is taken once, at intake, before any normalizer or
      * projector re-serializes the document ({@see BoxTree::INTAKE_HASH_FIELD});
@@ -2327,10 +2329,6 @@ final class ArtifactCompiler
     /** @var list<string>|null Whole-site evidence supplied to a partition worker. */
     private ?array $siteSelectorEvidence = null;
 
-    private ?UnreachableSelectorPruner $sharedSelectorPruner = null;
-    /** @var array<string,true> */
-    private array $sharedSelectorStylesheets = array();
-
     /** @var array|null The subject and stylesheet evidence the pruner indexes. */
     private ?array $siteSelectorPrunerEvidence = null;
     private ?UnreachableSelectorPruner $siteSelectorPruner = null;
@@ -2344,22 +2342,6 @@ final class ArtifactCompiler
     private function siteSelectorPruner(array $files): UnreachableSelectorPruner
     {
         $evidence = $this->siteSelectorEvidence ?? $this->selectorEvidence($files);
-        $stylesheets = $this->selectorStylesheets($files);
-        if (null !== $this->sharedSelectorPruner) {
-            $increment = array_values(array_filter($stylesheets, fn (string $css): bool => !isset($this->sharedSelectorStylesheets[hash('sha256', $css)])));
-            return $this->sharedSelectorPruner->withStylesheets($increment);
-        }
-        $cacheEvidence = array($evidence, $stylesheets);
-        if (null === $this->siteSelectorPruner || $cacheEvidence !== $this->siteSelectorPrunerEvidence) {
-            $this->siteSelectorPrunerEvidence = $cacheEvidence;
-            $this->siteSelectorPruner = new UnreachableSelectorPruner($evidence, true, $stylesheets);
-        }
-        return $this->siteSelectorPruner;
-    }
-
-    /** @return list<string> */
-    private function selectorStylesheets(array $files): array
-    {
         $stylesheets = array();
         foreach ($files as $file) {
             $content = $file['content'] ?? null;
@@ -2367,12 +2349,18 @@ final class ArtifactCompiler
             if ('css' === ($file['kind'] ?? '')) $stylesheets[] = $content;
             if ('html' === ($file['kind'] ?? '') && '' !== $content) {
                 // DOM extraction avoids PCRE limits on large inline sheets.
-                $document = new \DOMDocument();
-                @$document->loadHTML($content);
+                // Intake already decoded the document to UTF-8, so a stale
+                // `<meta charset>` must not re-decode it.
+                $document = HtmlSerialization::parseDocument($content);
                 foreach ($document->getElementsByTagName('style') as $style) $stylesheets[] = $style->textContent;
             }
         }
-        return $stylesheets;
+        $cacheEvidence = array($evidence, $stylesheets);
+        if (null === $this->siteSelectorPruner || $cacheEvidence !== $this->siteSelectorPrunerEvidence) {
+            $this->siteSelectorPrunerEvidence = $cacheEvidence;
+            $this->siteSelectorPruner = new UnreachableSelectorPruner($evidence, true, $stylesheets);
+        }
+        return $this->siteSelectorPruner;
     }
 
     /**
@@ -4096,6 +4084,7 @@ final class ArtifactCompiler
                     'value'       => $reference['value'] ?? '',
                     'url'         => $reference['url'] ?? '',
                     'context'     => $reference['context'] ?? '',
+                    'rel'         => $reference['rel'] ?? '',
                 ),
                 static fn (mixed $value): bool => '' !== $value
             );

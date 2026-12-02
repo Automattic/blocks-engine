@@ -86,7 +86,7 @@ final class NavigationPatternContext
         // Core KSES filters label style attributes at render time. Use the
         // same generated geometry owner as block boxes so inline offsets (in
         // particular inset and its logical forms) survive that filtering.
-        $geometry = $this->styleResolver->inlineGeometryClassName($element);
+        $geometry = $this->styleResolver->inlineStyle()->inlineGeometryClassName($element);
         if ('' !== $geometry) $markers[] = $geometry;
         return $markers;
     }
@@ -292,7 +292,7 @@ final class NavigationPatternContext
         // supply in the anchor's scope, without overriding its own definitions.
         $properties = array();
         for ($node = $element->parentNode; $node instanceof DOMElement && !$node->isSameNode($item); $node = $node->parentNode) {
-            $properties += $this->styleResolver->consumedInlineCustomProperties($node);
+            $properties += $this->styleResolver->inlineStyle()->consumedInlineCustomProperties($node);
         }
         $properties = array_intersect_key($this->styleResolver->cascade->customProperties($element), $properties);
         return $this->styleResolver->cssDeclarationString($properties) . (array() === $properties ? '' : ';') . $style;
@@ -315,7 +315,7 @@ final class NavigationPatternContext
         }
         $declarations = $hasElementChildren
             ? $this->styleResolver->presentationDeclarations($element)
-            : $this->styleResolver->withoutRedundantInheritedTypography($element, SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element)));
+            : $this->styleResolver->typography()->withoutRedundantInheritedTypography($element, SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element)));
         foreach ( array( 'font-family', 'font-size', 'font-weight', 'letter-spacing', 'text-transform', 'color', 'line-height', 'font-style' ) as $property ) {
             if ( '' !== trim((string) ($declarations[ $property ] ?? '')) ) {
                 return true;
@@ -823,8 +823,8 @@ final class NavigationPatternContext
     {
         $declarations = array();
         foreach ( array( 'font-family' => '', 'font-size' => '', 'font-weight' => 'normal', 'font-style' => 'normal' ) as $property => $initial ) {
-            $own = $this->styleResolver->resolvedInheritedTypographyValue($indicator, $property);
-            $label = $this->styleResolver->resolvedInheritedTypographyValue($control, $property);
+            $own = $this->styleResolver->typography()->resolvedInheritedTypographyValue($indicator, $property);
+            $label = $this->styleResolver->typography()->resolvedInheritedTypographyValue($control, $property);
             $own = '' === $own ? $initial : $own;
             if ( '' !== $own && '' !== $label && $own !== $label && ! preg_match('/[{}<>;"]/', $own) ) $declarations[] = $property . ':' . $own;
         }
@@ -1512,10 +1512,10 @@ final class NavigationPatternContext
         if (array() !== $boxes) {
             // These carriers exist only at frontend render time. Resolve the
             // link's own cascade too, so a link override beats box inheritance.
-            foreach (array_merge(array(array()), $this->styleResolver->navigationEditorTypographyConditions($anchor)) as $conditions) {
+            foreach (array_merge(array(array()), $this->styleResolver->typography()->navigationEditorTypographyConditions($anchor)) as $conditions) {
                 $typography = array();
                 foreach (array('font-family', 'font-size', 'font-weight', 'letter-spacing', 'line-height', 'color', 'text-transform', 'text-align') as $property) {
-                    $value = $this->styleResolver->authoredInheritedPropertyWinner($anchor, $property, true, $conditions);
+                    $value = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, $property, true, $conditions);
                     if ('' !== $value) $typography[$property] = $value;
                 }
                 $typography = $this->styleResolver->safeVisualDeclarations($typography);
@@ -1614,22 +1614,41 @@ final class NavigationPatternContext
     {
         if (!$this->svgMaterializer instanceof SvgMaterializer) return array();
         $children = array_values(array_filter(iterator_to_array($anchor->childNodes), static fn($node): bool => $node instanceof DOMElement));
-        if (1 !== count($children) || 'svg' !== strtolower($children[0]->tagName)) return array();
-        $svg = $children[0];
+        if (1 !== count($children)) return array();
+        $root = $children[0];
+        $svg = $root;
+        while (in_array(strtolower($svg->tagName), array('div', 'span'), true) && '' === trim($svg->textContent ?? '')) {
+            $nested = array_values(array_filter(iterator_to_array($svg->childNodes), static fn($node): bool => $node instanceof DOMElement));
+            if (1 !== count($nested)) return array();
+            $svg = $nested[0];
+        }
+        if ('svg' !== strtolower($svg->tagName)) return array();
         $leading = '';
         $trailing = '';
         $seen = false;
         foreach ($anchor->childNodes as $node) {
-            if ($node->isSameNode($svg)) $seen = true;
+            if ($node->isSameNode($root)) $seen = true;
             elseif ($node instanceof \DOMText) $seen ? $trailing .= $node->textContent : $leading .= $node->textContent;
         }
         // Text before the icon would reorder around it at render time.
         if ('' !== trim($leading)) return array();
         $labelVisible = '' !== trim($trailing);
-        if (!SvgMaterializer::isPassiveSvgMarkup($svg) || !SourceDom::svgHasDrawableContent($svg)) return array();
+        // Sprite uses are passive references, not embedded documents. Validate
+        // their URL separately, then apply the normal SVG admission policy to
+        // a clone with local references (without changing source evidence).
+        $passive = $svg->cloneNode(true);
+        foreach ($passive->getElementsByTagName('use') as $use) {
+            foreach (array('href', 'xlink:href') as $attribute) {
+                if (!$use->hasAttribute($attribute)) continue;
+                $reference = trim($use->getAttribute($attribute));
+                if (!str_starts_with($reference, '#') && !preg_match('~^(?:(?:https?:)?//[^/\s<>]+)?/[^\s<>]*\.svg#[^\s<>]+$~iD', $reference)) return array();
+                $use->setAttribute($attribute, '#icon');
+            }
+        }
+        if (!SvgMaterializer::isPassiveSvgMarkup($passive) || !SourceDom::svgHasDrawableContent($passive)) return array();
         $nodes = array($svg);
         foreach ($svg->getElementsByTagName('*') as $node) {
-            if (!in_array(strtolower($node->tagName), array('g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon'), true)) return array();
+            if (!in_array(strtolower($node->tagName), array('g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'use'), true)) return array();
             $nodes[] = $node;
         }
         $subjects = array();
@@ -1640,6 +1659,9 @@ final class NavigationPatternContext
         }
         $markup = $this->svgMaterializer->inlineSvgMarkup($svg);
         if ('' === $markup || !SourceDom::isSafeSvgContent($markup)) return array();
+        if (!$root->isSameNode($svg)) {
+            $markup = str_replace(SourceDom::outerHtml($svg), $markup, SourceDom::safeFallbackHtml($root));
+        }
         foreach ($subjects as [$path, $marker]) $this->pendingNavigationSubjects[$path] = array('marker' => $marker, 'target' => '.wp-block-navigation .wp-block-navigation-item .' . $marker);
         return $labelVisible ? array('svg' => $markup, 'labelVisible' => true) : array('svg' => $markup);
     }
@@ -1654,9 +1676,9 @@ final class NavigationPatternContext
             }
             // Relative units are computed on the source owner. Repeating them
             // on the anchor is equivalent only when both used the same font size.
-            if ($this->styleResolver->authoredInheritedPropertyWinner($anchor, 'font-size')
-                !== $this->styleResolver->authoredInheritedPropertyWinner($sourceItem, 'font-size')
-                || '' === $this->styleResolver->authoredInheritedPropertyWinner($anchor, 'line-height')
+            if ($this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, 'font-size')
+                !== $this->styleResolver->typography()->authoredInheritedPropertyWinner($sourceItem, 'font-size')
+                || '' === $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, 'line-height')
             ) {
                 return '';
             }
@@ -2101,7 +2123,7 @@ final class NavigationPatternContext
      */
     public function inheritedListPackingAlignment(DOMElement $list, array &$attrs): string
     {
-        $alignment = strtolower($this->styleResolver->authoredInheritedPropertyWinner($list, 'text-align'));
+        $alignment = strtolower($this->styleResolver->typography()->authoredInheritedPropertyWinner($list, 'text-align'));
         $justify = static fn (string $value): string => match ( strtolower($value) ) {
             'right', 'end' => 'flex-end',
             'center' => 'center',
@@ -2116,11 +2138,11 @@ final class NavigationPatternContext
         // Once any stack changes the packing, every stack that states one is
         // replayed, farthest declaration first, so where stacks overlap the
         // nearer box wins as it does in the source.
-        $base = $justify($this->styleResolver->authoredInheritedPropertyWinner($list, 'text-align', true));
+        $base = $justify($this->styleResolver->typography()->authoredInheritedPropertyWinner($list, 'text-align', true));
         $packings = array();
         $changes = false;
         foreach ( $this->styleResolver->inheritedBoxMediaConditions($list) as $stack ) {
-            $origin = $this->styleResolver->conditionedInheritedPropertyOrigin($list, 'text-align', $stack);
+            $origin = $this->styleResolver->typography()->conditionedInheritedPropertyOrigin($list, 'text-align', $stack);
             if ( '' === $origin['value'] ) continue;
             $packing = $justify($origin['value']);
             $changes = $changes || $packing !== $base;
@@ -2346,7 +2368,7 @@ final class NavigationPatternContext
         $stacks = array();
         foreach ( $anchors as $anchor ) {
             for ( $node = $anchor; $node instanceof DOMElement; $node = $node->parentNode ) {
-                foreach ( $this->styleResolver->screenMediaConditionsDeclaring($node, $properties) as $conditions ) {
+                foreach ( $this->styleResolver->typography()->screenMediaConditionsDeclaring($node, $properties) as $conditions ) {
                     $stacks[ serialize($conditions) ] = $conditions;
                 }
                 if ( $node->isSameNode($navigation) ) {
@@ -2360,8 +2382,8 @@ final class NavigationPatternContext
             foreach ( $properties as $property ) {
                 $values = $resting = array();
                 foreach ( $anchors as $anchor ) {
-                    $values[] = $this->styleResolver->authoredInheritedPropertyWinner($anchor, $property, true, $conditions);
-                    $resting[] = $this->styleResolver->authoredInheritedPropertyWinner($anchor, $property);
+                    $values[] = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, $property, true, $conditions);
+                    $resting[] = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, $property);
                 }
                 $values = array_unique($values);
                 if ( 1 === count($values) && '' !== $values[0] && array( $values[0] ) !== array_unique($resting) ) {

@@ -13,7 +13,7 @@ use DOMText;
  * Reads one route's box-tree evidence (`box-tree/<route>.json`, schema
  * `blocks-engine/box-tree/v2` or compact v3, read through
  * {@see BoxTree::read()}) and answers, for a source wrapper, whether
- * its box is geometry-neutral at every captured viewport (ADR 0006, slice 1).
+ * its box is neutral or can be restated at every captured viewport (ADR 0006).
  *
  * Source elements map to evidence nodes by `data-blocks-engine-node-id`. The
  * carrier is read once, when the parsed source document is bound
@@ -24,9 +24,10 @@ use DOMText;
  * or that a later stage created, has no evidence and is `load_bearing`.
  *
  * A wrapper is `neutral` when at every viewport it is visible, paints nothing,
- * clips nothing, is static (or relative with inert offsets and no out-of-flow
- * descendant whose containing block it is), does not float, stack or animate,
- * and its single element child's border box equals its own. Offsets are read
+ * clips nothing, is static (or relative with inert offsets and no absolute
+ * descendant relying on it as a containing block), has no explicit z-index or
+ * animation, fills its parent's content box if it floats, and its single
+ * element child's border box equals its own. Offsets are read
  * as `getComputedStyle` reports them, resolved to px, so `auto` and `0px` are
  * both inert; a static wrapper's offsets apply to nothing and are ignored.
  * A relative wrapper with a non-zero offset moves its box and is
@@ -93,11 +94,11 @@ final class BoxTreeWrapperEvidence
         foreach (iterator_to_array($document->getElementsByTagName('*')) as $element) {
             if (! $element instanceof DOMElement || ! $element->hasAttribute(BoxTree::NODE_ATTRIBUTE)) continue;
             $id = $element->getAttribute(BoxTree::NODE_ATTRIBUTE);
-            $element->removeAttribute(BoxTree::NODE_ATTRIBUTE);
             if ('' === $id) continue;
             $counts[$id] = ($counts[$id] ?? 0) + 1;
             $ids[] = array($element, $id);
         }
+        BoxTree::removeEvidenceAttributes($document);
         foreach ($ids as [$element, $id]) {
             // A duplicated id identifies no single source element.
             if (1 === $counts[$id] && isset($this->nodes[$id])) $this->boundIds[$element] = $id;

@@ -62,7 +62,7 @@ final class ScrollStateConverter implements ElementConverter
         // Children first: converting them can mark this wrapper (for example a
         // header that releases a native navigation overlay's containing block).
         $children = $this->tree->children($element, $fallbacks, true);
-        $className = ($this->sourceProjectionClassName)($element, trim(SourceDom::attr($element, 'class') . ' ' . $this->styleResolver->inlineGeometryClassName($element, $toggled)));
+        $className = ($this->sourceProjectionClassName)($element, trim(SourceDom::attr($element, 'class') . ' ' . $this->styleResolver->inlineStyle()->inlineGeometryClassName($element, $toggled)));
 
         $attrs = array_filter(array(
             'anchor' => $anchor,

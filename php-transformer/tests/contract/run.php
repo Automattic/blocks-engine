@@ -1000,10 +1000,10 @@ $navIconResult = ( new HtmlTransformer() )->transform(
 $navIconMarkup = (string) ($navIconResult['serialized_blocks'] ?? '');
 $navIconCss = implode("\n", array_column($navIconResult['assets'] ?? array(), 'content'));
 $assert('core/navigation' === ($navIconResult['blocks'][0]['blockName'] ?? null), 'icon-only anchors inside a nav landmark stay native navigation');
-$assert(str_contains($navIconMarkup, '"label":"Facebook"') && str_contains($navIconMarkup, '"label":"Twitter"'), 'icon-only navigation links keep their accessible name as the saved label');
+$assert(str_contains($navIconMarkup, 'screen-reader-text') && str_contains($navIconMarkup, 'Facebook') && str_contains($navIconMarkup, 'Twitter'), 'icon-only navigation links keep their accessible name as a hidden saved label');
 $assert(1 === preg_match('/blocks-engine-navigation-link-icon-[a-f0-9]{12}/', $navIconMarkup), 'icon-only navigation links carry an opaque icon marker');
 $assert(str_contains($navIconCss, 'background-image:url("data:image/svg+xml,') && str_contains($navIconCss, 'width:23px;height:23px'), 'recovered navigation icons project the source artwork at its source box');
-$assert(str_contains($navIconCss, 'font-size:0') && ! str_contains($navIconCss, 'visibility:hidden;background-image'), 'recovered navigation icons collapse the label without removing it from the accessibility tree');
+$assert(str_contains($navIconMarkup, 'screen-reader-text') && ! str_contains($navIconCss, 'visibility:hidden;background-image'), 'recovered navigation icons hide the label without removing it from the accessibility tree');
 $navTextLinks = ( new HtmlTransformer() )->transform(
     '<nav class="main-nav" aria-label="Main"><a href="/work">Work</a><a href="/about">About</a></nav>'
 )->toArray();
@@ -5375,7 +5375,7 @@ foreach ( $legacyFrontPageSite['source_reports']['wordpress_site_plan']['pages']
 $legacyBlockMarkup = (string) ($legacyPlanPage['canonical_block_markup'] ?? '');
 $assert('' !== trim($legacyBlockMarkup), 'legacy HTML 4 FrontPage-era documents produce non-empty materialization block markup');
 $assert(str_contains($legacyBlockMarkup, 'About Hank&#039;s Tool Rental'), 'legacy HTML 4 FrontPage-era table/font/center content is preserved');
-$assert(str_contains($legacyBlockMarkup, '"contentSize":"594px","justifyContent":"center"') && ! str_contains($legacyBlockMarkup, '<!-- wp:table') && ! str_contains($legacyBlockMarkup, '<!-- wp:html'), 'legacy HTML 4 centered layout tables lower to a centered constrained group whose content box excludes cell spacing and padding');
+$assert(str_contains($legacyBlockMarkup, '"contentSize":"600px","justifyContent":"center"') && str_contains($legacyBlockMarkup, '"padding":{"top":"3px","right":"3px","bottom":"3px","left":"3px"}') && ! str_contains($legacyBlockMarkup, '<!-- wp:table') && ! str_contains($legacyBlockMarkup, '<!-- wp:html'), 'legacy HTML 4 centered layout tables lower to a centered constrained group sized to the table box, with cell spacing and padding inset on the inner box');
 
 $legacyInline = ( new HtmlTransformer() )->transform('<CENTER><FONT FACE="Arial" SIZE="2">Visible legacy inline copy</FONT></CENTER>')->toArray();
 $assert(str_contains((string) ($legacyInline['serialized_blocks'] ?? ''), 'Visible legacy inline copy'), 'center/font-only legacy fragments preserve visible text');

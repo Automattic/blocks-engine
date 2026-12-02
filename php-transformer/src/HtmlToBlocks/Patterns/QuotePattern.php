@@ -89,7 +89,17 @@ final class QuotePattern implements PatternRecognizerInterface
         $citation = $quotes->citationFromElement($element);
         $value = $quotes->quotationContent($element, SourceDom::innerHtmlWithoutTags($element, array( 'cite', 'footer' )));
         if ( ! $this->runtime->hasVisibleText($value) ) {
-            return null;
+            // Hand-made pages indent images with a bare blockquote. Keep the
+            // lowered children; only a blockquote that lowers to nothing is dropped.
+            $fallbacks = array();
+            $innerBlocks = $converter->childrenWithoutTags($element, $fallbacks, array( 'cite', 'footer' ));
+            if ( array() === $innerBlocks ) {
+                return null;
+            }
+            return new PatternRecognitionResult(
+                $this->createBlock->createBlock('core/quote', $context->presentationAttributes($element), $innerBlocks, $element),
+                $fallbacks
+            );
         }
 
         $createBlock = $this->createBlock->createBlock(...);

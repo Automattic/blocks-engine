@@ -18,7 +18,8 @@ $files = array(
 $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray();
 $css = implode("\n", array_map(static fn(array $asset): string => (string) ($asset['content'] ?? ''), array_filter($result['assets'], static fn(array $asset): bool => 'files' === ($asset['source'] ?? null))));
 $guard = ':not(:where(.blocks-engine-synthetic-image-figure))';
-if (!str_contains($css, '*' . $guard)) throw new RuntimeException('The element reset lost its synthetic-figure guard: ' . $css);
+// Like every authored margin, the arm may carry the margin class tier.
+if (1 !== preg_match('/\*(?::not\(\.be-c-\d+\))?' . preg_quote($guard, '/') . '/', $css)) throw new RuntimeException('The element reset lost its synthetic-figure guard: ' . $css);
 if (1 === preg_match('/(?::after|:before|::backdrop)' . preg_quote($guard, '/') . '/', $css)) throw new RuntimeException('A pseudo-element arm carries the synthetic-figure guard: ' . $css);
 
 // A style rule projection emptied declares nothing and ships only its selector.

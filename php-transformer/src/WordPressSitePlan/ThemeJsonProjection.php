@@ -677,9 +677,8 @@ final class ThemeJsonProjection
         // Palette expressions must remain live in Global Styles, including
         // the editor canvas. Never resolve a scheme-dependent colour to the
         // reference viewport's literal.
-        // An evidence route never receives the author stylesheet that defines
-        // the expression (ADR 0005, EvidenceRouteStylesheets): there it would be
-        // invalid and paint nothing, so the rendered root paint is projected.
+        // A variable reference is only representable when its author
+        // definition is retained. Default compilation keeps author stylesheets.
         if (in_array($property, array('color', 'background-color'), true) && preg_match('/^var\(\s*--[A-Za-z0-9_-]+\s*(?:,[^;{}]+)?\)$/', $value)) return !$this->authorDefinitionsRetired;
         if (str_contains($value, 'var(') || str_contains($value, 'calc(')) return false;
         if (in_array($property, array('color', 'background-color'), true)) {

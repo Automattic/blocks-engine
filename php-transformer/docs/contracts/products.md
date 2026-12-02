@@ -47,6 +47,14 @@ shop imports. Rows retain `name`, `slug`, `regular_price` and existing optional
 metadata. Prices are decimal strings. Existing card fields win when JSON-LD
 supplies evidence for the same slug; missing commerce fields are filled in.
 
+Caller rows may also carry `categories`, every category name the product
+belongs to (`category` is the single shopper-facing one), and `brands`, the
+manufacturer or brand names the source publishes for it. Both are lists of
+non-empty strings. `category_paths` places those categories in the source's
+hierarchy: a list of root-to-leaf category-name trails, one per category the
+product is listed in, so same-named categories under different parents stay
+distinct.
+
 A grid card that publishes no price ("Price on request") is a product only
 when a qualifying priced card of the same grid has the same tag and classes
 and the unpriced card shows a digit-free label where that sibling shows its
@@ -64,16 +72,19 @@ currency is inferred from price symbols. Malformed values are dropped with a
 Caller catalogs declared as `entity_collection:products` with schema
 `generic/products/v1` merge with detected products by `slug`. Caller rows own
 `name`, `regular_price`, `sale_price`, `currency`, `description`, `sku`, `image`, `images`, `tags`,
-`variants`, `stock_status`, and `category` when supplied; detection retains
+`variants`, `stock_status`, `category`, `categories`, `category_paths`, and `brands` when supplied; detection retains
 bindings, compiled detail-page `source_path`/`url`, `whole_page_candidate`,
 controls, and presentation graphs. Detected-only rows remain in the collection;
 catalog-only rows without compiled evidence stay bindingless. Grids, listings,
 carts, and the shop dependency continue to use the merged collection, under the
 same runtime entity budgets.
 
-Artifact-relative images named by a products collection's `image`,
-`images[].src`, or `variants[].image` are declaration references, even when no
-compiled HTML or CSS references them. The WordPress site plan reuses the existing
+Relative images named by a products collection's `image`, `images[].src`, or
+`variants[].image` are declaration references, even when no compiled HTML or CSS
+references them. Like page markup, they resolve against the website root: the
+entry document's directory (for example `website/` in a wrapped artifact), then
+the artifact root. A catalog factored into a `runtime-entity-manifest/v1`
+declaration resolves its rows through `runtime_entity_records` first. The WordPress site plan reuses the existing
 asset and reference token and retains a `theme_asset` write (including when a
 rendered block also consumes the image). Product rows keep their original paths
 for provider resolution; remote URLs are unchanged. Missing, unsafe, non-image,

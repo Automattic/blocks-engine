@@ -177,11 +177,14 @@ final class InlineGeometry
             return $this->positioningCarrierProperties();
         }
 
+        // An inline `clear` ends the float context on its own (#7649); carry it
+        // even when nothing else positions the box.
+        $clear = '' !== CssValueInspector::declared($declarations, 'clear') ? array( 'clear' ) : array();
         if ( ! $this->inlineDeclaresOffsets($declarations) ) {
-            return array();
+            return $clear;
         }
 
-        return $this->authorResolvedPositionCarriesOffsets($element, $declarations) ? $this->offsetCarrierProperties() : array();
+        return array_merge($clear, $this->authorResolvedPositionCarriesOffsets($element, $declarations) ? $this->offsetCarrierProperties() : array());
     }
 
     /**
@@ -470,12 +473,13 @@ final class InlineGeometry
         if (is_numeric($opacity) && 0.0 === (float) $opacity) {
             $properties[] = 'opacity';
         }
-        $collapsedHeight = CssValueInspector::comparable((string) ($declarations['height'] ?? $declarations['max-height'] ?? ''));
-        if (
-            1 === preg_match('/^0(?:px|em|rem|%|vh|vw)?$/', $collapsedHeight)
-            && in_array(CssValueInspector::declared($declarations, 'overflow'), array('hidden', 'clip'), true)
-        ) {
-            $properties[] = 'overflow';
+        // An inline overflow other than visible clips or scrolls the source
+        // box's content (a carousel viewport hiding its off-screen slides, a
+        // collapsed panel). Core supports cannot express it; carry it.
+        foreach ( array( 'overflow', 'overflow-x', 'overflow-y' ) as $overflow ) {
+            if ( ! in_array(CssValueInspector::declared($declarations, $overflow), array( '', 'visible' ), true) ) {
+                $properties[] = $overflow;
+            }
         }
         $inlineBackground = (string) ($declarations['background'] ?? $declarations['background-image'] ?? '');
         $textClippedBackground = in_array(strtolower(trim((string) ($declarations['background-clip'] ?? ''))), array('text'), true)
