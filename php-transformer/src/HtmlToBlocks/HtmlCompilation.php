@@ -346,7 +346,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->runtime,
             $this->session,
             $this->analysisCache->cssFontAnalysis,
-            $this->styleResolver->isDisplayNoneAtEveryViewport(...)
+            $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport(...)
         );
         $this->sourceInterItemSpaces = new SourceInterItemSpaces($this->styleResolver, $this->sourceElementClassifier);
         $this->imageUrls = new ImageUrlResolver($this->session);
@@ -604,7 +604,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         ), $this->styleResolver, $this->runtime, $this->sourceBlockAttributeProjector, $imageFrames);
         $this->authoredFormControlBlockConverter = new AuthoredFormControlBlockConverter(
             $formControlMetadataBuilder,
-            $this->styleResolver->authoredPresentationDeclarations(...),
+            $this->styleResolver->conditionalStyle()->authoredPresentationDeclarations(...),
             $this->styleResolver,
             $this,
             $this->session,
@@ -2022,7 +2022,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         }
         $sizes = array( 'width', 'min-width', 'max-width', 'height', 'min-height', 'max-height' );
         // Retain conditional rules rather than testing only the resting viewport.
-        foreach ( $this->styleResolver->authoredControlPresentation($button, $sizes) as $declarations ) {
+        foreach ( $this->styleResolver->conditionalStyle()->authoredControlPresentation($button, $sizes) as $declarations ) {
             foreach ( $declarations as $value ) {
                 if ( str_contains($this->styleResolver->customProperties->resolve($value, $button), '%') ) {
                     return true;

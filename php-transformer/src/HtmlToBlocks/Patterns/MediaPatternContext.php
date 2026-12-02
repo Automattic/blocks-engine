@@ -46,7 +46,7 @@ final class MediaPatternContext
     /** Media-text cannot retain authored grid gutters or conditional tracks. */
     public function hasSourceOwnedGridGeometry(DOMElement $element): bool
     {
-        $values = $this->styleResolver->authorDeclaredValuesAtAnyViewport($element, array('display', 'grid-template-columns', 'gap', 'column-gap', 'row-gap'));
+        $values = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array('display', 'grid-template-columns', 'gap', 'column-gap', 'row-gap'));
         $isGrid = isset($values['grid-template-columns'])
             || array() !== array_intersect(array('grid', 'inline-grid'), $values['display'] ?? array());
         if (! $isGrid) {
@@ -54,7 +54,7 @@ final class MediaPatternContext
         }
         // Leave breakpoint ownership with the source stylesheet rather than
         // substituting core/media-text's fixed 600px stacking rule.
-        if (array() === $this->styleResolver->classOwnedResponsiveDeclarations($element, array('grid-template-columns' => 'none'))) {
+        if (array() === $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($element, array('grid-template-columns' => 'none'))) {
             return true;
         }
         foreach (array('gap', 'column-gap', 'row-gap') as $property) {
@@ -68,14 +68,14 @@ final class MediaPatternContext
     }
     public function mediaTextStyle(DOMElement $element): string { return $this->styleResolver->mediaTextPresentationStyle($element); }
     /** Whether a media/container-conditional rule varies the element's min-height. */
-    public function hasConditionalMinHeight(DOMElement $element): bool { return array() === $this->styleResolver->classOwnedResponsiveDeclarations($element, array( 'min-height' => '0' )); }
+    public function hasConditionalMinHeight(DOMElement $element): bool { return array() === $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($element, array( 'min-height' => '0' )); }
     /**
      * Whether the source sizes the box by `aspect-ratio` or an explicit
      * `height` at some viewport while declaring no `min-height` at any.
      */
     public function isSizedWithoutMinHeight(DOMElement $element): bool
     {
-        $values = $this->styleResolver->authorDeclaredValuesAtAnyViewport($element, array( 'aspect-ratio', 'height', 'min-height' ));
+        $values = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'aspect-ratio', 'height', 'min-height' ));
         if ( isset($values['min-height']) ) {
             return false;
         }

@@ -157,7 +157,7 @@ final class NavigationPatternContext
     {
         if (!$list instanceof DOMElement) return '';
         $columns = $this->declaresColumns($list);
-        if (!$columns && !array_filter(\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState::NAVIGATION_LIST_BOX_PROPERTIES, fn(string $property): bool => !$this->styleResolver->declaredPresentation($list, $property)->isEmpty())) {
+        if (!$columns && !array_filter(\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState::NAVIGATION_LIST_BOX_PROPERTIES, fn(string $property): bool => !$this->styleResolver->conditionalStyle()->declaredPresentation($list, $property)->isEmpty())) {
             return '';
         }
 
@@ -475,7 +475,7 @@ final class NavigationPatternContext
         $style = $atRest ? $this->restingStyle(...) : $this->resolvedStyle(...);
         // A side with media variants stays with the author rule: core renders
         // the source class on the item, where those variants still win.
-        $declarations = $this->styleResolver->classOwnedResponsiveDeclarations($anchor, SourceDeclarations::parse($style($anchor)));
+        $declarations = $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($anchor, SourceDeclarations::parse($style($anchor)));
         $content = array();
         $paddingSides = array();
         $background = trim((string) ($declarations['background-color'] ?? ''));
@@ -692,12 +692,12 @@ final class NavigationPatternContext
     {
         $zero = false;
         foreach ( array( 'height', 'max-height' ) as $property ) {
-            $zero = $zero || CssValueInspector::isZeroLength($this->styleResolver->declaredPresentation($submenu, $property)->base());
+            $zero = $zero || CssValueInspector::isZeroLength($this->styleResolver->conditionalStyle()->declaredPresentation($submenu, $property)->base());
         }
         if ( ! $zero ) return false;
         // Overflow is structural, outside the visual rule store; read the author's own declarations.
         $clips = false;
-        foreach ( $this->styleResolver->authorDeclaredValuesAtAnyViewport($submenu, array( 'overflow', 'overflow-y' )) as $values ) {
+        foreach ( $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($submenu, array( 'overflow', 'overflow-y' )) as $values ) {
             foreach ( $values as $value ) {
                 $clips = $clips || 1 === preg_match('/^(?:hidden|clip)\b/', CssValueInspector::comparable($value));
             }
@@ -810,7 +810,7 @@ final class NavigationPatternContext
         $own = SourceDeclarations::parse($this->resolvedStyle($control));
         $resets = array();
         foreach ( array( 'text-transform' => 'none', 'letter-spacing' => 'normal', 'word-spacing' => 'normal', 'text-indent' => '0', 'text-shadow' => 'none' ) as $property => $initial ) {
-            if ( ! isset($own[$property]) && '' === $this->styleResolver->conditionalDeclaration($control, $property) ) $resets[] = $property . ':' . $initial;
+            if ( ! isset($own[$property]) && '' === $this->styleResolver->conditionalStyle()->conditionalDeclaration($control, $property) ) $resets[] = $property . ':' . $initial;
         }
         return implode(';', $resets);
     }
@@ -1735,13 +1735,13 @@ final class NavigationPatternContext
      */
     public function declaredValuesAtAnyViewport(DOMElement $element, ?array $properties): array
     {
-        return $this->styleResolver->authorDeclaredValuesAtAnyViewport($element, $properties);
+        return $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, $properties);
     }
 
     /** Whether the author cascade hides the element at every viewport its display rules distinguish. */
     public function isDisplayNoneAtEveryViewport(DOMElement $element): bool
     {
-        return $this->styleResolver->isDisplayNoneAtEveryViewport($element);
+        return $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport($element);
     }
 
     /** Whether the element is, or contains, the toggle recognized for this navigation. */
@@ -1753,7 +1753,7 @@ final class NavigationPatternContext
 
     public function resolvedDisplay(DOMElement $element): string
     {
-        return $this->styleResolver->resolvedConditionalDisplay($element);
+        return $this->styleResolver->conditionalStyle()->resolvedConditionalDisplay($element);
     }
 
     /**
@@ -1764,7 +1764,7 @@ final class NavigationPatternContext
      */
     public function cascadeDisplay(DOMElement $element, bool $includeUaDefault = false): string
     {
-        $display = CssValueInspector::declared(SourceDeclarations::parse($this->styleResolver->controlSurfaceResolvedStyle($element)), 'display');
+        $display = CssValueInspector::declared(SourceDeclarations::parse($this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($element)), 'display');
         if ( '' === $display ) {
             return $includeUaDefault ? $this->styleResolver->defaultTagDisplay($element) : '';
         }
@@ -1781,8 +1781,8 @@ final class NavigationPatternContext
     /** Compare the authored display contracts, including breakpoints outside the reference viewport. */
     public function hasDistinctDisplayBoxes(DOMElement $landmark, DOMElement $list): bool
     {
-        $landmarkDisplay = $this->styleResolver->declaredPresentation($landmark, 'display');
-        $listDisplay = $this->styleResolver->declaredPresentation($list, 'display');
+        $landmarkDisplay = $this->styleResolver->conditionalStyle()->declaredPresentation($landmark, 'display');
+        $listDisplay = $this->styleResolver->conditionalStyle()->declaredPresentation($list, 'display');
         // An unstyled block landmark can still fold a block-level flex/grid
         // list. An inline list changes that outer formatting contract.
         $usesDefaults = $landmarkDisplay->isEmpty() || $listDisplay->isEmpty();
@@ -1819,7 +1819,7 @@ final class NavigationPatternContext
      */
     public function isHiddenAtReferenceViewport(DOMElement $element): bool
     {
-        $declarations = SourceDeclarations::parse($this->styleResolver->controlSurfaceResolvedStyle($element));
+        $declarations = SourceDeclarations::parse($this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($element));
         $display = CssValueInspector::declared($declarations, 'display');
         if ( 'none' === $display ) {
             return true;
@@ -2022,7 +2022,7 @@ final class NavigationPatternContext
         }
 
         $responsiveBoxes = array();
-        foreach ($this->styleResolver->inheritedBoxMediaConditions($svg) as $conditions) {
+        foreach ($this->styleResolver->conditionalStyle()->inheritedBoxMediaConditions($svg) as $conditions) {
             $responsiveBox = $this->navigationLinkIconBox($svg, $conditions);
             if ('' !== $responsiveBox && $responsiveBox !== $box) {
                 $responsiveBoxes[] = array('conditions' => $conditions, 'box' => $responsiveBox);
@@ -2141,7 +2141,7 @@ final class NavigationPatternContext
         $base = $justify($this->styleResolver->typography()->authoredInheritedPropertyWinner($list, 'text-align', true));
         $packings = array();
         $changes = false;
-        foreach ( $this->styleResolver->inheritedBoxMediaConditions($list) as $stack ) {
+        foreach ( $this->styleResolver->conditionalStyle()->inheritedBoxMediaConditions($list) as $stack ) {
             $origin = $this->styleResolver->typography()->conditionedInheritedPropertyOrigin($list, 'text-align', $stack);
             if ( '' === $origin['value'] ) continue;
             $packing = $justify($origin['value']);
@@ -2165,7 +2165,7 @@ final class NavigationPatternContext
     /** Core's vertical layout must still follow authored breakpoint changes. */
     public function projectNavigationDirection(DOMElement $element, string $marker): void
     {
-        $direction = $this->styleResolver->declaredPresentation($element, 'flex-direction');
+        $direction = $this->styleResolver->conditionalStyle()->declaredPresentation($element, 'flex-direction');
         if (!$direction->isConditional()) return;
         $target = ':root .wp-block-navigation.' . $marker . ' .wp-block-navigation__container';
         foreach ($direction->conditional() as $queries => $value) {
@@ -2191,8 +2191,8 @@ final class NavigationPatternContext
             || ! in_array($this->resolvedDisplay($navigation), array( 'flex', 'inline-flex' ), true) ) {
             return;
         }
-        $direction = $this->styleResolver->declaredPresentation($navigation, 'flex-direction');
-        $alignment = $this->styleResolver->declaredPresentation($navigation, 'align-items');
+        $direction = $this->styleResolver->conditionalStyle()->declaredPresentation($navigation, 'flex-direction');
+        $alignment = $this->styleResolver->conditionalStyle()->declaredPresentation($navigation, 'align-items');
         $isDefault = static fn (string $value, array $defaults): bool => in_array(strtolower(CssValueInspector::withoutImportant($value)), $defaults, true);
         if ( $direction->isConditional() || ! $isDefault($direction->base(), array( '', 'row', 'row-reverse' ))
             || $alignment->isConditional() || ! $isDefault($alignment->base(), array( '', 'normal', 'stretch' )) ) {
@@ -2240,7 +2240,7 @@ final class NavigationPatternContext
     {
         $presentation = fn (DOMElement $node): array => null === $conditions
             ? $this->styleResolver->resolvedPresentationDeclarations($node)
-            : $this->styleResolver->conditionedBoxPresentation($node, $conditions);
+            : $this->styleResolver->conditionalStyle()->conditionedBoxPresentation($node, $conditions);
         $declarations = $presentation($svg);
         $dimensions = array();
         foreach ( array( 'width', 'height' ) as $property ) {
@@ -2608,7 +2608,7 @@ final class NavigationPatternContext
                 $familyOf[ $property ] = $family;
             }
         }
-        $declared = $this->styleResolver->authorDeclaredValuesAtAnyViewport($element, array_keys($familyOf));
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array_keys($familyOf));
         $families = array();
         foreach ( $declared as $property => $values ) {
             foreach ( $values as $value ) {
@@ -2672,7 +2672,7 @@ final class NavigationPatternContext
             $declarations = $resolvedDeclarations[$node];
             $value        = trim((string) ($declarations[$property] ?? ''));
             if ( '' === $value ) {
-                $value = $this->styleResolver->conditionalDeclaration($node, $property);
+                $value = $this->styleResolver->conditionalStyle()->conditionalDeclaration($node, $property);
             }
             if ( '' === $value ) {
                 $value = $this->styleResolver->unsupportedSelectorDeclaration($node, $property);

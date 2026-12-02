@@ -172,7 +172,7 @@ final class InlineContentElementConverter implements ElementConverter
             if ( $this->runtime->hasVisibleText($content) ) {
                 // The carrier keeps the author's hooks, so a media rule keeps
                 // addressing it; an inline resting value would outrank that rule.
-                $declarations = $this->styleResolver->stripResponsiveClassOwnedDeclarations($element, $this->richTextMaterializer->inlineVisualDeclarations($element));
+                $declarations = $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations($element, $this->richTextMaterializer->inlineVisualDeclarations($element));
                 if ( 'transparent' === strtolower((string) ($declarations['-webkit-text-fill-color'] ?? '')) ) {
                     $declarations['color'] = 'transparent';
                 }

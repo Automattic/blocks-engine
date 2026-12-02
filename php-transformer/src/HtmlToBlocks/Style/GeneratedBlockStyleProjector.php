@@ -48,7 +48,7 @@ final class GeneratedBlockStyleProjector
                 // Lists have a UA indentation even without authored padding.
                 $initial = 'left' === $side && in_array(strtolower($sourceElement->tagName), array( 'ul', 'ol' ), true) ? '40px' : '0';
                 $property = 'padding-' . $side;
-                $candidate = $this->styleResolver->classOwnedResponsiveDeclarations($sourceElement, array($property => $padding[$side] ?? $initial));
+                $candidate = $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($sourceElement, array($property => $padding[$side] ?? $initial));
                 if ( isset($candidate[$property]) ) {
                     $attrs['style']['spacing']['padding'][$side] = $candidate[$property];
                 }
@@ -220,18 +220,18 @@ final class GeneratedBlockStyleProjector
         if ( ! $heading && isset($resting['font-family']) && '!context' === ( $origins['font-family'] ?? null ) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font')
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font-family')
-            && ! $this->styleResolver->hasConditionalStyleFamily($sourceElement, 'font') ) {
+            && ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font') ) {
             $wanted['font-family'] = array( 'font', 'font-family' );
         }
         if ( array() === $wanted ) {
             return $attrs;
         }
-        $declarations = $this->styleResolver->classOwnedResponsiveDeclarations($sourceElement, $resting);
+        $declarations = $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($sourceElement, $resting);
         foreach ( $wanted as $property => $spellings ) {
             $value = (string) ( $declarations[$property] ?? '' );
             if ( '' === $value || CssValueInspector::isImportant($value)
                 || in_array(strtolower(trim($value)), array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer', 'currentcolor' ), true)
-                || $this->styleResolver->readsConditionalCustomProperty($sourceElement, $spellings) ) {
+                || $this->styleResolver->conditionalStyle()->readsConditionalCustomProperty($sourceElement, $spellings) ) {
                 continue;
             }
             $resolved = $this->styleResolver->customProperties->resolve($value, $sourceElement);
@@ -357,13 +357,13 @@ final class GeneratedBlockStyleProjector
                     }
                 }
             }
-            $sourceStructuralDeclarations = $this->styleResolver->classOwnedResponsiveDeclarations(
+            $sourceStructuralDeclarations = $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations(
                 $sourceControl,
                 $this->styleResolver->structuralPresentationDeclarations($sourceControl)
             );
             // The square-corner fallback is also a radius declaration. It must
             // not recreate a base value when authored conditions own that family.
-            $ownsRadius = isset($this->styleResolver->classOwnedResponsiveDeclarations($sourceControl, array('border-radius' => '0'))['border-radius']);
+            $ownsRadius = isset($this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($sourceControl, array('border-radius' => '0'))['border-radius']);
             // Native button attributes preserve only uniform border values. Keep
             // authored side shorthands on the generated link rule so `var()`
             // values retain their width, style, and color after conversion.
@@ -537,7 +537,7 @@ final class GeneratedBlockStyleProjector
             );
             if ( array() !== $inlineLayout ) {
                 $inlineLayout = array_intersect_key(
-                    $this->styleResolver->authoredControlPresentation($sourceControl, array_keys($inlineLayout))[''] ?? array(),
+                    $this->styleResolver->conditionalStyle()->authoredControlPresentation($sourceControl, array_keys($inlineLayout))[''] ?? array(),
                     $inlineLayout
                 );
                 $inlineLayout = array_map(fn (string $value): string => $this->styleResolver->customProperties->resolve($value, $sourceControl), $inlineLayout);
@@ -558,7 +558,7 @@ final class GeneratedBlockStyleProjector
         }
         $wrapperDisplayRules = '';
         if ( $sourceControl instanceof DOMElement ) {
-            $displayRules = $this->styleResolver->authoredControlPresentation($sourceControl, array('display'));
+            $displayRules = $this->styleResolver->conditionalStyle()->authoredControlPresentation($sourceControl, array('display'));
             foreach ( $displayRules as $conditions => $properties ) {
                 // A display read from a custom property hides the control as
                 // surely as a literal none, so compare the value it resolves to.
@@ -719,7 +719,7 @@ final class GeneratedBlockStyleProjector
             }
         }
         $declarations = SourceDeclarations::parse(
-            $this->styleResolver->controlSurfaceResolvedStyle($sourceControl)
+            $this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($sourceControl)
         );
         foreach ( array( 'background', 'background-color' ) as $property ) {
             $value = CssValueInspector::declared($declarations, $property);
@@ -775,7 +775,7 @@ final class GeneratedBlockStyleProjector
         // as cross-axis stretched, and a content-sized control gets pinned to
         // `width:100%` for a column it is not in at the width being rendered.
         $parentStyle = $parent instanceof DOMElement
-            ? SourceDeclarations::parse($this->styleResolver->controlSurfaceResolvedStyle($parent))
+            ? SourceDeclarations::parse($this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($parent))
             : array();
         $isColumn = str_starts_with(CssValueInspector::declared($parentStyle, 'flex-direction'), 'column');
         $stretchesCrossAxis = $isColumn && $this->columnFlexChildStretches($parentStyle, $control);
@@ -814,11 +814,11 @@ final class GeneratedBlockStyleProjector
             && array() === array_diff($authoredSizes, array('auto', 'none', '0', 'initial', 'unset'));
         $parentDisplays = array((string) ($parentStyle['display'] ?? ''));
         if ( $parent instanceof DOMElement ) {
-            $parentDisplays = array_merge($parentDisplays, array_values($this->styleResolver->conditionalDisplayRules($parent)));
+            $parentDisplays = array_merge($parentDisplays, array_values($this->styleResolver->conditionalStyle()->conditionalDisplayRules($parent)));
         }
         $isFlex = (bool) array_intersect(array_map(CssValueInspector::comparable(...), $parentDisplays), array('flex', 'inline-flex'));
         $isGrid = in_array(CssValueInspector::declared($parentStyle, 'display'), array('grid', 'inline-grid'), true);
-        $controlStyle = SourceDeclarations::parse($this->styleResolver->controlSurfaceResolvedStyle($control));
+        $controlStyle = SourceDeclarations::parse($this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($control));
         $alignment = CssValueInspector::comparable((string) ($controlStyle['align-self'] ?? 'auto'));
         if ( 'auto' === $alignment ) $alignment = CssValueInspector::comparable((string) ($parentStyle['align-items'] ?? 'normal'));
         $stretchesHeight = $isGrid
@@ -985,10 +985,10 @@ final class GeneratedBlockStyleProjector
         }
         // This is only a reset guard, not presentation projection: a border at
         // any condition must stay under author ownership, even off-reference.
-        $conditional = $this->styleResolver->conditionalAuthorDeclaredPropertyValues($sourceControl, $properties);
+        $conditional = $this->styleResolver->conditionalStyle()->conditionalAuthorDeclaredPropertyValues($sourceControl, $properties);
         // Logical properties are not all in the classification cascade's allow-list.
         $logicalProperties = array_values(array_filter($properties, static fn (string $property): bool => str_starts_with($property, 'border-inline') || str_starts_with($property, 'border-block')));
-        $declared = array_merge($conditional, $this->styleResolver->authorDeclaredValuesAtAnyViewport($sourceControl, $logicalProperties));
+        $declared = array_merge($conditional, $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($sourceControl, $logicalProperties));
         foreach ( $declared as $property => $values ) {
             foreach ( $values as $value ) {
                 if ( self::borderDeclarationsHaveVisibleBorder(array($property => $value)) ) {

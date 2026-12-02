@@ -212,7 +212,7 @@ final class RichTextMaterializer implements RichTextMaterialization
             // value projected here would freeze the breakpoint it came from onto
             // the carrier and silence the responsive class rule at every width.
             $projected = $inline;
-            $inline = $this->styleResolver->stripResponsiveClassOwnedDeclarations(
+            $inline = $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations(
                 $sourceInline,
                 $inline,
                 strtolower($sourceInline->tagName) === strtolower($targetInline->tagName)
@@ -470,7 +470,7 @@ final class RichTextMaterializer implements RichTextMaterialization
             if ( ! is_string($color) ) {
                 continue;
             }
-            $color = $this->styleResolver->stripResponsiveClassOwnedDeclarations($source, array( 'color' => $color ), true)['color'] ?? null;
+            $color = $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations($source, array( 'color' => $color ), true)['color'] ?? null;
             if ( ! is_string($color) || in_array(strtolower(trim($color)), array( 'inherit', 'unset', 'initial', 'currentcolor' ), true) ) {
                 continue;
             }

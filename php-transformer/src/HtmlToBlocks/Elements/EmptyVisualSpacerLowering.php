@@ -85,7 +85,7 @@ final class EmptyVisualSpacerLowering
         // (for example `@media (min-width:768px){#col{width:48%}}`), so the
         // unconditional cascade alone misreads a sized, painted column as
         // sizeless and the compatibility box crushes it at every viewport.
-        foreach ( $this->styleResolver->authorDeclaredValuesAtAnyViewport($element, $mainAxisSizeProperties) as $values ) {
+        foreach ( $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, $mainAxisSizeProperties) as $values ) {
             foreach ( $values as $value ) {
                 if ( '' !== trim($value) && 'auto' !== strtolower(trim($value)) ) {
                     return $attrs;
@@ -124,7 +124,7 @@ final class EmptyVisualSpacerLowering
         $longhands = $isColumnAxis
             ? array( 'margin-top', 'margin-bottom', 'margin-block', 'margin-block-start', 'margin-block-end' )
             : array( 'margin-left', 'margin-right', 'margin-inline', 'margin-inline-start', 'margin-inline-end' );
-        foreach ( $this->styleResolver->authorDeclaredValuesAtAnyViewport($element, array_merge(array( 'margin' ), $longhands)) as $property => $values ) {
+        foreach ( $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array_merge(array( 'margin' ), $longhands)) as $property => $values ) {
             foreach ( $values as $value ) {
                 $value = trim((string) preg_replace('/\s*!important\s*$/i', '', $value));
                 if ( '' === $value ) {

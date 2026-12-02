@@ -24,12 +24,12 @@ final class ColumnsPatternContext
 
     public function isSingleRowAtMobile(DOMElement $element): bool
     {
-        return $this->styleResolver->isSingleFlexRowAtMobile($element);
+        return $this->styleResolver->conditionalStyle()->isSingleFlexRowAtMobile($element);
     }
 
     public function referenceViewportStyle(DOMElement $element): string
     {
-        return $this->styleResolver->controlSurfaceResolvedStyle($element);
+        return $this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($element);
     }
 
     /**

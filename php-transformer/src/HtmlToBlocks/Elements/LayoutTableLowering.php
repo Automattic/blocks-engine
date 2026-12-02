@@ -411,7 +411,7 @@ final class LayoutTableLowering
             if ( ! $cell instanceof DOMElement || 'td' !== strtolower($cell->tagName) ) {
                 continue;
             }
-            $display = $this->styleResolver->declaredPresentation($cell, 'display');
+            $display = $this->styleResolver->conditionalStyle()->declaredPresentation($cell, 'display');
             $blockStacks = array();
             foreach ( array_keys($display->conditional()) as $key ) {
                 $stack = explode('{', $key);
