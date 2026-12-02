@@ -35,6 +35,18 @@ $assert($analyzer->isPseudoForm($local), 'labeled-entry-and-submit-is-pseudo-for
 $plainButton = $elementFrom('<div><label>Email<input name="email"></label><button type="button">Join</button></div>');
 $assert(! $analyzer->isPseudoForm($plainButton), 'explicit-button-has-no-submit-ownership');
 
+// A script-submitted contact group: its one action button needs no submit word.
+$contact = $elementFrom('<div><input type="text" id="e"><label for="e">Email address</label><input type="text" id="n"><label for="n">Name</label><textarea id="m"></textarea><label for="m">Message</label><button type="button">Brand A</button></div>');
+$assert($analyzer->isPseudoForm($contact) && $analyzer->isProviderPseudoForm($contact), 'contact-group-with-plain-button-is-provider-pseudo-form');
+$composer = $elementFrom('<div><label>Message<textarea></textarea></label><button type="button">Copy</button></div>');
+$assert(! $analyzer->isPseudoForm($composer), 'single-field-with-plain-button-is-not-pseudo-form');
+$noMessaging = $elementFrom('<div><label>From<input type="text"></label><label>To<input type="text"></label><button type="button">Swap</button></div>');
+$assert(! $analyzer->isPseudoForm($noMessaging), 'fields-without-messaging-field-need-submit-word');
+$toolbar = $elementFrom('<div><label>Email<input type="email"></label><label>Notes<textarea></textarea></label><button type="button">Bold</button><button type="button">Italic</button></div>');
+$assert(! $analyzer->isPseudoForm($toolbar), 'several-plain-buttons-are-not-a-submission');
+$leading = $elementFrom('<div><button type="button">Open</button><label>Email<input type="email"></label><label>Notes<textarea></textarea></label></div>');
+$assert(! $analyzer->isPseudoForm($leading), 'plain-button-before-the-fields-does-not-submit-them');
+
 $quantityCart = $elementFrom('<div class="product-purchase-controls-wrapper"><div aria-label="Quantity"><button type="button" aria-label="Decrease quantity by 1">-</button><input name="quantity-input" type="number" value="1"><button type="button" aria-label="Increase quantity by 1">+</button></div><button class="add-to-cart">Get My Bagels</button></div>');
 $assert(! $analyzer->isPseudoForm($quantityCart), 'quantity-stepper-and-typeless-cart-button-are-not-a-pseudo-form');
 
