@@ -545,12 +545,20 @@ final class InlineGeometry
             $geometry['overflow-x'] = 'clip';
         }
 
-        // `text-align` rides an EXISTING container carrier and never mints one on
-        // its own. A carrier class is what promotes an otherwise attribute-less
-        // wrapper into a core/group, so minting one here would add block-tree
-        // structure to every wrapper whose only inline declaration is an
-        // alignment — a topology change, not a styling fix.
-        if ( array() !== $geometry ) {
+        // Core paragraph and heading supports have no native justify value.
+        // Stylesheet declarations keep their author selectors; only inline
+        // justify needs a carrier here, at its original cascade priority.
+        $inlineTextAlign = (string) ($declarations['text-align'] ?? '');
+        if ( 'justify' === CssValueInspector::comparable($inlineTextAlign)
+            && in_array(strtolower($element->tagName), array( 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6' ), true)
+            && ! in_array('text-align', $excludedProperties, true) ) {
+            $geometry['text-align'] = 'justify';
+            if ( ! CssValueInspector::isImportant($inlineTextAlign) ) {
+                $overrideDeclarations['text-align'] = 'justify';
+            }
+        } elseif ( array() !== $geometry ) {
+            // Other alignments only ride an existing container carrier. Minting
+            // one just for alignment would promote bare wrappers to core/group.
             foreach (($this->inlineInheritedTextAlignDeclaration)($element, $declarations, $excludedProperties) as $property => $value) {
                 $geometry[$property] = $value;
                 $overrideDeclarations[$property] = $value;
