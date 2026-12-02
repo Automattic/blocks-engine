@@ -159,6 +159,14 @@ final class EngineMarker
         'table',
     );
 
+    /**
+     * Any engine identifier in emitted text, read whole. It may follow a
+     * non-identifier character, `\b` in an emitted regex, or the JSON escape
+     * of a quote or whitespace: markup held in a block attribute (an SVG's
+     * `class=\u0022blocks-engine-...`) puts an escape digit right before it.
+     */
+    public const EMITTED_IDENT = '/(?:(?<![A-Za-z0-9_-])|(?<=\\\\b|\\\\[nrtf]|\\\\u0022|\\\\u0027))(?:blocks-engine-|be-)[A-Za-z0-9_-]+/';
+
     /** Regex body (no delimiters or anchors) matching any allocated marker. */
     public static function patternBody(): string
     {
