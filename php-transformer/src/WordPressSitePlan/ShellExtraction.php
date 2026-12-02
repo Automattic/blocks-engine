@@ -4730,9 +4730,13 @@ final class ShellExtraction
     private static function withWordmarkRouteState(array $pages, array $assets): array
     {
         $properties = array('color', 'text-decoration', 'text-decoration-line', 'font-size', 'font-family', 'font-style', 'font-weight', 'letter-spacing', 'line-height', 'text-transform');
+        // A truncated analysis leaves the pages as they are, so neither stops
+        // short of the rule limit nor walks the stylesheets past it: every
+        // scanned selector is retained, so scanning one more than the limit
+        // is exactly when the rule limit would truncate.
         $analysis = (new \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer())->analyze(
             array_values(array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))),
-            '', array('*'), 4000000, 50000, 100000, 16
+            '', array('*'), 4000000, 50000, 100000, 16, null, 50000
         );
         if ($analysis['truncated']) return $pages;
         $entry = null;
@@ -4746,7 +4750,7 @@ final class ShellExtraction
         $subjectIndex = \Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::build($analysis['rules']);
         $visibility = (new \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer())->analyze(
             array_values(array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))),
-            '', array('display'), 4000000, 50000, 100000, 16
+            '', array('display'), 4000000, 50000, 100000, 16, null, 50000
         );
         if ($visibility['truncated']) return $pages;
         $visibilityIndex = \Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::build($visibility['rules']);
