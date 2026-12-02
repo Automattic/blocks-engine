@@ -163,7 +163,27 @@ final class NavigationPatternContext
 
         // Named like the menu's items: by the list and the rules that match
         // it, so the shared header's list carries one marker on every route.
-        return $this->session->authorSelectorProjectionState()->installNavigationListBoxSubject($list->getNodePath() ?? '', $columns ? 'block' : 'flex', $this->navigationSubjectMarker($list, 'list-box'));
+        return $this->session->authorSelectorProjectionState()->installNavigationListBoxSubject($list->getNodePath() ?? '', $columns ? 'block' : $this->tableRowDisplay($list) ?? 'flex', $this->navigationSubjectMarker($list, 'list-box'));
+    }
+
+    /**
+     * A list laid out as a table row of table-cell items sizes its cells with
+     * automatic table layout: a label wider than its cell's authored share
+     * widens that cell and the others give way, so no label wraps. Core's flex
+     * row would hold every item at its share and wrap the long label, so the
+     * root keeps the list's table display and the items stay its cells.
+     */
+    private function tableRowDisplay(DOMElement $list): ?string
+    {
+        $display = CssValueInspector::comparable(CssValueInspector::withoutImportant($this->styleResolver->authorViewport->reference($list, array('display'))['display'] ?? ''));
+        if (!in_array($display, array('table', 'inline-table'), true)) return null;
+        $items = 0;
+        foreach ($list->childNodes as $item) {
+            if (!$item instanceof DOMElement) continue;
+            if ('table-cell' !== CssValueInspector::comparable(CssValueInspector::withoutImportant($this->styleResolver->authorViewport->reference($item, array('display'))['display'] ?? ''))) return null;
+            ++$items;
+        }
+        return $items > 0 ? $display : null;
     }
 
     /**
