@@ -530,7 +530,7 @@ final class StyleResolver implements ElementPresentationResolver
     /** Preserve authored inline CSS except typography already supplied by the parent. */
     public function serializedInlineStyle(DOMElement $element): string
     {
-        $style = SourceDom::attr($element, 'style');
+        $style = SourceDeclarations::attributeText(SourceDom::attr($element, 'style'));
         // Lowered RichText carriers already own their effective declarations;
         // their synthetic ancestry is not the original inheritance context.
         if ('mark' === strtolower($element->tagName) && 'none' === SourceDom::attr($element, 'role')) return $style;
