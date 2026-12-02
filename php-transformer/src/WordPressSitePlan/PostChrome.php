@@ -159,7 +159,23 @@ final class PostChrome
                 $attrs = PostBlocks::sourceAttributes($slice);
                 if (in_array('wp-block-post-content', preg_split('/\s+/', (string) ($attrs['className'] ?? '')) ?: array(), true)) $contents[] = $range;
             }
-            if (array() === $contents) continue;
+            if (array() === $contents) {
+                // A microformat article can carry a whole document around its
+                // entry-content. Keep that frame on the single route, not in
+                // post-content where an archive query would repeat it.
+                $content = ListingQueryLoops::articleBody($markupIndex);
+                if (null === $content || $this->factoringStrandsBindings($post, array($content), $declarations, $records)) continue;
+                $slice = substr($markup, $content['offset'], $content['length']);
+                $slug = TemplateSlugs::forPage($post);
+                $templates[$slug] = substr_replace($markup, '<!-- wp:post-content /-->', $content['offset'], $content['length']);
+                $pages[$index]['route_template'] = $slug;
+                $pages[$index]['metadata']['post_meta']['_wp_page_template'] = $slug;
+                $pages[$index]['canonical_block_markup'] = $slice;
+                $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($slice);
+                preg_match_all('/<!-- wp:template-part (\{.*?\}) \/-->/', $templates[$slug], $matches);
+                $shells[$slug] = array_map(static fn(string $json): string => (string) (json_decode($json, true)['slug'] ?? ''), $matches[1]);
+                continue;
+            }
             if (count($contents) > 1) {
                 // A shared template renders post-content once. Retain each
                 // captured document's visibility owner, but only its article

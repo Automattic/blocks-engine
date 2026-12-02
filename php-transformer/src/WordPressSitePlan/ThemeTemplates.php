@@ -106,10 +106,6 @@ final class ThemeTemplates
             $template['shell_frame'] = array_values(array_unique(array_merge($template['shell_frame'] ?? array(), $blockThemeChrome['shells'][$template['slug']] ?? array())));
         }
         unset($template);
-        if (array() !== $blockThemeChrome['templates']) foreach ($templates as &$template) {
-            if ('single' === $template['slug']) $template['shell_frame'] = reset($blockThemeChrome['shells']);
-        }
-        unset($template);
         return $templates;
     }
 
