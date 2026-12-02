@@ -1168,9 +1168,11 @@ final class CssStylesheetTransformer
      * `route_bytes` counts shipped growth after serialization and recompaction
      * over the unscoped arm-union sheet (including inserted arms).
      *
-     * @return array{stylesheet:string, scoped:list<string>, reasons:array<string,string>, route_bytes:int}
+     * @param ?int $routeByteLimit Stop rendering once a prefix alone proves the sheet is over budget.
+     * @return array{stylesheet:string, scoped:list<string>, reasons:array<string,string>, route_bytes:int, stopped_early?:true}
+     *     On early stop, stylesheet is the shared fallback and route_bytes is the growth provable at the stopping point.
      */
-    public function scopeRouteVariants(array $shared, array $pages, array $routeIdentities = array(), ?string $unsafeReason = null, array $markup = array(), ?RouteSelectorMatchIndex $matchIndex = null, array $routeClasses = array(), ?string $sharedMarkup = null, ?callable $routeSetClass = null, ?array $rootTokens = null): array
+    public function scopeRouteVariants(array $shared, array $pages, array $routeIdentities = array(), ?string $unsafeReason = null, array $markup = array(), ?RouteSelectorMatchIndex $matchIndex = null, array $routeClasses = array(), ?string $sharedMarkup = null, ?callable $routeSetClass = null, ?array $rootTokens = null, ?int $routeByteLimit = null): array
     {
         $base = array();
         foreach ($shared as $css) $this->collectRuleUnits($css, array(), $base);
@@ -1299,7 +1301,7 @@ final class CssStylesheetTransformer
                 $siteInsertions[$i][] = $unit;
             }
         }
-        $output = array();
+        $renderPlan = array();
         $identities = array();
         foreach (array_keys($pages) as $owner) $identities[] = $routeIdentities[$owner] ?? (string) $owner;
         $routeClasses = $routeClasses ?: \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentRootContext::routeClasses($identities);
@@ -1319,7 +1321,7 @@ final class CssStylesheetTransformer
         // sets collapse to one ungated arm. Order within such a run cannot
         // change any cascade result.
         $pending = null;
-        $flush = function () use (&$pending, &$output, &$parsedArms, $routeClass, $routeSetClass, $allRoutes, $baseOwner, $carriers, $markup, $matchIndex, $rootTokens): void {
+        $flush = function () use (&$pending, &$renderPlan, $routeClass, $routeSetClass, $allRoutes, $baseOwner, $carriers, $markup, $matchIndex): void {
             if (null === $pending) return;
             ['members' => $members, 'prototype' => $prototype, 'lead' => $lead, 'body' => $body] = $pending;
             $pending = null;
@@ -1375,14 +1377,8 @@ final class CssStylesheetTransformer
             }
             foreach ($groups as $scope => $arms) {
                 $unit = $prototype;
-                if ('' !== $scope) {
-                    $reason = null;
-                    $arms = null === $routeSetClass || !str_contains($scope, '.be-rs-')
-                        ? self::scopeRouteArms($arms, $scope, $reason, $parsedArms, $rootTokens)
-                        : self::scopeRouteSubjects($arms, $scope, $reason, $parsedArms, $rootTokens);
-                }
-                $unit['text'] = $lead . implode(',', $arms) . $body;
-                $output[] = $unit;
+                $unit['text'] = $lead . $body;
+                $renderPlan[] = $unit + array('scope' => $scope, 'arms' => $arms, 'lead_bytes' => strlen($lead));
                 $lead = '';
             }
         };
@@ -1415,7 +1411,7 @@ final class CssStylesheetTransformer
         };
         for ($i = 0; $i <= count($base); ++$i) {
             if (isset($siteInsertions[$i])) $flush();
-            foreach ($siteInsertions[$i] ?? array() as $unit) { $output[] = $unit; $unionOutput[] = $unit; }
+            foreach ($siteInsertions[$i] ?? array() as $unit) { $renderPlan[] = $unit; $unionOutput[] = $unit; }
             $groups = array();
             foreach ($insertions[$i] ?? array() as $owner => $units) foreach ($units as $ordinal => $unit) {
                 $groupKey = serialize(array($ordinal, $key($unit)));
@@ -1426,17 +1422,51 @@ final class CssStylesheetTransformer
             uasort($groups, static fn (array $a, array $b): int => $a['ordinal'] <=> $b['ordinal']);
             foreach ($groups as $group) $emitArms($group['routes'], $group['unit']);
             if ($i === count($base)) break;
-            if (empty($changes[$i])) { $flush(); $output[] = $base[$i]; $unionOutput[] = $base[$i]; continue; }
+            if (empty($changes[$i])) { $flush(); $renderPlan[] = $base[$i]; $unionOutput[] = $base[$i]; continue; }
             $units = array();
             foreach ($allRoutes as $owner => $_) $units[$owner] = array_key_exists($owner, $changes[$i]) ? $changes[$i][$owner] : $base[$i];
             $emitArms($units, $base[$i]);
         }
         $flush();
-        $stylesheet = $this->serializeRuleUnits($output);
         // Match ArtifactCompiler's final serialization, not the expanded arms:
         // identical scope prefixes can ship once for an entire selector group.
         $recompact = static fn (string $css): string => count($pages) > 1 ? CssSelectorListCompactor::stylesheet($css, true) : $css;
-        $routeBytes = max(0, strlen($recompact($stylesheet)) - strlen($recompact($this->serializeRuleUnits($unionOutput))));
+        $unionBytes = strlen($recompact($this->serializeRuleUnits($unionOutput)));
+        $output = array();
+        $renderedBytes = 0;
+        $checkAt = null === $routeByteLimit ? 0 : $unionBytes + $routeByteLimit;
+        // Plan every group before rendering so fallback still registers the
+        // same root classes and keeps every unsupported owner's diagnostic.
+        $last = array_key_last($renderPlan);
+        foreach ($renderPlan as $index => $unit) {
+            if (isset($unit['scope'])) {
+                ['scope' => $scope, 'arms' => $arms, 'lead_bytes' => $leadBytes] = $unit;
+                if ('' !== $scope) {
+                    $reason = null;
+                    $arms = null === $routeSetClass || !str_contains($scope, '.be-rs-')
+                        ? self::scopeRouteArms($arms, $scope, $reason, $parsedArms, $rootTokens)
+                        : self::scopeRouteSubjects($arms, $scope, $reason, $parsedArms, $rootTokens);
+                }
+                $unit = array('context' => $unit['context'], 'dedupable' => $unit['dedupable'], 'text' => substr_replace($unit['text'], implode(',', $arms), $leadBytes, 0));
+            }
+            $output[] = $unit;
+            if (null === $routeByteLimit) continue;
+            $renderedBytes += strlen($unit['text']);
+            if ($index === $last || $renderedBytes <= $checkAt || !$scoped || !str_ends_with($unit['text'], '}')) continue;
+            // Appending complete rules cannot shrink the compacted prefix.
+            // Subtract the entire unscoped union, not just the prefix:
+            // later run merges can have negative growth.
+            $prefix = $this->serializeRuleUnits($output);
+            // The complete sheet might bypass compaction (e.g. @namespace).
+            $routeBytes = min(strlen($prefix), strlen($recompact($prefix))) - $unionBytes;
+            if ($routeBytes > $routeByteLimit) {
+                return array('stylesheet' => implode("\n", $shared), 'scoped' => $scoped, 'reasons' => $reasons, 'route_bytes' => $routeBytes, 'stopped_early' => true);
+            }
+            // Do not repeatedly compact almost identical prefixes.
+            $checkAt = $renderedBytes + max($renderedBytes >> 2, $routeByteLimit - $routeBytes);
+        }
+        $stylesheet = $this->serializeRuleUnits($output);
+        $routeBytes = max(0, strlen($recompact($stylesheet)) - $unionBytes);
         return array('stylesheet' => $stylesheet, 'scoped' => $scoped, 'reasons' => $reasons, 'route_bytes' => $routeBytes);
     }
 
