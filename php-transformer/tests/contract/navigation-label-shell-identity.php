@@ -144,8 +144,9 @@ foreach (array('label', 'url') as $difference) {
 }
 
 // A header menu can mark the current page only with paint on the link itself
-// (#7637), in a <nav> or in a plain run of links inside <header>. The shared
-// header rests every link; native navigation wears the current paint again.
+// (#7637), in a <nav> or in a plain run of menu items inside <header>. Both
+// lower to core/navigation backed by a saved menu. The shared header rests
+// every link; native navigation wears the current paint again.
 $restPaint = 'color:#fff;text-align:center;border:2px solid #223';
 $currentPaint = "color:#223;background-color:#fff;border:2px\tsolid\t#fff";
 $paintedNavigationLinks = array();
@@ -162,13 +163,11 @@ foreach (array('nav', 'div') as $runTag) {
     $paintHeaders = array_values(array_filter($paintPlan['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)));
     $assert(1 === count($paintHeaders), "A {$runTag} run marked current only by link paint shares one header part.");
     foreach ($paintPlan['pages'] as $page) $assert(!str_contains($page['canonical_block_markup'], '<header'), "A {$runTag} run marked current only by link paint leaves no header in page content.");
-    // A plain run rests every link; its paragraphs have no current-item hook.
-    preg_match_all('/<div class="wp-block-group item[^"]*">(<!-- wp:[a-z-]+ .*?-->)/s', $paintHeaders[0]['canonical_block_markup'], $restingItems);
-    $assert('nav' === $runTag || (3 === count($restingItems[1]) && 1 === count(array_unique($restingItems[1]))), "The shared {$runTag} run lowers every link with the same resting paint.");
-    if ('nav' !== $runTag) continue;
-    $paintMenu = implode('', array_column($paintPlan['menus'], 'block_markup'));
-    preg_match_all('/<!-- wp:navigation-link (\{.*?\}) \/-->/s', $paintMenu, $paintLinks);
-    $assert(3 === count($paintLinks[1]), 'The painted run lowers to three navigation links.');
+    $assert(1 === preg_match('/<!-- wp:navigation (\{.*?\}) \/-->/s', $paintHeaders[0]['canonical_block_markup'], $paintNavigation), "The {$runTag} run lowers to core/navigation.");
+    $assert(str_starts_with((string) (json_decode($paintNavigation[1], true)['ref'] ?? ''), '{{wordpress-site-plan:navigation:'), "The {$runTag} run's navigation reads a saved menu.");
+    $assert(1 === count($paintPlan['menus']), "The {$runTag} run saves one menu.");
+    preg_match_all('/<!-- wp:navigation-link (\{.*?\}) \/-->/s', $paintPlan['menus'][0]['block_markup'], $paintLinks);
+    $assert(3 === count($paintLinks[1]), "The painted {$runTag} run lowers to three navigation links.");
     foreach ($paintLinks[1] as $json) {
         $attrs = json_decode($json, true);
         $anchorPresentation = $attrs['metadata']['blocksEngineNavigationAnchor'] ?? array();
@@ -177,6 +176,16 @@ foreach (array('nav', 'div') as $runTag) {
         $paintedNavigationLinks[] = $attrs;
     }
 }
+
+// Three single-link items in a header are not a menu when one is a logo and
+// the others are call-to-action buttons: they keep their own blocks.
+$ctaFiles = array();
+foreach (array('index.html' => 'Home', 'about/index.html' => 'About', 'contact/index.html' => 'Contact') as $path => $title) {
+    $ctaFiles[] = array('path' => $path, 'kind' => 'html', 'content' => '<!doctype html><html><head><title>' . $title . '</title><style>.bar{display:flex;background:#223}.cta{padding:8px 16px;background:#fc0;border-radius:4px}</style></head><body><header><div class="bar"><div class="logo"><a href="/index.html"><img src="/logo.png" alt="Acme logo"></a></div><div class="action"><a href="/contact/index.html" class="cta">Book a call</a></div><div class="action"><a href="/about/index.html" class="cta">Learn more</a></div></div></header><main><h1>' . $title . '</h1><p>Body of ' . $title . '.</p></main></body></html>');
+}
+$ctaPlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $ctaFiles))->toWordPressSitePlanView()['wordpress_site_plan'];
+foreach (array_merge($ctaPlan['template_parts'], $ctaPlan['pages']) as $entry) $assert(!str_contains((string) $entry['canonical_block_markup'], 'wp:navigation'), 'A logo and two call-to-action links do not become navigation.');
+$assert(array() === $ctaPlan['menus'], 'A logo and two call-to-action links save no menu.');
 
 class WP_HTML_Tag_Processor
 {

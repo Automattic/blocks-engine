@@ -149,8 +149,8 @@ final class RouteStateProjector
      * Compare the same single-link item across captures. Only a demonstrated
      * current/resting pair can own a binding; unrelated label differences remain
      * authored content. Retained labels bind attributes; ordinary navigation
-     * labels bind inline paint on the link and its descendants. A plain header
-     * run only rests, since its links have no navigation render hook.
+     * labels bind inline paint on the link and its descendants. Runs that do
+     * not lower to navigation only rest, since they have no render hook.
      */
     private static function bindRetainedLabels(array $files, string $entryPath): array
     {
@@ -210,6 +210,8 @@ final class RouteStateProjector
                     // three or more single-link items, apart from a brand link.
                     $navigation = $label->parentNode;
                     if (!$navigation instanceof DOMElement || $navigation->getElementsByTagName('a')->length < 3) continue;
+                    // A wrapped header link run can replay paint just like a nav landmark.
+                    $landmark = MenuVocabulary::isHeaderLinkRun($navigation);
                 }
                 $menu = (string) ($menuKeys[$navigation] ?? $navigation->getNodePath());
                 // A dialog's role="navigation" menu keeps its own markup rather
@@ -348,8 +350,8 @@ final class RouteStateProjector
                         if (null === $value) $node->removeAttribute($name); else $node->setAttribute($name, $value);
                     }
                     $changed[$row['index']] = true;
-                    // A link run outside navigation lowers to plain links,
-                    // which have no current-item hook: it only rests.
+                    // A run that does not become navigation has no
+                    // current-item hook, so it only rests.
                     if (!$row['landmark']) continue;
                     $node->setAttribute('data-blocks-engine-route-state', (string) json_encode($binding, JSON_UNESCAPED_SLASHES));
                 }
