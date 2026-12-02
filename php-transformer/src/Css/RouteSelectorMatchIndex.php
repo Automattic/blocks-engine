@@ -51,6 +51,9 @@ final class RouteSelectorMatchIndex
             foreach ($document->getElementsByTagName('*') as $element) {
                 $id = count($this->elements);
                 $this->elements[$id] = $element;
+                // The index retains every wrapper and never mutates its
+                // documents, so its own id is a stable match-cache key.
+                $this->cache->bindElementKey($element, 'route:' . $id);
                 $ids[$element] = $id;
                 $this->ordinals[$id] = count($this->ownerElements[$owner] ?? array());
                 $this->ancestry[$id] = self::ancestry($element, $element->parentNode instanceof \DOMElement && isset($ids[$element->parentNode]) ? $this->ancestry[$ids[$element->parentNode]] : null, $id, $chains);
