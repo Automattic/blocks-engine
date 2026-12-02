@@ -31,6 +31,9 @@ final class NavigationPattern implements PatternRecognizerInterface
     /** Recognizes a source breadcrumb trail as Core's breadcrumbs block. */
     private readonly BreadcrumbTrailRecognizer $breadcrumbs;
 
+    /** The context of the recognition in progress, for menu items that lower through another pattern. */
+    private ?PatternContext $recognitionContext = null;
+
     public function __construct(
         private readonly ?\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator $createBlock = null
     ) {
@@ -299,7 +302,13 @@ final class NavigationPattern implements PatternRecognizerInterface
         if ( null === $navigationContext ) {
             return null;
         }
-        $result = $this->recognizeNavigation($element, $context, $navigationContext);
+        $outerContext = $this->recognitionContext;
+        $this->recognitionContext = $context;
+        try {
+            $result = $this->recognizeNavigation($element, $context, $navigationContext);
+        } finally {
+            $this->recognitionContext = $outerContext;
+        }
         if (null !== $result) {
             $blocks = array($result->block());
             // Recognition can rebuild the same menu at its list and again at
@@ -2912,6 +2921,9 @@ final class NavigationPattern implements PatternRecognizerInterface
                 }
             }
             if ( null === $block ) {
+                $block = $this->socialLinksItemBlock($item);
+            }
+            if ( null === $block ) {
                 return array();
             }
 
@@ -2924,6 +2936,39 @@ final class NavigationPattern implements PatternRecognizerInterface
         }
 
         return $blocks;
+    }
+
+    /**
+     * Lower a menu item that holds only a row of social profile icons to
+     * core/social-links.
+     *
+     * Header menus often end with an item that holds the site's social icons
+     * (`<li><div><a href="https://instagram.com/…"><svg/></a>…</div></li>`).
+     * The item is not one link, so it used to reject the whole list, and every
+     * menu link fell back to loose paragraphs or buttons with no menu for the
+     * owner to edit. Core's navigation block accepts core/social-links as one
+     * of its items and renders it inside its own list item, so the row stays
+     * in place and the rest of the list stays one menu. Only neutral sole-child
+     * wrappers may sit between the item and the row; anything else still
+     * declines the item.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function socialLinksItemBlock(DOMElement $item): ?array
+    {
+        if ( null === $this->recognitionContext || null === $this->createBlock ) {
+            return null;
+        }
+        $row = $this->soleMeaningfulChild($item);
+        while ( $row instanceof DOMElement && ! SocialLinksPattern::hasSocialRowCandidate($row) ) {
+            $row = in_array(strtolower($row->tagName), array( 'div', 'span' ), true) ? $this->soleMeaningfulChild($row) : null;
+        }
+        if ( ! $row instanceof DOMElement ) {
+            return null;
+        }
+        $block = ( new SocialLinksPattern($this->createBlock) )->recognize($row, $this->recognitionContext)?->block();
+
+        return 'core/social-links' === ( $block['blockName'] ?? null ) ? $block : null;
     }
 
     /**
@@ -3219,9 +3264,19 @@ final class NavigationPattern implements PatternRecognizerInterface
         // carry it as anchor presentation so the runtime renders it before the
         // label. An icon-only anchor hides its label (the accessible name); a
         // leading icon beside visible text keeps the label painted.
-        $artwork = isset($linkAttrs['metadata']['blocksEngineNavigationAnchor']) ? ($navigationContext?->navigationAnchorArtwork($anchor) ?? array()) : array();
-        if (array() !== $artwork) $linkAttrs['metadata']['blocksEngineNavigationAnchor'] += $artwork;
-        else $linkAttrs = $this->withClassName($linkAttrs, $navigationContext?->linkIconMarker($anchor) ?? '');
+        $iconMarker = $navigationContext?->linkIconMarker($anchor) ?? '';
+        $artwork = '' === $iconMarker || (isset($linkAttrs['metadata']['blocksEngineNavigationAnchor']) && $anchor->firstElementChild instanceof DOMElement && 'svg' === strtolower($anchor->firstElementChild->tagName))
+            ? ($navigationContext?->navigationAnchorArtwork($anchor) ?? array()) : array();
+        if (array() !== $artwork) {
+            $linkAttrs['metadata']['blocksEngineNavigationAnchor'] = ($linkAttrs['metadata']['blocksEngineNavigationAnchor'] ?? array()) + $artwork;
+        }
+        else {
+            $marker = $iconMarker;
+            $linkAttrs = $this->withClassName($linkAttrs, $marker);
+        }
+        if ('' !== trim($anchor->getAttribute('aria-label')) && '' === trim($anchor->textContent ?? '') && (array() !== $artwork || '' !== $iconMarker)) {
+            $linkAttrs['label'] = SourceDom::visuallyHiddenLabel(html_entity_decode(strip_tags($linkAttrs['label']), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        }
 
         return $createBlock('core/navigation-link', $linkAttrs, array(), $anchor);
     }
@@ -3606,8 +3661,11 @@ final class NavigationPattern implements PatternRecognizerInterface
         for ($box = $anchor->parentNode; !$hasAuthoredCurrentState && $box instanceof DOMElement && !$box->isSameNode($item); $box = $box->parentNode) {
             $hasAuthoredCurrentState = $this->hasCurrentNavigationSignal($box);
         }
+        // An item the captures never mark, in a navigation that marks its
+        // served item, rests unpainted where its URL names the served route.
+        $currentSources = json_decode($item->getAttribute(RouteStateProjector::CURRENT_SOURCES_ATTRIBUTE) ?: $anchor->getAttribute(RouteStateProjector::CURRENT_SOURCES_ATTRIBUTE), true);
         $isCurrentNavigationItem = $hasAuthoredCurrentState
-            || (null !== $navigationContext && $navigationContext->targetsCurrentDocument($anchor->getAttribute('href')));
+            || (null !== $navigationContext && array() !== $currentSources && $navigationContext->targetsCurrentDocument($anchor->getAttribute('href')));
         $itemAttrs = $item->isSameNode($anchor) ? array() : $this->withoutCoreNavigationClasses($presentationAttributes($item));
         $anchorAttrs = $this->withoutCoreNavigationClasses($presentationAttributes($anchor));
         if ($isCurrentNavigationItem) $navigationContext?->recordCurrentNavigationItem($item, $anchor);
@@ -3636,7 +3694,7 @@ final class NavigationPattern implements PatternRecognizerInterface
                 if (array() !== $typography) $itemAttrs['style']['typography'] = $typography;
             }
             if ('' !== trim($anchor->getAttribute('id'))) $itemAttrs['metadata']['blocksEngineNavigationAnchor']['id'] = $anchor->getAttribute('id');
-            if ('' !== trim($item->getAttribute('style'))) $itemAttrs['metadata']['blocksEngineNavigationAnchor']['itemStyle'] = $item->getAttribute('style');
+            if ('' !== trim($item->getAttribute('style'))) $itemAttrs['metadata']['blocksEngineNavigationAnchor']['itemStyle'] = SourceDeclarations::attributeText($item->getAttribute('style'));
             // A wrapper box renders on every route too, so it drops route state like the anchor.
             if ($isCurrentNavigationItem) foreach ($boxes as $index => $box) $boxes[$index]['className'] = (string) ($this->withoutAuthoredCurrentNavigationSignals(array('className' => $box['className']))['className'] ?? '');
             if (array() !== $boxes) {
@@ -3774,7 +3832,6 @@ final class NavigationPattern implements PatternRecognizerInterface
 
         // Captures that marked this item current where its URL cannot say so:
         // the runtime marks it current on exactly those routes.
-        $currentSources = json_decode($item->getAttribute(RouteStateProjector::CURRENT_SOURCES_ATTRIBUTE) ?: $anchor->getAttribute(RouteStateProjector::CURRENT_SOURCES_ATTRIBUTE), true);
         if ( is_array($currentSources) && array() !== $currentSources ) {
             $itemAttrs['metadata']['blocksEngineCurrentSources'] = array_values(array_filter($currentSources, 'is_string'));
         }

@@ -286,6 +286,16 @@ final class PostBlocks
     /** @return array<string,mixed> */
     public static function sourceAttributes(string $slice): array
     {
+        // A block slice opens with its comment: that is the first node, so
+        // read it without tokenizing the whole subtree. Anything else takes
+        // the tokenizer, which skips raw text and markup before a comment.
+        $start = strpos($slice, '<');
+        if (false !== $start && 0 === substr_compare($slice, '<!--', $start, 4)) {
+            $end = strpos($slice, '-->', $start + 4);
+            if (false === $end) return array();
+            $attributes = BlockAttributes::decodeComment(substr($slice, $start + 4, $end - $start - 4));
+            return is_array($attributes) ? $attributes : array();
+        }
         foreach (HtmlMarkupParser::htmlMarkupNodes($slice) as $node) {
             if ('comment' !== ($node['kind'] ?? null)) {
                 continue;

@@ -40,6 +40,9 @@ final class LayoutGeometryProof
             $wrapper = $validNodes[$reduction['wrapper']];
             $target = $validNodes[$reduction['target']];
             if ($wrapper['source_path'] !== $target['source_path'] || $wrapper['source_hash'] !== $target['source_hash'] || !self::geometryIsEquivalent($target['boxes']) || !self::invariantsHold($reduction['invariants'] ?? null) || !self::correctiveCss($reduction['corrective_css'] ?? null)) return self::rejected('layout_geometry_proof_reduction_incomplete');
+            // A target with no box at every measured viewport (inside a copy
+            // hidden at those widths) compares nothing; keep its wrapper.
+            if (!self::rendersAtAnyViewport($target['boxes'])) continue;
             $valid[] = array(
                 'source_path' => $wrapper['source_path'],
                 'source_hash' => $wrapper['source_hash'],
@@ -151,6 +154,13 @@ final class LayoutGeometryProof
             if (!is_array($declaration) || !is_string($declaration['property'] ?? null) || !preg_match('/^(?:--[a-z0-9_-]+|[a-z-]+)$/i', $declaration['property']) || !is_string($declaration['value'] ?? null) || '' === trim($declaration['value']) || strlen($declaration['value']) > 512 || preg_match('~[{}<>;]|/\*~', $declaration['value'])) return false;
         }
         return true;
+    }
+
+    /** @param array<int,array<string,mixed>> $boxes */
+    private static function rendersAtAnyViewport(array $boxes): bool
+    {
+        foreach ($boxes as $box) if ((float) $box['source']['width'] > 0.0 || (float) $box['source']['height'] > 0.0) return true;
+        return false;
     }
 
     private static function sameBox(mixed $left, mixed $right): bool

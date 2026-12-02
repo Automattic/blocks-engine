@@ -45,6 +45,13 @@ foreach ($copies['pages'] as $page) {
 $followed = $plan('<div><div class="page-footer"><p>&copy; 2026 Example Co.</p></div><p>Closing note.</p></div>');
 if (array() !== array_filter($followed['template_parts'], static fn(array $part): bool => 'footer' === $part['area'])) $failures[] = 'followed footer: a named footer followed by content became a footer part.';
 
+// A wrapper around a later copy does not make unrelated blocks in that wrapper ignorable.
+$interrupted = $plan('<div><div class="hide-sm">' . $footer . '</div><div class="only-sm">' . $footer . '<p>Closing note.</p></div></div>');
+foreach ($interrupted['pages'] as $page) {
+    $markup = $page['canonical_block_markup'];
+    if (!str_contains($markup, 'Closing note.') || 2 !== substr_count($markup, '<!-- wp:group {"className":"page-footer"')) $failures[] = 'interrupted copies: the closing note and both non-final footers should stay on ' . $page['source_path'];
+}
+
 if (array() !== $failures) {
     fwrite(STDERR, implode("\n", $failures) . "\n");
     exit(1);

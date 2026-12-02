@@ -20,7 +20,7 @@ declare(strict_types=1);
  *    `@layer` no matter the class specificity. Tailwind v4 emits its utilities
  *    in `@layer utilities`, so the carried class-owned rule always loses;
  *  - the one authored value that beats an unlayered rule — an inline style —
- *    was never emitted, because `StyleResolver::classOwnedResponsiveDeclarations()`
+ *    was never emitted, because `ConditionalStyleResolver::classOwnedResponsiveDeclarations()`
  *    strips the static `font-size` from presentation attributes whenever ANY
  *    conditional rule (`.md:text-6xl`, `.lg:text-7xl`) touches the `font-size`
  *    family, and nothing re-baked the cascade winner.

@@ -99,6 +99,12 @@ foreach ( array(
     array( ':not([a=")"], .b)', 4, 16 ),
     array( 'var(--a, ")")', 3, 12 ),
     array( '(a', 0, null ),
+    // Skipping inert runs keeps each token whole: a comment, an escape in a
+    // string or url() body, and the byte at $open itself.
+    array( '(/*)*/)', 0, 6 ),
+    array( "[a='b\\'c]']", 0, 10 ),
+    array( 'url(a\)b)', 3, 8 ),
+    array( '.a(b)', 0, 0 ),
 ) as [ $value, $open, $expected ] ) {
     $actual = CssSyntaxScanner::matchingClose($value, $open);
     $assert($expected === $actual, "matchingClose reads {$value}", var_export($actual, true));
