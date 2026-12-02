@@ -156,7 +156,7 @@ final class PatternContext
     /** The source box is clipped to nothing, as a screen-reader-only label is. */
     public function sourceElementVisuallyClipped(DOMElement $element): bool
     {
-        return $this->styles?->isVisuallyClippedBox($element) ?? false;
+        return $this->styles?->hiddenState()->isVisuallyClippedBox($element) ?? false;
     }
 
     /** @return array<string, mixed> Resolved anchor paint mapped to native color supports. */

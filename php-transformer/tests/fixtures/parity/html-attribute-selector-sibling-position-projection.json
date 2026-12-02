@@ -1,0 +1,31 @@
+{
+  "schema": "blocks-engine/php-transformer/parity-fixture/v1",
+  "name": "html-attribute-selector-sibling-position-projection",
+  "description": "A data-attribute selector that also names a sibling position (`.rows .row[data-v]:nth-child(2n)`) projects through its attribute marker. Lowering drops the attribute, and the marker already sits only on the rows the whole selector matched in the source. Projection declined any compound with a sibling-position predicate, so the rule was emitted verbatim, matched nothing, and every second row of an alternating media/text list lost its reversed direction.",
+  "source_reference": {
+    "repo": "php-transformer",
+    "path": "tests/fixtures/parity/html-attribute-selector-sibling-position-projection.json",
+    "notes": "Product-neutral fixture: Vue scoped styles gate component rules on data-v-* attributes."
+  },
+  "legacy_comparison": {
+    "skip": true,
+    "reason": "This upstream primitive fixture has no downstream legacy comparison."
+  },
+  "operation": "html_transformer.transform",
+  "input": {
+    "content": "<style>.rows{display:flex;flex-direction:column}.row[data-v-a1]{display:flex}@media(min-width:768px){.rows-alt .row[data-v-a1]:nth-child(2n){flex-direction:row-reverse}}</style><main><div class=\"rows rows-alt\" data-v-a1=\"\"><div class=\"row\" data-v-a1=\"\"><div class=\"cell\">One</div><div class=\"cell\">Two</div></div><div class=\"row\" data-v-a1=\"\"><div class=\"cell\">Three</div><div class=\"cell\">Four</div></div></div></main>"
+  },
+  "expected_blocks": [
+    { "path": "blocks.0", "name": "core/group" },
+    { "path": "blocks.0.innerBlocks.1", "name": "core/group" }
+  ],
+  "expected_fallbacks": [],
+  "expect": [
+    { "path": "status", "assert": "equals", "value": "success" },
+    { "path": "source_reports.author_stylesheet_projections.0.content", "assert": "not_contains", "value": "[data-v-a1]:nth-child(2n)" },
+    { "path": "source_reports.author_stylesheet_projections.0.content", "assert": "contains", "value": "@media(min-width:768px){:where(.blocks-engine-attribute-4c301a71e131-0.row):not(.be-c-0):not(.be-c-0):not(.be-c-0):not(.be-c-0){flex-direction:row-reverse}}" },
+    { "path": "blocks.0.innerBlocks.0.attrs.className", "assert": "not_contains", "value": "blocks-engine-attribute-4c301a71e131-0" },
+    { "path": "blocks.0.innerBlocks.1.attrs.className", "assert": "contains", "value": "blocks-engine-attribute-4c301a71e131-0" },
+    { "path": "source_reports.wp_block_validity.status", "assert": "equals", "value": "pass" }
+  ]
+}

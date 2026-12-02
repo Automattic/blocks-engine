@@ -385,7 +385,7 @@ final class SourceBlockAttributeProjector
 
     private function declaresAspectRatio(DOMElement $element): bool
     {
-        foreach ( $this->styleResolver->authorDeclaredValuesAtAnyViewport($element, array( 'aspect-ratio' )) as $values ) {
+        foreach ( $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'aspect-ratio' )) as $values ) {
             foreach ( $values as $value ) {
                 if ( 1 === preg_match('/\d/', CssValueInspector::withoutImportant($value)) ) {
                     return true;
@@ -866,7 +866,7 @@ final class SourceBlockAttributeProjector
         // `.card .btn{width:100%}`) is projected under that condition. The
         // control rests shrink-to-fit, but through a default that projected
         // rule can outrank (see EngineSupportCss).
-        $conditional = $this->styleResolver->authorDeclaredValuesAtAnyViewport($element, array( 'width', 'height' ));
+        $conditional = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'width', 'height' ));
         foreach ( array( 'width', 'height' ) as $property ) {
             $modifier = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-author-' . $property;
             $stated = array_filter($conditional[$property] ?? array(), static fn (string $value): bool => ! in_array(CssValueInspector::comparable($value), array( '', 'auto' ), true));
@@ -1014,8 +1014,8 @@ final class SourceBlockAttributeProjector
                                 if ( ! $child instanceof DOMElement || trim($child->textContent) !== trim($sourceElement->textContent) ) break;
                                 $childStyle = array_replace($this->styleResolver->cascade->declarations($child), SourceDeclarations::parse($this->styleResolver->mergedPresentationStyle($child)));
                                 if ( in_array(CssValueInspector::declared($childStyle, 'display'), array( 'flex', 'inline-flex' ), true) ) {
-                                    $paint = array_replace($childStyle, $this->styleResolver->authoredControlPresentation($child, array( 'box-sizing', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' ))[''] ?? array());
-                                    $paint = SourceDeclarations::parse($this->styleResolver->cssDeclarationString($paint));
+                                    $paint = array_replace($childStyle, $this->styleResolver->conditionalStyle()->authoredControlPresentation($child, array( 'box-sizing', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' ))[''] ?? array());
+                                    $paint = SourceDeclarations::parse($this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($paint));
                                     break;
                                 }
                                 $candidate = $child;
@@ -1391,7 +1391,7 @@ final class SourceBlockAttributeProjector
             // A value the source switches under a media query stays with the
             // author rules: restating only its base value on the carrier
             // would outrank the source's own breakpoint switch.
-            if ( array() !== $this->styleResolver->declaredPresentation($anchor, $property)->conditional() ) {
+            if ( array() !== $this->styleResolver->conditionalStyle()->declaredPresentation($anchor, $property)->conditional() ) {
                 continue;
             }
             if ( '' !== $value && ! str_contains(strtolower($value), '!important') ) {
@@ -1406,7 +1406,7 @@ final class SourceBlockAttributeProjector
         if ( array() === $declarations ) {
             return $attrs;
         }
-        $css = $this->styleResolver->cssDeclarationString($declarations);
+        $css = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations);
         $className = self::SYNTHETIC_HEADER_ANCHOR_CLASS_PREFIX . substr(hash('sha256', $css), 0, 16);
         $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $className);
         $generatedStyles->registerSyntheticHeaderAnchor($className, 'p.' . $className . '>a{' . $css . '}');

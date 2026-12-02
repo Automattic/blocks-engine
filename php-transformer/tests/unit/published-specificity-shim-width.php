@@ -49,16 +49,17 @@ $assert(
     'An equal-carrier pair amid unrelated selectors still folds.'
 );
 
-$selectors = (new ReflectionMethod(ClassPublisher::class, 'cascadeSelectors'))->invoke(null, $sheets);
-$assert(5002 === count($selectors), 'Every selector is read once: ' . count($selectors));
+$cascadeIndex = new ReflectionMethod(ClassPublisher::class, 'cascadeIndex');
+$index = $cascadeIndex->invoke(null, $sheets);
+$assert(5002 === count($index['selectors']), 'Every selector is read once: ' . count($index['selectors']));
 $proof = new ReflectionMethod(ClassPublisher::class, 'foldPreservesCascade');
-$assert($proof->invokeArgs(null, array(&$selectors, array('be-a' => 'x', 'be-b' => 'x'))), 'A weight-preserving fold is proven.');
-$weighed = array_keys(array_filter($selectors, static fn (array $row): bool => array_key_exists('weight', $row)));
+$assert($proof->invokeArgs(null, array(&$index, array('be-a' => 'x', 'be-b' => 'x'))), 'A weight-preserving fold is proven.');
+$weighed = array_keys($index['weights']);
 $assert(array(5000, 5001) === $weighed, 'Only the selectors naming folded classes are weighed: ' . count($weighed));
 
 // A specificity-changing fold still compares against every selector.
-$selectors = (new ReflectionMethod(ClassPublisher::class, 'cascadeSelectors'))->invoke(null, array($unrelated . '.be-a.be-b{color:red}'));
-$assert($proof->invokeArgs(null, array(&$selectors, array('be-a' => 'x', 'be-b' => 'x'))), 'An uncontested compound can fold.');
-$assert(count($selectors) === count(array_filter($selectors, static fn (array $row): bool => array_key_exists('weight', $row))), 'A weight-changing fold keeps the full pairwise proof.');
+$index = $cascadeIndex->invoke(null, array($unrelated . '.be-a.be-b{color:red}'));
+$assert($proof->invokeArgs(null, array(&$index, array('be-a' => 'x', 'be-b' => 'x'))), 'An uncontested compound can fold.');
+$assert(count($index['selectors']) === count($index['weights']), 'A weight-changing fold keeps the full pairwise proof.');
 
 echo "published-specificity-shim-width: ok\n";

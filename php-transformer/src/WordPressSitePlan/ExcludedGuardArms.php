@@ -6,7 +6,10 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use DOMComment;
+use DOMDocument;
 use DOMElement;
+use DOMXPath;
 
 /**
  * Selector arms whose subject steps aside for a value every element it can
@@ -49,6 +52,7 @@ final class ExcludedGuardArms
 {
     /** Blocks whose saved markup is what the front end renders inside them. */
     private const STATIC_BLOCKS = array('group', 'columns', 'column', 'paragraph', 'heading', 'buttons', 'button', 'list', 'list-item', 'separator', 'spacer', 'quote', 'pullquote', 'preformatted', 'code', 'verse', 'details', 'table', 'media-text');
+    private const SEAM = 'blocks-engine-guard-index-seam';
 
     /** @var array<int,array<string,true>> Element id => its markup classes. */
     private array $classLists = array();
@@ -56,8 +60,10 @@ final class ExcludedGuardArms
     private array $byClass = array();
     /** @var array<int,bool> */
     private array $wrappers = array();
-    /** @var array<int,bool> */
+    /** @var array<int,true> Elements containing a non-static block's opening comment. */
     private array $dynamic = array();
+    private ?self $common = null;
+    private ?bool $bodyFragment = null;
     /** @var array<string,true> Classes a dynamic block renders from its attributes: never reliable here. */
     private array $unreliable = array();
     /**
@@ -72,29 +78,78 @@ final class ExcludedGuardArms
      * The index of one document's block markup. It depends on the markup
      * alone, so one index serves every stylesheet the document is delivered.
      *
-     * @param string $markup Everything the document renders as block markup.
+     * @param string $markup The document's block markup, including its route-only parts.
+     * @param self|null $common A standalone index of the shared markup that follows $markup.
      */
-    public function __construct(string $markup)
+    public function __construct(private readonly string $markup, ?self $common = null)
     {
-        $dom = HtmlSerialization::parseDocument('<html><body>' . $markup . '</body></html>');
+        $combined = $markup . ($common->markup ?? '');
+        $dom = null;
+        if (null !== $common && $common->isBodyFragment() && $this->isBodyFragment() && !str_contains($markup, self::SEAM)) {
+            $dom = self::parse($markup . '<!--' . self::SEAM . '-->');
+            if (self::removeSeam($dom)) $this->common = $common;
+            else $dom = null;
+        }
+        $dom ??= self::parse($combined);
         foreach ($dom->getElementsByTagName('*') as $element) {
             $this->elements[] = $element;
             $classes = preg_split('/\s+/', (string) $element->getAttribute('class'), -1, PREG_SPLIT_NO_EMPTY) ?: array();
             $this->classLists[spl_object_id($element)] = array_fill_keys($classes, true);
             foreach (array_unique($classes) as $class) $this->byClass[$class][] = $element;
         }
+        $this->indexDynamicAncestors($dom);
         // A class a dynamic block renders from its attributes is spelled in
-        // more `className` attributes than elements carry it.
-        if (preg_match_all('/"className"\s*:\s*"((?:[^"\\\\]|\\\\.)*)"/', $markup, $names)) {
+        // more `className` attributes than elements carry it. Read the raw
+        // text as one stream, and count carriers across both indexes.
+        if (preg_match_all('/"className"\s*:\s*"((?:[^"\\\\]|\\\\.)*)"/', $combined, $names)) {
             $counts = array();
             foreach ($names[1] as $name) {
                 $value = json_decode('"' . $name . '"');
                 foreach (is_string($value) ? array_unique(preg_split('/\s+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: array()) : array() as $class) $counts[$class] = ($counts[$class] ?? 0) + 1;
             }
             foreach ($counts as $class => $count) {
-                if ($count > count($this->byClass[(string) $class] ?? array())) $this->unreliable[(string) $class] = true;
+                if ($count > $this->carrierCount((string) $class)) $this->unreliable[(string) $class] = true;
             }
         }
+    }
+
+    private static function parse(string $markup): DOMDocument
+    {
+        return HtmlSerialization::parseDocument('<html><body>' . $markup . '</body></html>');
+    }
+
+    /**
+     * Document-level tags or encoding hints can change how the other
+     * fragment parses. Without them the synthetic html and body have no
+     * classes, so neither can anchor the proof across the two fragments.
+     */
+    private function isBodyFragment(): bool
+    {
+        return $this->bodyFragment ??= 0 === preg_match('~</?(?:html|head|body|frameset|meta)\b|<!doctype\b|<\?xml\b~i', $this->markup);
+    }
+
+    /**
+     * Only split where the parser has returned to the body and a shared
+     * element cannot become the wrapper of a route-local opening comment.
+     * Otherwise keep the original concatenated parse and its error recovery.
+     */
+    private static function removeSeam(DOMDocument $dom): bool
+    {
+        $body = $dom->getElementsByTagName('body')->item(0);
+        $seam = $body?->lastChild;
+        if (!$seam instanceof DOMComment || self::SEAM !== $seam->data) return false;
+        for ($node = $seam->previousSibling; null !== $node; $node = $node->previousSibling) {
+            if (XML_TEXT_NODE === $node->nodeType && '' === trim((string) $node->nodeValue)) continue;
+            if (XML_COMMENT_NODE === $node->nodeType && 1 === preg_match('/^\s*wp:/', (string) $node->nodeValue)) return false;
+            break;
+        }
+        $body->removeChild($seam);
+        return true;
+    }
+
+    private function carrierCount(string $class): int
+    {
+        return count($this->byClass[$class] ?? array()) + count($this->common?->byClass[$class] ?? array());
     }
 
     /**
@@ -173,7 +228,7 @@ final class ExcludedGuardArms
         $holds = function (DOMElement $element, array $compound) use ($reliable, $scripts, $generated): bool {
             if (null !== $compound['type'] && strtolower($element->tagName) !== $compound['type']) return false;
             $id = spl_object_id($element);
-            $classes = $this->classLists[$id] ?? array();
+            $classes = $this->classLists[$id] ?? $this->common?->classLists[$id] ?? array();
             foreach ($compound['classes'] as $class) {
                 if (isset($classes[$class])) continue;
                 if (isset($reliable[$class])) return false;
@@ -184,13 +239,20 @@ final class ExcludedGuardArms
             return true;
         };
         $rarest = null;
+        $fewest = PHP_INT_MAX;
         foreach ($compounds[0]['classes'] as $class) {
             if (!isset($reliable[$class])) continue;
-            $carriers = $this->byClass[$class] ?? array();
-            if (null === $rarest || count($carriers) < count($rarest)) $rarest = $carriers;
+            $count = $this->carrierCount($class);
+            if ($count < $fewest) {
+                $rarest = $class;
+                $fewest = $count;
+            }
         }
+        if (null === $rarest) return false;
         $matched = array();
-        foreach ($rarest ?? array() as $element) if ($holds($element, $compounds[0])) $matched[spl_object_id($element)] = $element;
+        foreach (array($this->byClass[$rarest] ?? array(), $this->common?->byClass[$rarest] ?? array()) as $carriers) {
+            foreach ($carriers as $element) if ($holds($element, $compounds[0])) $matched[spl_object_id($element)] = $element;
+        }
         for ($i = 1, $count = count($compounds); $i < $count && array() !== $matched; ++$i) {
             $next = array();
             foreach ($matched as $element) {
@@ -204,7 +266,8 @@ final class ExcludedGuardArms
         }
         if (array() === $matched) return false;
         foreach ($matched as $element) {
-            $classes = $this->classLists[spl_object_id($element)] ?? array();
+            $id = spl_object_id($element);
+            $classes = $this->classLists[$id] ?? $this->common?->classLists[$id] ?? array();
             $style = (string) $element->getAttribute('style');
             $held = false;
             foreach ($guards as [$kind, $value]) {
@@ -218,7 +281,9 @@ final class ExcludedGuardArms
     /** Whether $element is a block's wrapper: the first element after its opening block comment. */
     private function wrapper(DOMElement $element): bool
     {
-        return $this->wrappers[spl_object_id($element)] ??= (static function (DOMElement $element): bool {
+        $id = spl_object_id($element);
+        if (isset($this->common?->classLists[$id])) return $this->common->wrapper($element);
+        return $this->wrappers[$id] ??= (static function (DOMElement $element): bool {
             for ($node = $element->previousSibling; null !== $node; $node = $node->previousSibling) {
                 if (XML_TEXT_NODE === $node->nodeType && '' === trim((string) $node->nodeValue)) continue;
                 return XML_COMMENT_NODE === $node->nodeType && 1 === preg_match('/^\s*wp:/', (string) $node->nodeValue);
@@ -230,14 +295,22 @@ final class ExcludedGuardArms
     /** Whether a block other than a static one sits inside $element. */
     private function rendersDynamically(DOMElement $element): bool
     {
-        return $this->dynamic[spl_object_id($element)] ??= (static function (DOMElement $element): bool {
-            foreach ((new \DOMXPath($element->ownerDocument))->query('.//comment()', $element) ?: array() as $comment) {
-                if (1 !== preg_match('/^\s*wp:([a-z0-9\/-]+)/', (string) $comment->nodeValue, $block)) continue;
-                $name = str_starts_with($block[1], 'core/') ? substr($block[1], 5) : $block[1];
-                if (!in_array($name, self::STATIC_BLOCKS, true)) return true;
+        $id = spl_object_id($element);
+        return isset($this->dynamic[$id]) || isset($this->common?->dynamic[$id]);
+    }
+
+    private function indexDynamicAncestors(DOMDocument $dom): void
+    {
+        foreach ((new DOMXPath($dom))->query('//comment()') ?: array() as $comment) {
+            if (1 !== preg_match('/^\s*wp:([a-z0-9\/-]+)/', (string) $comment->nodeValue, $block)) continue;
+            $name = str_starts_with($block[1], 'core/') ? substr($block[1], 5) : $block[1];
+            if (in_array($name, self::STATIC_BLOCKS, true)) continue;
+            for ($ancestor = $comment->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
+                $id = spl_object_id($ancestor);
+                if (isset($this->dynamic[$id])) break; // Its ancestors are already marked too.
+                $this->dynamic[$id] = true;
             }
-            return false;
-        })($element);
+        }
     }
 
     /**

@@ -470,10 +470,13 @@ final class SharedChromeStylesheets
         $rules .= self::detachedChromeBackdropRules($parts, $assets, $pages);
         $rules .= self::detachedViewportShellRules($parts, $assets, $pages);
         $rules .= self::detachedMinimumWidthRules($parts, $assets, $pages);
+        $rules .= self::detachedScrollFrameRules($parts, $assets, $pages);
         $rules .= self::detachedStaticStartRules($parts, $assets, $pages);
+        // Every part reads the same positioning rules; collect them once.
+        $positionRules = null;
         foreach ($parts as $part) {
             if ('shared_shell' !== ($part['placement']['kind'] ?? null) || !in_array($part['area'] ?? null, array('header', 'footer'), true)) continue;
-            if (!self::leftPositionedAncestor($part, $assets, $pages)) continue;
+            if (!self::leftPositionedAncestor($part, $assets, $pages, $positionRules)) continue;
             $selectors = array();
             foreach (self::partAllRootBlocks((string) ($part['canonical_block_markup'] ?? '')) as $root) {
                 $anchor = $root['attrs']['anchor'] ?? '';
@@ -571,25 +574,20 @@ final class SharedChromeStylesheets
      * inline styles and selector context still exist. Only actual matching
      * positioning rules count; a positioned sibling is not evidence.
      *
+     * The positioning rules depend only on the assets, so the caller keeps
+     * them in $rules across parts: they are collected on first use, once.
+     *
      * @param array<string,mixed> $part
      * @param array<int,array<string,mixed>> $assets
      * @param array<int,array<string,mixed>> $pages
+     * @param array<string,array<string,mixed>>|null $rules
      */
-    private static function leftPositionedAncestor(array $part, array $assets, array $pages): bool
+    private static function leftPositionedAncestor(array $part, array $assets, array $pages, ?array &$rules): bool
     {
         $context = $part['ancestor_context'] ?? array();
         $classes = (array) ($context['classes'] ?? array());
         $ids = (array) ($context['ids'] ?? array());
         if (array() === $classes && array() === $ids) return false;
-        $rules = array();
-        $transformer = new CssStylesheetTransformer();
-        foreach ($assets as $asset) {
-            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
-            $transformer->visitStyleRules($asset['content'], static function (string $prelude, string $body) use (&$rules): void {
-                if (!self::declaresPosition($body)) return;
-                foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) $rules[] = CssSelectorMatcher::parse(trim($selector));
-            });
-        }
         foreach ($pages as $page) {
             $sourcePaths = $part['placement']['source_paths'] ?? array();
             if (array() !== $sourcePaths && !in_array($page['source_path'] ?? '', $sourcePaths, true)) continue;
@@ -599,10 +597,36 @@ final class SharedChromeStylesheets
                 $elementClasses = preg_split('/\s+/', trim($element->getAttribute('class'))) ?: array();
                 if (!in_array($element->getAttribute('id'), $ids, true) && array() === array_intersect($elementClasses, $classes)) continue;
                 if (self::declaresPosition($element->getAttribute('style'))) return true;
+                $rules ??= self::positionRules($assets);
                 foreach ($rules as $rule) if (CssSelectorMatcher::matches($element, $rule, true)['matches']) return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Parsed selectors of every style rule that declares a position. Route
+     * stylesheet projections repeat the same selector many times; one parse
+     * per distinct selector gives the same verdict.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     * @return array<string,array<string,mixed>>
+     */
+    private static function positionRules(array $assets): array
+    {
+        $rules = array();
+        $transformer = new CssStylesheetTransformer();
+        foreach ($assets as $asset) {
+            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
+            $transformer->visitStyleRules($asset['content'], static function (string $prelude, string $body) use (&$rules): void {
+                if (!self::declaresPosition($body)) return;
+                foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
+                    $selector = trim($selector);
+                    $rules[$selector] ??= CssSelectorMatcher::parse($selector);
+                }
+            });
+        }
+        return $rules;
     }
 
     /**
@@ -660,16 +684,26 @@ final class SharedChromeStylesheets
         $elements = self::detachedAncestorElements($parts, $pages);
         if (array() === $elements) return '';
         $result = array();
+        // Route stylesheet projections repeat the same selectors: each distinct
+        // selector is matched once, and only against the ancestors carrying its
+        // subject. Its hooks keep the order its matching elements are listed in.
+        $index = null;
+        $hooksBySelector = array();
         foreach ($assets as $asset) {
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
-            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $selector, string $body, array $context) use ($elements, &$result): void {
+            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $selector, string $body, array $context) use ($elements, &$index, &$hooksBySelector, &$result): void {
                 $minimum = CssRuleAnalyzer::declarations($body, array('min-width'))[0]['value'] ?? null;
                 if (!is_string($minimum) || 1 === preg_match('/^\s*(?:0[a-z%]*|auto|none|initial|unset|inherit|revert(?:-layer)?)\s*(?:!important\s*)?$/i', $minimum)) return;
                 $rules = array();
                 foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array($selector) as $candidate) {
-                    $parsed = CssSelectorMatcher::parse(trim($candidate));
-                    foreach ($elements as [$element, $hook]) {
-                        if (!CssSelectorMatcher::matches($element, $parsed, true)['matches']) continue;
+                    $candidate = trim($candidate);
+                    if (!isset($hooksBySelector[$candidate])) {
+                        $index ??= self::ancestorSubjectIndex($elements);
+                        $hooks = array();
+                        foreach (self::matchingAncestorPositions($elements, $index, CssSelectorMatcher::parse($candidate)) as $position) $hooks[$elements[$position][1]] = true;
+                        $hooksBySelector[$candidate] = array_keys($hooks);
+                    }
+                    foreach ($hooksBySelector[$candidate] as $hook) {
                         $rules[$hook] = '.wp-site-blocks:has(>.wp-block-post-content ' . $hook . '){min-width:' . trim((string) preg_replace('/\s*!important\s*$/i', '', $minimum)) . '}';
                     }
                 }
@@ -753,6 +787,210 @@ final class SharedChromeStylesheets
             });
         }
         return implode('', array_keys($result));
+    }
+
+    /**
+     * An app-shell page clips the document and scrolls inside a viewport-high
+     * ancestor of its header and footer. Once the parts render from the
+     * template, that ancestor holds only the content: it would scroll between
+     * the parts, and the clipped document would never reveal the footer.
+     * Return the page to document scrolling: the scroll container and the
+     * viewport-high ancestors around it take their content height, and the
+     * root stops clipping. Inline source heights are carried as important
+     * geometry classes, so these resets are important too.
+     *
+     * @param array<int,array<string,mixed>> $parts
+     * @param array<int,array<string,mixed>> $assets
+     * @param array<int,array<string,mixed>> $pages
+     */
+    private static function detachedScrollFrameRules(array $parts, array $assets, array $pages): string
+    {
+        // The route's own html and body carry its root classes; they are the
+        // clipped document, not frames inside post-content.
+        $elements = array_filter(self::detachedAncestorElements($parts, $pages), static fn(array $row): bool => !in_array($row[0]->tagName, array('html', 'body'), true));
+        if (array() === $elements) return '';
+        // Route stylesheet projections repeat the same selectors, and a
+        // percentage height is common: collect each distinct selector once,
+        // in first-seen order, which is the order its elements are recorded in.
+        $scrollSelectors = $heightSelectors = array();
+        foreach ($assets as $asset) {
+            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
+            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $selector, string $body) use (&$scrollSelectors, &$heightSelectors): void {
+                $scroll = false;
+                foreach (CssRuleAnalyzer::declarations($body, array('overflow', 'overflow-y')) as $declaration) {
+                    $values = preg_split('/\s+/', trim((string) preg_replace('/\s*!important\s*$/i', '', $declaration['value']))) ?: array();
+                    $scroll = $scroll || in_array(strtolower((string) ('overflow' === $declaration['name'] ? end($values) : reset($values))), array('auto', 'scroll'), true);
+                }
+                $height = 1 === preg_match('/\d(?:[dsl]?vh|%)/i', CssRuleAnalyzer::declarations($body, array('height'))[0]['value'] ?? '');
+                if (!$scroll && !$height) return;
+                foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array($selector) as $candidate) {
+                    if ($scroll) $scrollSelectors[trim($candidate)] = true;
+                    if ($height) $heightSelectors[trim($candidate)] = true;
+                }
+            });
+        }
+        // Without a scroll container there is no frame: no height is read.
+        $scrolls = self::matchedAncestors($elements, array_keys($scrollSelectors));
+        if (array() === $scrolls) return '';
+        $heights = self::matchedAncestors($elements, array_keys($heightSelectors));
+        // The resets must reach the frames and nothing else: a hook shared
+        // with ordinary content (a core block class, an author utility) would
+        // collapse every box sized by its height. Each frame is named by its
+        // id or by a class only frames carry on every route, else not at all.
+        $frameElements = $scrolls + $heights;
+        // The frames that enclosed a part nest: one chain per route document
+        // (per device copy in a capture, marked by its scope attribute or
+        // class). Matches side by side are content boxes the same rules
+        // reach, so no frame can be told apart from them: emit nothing.
+        // The documents are held so their object ids stay distinct.
+        $documents = array_map(static fn(\DOMElement $element): ?\DOMDocument => $element->ownerDocument, $frameElements);
+        $chains = array();
+        foreach ($frameElements as $element) {
+            $scope = $element;
+            while ($scope instanceof \DOMElement && !$scope->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && array() === array_filter(preg_split('/\s+/', $scope->getAttribute('class')) ?: array(), array(CaptureEvidence::class, 'isDeviceDocumentClass'))) $scope = $scope->parentNode;
+            $key = spl_object_id($element->ownerDocument) . ($scope instanceof \DOMElement ? $scope->getNodePath() : '');
+            foreach ($chains[$key] ?? array() as $other) {
+                if (!self::containsNode($other, $element) && !self::containsNode($element, $other)) return '';
+            }
+            $chains[$key][] = $element;
+        }
+        $hooks = $scrollHooks = array();
+        foreach ($frameElements as $id => $element) {
+            $hook = self::uniqueFrameHook($element, $frameElements);
+            if (null === $hook) continue;
+            $hooks[$hook] = true;
+            if (isset($scrolls[$id])) $scrollHooks[$hook] = true;
+        }
+        if (array() === $scrollHooks) return '';
+        $hooks = array_keys($hooks);
+        $frames = implode(',', array_map(static fn(string $hook): string => '.wp-site-blocks .wp-block-post-content ' . $hook, $hooks));
+        // The editor canvas scrolls its own document; the frames stay open there too.
+        $editorFrames = implode(',', array_map(static fn(string $hook): string => '.editor-styles-wrapper ' . $hook, $hooks));
+        return ':root:has(' . $frames . '),:root:has(' . $frames . ') body{height:auto;overflow-y:visible}'
+            . $frames . ',' . $editorFrames . '{height:auto!important;overflow-y:visible!important}';
+    }
+
+    /**
+     * The elements any of the selectors matches, keyed by object id, each
+     * first recorded by the earliest selector that matches it, as matching
+     * every element against each selector in turn records them. A selector
+     * is matched only against elements carrying its subject's id, class, tag
+     * or attribute ({@see CssSubjectIndex::buckets()}); no other element can
+     * match it.
+     *
+     * @param array<int,array{0:\DOMElement,1:string}> $elements
+     * @param list<int|string> $selectors
+     * @return array<int,\DOMElement>
+     */
+    private static function matchedAncestors(array $elements, array $selectors): array
+    {
+        if (array() === $selectors) return array();
+        $index = self::ancestorSubjectIndex($elements);
+        $matched = array();
+        foreach ($selectors as $selector) {
+            foreach (self::matchingAncestorPositions($elements, $index, CssSelectorMatcher::parse((string) $selector)) as $position) {
+                $element = $elements[$position][0];
+                $matched[spl_object_id($element)] ??= $element;
+            }
+        }
+        return $matched;
+    }
+
+    /**
+     * The positions of the ancestor elements, bucketed by the subject keys
+     * {@see CssSubjectIndex::buckets()} names: id (and an editor anchor's id),
+     * class, tag and attribute name.
+     *
+     * @param array<int,array{0:\DOMElement,1:string}> $elements
+     * @return array<string,array<string,array<int,int>>>
+     */
+    private static function ancestorSubjectIndex(array $elements): array
+    {
+        $index = array('ids' => array(), 'classes' => array(), 'tags' => array(), 'attributes' => array());
+        foreach ($elements as $position => [$element]) {
+            $id = $element->hasAttribute('id') ? $element->getAttribute('id') : null;
+            if (null !== $id) $index['ids'][$id][$position] = $position;
+            foreach (preg_split('/[\x09\x0A\x0C\x0D\x20]+/', trim($element->getAttribute('class'))) ?: array() as $class) {
+                $index['classes'][$class][$position] = $position;
+                // An element carrying an id's editor anchor class matches that id.
+                $anchoredId = EngineMarker::editorAnchorId($class);
+                if (null !== $anchoredId && $anchoredId !== $id) $index['ids'][$anchoredId][$position] = $position;
+            }
+            $index['tags'][strtolower($element->tagName)][$position] = $position;
+            foreach ($element->attributes ?? array() as $attribute) $index['attributes'][strtolower($attribute->nodeName)][$position] = $position;
+        }
+        return $index;
+    }
+
+    /**
+     * The positions, in element order, of the ancestor elements the parsed
+     * selector matches. Only elements in its subject's buckets are tried; no
+     * other element can match it, and each candidate is still confirmed.
+     *
+     * @param array<int,array{0:\DOMElement,1:string}> $elements
+     * @param array<string,array<string,array<int,int>>> $index
+     * @param array<string,mixed> $parsed
+     * @return list<int>
+     */
+    private static function matchingAncestorPositions(array $elements, array $index, array $parsed): array
+    {
+        $candidates = array();
+        foreach (CssSubjectIndex::buckets($parsed, true) as [$bucket, $key]) {
+            if ('universal' === $bucket) {
+                $candidates = array_keys($elements);
+                break;
+            }
+            $candidates += $index[$bucket][$key] ?? array();
+        }
+        sort($candidates);
+        return array_values(array_filter($candidates, static fn(int $position): bool => CssSelectorMatcher::matches($elements[$position][0], $parsed, true)['matches']));
+    }
+
+    /**
+     * A selector naming the frame and no element outside the frame set on
+     * any route: its id, or one of its own classes that every carrier is a
+     * frame. Core block, state and engine classes are never frame hooks,
+     * because pages added later carry them on ordinary content.
+     *
+     * @param array<int,\DOMElement> $frames
+     */
+    private static function uniqueFrameHook(\DOMElement $element, array $frames): ?string
+    {
+        $id = $element->getAttribute('id');
+        $candidates = '' !== $id ? array('id' => $id) : array();
+        foreach (preg_split('/\s+/', trim($element->getAttribute('class'))) ?: array() as $class) {
+            if ('' === $class || 1 === preg_match('/^(?:wp-|has-|is-|be-|' . preg_quote(CaptureEvidence::ATTRIBUTE_PREFIX, '/') . '|blocks-engine-(?!editor-anchor-)|align(?:wide|full|left|right|center)$)/', $class)) continue;
+            $candidates[] = $class;
+        }
+        $documents = array();
+        foreach ($frames as $frame) if (null !== $frame->ownerDocument) $documents[spl_object_id($frame->ownerDocument)] = $frame->ownerDocument;
+        foreach ($candidates as $kind => $name) {
+            $byId = 'id' === $kind;
+            $query = $byId ? '//*[@id=' . self::xpathLiteral($name) . ']' : '//*[contains(concat(" ", normalize-space(@class), " "), ' . self::xpathLiteral(' ' . $name . ' ') . ')]';
+            $unique = true;
+            foreach ($documents as $document) {
+                foreach ((new \DOMXPath($document))->query($query) ?: array() as $carrier) {
+                    $framed = false;
+                    foreach ($frames as $frame) $framed = $framed || $frame->isSameNode($carrier);
+                    if (!$framed) { $unique = false; break 2; }
+                }
+            }
+            if ($unique) return ($byId ? '#' : '.') . CssIdent::escape($name);
+        }
+        return null;
+    }
+
+    private static function containsNode(\DOMNode $ancestor, \DOMNode $node): bool
+    {
+        for ($current = $node->parentNode; null !== $current; $current = $current->parentNode) if ($current->isSameNode($ancestor)) return true;
+        return false;
+    }
+
+    private static function xpathLiteral(string $value): string
+    {
+        if (!str_contains($value, '"')) return '"' . $value . '"';
+        if (!str_contains($value, "'")) return "'" . $value . "'";
+        return 'concat("' . str_replace('"', '", \'"\', "', $value) . '")';
     }
 
     /**
@@ -901,13 +1139,87 @@ final class SharedChromeStylesheets
     /**
      * Whether a selector's rightmost compound names one of `$hooks`.
      *
+     * Only what the subject must be counts: a hook inside `:not()`, `:has()`
+     * or another functional pseudo-class (a guard such as
+     * `:where(:not(#page .x))`) describes some other element, and inside
+     * `:is()`/`:where()` only the rightmost compound of each argument is the
+     * subject. Otherwise a rule for a focused descendant of `#page` would
+     * count as a rule that gives `#page` its own box.
+     *
      * @param list<string> $hooks
      */
     private static function subjectNamesAny(string $selector, array $hooks): bool
     {
         $subject = CssSelectorTokenizer::tokenize($selector)['rightmost_compound'];
-        foreach ($hooks as $hook) if (1 === preg_match('/[#.]' . preg_quote($hook, '/') . '(?![\w-])/', $subject)) return true;
+        return self::compoundNamesAny($subject, $hooks);
+    }
+
+    /** @param list<string> $hooks */
+    private static function compoundNamesAny(string $compound, array $hooks, int $depth = 0): bool
+    {
+        $own = '';
+        $length = strlen($compound);
+        for ($i = 0; $i < $length; ++$i) {
+            $char = $compound[$i];
+            if ('\\' === $char) {
+                $own .= substr($compound, $i, 2);
+                ++$i;
+                continue;
+            }
+            if ('"' === $char || "'" === $char) {
+                $close = strpos($compound, $char, $i + 1);
+                $i = false === $close ? $length : $close;
+                continue;
+            }
+            if (':' !== $char || 1 !== preg_match('/\G:([a-z-]+)\(/i', $compound, $match, 0, $i)) {
+                $own .= $char;
+                continue;
+            }
+            $start = $i + strlen($match[0]);
+            $end = self::closingParenthesis($compound, $start);
+            if (null === $end) return self::namesAnyHook($compound, $hooks);
+            $i = $end;
+            if (!in_array(strtolower($match[1]), array('is', 'where', 'matches', 'any', '-webkit-any', '-moz-any'), true)) continue;
+            foreach (CssStylesheetTransformer::splitSelectorList(substr($compound, $start, $end - $start)) ?? array(substr($compound, $start, $end - $start)) as $argument) {
+                $tokens = CssSelectorTokenizer::tokenize(trim($argument));
+                // An argument the tokenizer cannot read may still name the subject.
+                if (!$tokens['supported'] || $depth > 8) {
+                    if (self::namesAnyHook($argument, $hooks)) return true;
+                    continue;
+                }
+                if (self::compoundNamesAny($tokens['rightmost_compound'], $hooks, $depth + 1)) return true;
+            }
+        }
+        return self::namesAnyHook($own, $hooks);
+    }
+
+    /** @param list<string> $hooks */
+    private static function namesAnyHook(string $text, array $hooks): bool
+    {
+        foreach ($hooks as $hook) if (1 === preg_match('/[#.]' . preg_quote($hook, '/') . '(?![\w-])/', $text)) return true;
         return false;
+    }
+
+    /** Offset of the `)` that closes the parenthesis opened just before `$start`. */
+    private static function closingParenthesis(string $text, int $start): ?int
+    {
+        $depth = 1;
+        $length = strlen($text);
+        for ($i = $start; $i < $length; ++$i) {
+            $char = $text[$i];
+            if ('"' === $char || "'" === $char) {
+                $close = strpos($text, $char, $i + 1);
+                if (false === $close) return null;
+                $i = $close;
+            } elseif ('\\' === $char) {
+                ++$i;
+            } elseif ('(' === $char) {
+                ++$depth;
+            } elseif (')' === $char && 0 === --$depth) {
+                return $i;
+            }
+        }
+        return null;
     }
 
     private static function declaresPosition(string $body): bool
@@ -1135,7 +1447,7 @@ final class SharedChromeStylesheets
             'class' => array_intersect_key($detachedHooks['class'], $routeHooks['class']),
             'id' => array_intersect_key($detachedHooks['id'], $routeHooks['id']),
         );
-        if (!$hasSharedNavigation && array() === $classes && array() === $routeOwnedControls && array() === $authored['class'] && array() === $authored['id'] && array() === $detachedRouteHooks['class'] && array() === $detachedRouteHooks['id']) return $assets;
+        if (!$hasSharedNavigation && array() === $classes && array() === $routeOwnedControls && array() === $authored['class'] && array() === $authored['id'] && array() === $detachedRouteHooks['class'] && array() === $detachedRouteHooks['id'] && array() === $inheritedContexts) return $assets;
         $classMatcher = self::generatedClassMatcher($classes);
         // Current state is assigned by core on the served route, not saved in
         // the shared part. Projected selectors using only native navigation
@@ -1309,6 +1621,23 @@ final class SharedChromeStylesheets
     }
 
     /**
+     * The selectors of a part's root blocks: the anchor, else the classes.
+     *
+     * @return list<string>
+     */
+    private static function detachedPartRoots(string $markup): array
+    {
+        $roots = array();
+        foreach (self::partRootBlocks($markup) as $root) {
+            $anchor = (string) ($root['attrs']['anchor'] ?? '');
+            $tokens = preg_split('/\s+/', trim((string) ($root['attrs']['className'] ?? ''))) ?: array();
+            if ('' !== $anchor) $roots[] = '#' . CssIdent::escape($anchor);
+            elseif ('' !== ($tokens[0] ?? '')) $roots[] = '.' . implode('.', array_map(array(CssIdent::class, 'escape'), $tokens));
+        }
+        return $roots;
+    }
+
+    /**
      * What the shared parts carry: generated and authored hooks, the routes
      * each hook and control renders on, detached roots and the ancestor
      * context they were hoisted out of.
@@ -1330,6 +1659,15 @@ final class SharedChromeStylesheets
         $detachedHooks = array('class' => array(), 'id' => array());
         $hasSharedNavigation = false;
         foreach ($parts as $part) {
+            // A one-page site's entry shell renders from its template too, out
+            // of the wrappers that gave it its font and line height. Its own
+            // rules already reach it from the page stylesheet every template
+            // loads; only the text styles it inherited must follow it.
+            if ('entry_shell' === ($part['placement']['kind'] ?? null) && is_array($part['ancestor_context'] ?? null)) {
+                $roots = self::detachedPartRoots((string) ($part['canonical_block_markup'] ?? ''));
+                if (array() !== $roots) $inheritedContexts[] = array(self::selectorHooks((array) ($part['ancestor_context']['classes'] ?? array()), (array) ($part['ancestor_context']['ids'] ?? array())), $roots);
+                continue;
+            }
             if (!in_array($part['placement']['kind'] ?? '', array('shared_shell', 'inline_shared_shell'), true)) continue;
             // A one-page inline part still lives under its authored page layout.
             // Its ancestor-scoped rules belong to that page, not global chrome.
@@ -1378,13 +1716,7 @@ final class SharedChromeStylesheets
             $context['class'] += $ancestors['class'];
             $context['id'] += $ancestors['id'];
             if ('shared_shell' === ($part['placement']['kind'] ?? null) && is_array($part['ancestor_context'] ?? null)) {
-                $roots = array();
-                foreach (self::partRootBlocks($markup) as $root) {
-                    $anchor = (string) ($root['attrs']['anchor'] ?? '');
-                    $tokens = preg_split('/\s+/', trim((string) ($root['attrs']['className'] ?? ''))) ?: array();
-                    if ('' !== $anchor) $roots[] = '#' . CssIdent::escape($anchor);
-                    elseif ('' !== ($tokens[0] ?? '')) $roots[] = '.' . implode('.', array_map(array(CssIdent::class, 'escape'), $tokens));
-                }
+                $roots = self::detachedPartRoots($markup);
                 foreach ($roots as $root) $detachedRoots[$root] = true;
                 if (array() !== $roots) {
                     $inheritedContexts[] = array($ancestors, $roots);
@@ -1697,7 +2029,8 @@ final class SharedChromeStylesheets
                 $index = $emitted['index'];
                 $existing = $projected[$index];
                 if ($emitted['contract'] !== $contract
-                    || !self::sharedChromeOriginsAgree($shared, $emitted['origin'], $referenceOrigin, $references)) continue;
+                    || !self::sharedChromeOriginsAgree($shared, $emitted['origin'], $referenceOrigin, $references)
+                    || self::consolidationSpansRouteRules($projected, $existing, $shared, self::stylesheetProjectionOrigin($asset))) continue;
                 $combined = (new CssStylesheetTransformer())->concatenateWithoutRedundantRules(array($existing['content'], $shared));
                 $existing = CompiledAssets::withRewrittenTextContent($existing, $combined);
                 $existing['path'] = $existing['target_path'] = 'assets/css/shared-chrome-' . substr(hash('sha256', $contract . "\0" . $combined), 0, 16) . '.css';
@@ -1709,6 +2042,69 @@ final class SharedChromeStylesheets
             }
         }
         return false;
+    }
+
+    /**
+     * Whether folding $shared, lifted from $origin, into the shared asset
+     * $existing would move a lifted rule past a route rule it competes with.
+     * A consolidated asset loads once per condition, after the last of its
+     * source stylesheets a document applies. On a document applying both
+     * sources, a route rule loaded between them would then load before the
+     * earlier slice instead of after it, and lose to it on equal specificity
+     * although it won by source order. A route rule competes when it declares
+     * a property the slices declare (a shorthand and its longhands overlap).
+     *
+     * @param array<int,array<string,mixed>> $projected
+     * @param array<string,mixed> $existing
+     * @param array{source_path:string,scopes:array<int,array<string,mixed>>} $origin
+     */
+    private static function consolidationSpansRouteRules(array $projected, array $existing, string $shared, array $origin): bool
+    {
+        $sources = array_flip(array_column($existing['_stylesheet_projection_origins'] ?? array(), 'source_path'));
+        $positions = array();
+        $routeSheets = array();
+        foreach ($projected as $index => $asset) {
+            if ('css' !== ($asset['kind'] ?? null)) continue;
+            $source = (string) ($asset['source_path'] ?? '');
+            $side = $source === $origin['source_path'] ? 'new' : (isset($sources[$source]) ? 'emitted' : null);
+            $rules = is_string($asset['content'] ?? null) && '' !== trim($asset['content']) && StylesheetActivation::active($asset);
+            foreach ($asset['stylesheet_instances'] ?? array() as $instance) {
+                $document = (string) ($instance['source_path'] ?? '');
+                $order = (int) ($instance['order'] ?? 0);
+                if (null !== $side) $positions[$document][$side][] = $order;
+                if ($rules) $routeSheets[$document][$order] = $index;
+            }
+        }
+        $lifted = null;
+        $declared = array();
+        foreach ($positions as $document => $sides) {
+            if (!isset($sides['new'], $sides['emitted'])) continue;
+            $all = array_merge($sides['new'], $sides['emitted']);
+            $first = min($all);
+            $last = max($all);
+            foreach ($routeSheets[$document] ?? array() as $order => $index) {
+                if ($order <= $first || $order > $last) continue;
+                $lifted ??= self::declaredProperties((string) $existing['content'] . "\n" . $shared);
+                $declared[$index] ??= self::declaredProperties((string) $projected[$index]['content']);
+                foreach (array_keys($declared[$index]) as $property) {
+                    if (isset($lifted[$property]) || isset($lifted['all']) || 'all' === $property) return true;
+                    foreach (array_keys($lifted) as $other) {
+                        if (str_starts_with($property, $other . '-') || str_starts_with($other, $property . '-')) return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /** @return array<string,true> Property names the stylesheet's style rules declare. */
+    private static function declaredProperties(string $css): array
+    {
+        $properties = array();
+        (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $prelude, string $body) use (&$properties): void {
+            foreach (CssRuleAnalyzer::declarationList($body) as $declaration) $properties[$declaration['name']] = true;
+        });
+        return $properties;
     }
 
     /**

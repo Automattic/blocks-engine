@@ -212,7 +212,7 @@ final class CapturedSelectableSetConverter implements ElementConverter
     {
         $hidden = array();
         $isHidden = function (DOMElement $element) use (&$hidden): bool {
-            return $hidden[spl_object_id($element)] ??= $this->presentation->isDisplayNoneAtEveryViewport($element);
+            return $hidden[spl_object_id($element)] ??= $this->presentation->conditionalStyle()->isDisplayNoneAtEveryViewport($element);
         };
         $maps = array();
         foreach ($panels as $index => $panel) {
@@ -411,8 +411,8 @@ final class CapturedSelectableSetConverter implements ElementConverter
         if (array() !== CssRuleAnalyzer::declarations(SourceDom::attr($row, 'style'), array('flex-wrap', 'flex-flow'))) {
             return array($this->wrapToken((string) ($rowDeclarations['flex-wrap'] ?? ''), (string) ($rowDeclarations['flex-flow'] ?? '')), array());
         }
-        $wrap = $this->presentation->declaredPresentation($row, 'flex-wrap');
-        $flow = $this->presentation->declaredPresentation($row, 'flex-flow');
+        $wrap = $this->presentation->conditionalStyle()->declaredPresentation($row, 'flex-wrap');
+        $flow = $this->presentation->conditionalStyle()->declaredPresentation($row, 'flex-flow');
         if ($wrap->isEmpty() && $flow->isEmpty()) {
             $base = $this->wrapToken((string) ($rowDeclarations['flex-wrap'] ?? ''), (string) ($rowDeclarations['flex-flow'] ?? ''));
         } else {

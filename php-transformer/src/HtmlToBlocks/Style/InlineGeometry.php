@@ -177,11 +177,14 @@ final class InlineGeometry
             return $this->positioningCarrierProperties();
         }
 
+        // An inline `clear` ends the float context on its own (#7649); carry it
+        // even when nothing else positions the box.
+        $clear = '' !== CssValueInspector::declared($declarations, 'clear') ? array( 'clear' ) : array();
         if ( ! $this->inlineDeclaresOffsets($declarations) ) {
-            return array();
+            return $clear;
         }
 
-        return $this->authorResolvedPositionCarriesOffsets($element, $declarations) ? $this->offsetCarrierProperties() : array();
+        return array_merge($clear, $this->authorResolvedPositionCarriesOffsets($element, $declarations) ? $this->offsetCarrierProperties() : array());
     }
 
     /**

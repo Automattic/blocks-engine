@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
@@ -223,7 +224,7 @@ final class NavigationStyleProjector
             $rules[] = ':root body{overflow:auto!important;height:auto!important;min-height:100%!important;width:auto!important}';
         }
 
-        foreach ( $this->styleResolver->closedStateRepairCssRules() as $repairRule ) {
+        foreach ( $this->styleResolver->hiddenState()->closedStateRepairCssRules() as $repairRule ) {
             $rules[] = $repairRule;
         }
 
@@ -561,7 +562,7 @@ final class NavigationStyleProjector
                 || str_starts_with($name, 'grid-column'),
             ARRAY_FILTER_USE_KEY
         );
-        return $this->styleResolver->cssDeclarationString($placement);
+        return $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($placement);
     }
 
     /**
@@ -679,7 +680,7 @@ final class NavigationStyleProjector
             foreach ( array( 'top', 'right', 'bottom', 'left' ) as $side ) {
                 $property = 'padding-' . $side;
                 $value = trim((string) ($padding[$side] ?? ''));
-                $safe = $this->styleResolver->safeVisualDeclarations(SourceDeclarations::parse($property . ':' . $value));
+                $safe = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations(SourceDeclarations::parse($property . ':' . $value));
                 if ( '' !== $value
                     && ($safe[$property] ?? null) === $value
                     && ! $this->navigationDeclarationIsImportant($value)
@@ -1174,7 +1175,7 @@ final class NavigationStyleProjector
         $rules = array();
         $order = 0;
         foreach ( $this->session->authorStyleAnalysis()->styleRules() as $authorRule ) {
-            $declarations = $this->styleResolver->safeVisualDeclarations(
+            $declarations = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations(
                 ArrayField::array($authorRule, 'declarations')
             );
             if ( array() === $declarations ) {
@@ -1319,7 +1320,7 @@ final class NavigationStyleProjector
             }
 
             if ( array() === ($candidate['conditions'] ?? array()) && '' === ($candidate['pseudo'] ?? '') ) {
-                $inline = $this->styleResolver->safeVisualDeclarations(SourceDeclarations::inline($anchor));
+                $inline = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations(SourceDeclarations::inline($anchor));
                 if ( array_key_exists($property, $inline) ) {
                     $entry = array(
                         'id' => -1,
@@ -1505,7 +1506,7 @@ final class NavigationStyleProjector
                 return null;
             }
 
-            $itemDeclarations = $this->styleResolver->safeVisualDeclarations(
+            $itemDeclarations = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations(
                 SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($item))
             );
             foreach ( $itemDeclarations as $itemProperty => $_itemValue ) {
@@ -1560,7 +1561,7 @@ final class NavigationStyleProjector
                 return null;
             }
 
-            $wrapperDeclarations = $this->styleResolver->safeVisualDeclarations(
+            $wrapperDeclarations = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations(
                 SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($node))
             );
             foreach ( $wrapperDeclarations as $wrapperProperty => $wrapperValue ) {
@@ -2263,16 +2264,14 @@ final class NavigationStyleProjector
     public function sourceMobileNavigationOverlayBackground(): string
     {
         $background = '';
+        $capturePrefix = preg_quote(CaptureEvidence::ATTRIBUTE_PREFIX, '/');
+        $captureScope = '/\[\s*' . $capturePrefix . '[^\]]*\]|\.' . $capturePrefix . '[a-z0-9_-]+/i';
         foreach ( array_merge($this->session->sourceStyleResolutionState()->staticRules(), $this->session->sourceStyleResolutionState()->conditionalRules()) as $rule ) {
             // The capture scopes each device document's rules with its own
             // attribute or class (`[...-device-document="mobile"]`). That
             // scope names the phone document, not a menu panel, so it must
             // not satisfy the panel vocabulary below.
-            $selector = strtolower((string) preg_replace(
-                array( '/\[\s*data-blocks-engine-capture-[^\]]*\]/i', '/\.data-blocks-engine-capture-[a-z0-9_-]+/i' ),
-                '',
-                (string) ($rule['selector'] ?? '')
-            ));
+            $selector = strtolower((string) preg_replace($captureScope, '', (string) ($rule['selector'] ?? '')));
             if ( ! str_contains($selector, 'nav') || ! preg_match('/(?:^|[^a-z0-9])(?:mobile|drawer|offcanvas|overlay|menu-panel|nav-panel)(?:[^a-z0-9]|$)/', $selector) ) {
                 continue;
             }

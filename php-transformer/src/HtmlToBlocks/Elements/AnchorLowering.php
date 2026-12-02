@@ -273,6 +273,36 @@ final class AnchorLowering implements ButtonLinkLeftovers
             }
         }
 
+        return $this->linkSizesRatioBox($anchor, $box);
+    }
+
+    /**
+     * Percentage padding (the `padding-bottom:75%` ratio box) resolves against
+     * the containing block's width. A block-level link is that containing
+     * block in the source; once the box becomes the figure around the link,
+     * the link's parent is, and the ratio follows the wrong width. An inline
+     * link never was the containing block, so folding it changes nothing.
+     * Display is read at any viewport: a device copy may only state it in
+     * its own media rule.
+     */
+    private function linkSizesRatioBox(DOMElement $anchor, DOMElement $box): bool
+    {
+        $displays = fn (DOMElement $element): array => array_map(
+            CssValueInspector::comparable(...),
+            $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'display' ))['display'] ?? array()
+        );
+        $parent = $anchor->parentNode;
+        $blockLevel = array() !== array_diff($displays($anchor), array( 'inline', 'contents', 'none' ))
+            || ( $parent instanceof DOMElement && array() !== preg_grep('/(?:^|-)(?:flex|grid)$/', $displays($parent)) );
+        if ( ! $blockLevel ) {
+            return false;
+        }
+        foreach ( $this->styleResolver->conditionalStyle()->authoredPresentationDeclarations($box) as $property => $value ) {
+            if ( str_starts_with($property, 'padding') && str_contains($value, '%') ) {
+                return true;
+            }
+        }
+
         return false;
     }
 
@@ -287,7 +317,12 @@ final class AnchorLowering implements ButtonLinkLeftovers
      */
     private function linkedSizedImageBoxBlock(DOMElement $anchor, DOMElement $image, DOMElement $box, string $href): ?array
     {
-        $imageBlock = $this->imageLowering->convertImage($image, $box);
+        // A ratio box keeps its own box, lowered as it would be without the
+        // link, so its padding and the image it fills both stay authored.
+        $fallbacks = array();
+        $imageBlock = $this->linkSizesRatioBox($anchor, $box)
+            ? $this->tree->element($box, $fallbacks, true)
+            : $this->imageLowering->convertImage($image, $box);
         if ( null === $imageBlock ) {
             return null;
         }

@@ -77,7 +77,7 @@ final class AuthorLayoutOwnership
             if ( 1 === preg_match('/^(#[0-9a-f]{3,8}|[a-z][a-z-]*|(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|var)\([^()]*\))$/i', $background)
                 && ! in_array(strtolower($background), array( 'none', 'inherit', 'initial', 'unset', 'revert', 'revert-layer' ), true)
                 && ! isset($style['color']['background'])
-                && ! $this->styleResolver->hasConditionalStyleFamily($element, 'background')
+                && ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, 'background')
             ) {
                 $style['color'] = array_merge(ArrayField::array($style, 'color'), array( 'background' => $background ));
             }

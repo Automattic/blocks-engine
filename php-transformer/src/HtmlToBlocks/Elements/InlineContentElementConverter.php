@@ -136,7 +136,7 @@ final class InlineContentElementConverter implements ElementConverter
         }
 
         if ( $this->context->hasAuthorSemanticMarker($element) ) {
-            $content = SourceDom::innerHtml($element);
+            $content = $this->richTextMaterializer->innerHtml($element);
             if ( $this->runtime->hasVisibleText($content) ) {
                 if ( $this->richTextMaterializer->hasStructuralHtml($content) ) {
                     $children = $this->context->convertChildren($element, $fallbacks);
@@ -172,7 +172,7 @@ final class InlineContentElementConverter implements ElementConverter
             if ( $this->runtime->hasVisibleText($content) ) {
                 // The carrier keeps the author's hooks, so a media rule keeps
                 // addressing it; an inline resting value would outrank that rule.
-                $declarations = $this->styleResolver->stripResponsiveClassOwnedDeclarations($element, $this->richTextMaterializer->inlineVisualDeclarations($element));
+                $declarations = $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations($element, $this->richTextMaterializer->inlineVisualDeclarations($element));
                 if ( 'transparent' === strtolower((string) ($declarations['-webkit-text-fill-color'] ?? '')) ) {
                     $declarations['color'] = 'transparent';
                 }
@@ -191,7 +191,7 @@ final class InlineContentElementConverter implements ElementConverter
                     $generatedContentAttributes .= ' ' . $name . '="' . htmlspecialchars($element->getAttribute($name), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
                 }
                 $attrs = array(
-                    'content' => '<mark style="' . htmlspecialchars($this->styleResolver->cssDeclarationString($declarations), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"' . $generatedContentAttributes . '>' . $content . '</mark>',
+                    'content' => '<mark style="' . htmlspecialchars($this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"' . $generatedContentAttributes . '>' . $content . '</mark>',
                 );
                 if ( 'none' === CssValueInspector::declared($declarations, 'display') ) {
                     $attrs['className'] = SourceBlockAttributeProjector::HIDDEN_RICH_TEXT_MARKER_CLASS;
@@ -218,7 +218,7 @@ final class InlineContentElementConverter implements ElementConverter
                 array_flip(array( 'font-family', 'font-size', 'font-style', 'font-weight', 'font-variant', 'font-stretch', 'line-height', 'letter-spacing', 'word-spacing', 'text-transform' ))
             ));
             $declarations['font-family'] = (string) $this->styleResolver->typography()->beforeFontGlyphFamily($element);
-            $carrier->setAttribute('style', $this->styleResolver->cssDeclarationString($declarations));
+            $carrier->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
             $content = SourceDom::outerHtml($carrier);
             if ($this->richTextMaterializer->requiresHtmlFallbackForElement($element, $content)) {
                 $fallbacks[] = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\FallbackDiagnostic::build(array(

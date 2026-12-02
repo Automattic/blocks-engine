@@ -291,7 +291,8 @@ final class CssSyntaxScanner
      * Offset of the `)`, `]` or quote closing the group opened at $open, or
      * null when it never closes. Strings, comments, escapes and unquoted
      * `url()` bodies are consumed as tokens, so `[title="a)"]`, `.w-\(` and
-     * `var(--a, ")")` close where the browser closes them.
+     * `var(--a, ")")` close where the browser closes them. Bytes that cannot
+     * change the state are skipped a run at a time, as matchingBrace() does.
      */
     public static function matchingClose(string $value, int $open): ?int
     {
@@ -305,7 +306,7 @@ final class CssSyntaxScanner
             if ( self::isTopLevel($state) ) {
                 return $next - 1;
             }
-            $offset = $next;
+            $offset = self::inertEnd($value, $next, $state);
         }
 
         return null;

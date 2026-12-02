@@ -4,7 +4,7 @@
   "id": "php-transformer",
   "remote_path": "",
   "extensions": {
-    "wordpress": {}
+    "wordpress": { "settings": { "standalone_php_test_paths": ["tests/run.php"] } }
   },
   "release": {
     "publish": true,

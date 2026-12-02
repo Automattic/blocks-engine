@@ -219,7 +219,7 @@ final class SvgMaterializer implements SvgElementMaterializer
                 continue;
             }
 
-            $style = $this->styleResolver->cssDeclarationString(array_merge(SourceDeclarations::inline($target), $declarations));
+            $style = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge(SourceDeclarations::inline($target), $declarations));
             $target->setAttribute('style', $style);
             $baked = true;
         }
@@ -365,8 +365,8 @@ final class SvgMaterializer implements SvgElementMaterializer
             && $parent instanceof DOMElement
             && (
                 (
-                    CssValueInspector::hasDefiniteWidth($this->styleResolver->cssDeclarationString($parentPresentation))
-                    && CssValueInspector::hasDefiniteHeight($this->styleResolver->cssDeclarationString($parentPresentation))
+                    CssValueInspector::hasDefiniteWidth($this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($parentPresentation))
+                    && CssValueInspector::hasDefiniteHeight($this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($parentPresentation))
                     && '100%' === $sourceWidth && '100%' === $sourceHeight
                 )
                 || $this->fillsInsetPinnedParent($element, $sourceWidth, $sourceHeight, $parentPresentation)
@@ -584,7 +584,7 @@ final class SvgMaterializer implements SvgElementMaterializer
                 }
                 $declarations[$dimension] = $resolved[$dimension];
             }
-            $style = $this->styleResolver->cssDeclarationString($declarations);
+            $style = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations);
         }
         foreach ( array( 'width', 'height' ) as $dimension ) {
             if ( empty($attrs[$dimension]) || array() !== CssRuleAnalyzer::declarations($style, array( $dimension )) ) {
@@ -927,7 +927,7 @@ final class SvgMaterializer implements SvgElementMaterializer
 
         if ( in_array($parentDisplay, array( 'flex', 'inline-flex' ), true) ) {
             $parent = $element->parentNode;
-            $parentStyle = $this->styleResolver->cssDeclarationString($parentPresentation);
+            $parentStyle = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($parentPresentation);
             $alignment = CssValueInspector::comparable((string) ($presentation['align-self'] ?? 'auto'));
             if ( 'auto' === $alignment ) {
                 $alignment = CssValueInspector::comparable((string) ($parentPresentation['align-items'] ?? 'stretch'));
@@ -1103,7 +1103,7 @@ final class SvgMaterializer implements SvgElementMaterializer
      * `position:absolute; inset:0` reach the materializer only as media rules
      * that the resting cascade leaves out. Each condition stack that states a
      * width or height for the SVG (see
-     * {@see StyleResolver::mediaConditionedBoxDeclarations()}) is checked on
+     * {@see ConditionalStyleResolver::mediaConditionedBoxDeclarations()}) is checked on
      * its own: the SVG must resolve both axes to 100% (custom properties
      * resolved under the same conditions first) and its parent must be pinned
      * by declarations that hold under exactly those conditions or at rest.
@@ -1114,7 +1114,7 @@ final class SvgMaterializer implements SvgElementMaterializer
     private function mediaConditionedFillStacks(DOMElement $element, DOMElement $parent, array $presentation): array
     {
         $groups = array();
-        foreach ( $this->styleResolver->mediaConditionedBoxDeclarations($element, array( 'width', 'height' )) as $entry ) {
+        foreach ( $this->styleResolver->conditionalStyle()->mediaConditionedBoxDeclarations($element, array( 'width', 'height' )) as $entry ) {
             $key = implode("\n", $entry['conditions']);
             $groups[$key] ??= array( 'conditions' => $entry['conditions'], 'values' => array(), 'customProperties' => array() );
             $groups[$key]['values'][$entry['property']] = $entry['value'];
@@ -1126,7 +1126,7 @@ final class SvgMaterializer implements SvgElementMaterializer
 
         $parentDeclared = array();
         foreach ( array( 'position', 'inset', 'top', 'right', 'bottom', 'left' ) as $property ) {
-            $parentDeclared[$property] = $this->styleResolver->declaredPresentation($parent, $property);
+            $parentDeclared[$property] = $this->styleResolver->conditionalStyle()->declaredPresentation($parent, $property);
         }
 
         $stacks = array();
@@ -1213,7 +1213,7 @@ final class SvgMaterializer implements SvgElementMaterializer
     {
         $rules = array();
         $selector = '.wp-block-image.{carrier}>img,.wp-block-image.{carrier}>a>img';
-        foreach ( $this->styleResolver->conditionalDisplayRules($parent) as $conditions => $display ) {
+        foreach ( $this->styleResolver->conditionalStyle()->conditionalDisplayRules($parent) as $conditions => $display ) {
             $display = $this->plainDeclarationValue((string) $display);
             if ( 'contents' === $display ) {
                 continue;
@@ -1264,7 +1264,7 @@ final class SvgMaterializer implements SvgElementMaterializer
 
         $rules = array();
         $current = null;
-        foreach ( $this->styleResolver->mediaConditionedBoxDeclarations($element, $properties) as $entry ) {
+        foreach ( $this->styleResolver->conditionalStyle()->mediaConditionedBoxDeclarations($element, $properties) as $entry ) {
             if ( null === $current || $current['conditions'] !== $entry['conditions'] ) {
                 if ( null !== $current ) {
                     $rules[] = $current;
@@ -1626,7 +1626,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             $existing = html_entity_decode($styleMatch[2], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         }
 
-        $style = $this->styleResolver->cssDeclarationString(array_merge(SourceDeclarations::parse($existing), $declarations));
+        $style = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge(SourceDeclarations::parse($existing), $declarations));
         $escaped = htmlspecialchars($style, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 
         return preg_match('/\sstyle\s*=\s*(["\'])(.*?)\1/i', $tag)
@@ -1711,7 +1711,7 @@ final class SvgMaterializer implements SvgElementMaterializer
         // written by an earlier materialization step) always outranks a value
         // resolved from the lost external cascade.
         $merged = array_merge($declarations, SourceDeclarations::parse($existingStyle));
-        $style = $this->styleResolver->cssDeclarationString($merged);
+        $style = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($merged);
         if ( '' === $style ) {
             return $html;
         }
@@ -2043,7 +2043,7 @@ final class SvgMaterializer implements SvgElementMaterializer
         $attrs = preg_replace('/\s(?:width|height)\s*=\s*(["\']).*?\1/is', '', $attrs) ?? $attrs;
         if ( isset($declarations['width']) || isset($declarations['height']) ) {
             unset($declarations['width'], $declarations['height']);
-            $rootStyle = $this->styleResolver->cssDeclarationString($declarations);
+            $rootStyle = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations);
             $attrs = preg_replace('/\sstyle\s*=\s*(["\']).*?\1/is', '' === $rootStyle ? '' : ' style="' . htmlspecialchars($rootStyle, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"', $attrs, 1) ?? $attrs;
         }
         $tag = '<svg' . $attrs . ' width="' . $intrinsicWidth . '" height="' . $intrinsicHeight . '">';
@@ -2081,7 +2081,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             return $html;
         }
 
-        $style = $this->styleResolver->cssDeclarationString(array_merge($existingDeclarations, $boxDeclarations));
+        $style = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge($existingDeclarations, $boxDeclarations));
         if ( '' === $style ) {
             return $html;
         }

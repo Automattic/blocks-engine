@@ -85,7 +85,7 @@ final class QuotePatternContext
                 $declarations[$property] = $value;
             }
         }
-        $style = $this->styleResolver->cssDeclarationString($declarations);
+        $style = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations);
         // The caption was a block, not an inline run inside the figure's
         // inherited line box. Keep its typography on that block so a larger
         // parent strut cannot increase the quote's height and move later flow.

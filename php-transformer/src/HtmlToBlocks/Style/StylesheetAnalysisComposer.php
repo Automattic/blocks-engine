@@ -113,7 +113,7 @@ final class StylesheetAnalysisComposer
                 ++$this->analysisCache->styleBuilds;
                 $ruleCss = trim($payload);
                 $ruleCss = preg_replace('@/\*.*?\*/@s', '', $ruleCss) ?? $ruleCss;
-                $style = $this->styleResolver->stylesheetAnalysis($ruleCss);
+                $style = $this->styleResolver->stylesheetRuleAnalyzer()->stylesheetAnalysis($ruleCss);
                 $analysis = array(
                     'static' => $style['static'],
                     'conditional' => $style['conditional'],

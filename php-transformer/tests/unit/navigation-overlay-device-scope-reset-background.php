@@ -46,29 +46,40 @@ $css = '.data-blocks-engine-capture-mobile-document{display:none!important}'
     . $m . ' .tiny .burger{width:100%;height:100%;background-color:#1d3b4f}' . $m . ' .tiny .lines{width:20px;height:17px;stroke:#fff}'
     . $m . ' .tiny .overlay{position:fixed;pointer-events:none;transform:translate(100%)}'
     . $m . ' .tiny .sheet{background-color:#2a1d3b;opacity:0;width:100%;height:100%}';
-$html = '<!doctype html><html lang="en"><head><style>' . $css . '</style></head><body>'
-    . $doc('desktop', false) . $doc('mobile', true) . '</body></html>';
-
-$result = ( new ArtifactCompiler() )->compile(array(
-    'entrypoint' => 'website/index.html',
-    'files' => array( 'website/index.html' => $html ),
-))->toArray();
-$markup = (string) ( $result['serialized_blocks'] ?? '' );
-$css = '';
-array_walk_recursive($result, static function ($value) use (&$css): void {
-    if ( is_string($value) && str_contains($value, 'is-menu-open') ) {
-        $css .= $value . "\n";
-    }
-});
-
+$body = $doc('desktop', false) . $doc('mobile', true);
+$cases = array(
+    'device-scoped reset' => array( '', array() ),
+    'capture scope alone is not a panel name' => array(
+        $m . ' nav{background:#abc}.data-blocks-engine-capture-mobile-document nav{background:#def}',
+        array(),
+    ),
+    'a position-only reset does not replace real panel paint' => array(
+        $m . ' nav .overlay{background:#abc}' . $m . ' nav .overlay{background:0 0}',
+        array( '#abc!important' ),
+    ),
+);
 $failures = array();
-if ( ! str_contains($markup, 'blocks-engine-native-responsive-navigation') || ! str_contains($markup, 'blocks-engine-list-navigation') ) {
-    $failures[] = 'The phone menu becomes a responsive list navigation';
-}
-preg_match_all('/\.wp-block-navigation\.blocks-engine-list-navigation \.wp-block-navigation__responsive-container\.is-menu-open\{background:([^}]*)\}/', $css, $matches);
-foreach ( array_unique($matches[1]) as $value ) {
-    if ( preg_match('/^\s*0(?:px)?\s+0(?:px)?\s*(?:!important)?\s*$/i', $value) ) {
-        $failures[] = 'A position-only reset is not used as the open menu background: background:' . $value;
+foreach ( $cases as $label => [$extraCss, $expectedBackgrounds] ) {
+    $html = '<!doctype html><html lang="en"><head><style>' . $css . $extraCss . '</style></head><body>'
+        . $body . '</body></html>';
+    $result = ( new ArtifactCompiler() )->compile(array(
+        'entrypoint' => 'website/index.html',
+        'files' => array( 'website/index.html' => $html ),
+    ))->toArray();
+    $markup = (string) ( $result['serialized_blocks'] ?? '' );
+    if ( ! str_contains($markup, 'blocks-engine-native-responsive-navigation') || ! str_contains($markup, 'blocks-engine-list-navigation') ) {
+        $failures[] = $label . ': The phone menu becomes a responsive list navigation';
+    }
+
+    $backgrounds = array();
+    array_walk_recursive($result, static function ($value) use (&$backgrounds): void {
+        if ( is_string($value) && str_contains($value, 'is-menu-open') ) {
+            preg_match_all('/\.wp-block-navigation\.blocks-engine-list-navigation \.wp-block-navigation__responsive-container\.is-menu-open\{background:([^}]*)\}/', $value, $matches);
+            $backgrounds = array_merge($backgrounds, $matches[1]);
+        }
+    });
+    if ( $expectedBackgrounds !== array_values(array_unique($backgrounds)) ) {
+        $failures[] = $label . ': Unexpected list navigation overlay backgrounds: [' . implode(', ', array_unique($backgrounds)) . ']';
     }
 }
 
