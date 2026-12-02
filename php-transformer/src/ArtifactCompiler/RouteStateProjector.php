@@ -186,8 +186,12 @@ final class RouteStateProjector
                 // Translation and authored content are not route state. Peers
                 // must keep the same link text as well as structural ownership.
                 $href = trim($link->getAttribute('href'));
-                if ('' === $href || ArtifactPath::namesSection($href) || str_starts_with($href, '//') || preg_match('~^[a-z][a-z0-9+.-]*:~i', $href)) continue;
-                $target = ArtifactPath::resolveRelativePath(ltrim($href, '/'), str_starts_with($href, '/') ? $entryPath : (string) ($file['path'] ?? ''));
+                if ('' === $href || ArtifactPath::namesSection($href) || str_starts_with($href, '//')) continue;
+                // An absolute URL names a route outside the capture: the item
+                // never targets its own route, yet still rests like its peers.
+                $absolute = 1 === preg_match('~^https?://~i', $href);
+                if (!$absolute && preg_match('~^[a-z][a-z0-9+.-]*:~i', $href)) continue;
+                $target = $absolute ? $href : ArtifactPath::resolveRelativePath(ltrim($href, '/'), str_starts_with($href, '/') ? $entryPath : (string) ($file['path'] ?? ''));
                 $navigation = $link->parentNode;
                 while ($navigation instanceof DOMElement && !self::isNavigationLandmark($navigation)) $navigation = $navigation->parentNode;
                 $menu = (string) ($menuKeys[$navigation] ?? $navigation->getNodePath());
