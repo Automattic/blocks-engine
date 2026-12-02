@@ -1695,9 +1695,11 @@ final class ShellExtraction
                 if (!is_array($open) || empty($open['candidate'])) continue;
                 $length = $offset + strlen($token['token']) - $open['offset']; $candidateMarkup = substr($markup, $open['offset'], $length);
                 // A section/div named footer is the route's footer only when no
-                // block follows it in its top-level document block.
-                if (!empty($open['named_footer']) && 1 === preg_match('/<!--\s*wp:/', substr($markup, $offset + strlen($token['token']), $open['document_end'] - $offset - strlen($token['token'])))) continue;
-                $rows[] = array('document_edge' => $open['document_edge'], 'main_ancestors' => $open['main_ancestors'], 'document_scope' => $open['document_scope'], 'area' => $area, 'markup' => $candidateMarkup, 'identity_markup' => ChromeIdentity::markup($candidateMarkup), 'source_path' => $sourcePath, 'source_hash' => hash('sha256', $candidateMarkup), 'offset' => $open['offset'], 'length' => $length, 'document_level' => empty($stack), 'wrapper_contract_shell' => !empty($open['wrapper_contract_shell']), 'ancestor_context' => self::ancestorContext($stack) + array('preceded' => !empty($open['preceded'])) + (array() !== ($open['backdrop_ids'] ?? array()) ? array('backdrop_ids' => $open['backdrop_ids']) : array()) + array('static_start_ids' => $open['static_start_ids'] ?? array()));
+                // block follows it in its top-level document block, or only its
+                // own responsive copy does (checked once every row is known).
+                $tailStart = $offset + strlen($token['token']);
+                $followed = !empty($open['named_footer']) && 1 === preg_match('/<!--\s*wp:/', substr($markup, $tailStart, $open['document_end'] - $tailStart));
+                $rows[] = ($followed ? array('followed_tail' => array($tailStart, $open['document_end'])) : array()) + array('document_edge' => $open['document_edge'], 'main_ancestors' => $open['main_ancestors'], 'document_scope' => $open['document_scope'], 'area' => $area, 'markup' => $candidateMarkup, 'identity_markup' => ChromeIdentity::markup($candidateMarkup), 'source_path' => $sourcePath, 'source_hash' => hash('sha256', $candidateMarkup), 'offset' => $open['offset'], 'length' => $length, 'document_level' => empty($stack), 'wrapper_contract_shell' => !empty($open['wrapper_contract_shell']), 'ancestor_context' => self::ancestorContext($stack) + array('preceded' => !empty($open['preceded'])) + (array() !== ($open['backdrop_ids'] ?? array()) ? array('backdrop_ids' => $open['backdrop_ids']) : array()) + array('static_start_ids' => $open['static_start_ids'] ?? array()));
                 continue;
             }
             $name = $token['name']; $attributes = $token['attributes']; $attrs = '' === $attributes ? array() : json_decode($attributes, true);
@@ -1794,6 +1796,7 @@ final class ShellExtraction
             if (!$selfClosing) $stack[] = array('document_edge' => $edgeLandmark && (array() !== $mainAncestors || $disallowedAncestor), 'offset' => $offset, 'inner_offset' => $offset + strlen($token['token']), 'tag_name' => $tagName, 'candidate' => $candidate, 'named_footer' => $candidate && $namedFooter, 'document_end' => $stack[0]['document_end'] ?? $documentEnds[$offset] ?? strlen($markup), 'main_ancestors' => $edgeLandmark ? array() : $mainAncestors, 'capture_document' => str_contains($attributes, CaptureEvidence::DOCUMENT_SCOPE), 'document_scope' => $documentScope, 'wrapper_contract_shell' => $candidate && $hasShellWrapperContract && 'footer' === $area && 'footer' === $footerClass, 'preceded' => $preceded, 'backdrop_ids' => $backdropIds, 'static_start_ids' => $candidate ? self::precedingStaticStartIds($index, $stack, $offset) : array(), 'anchor' => $anchor, 'class_name' => $className, 'variant_scope_classes' => $variantScopeClasses, 'variant_scope_shells' => $variantScopeShells);
         }
         $rows = array_values(array_filter($rows, static fn(array $row): bool => array() === array_diff($row['main_ancestors'], $shellMains[$row['document_scope']] ?? array())));
+        $rows = array_values(array_filter($rows, static fn(array $row): bool => !isset($row['followed_tail']) || self::endsWithOwnCopies($index, $row, $rows)));
         usort($rows, static fn(array $left, array $right): int => $left['offset'] <=> $right['offset']);
         // Block-tree ranges are either nested or disjoint. A same-area landmark
         // inside another belongs to that outer shell, not to a responsive variant.
@@ -1807,7 +1810,7 @@ final class ShellExtraction
             $outerEnd = $end;
         }
         $rows = $includeCaptureEdges ? $this->captureScopeEdges($index, $disjoint, $area) : $disjoint;
-        foreach ($rows as $variant => &$row) { unset($row['main_ancestors'], $row['document_scope']); $row['variant'] = $variant; } unset($row);
+        foreach ($rows as $variant => &$row) { unset($row['main_ancestors'], $row['document_scope'], $row['followed_tail']); $row['variant'] = $variant; } unset($row);
         return $rows;
     }
 
@@ -4704,6 +4707,34 @@ final class ShellExtraction
         return 'group' === $name || str_ends_with($name, '/scroll-state');
     }
 
+    /**
+     * A named footer followed only by its responsive copies still ends the
+     * page: a desktop copy and a mobile copy of one footer, each in its own
+     * visibility wrapper. Every block after it must sit inside a later
+     * candidate with the same identity, or be a wrapper around one.
+     *
+     * @param array<string,mixed> $row
+     * @param list<array<string,mixed>> $rows
+     */
+    private static function endsWithOwnCopies(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $row, array $rows): bool
+    {
+        [$from, $to] = $row['followed_tail'];
+        $copies = array_filter($rows, static fn(array $copy): bool => $copy['document_scope'] === $row['document_scope'] && $copy['offset'] >= $from && $copy['offset'] < $to && $copy['identity_markup'] === $row['identity_markup']);
+        if (array() === $copies) return false;
+        $ends = array();
+        foreach ($index->ranges() as $range) $ends[$range['offset']] = $range['offset'] + $range['length'];
+        foreach ($index->tokens() as $token) {
+            if ($token['closing'] || $token['offset'] < $from || $token['offset'] >= $to) continue;
+            foreach ($copies as $copy) {
+                $copyEnd = $copy['offset'] + $copy['length'];
+                if ($token['offset'] >= $copy['offset'] && $token['offset'] < $copyEnd) continue 2;
+                if ($token['offset'] < $copy['offset'] && ($ends[$token['offset']] ?? 0) >= $copyEnd) continue 2;
+            }
+            return false;
+        }
+        return true;
+    }
+
     /** An element named footer by one of its classes or by its id. */
     private static function footerAreaFromName(string $className, string $anchor): ?string
     {
@@ -4711,7 +4742,7 @@ final class ShellExtraction
         // of the authored landmark name (block JSON has already been decoded).
         $anchor = preg_replace('/' . preg_quote(CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX, '/') . '[a-z][a-z0-9_-]*$/', '', $anchor) ?? $anchor;
         foreach (preg_split('/\s+/', trim($className . ' ' . $anchor)) ?: array() as $class) {
-            if (in_array(strtolower($class), array('footer', 'site-footer', 'widget-footer', 'colophon', 'site-info'), true)) return 'footer';
+            if (in_array(strtolower($class), array('footer', 'site-footer', 'page-footer', 'widget-footer', 'colophon', 'site-info'), true)) return 'footer';
         }
         return null;
     }
