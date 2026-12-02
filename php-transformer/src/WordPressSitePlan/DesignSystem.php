@@ -36,9 +36,10 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
  *   palette and moves with the representative when the palette is edited
  *   (#3043, #6754). Block attributes never carry a derivation: WordPress's
  *   safecss strips relative colours and color-mix() from inline styles, so
- *   a block's near-shade text names a derived token whose value is the
- *   derivation (withBlockNearShades()), and other block-level near shades
- *   keep their exact literal.
+ *   a block's near-shade text, or a near-shade background in its inline
+ *   style, names a derived token whose value is the derivation
+ *   (withBlockNearShades()). Other block-level near shades keep their exact
+ *   literal; class rules in the stylesheet carry their derivation.
  *
  *   Grouping selects distinct palette entries: opaque colours within
  *   CIE76 ΔE*ab 2.3 (one just-noticeable difference) form a family, and
@@ -119,7 +120,7 @@ final class DesignSystem
     public const PRIMARY_COLORS = 12;
     /** Role of the exact tokens withBlockColors() adds for block-only colours. */
     public const BLOCK_COLOR_ROLE = 'block';
-    /** Role of the derived tokens withBlockNearShades() adds for near shades blocks paint as text. */
+    /** Role of the derived tokens withBlockNearShades() adds for near shades blocks paint as text or background. */
     public const NEAR_SHADE_ROLE = 'near-shade';
     public const MAX_FONT_SIZES = 8;
     public const MAX_SPACING = 10;
@@ -795,35 +796,47 @@ final class DesignSystem
 
     /**
      * The system with a derived palette token for each near shade a block
-     * paints as text: an inline text colour in block markup, or the colour
-     * an author class list renders (usage `class_styles`). The token's value
+     * paints as text (an inline text colour in block markup, or the colour
+     * an author class list renders, usage `class_styles`) or as an inline
+     * background in block markup. The token's value
      * is the shade's stylesheet derivation (nearShadeColor()), so at the
      * default palette the block paints the exact source shade and the shade
      * follows its representative when the palette is edited; the palette
      * gains no independent colour. Without it the block's text stays painted
      * by imported CSS that neither the block's colour support nor Global
-     * Styles reaches. Text only: background and border shades keep their
-     * stylesheet derivation. Bound through blockNearShadeSlug().
+     * Styles reaches, and an inline background (an off-white panel beside a
+     * white base) stays a literal no stylesheet derivation reaches. A
+     * background shade a stylesheet rule paints, and border shades, keep
+     * their stylesheet derivation. Bound through blockNearShadeSlug().
      *
      * @param list<string> $markups
      * @param array<string,array<string,mixed>> $usageBySource
+     * @param list<string> $stylesheets
      */
-    public function withBlockNearShades(array $markups, array $usageBySource): self
+    public function withBlockNearShades(array $markups, array $usageBySource, array $stylesheets = array()): self
     {
         $values = array();
+        foreach ($usageBySource as $usage) {
+            foreach (ArrayField::array($usage, 'class_styles') as $row) {
+                foreach ((array) ($row['properties']['color'] ?? array()) as $observation) {
+                    array_push($values, ...explode(';', (string) $observation));
+                }
+            }
+        }
+        $ruleBackgrounds = null;
         foreach ($markups as $markup) {
             if (!preg_match_all('/<!-- wp:[a-z0-9\/-]+ (\{.*?\}) \/?-->/s', $markup, $matches)) continue;
             foreach ($matches[1] as $json) {
                 $attributes = json_decode($json, true);
                 $text = is_array($attributes) ? ($attributes['style']['color']['text'] ?? null) : null;
                 if (is_string($text)) $values[] = $text;
-            }
-        }
-        foreach ($usageBySource as $usage) {
-            foreach (ArrayField::array($usage, 'class_styles') as $row) {
-                foreach ((array) ($row['properties']['color'] ?? array()) as $observation) {
-                    array_push($values, ...explode(';', (string) $observation));
-                }
+                // A stylesheet rule that paints the shade carries its own
+                // derivation; only a background no rule paints (an inline
+                // style) needs a token.
+                $background = is_array($attributes) ? ($attributes['style']['color']['background'] ?? null) : null;
+                if (!is_string($background) || null === $this->nearShadeHex($background)) continue;
+                $ruleBackgrounds ??= self::stylesheetBackgrounds($stylesheets);
+                if (!isset($ruleBackgrounds[(string) CssColor::hex($background)])) $values[] = $background;
             }
         }
         $colors = $this->colors;
@@ -843,9 +856,34 @@ final class DesignSystem
     }
 
     /**
+     * Opaque hex colours a stylesheet rule paints as `background` or
+     * `background-color`.
+     *
+     * @param list<string> $stylesheets
+     * @return array<string,true>
+     */
+    private static function stylesheetBackgrounds(array $stylesheets): array
+    {
+        $colors = array();
+        foreach ($stylesheets as $css) {
+            foreach ((new CssRuleTree($css))->rules() as $rule) {
+                if ($rule['boundary'] === $rule['end']) continue;
+                foreach (CssRuleAnalyzer::declarations(substr($css, $rule['boundary'] + 1, $rule['end'] - $rule['boundary'] - 1), array('background', 'background-color')) as $declaration) {
+                    foreach (CssValueSplitter::splitTopLevelWhitespace($declaration['value']) as $value) {
+                        $hex = CssColor::opaque($value) ? CssColor::hex($value) : null;
+                        if (null !== $hex) $colors[$hex] = true;
+                    }
+                }
+            }
+        }
+        return $colors;
+    }
+
+    /**
      * Slug of the derived near-shade token (withBlockNearShades()) that
-     * paints exactly this opaque colour, or null. Block text colour only:
-     * stylesheets keep the literal and its relative-colour derivation.
+     * paints exactly this opaque colour, or null. Block text and inline
+     * background colours only: stylesheets keep the literal and its
+     * relative-colour derivation.
      */
     public function blockNearShadeSlug(string $value): ?string
     {

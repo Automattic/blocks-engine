@@ -1183,7 +1183,10 @@ final class PresetBinding
         );
         foreach ($presets as $key => [$attribute, $property, $observedProperty, $flagClass, $presetClass]) {
             if (isset($attributes->{$attribute})) continue;
-            $kind = 'text' === $key ? 'text-color' : 'color';
+            // Text, and a background no author class on the block paints, may
+            // name a near shade's derived token; a class-painted background
+            // keeps its stylesheet derivation.
+            $kind = 'text' === $key || !$this->classDeclaresColor($property, $tokens) ? 'block-color' : 'color';
             // A core preset class is !important and would mask the value the
             // device-inline runtime writes for another device.
             if (isset($deviceOverridden[$property]) || ('background' === $key && isset($deviceOverridden['background']))) continue;
@@ -2463,7 +2466,7 @@ final class PresetBinding
     /** Why a value that names no token is not bound; null when it paints nothing of its own. */
     private static function unboundReason(string $kind, string $value): ?string
     {
-        if ('color' !== $kind && 'text-color' !== $kind) return 'no_matching_token';
+        if ('color' !== $kind && 'block-color' !== $kind) return 'no_matching_token';
         if (1 === preg_match('/^(?:currentcolor|inherit|initial|unset|revert|revert-layer)$/i', trim($value))) return null;
         $color = CssColor::parse($value);
         if (null === $color) return 'unresolved_value';
@@ -2482,7 +2485,7 @@ final class PresetBinding
     private function comparable(string $kind, string $value): bool
     {
         return match ($kind) {
-            'color', 'text-color' => null !== CssColor::parse($value),
+            'color', 'block-color' => null !== CssColor::parse($value),
             'font-family' => '' !== trim($value) && !str_contains($value, 'var(') && !in_array(strtolower(trim($value)), array('inherit', 'initial', 'unset', 'revert', 'revert-layer'), true),
             default => null !== CssLength::toPx($value),
         };
@@ -2493,9 +2496,9 @@ final class PresetBinding
         if (!$this->comparable($kind, $value)) return null;
         return match ($kind) {
             'color' => $this->system->colorSlug($value),
-            // A block's text colour may also name a near shade's derived
-            // token (DesignSystem::withBlockNearShades()).
-            'text-color' => $this->system->colorSlug($value) ?? $this->system->blockNearShadeSlug($value),
+            // A block's text or inline background colour may also name a
+            // near shade's derived token (DesignSystem::withBlockNearShades()).
+            'block-color' => $this->system->colorSlug($value) ?? $this->system->blockNearShadeSlug($value),
             'font-size' => $this->fontSizeSlug($value),
             'font-family' => $this->system->fontFamilySlug($value),
             default => $this->spacingSlug($value),
