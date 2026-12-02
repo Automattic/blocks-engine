@@ -268,9 +268,13 @@ final class SitePlanRun
         $paginationDiagnostics = $pagination['diagnostics'];
         $paginationOwners = $pagination['owners'];
         $foldedListingRoutes = array();
+        $foldedListingMarkup = array();
+        $markupBySource = array_column($pages, 'canonical_block_markup', 'source_path');
         foreach ($paginationOwners as $source => $owner) {
             $route = $routeBySource[$source] ?? '';
-            if (isset($paginationSources[$source]) && str_contains($route, '/page/')) $foldedListingRoutes[$owner][] = $route;
+            if (!isset($paginationSources[$source]) || !str_contains($route, '/page/')) continue;
+            $foldedListingRoutes[$owner][] = $route;
+            if (is_string($markupBySource[$source] ?? null)) $foldedListingMarkup[$owner][] = $markupBySource[$source];
         }
         $pages = array_values(array_filter($pages, static fn(array $page): bool => !isset($paginationSources[$page['source_path']])));
         $documents = array_values(array_filter($documents, static fn(array $document): bool => !isset($paginationSources[$document['source_path']])));
@@ -373,7 +377,7 @@ final class SitePlanRun
         $blockThemeChrome = $this->postChrome->extractBlockThemeChrome($pages, $runtimeDeclarations, $runtimeEntityRecords);
         $pages = $blockThemeChrome['pages'];
         $singleContent = array() !== $blockThemeChrome['templates'] ? reset($blockThemeChrome['templates']) : null;
-          $pages = $this->listings->materialize($pages, $runtimeDeclarations, $taxonomyProjection['entities'], true, $foldedListingRoutes);
+          $pages = $this->listings->materialize($pages, $runtimeDeclarations, $taxonomyProjection['entities'], true, $foldedListingRoutes, $foldedListingMarkup);
          $navigation = NavigationEntityProjection::project($pages, $parts, $this->input->menus, $runtimeDeclarations, $runtimeEntityRecords);
          $pages = $navigation['pages'];
          $parts = $navigation['parts'];
@@ -405,7 +409,7 @@ final class SitePlanRun
         $templates = $articleChrome['templates'];
         $parts = $articleChrome['parts'];
         // Template-group lifting settles post bodies and can add featured images.
-        $pages = $this->listings->materialize($pages, $runtimeDeclarations, $taxonomyProjection['entities'], true, $foldedListingRoutes);
+        $pages = $this->listings->materialize($pages, $runtimeDeclarations, $taxonomyProjection['entities'], true, $foldedListingRoutes, $foldedListingMarkup);
         $pages = ListingFieldProjection::resolveFeaturedImageTargets($pages, $tokens);
         // Article chrome moves shared post chrome out of each post body, which
         // shifts the page-owned blocks after it. Rebase their runtime anchors.
