@@ -54,8 +54,13 @@ final class ClassPublisher
 
     private const ENGINE_CLASS = '/^(?:blocks-engine-|be-)[A-Za-z0-9_-]+$/D';
 
-    /** An engine identifier read whole; `\b` in an emitted regex still bounds it. */
-    private const ENGINE_IDENT = '/(?:(?<![A-Za-z0-9_-])|(?<=\\\\b))(?:blocks-engine-|be-)[A-Za-z0-9_-]+/';
+    /**
+     * An engine identifier read whole; `\b` in an emitted regex still bounds
+     * it, and so does a JSON `\uXXXX` escape: a block attribute holding HTML
+     * spells `class="` as `class=\u0022`, and that copy must rename with the
+     * rendered one or the block no longer matches its save().
+     */
+    private const ENGINE_IDENT = '/(?:(?<![A-Za-z0-9_-])|(?<=\\\\b)|(?<=\\\\u[0-9a-fA-F]{4}))(?:blocks-engine-|be-)[A-Za-z0-9_-]+/';
 
     private const HTML_CLASS = '/(\sclass=")([^"]*)(")/';
 

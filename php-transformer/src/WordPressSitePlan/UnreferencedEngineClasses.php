@@ -30,8 +30,8 @@ final class UnreferencedEngineClasses
      */
     private const IDENTITY_KINDS = array('navigation-instance');
 
-    /** An engine identifier in emitted text, read whole. */
-    private const ENGINE_IDENT = '/(?<![A-Za-z0-9_-])(?:blocks-engine-|be-)[A-Za-z0-9_-]+/';
+    /** An engine identifier in emitted text, read whole, also right after a JSON `\uXXXX` escape. */
+    private const ENGINE_IDENT = '/(?:(?<![A-Za-z0-9_-])|(?<=\\\\u[0-9a-fA-F]{4}))(?:blocks-engine-|be-)[A-Za-z0-9_-]+/';
 
     private const HTML_CLASS = '/(\sclass=")([^"]*)(")/';
 
