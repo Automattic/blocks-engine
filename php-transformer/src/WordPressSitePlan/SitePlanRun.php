@@ -505,7 +505,8 @@ final class SitePlanRun
         $integrity = new SubresourceIntegrity($assetWrites, $tokens);
         $pages = $integrity->documents($pages);
         $parts = $integrity->documents($parts);
-        $scriptLoading = DocumentScripts::loading($pages, $parts, $assets, $tokens, $operations, $runtimeDeclarations);
+        $rootDocuments = $integrity->documents($rootDocuments);
+        $scriptLoading = DocumentScripts::loading($pages, $parts, $assets, $tokens, $operations, $runtimeDeclarations, $rootDocuments);
         $bootstrap = ThemeBootstrap::bootstrap($assets, $scriptLoading['scripts'], $parts, $tokens, $templates, $pages, $menus, $this->runtimeEmoji, $rootDocuments, $data['fallbacks']);
         $writes = array_merge(ThemeScaffold::writes($assets, $templates, $parts, $scriptLoading['scripts'], $themeProjection['theme'], $tokens, $pages, $menus, $this->runtimeEmoji, $rootDocuments, $bootstrap['source']), $assetWrites);
         $unitFindings = array_merge($this->unitFindings->diagnostics(), NavigationInstanceDiagnostics::collect($assets, $navigationMarkup));
@@ -1009,12 +1010,17 @@ final class SitePlanRun
         $pageSources = array_fill_keys(array_column($assetPages, 'source_path'), true);
         $archiveQueries = array();
         foreach ($taxonomyProjection['entities'] as $entity) if (is_string($entity['archive']['source_path'] ?? null) && is_array($entity['archive']['query'] ?? null)) $archiveQueries[$entity['archive']['source_path']] = array_diff_key($entity['archive']['query'], array('post_type' => true));
+        $pagesBySource = array_column($pages, null, 'source_path');
         foreach ($this->compiled['pages'] as $document) {
             if (isset($pageSources[$document['source_path']]) || isset($paginationOwners[$document['source_path']]) || isset($paginationSources[$document['source_path']])) continue;
             $path = $routeBySource[$document['source_path']] ?? $document['metadata']['route_path'] ?? PageRoute::fromSource($document['source_path'], $this->entryRoot);
             $metadata = $document['document_metadata'] ?? array();
             $rootDocument = array('source_path' => $document['source_path'], 'reconciliation_identity' => WordPressSitePlan::identity('page', $document['source_path'], $document['source_path']), 'route' => array('path' => $path), 'document_metadata' => array_intersect_key($metadata, array('root_attributes' => true, 'body_attributes' => true)));
             if (isset($archiveQueries[$document['source_path']])) $rootDocument['archive_query'] = $archiveQueries[$document['source_path']];
+            // An archive request loads the scripts its captured document ran,
+            // such as one that selects device stylesheets, like a page does.
+            $scripts = $pagesBySource[$document['source_path']]['document_metadata']['scripts'] ?? array();
+            if (array() !== $scripts) $rootDocument['document_metadata']['scripts'] = $scripts;
             $rootDocuments[] = $rootDocument;
         }
         return array('asset_pages' => $assetPages, 'root_documents' => $rootDocuments);
