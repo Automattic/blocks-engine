@@ -42,10 +42,11 @@ $outcome = static function (array $pages, int $cards): array {
     );
 };
 
-// Outcomes trunk (unmemoized) also produced for inputs it can finish.
+// Each card's own post body is one post-content slot (#7652), so cards align
+// on their chrome whatever their paragraph counts.
 foreach (array(
     'equal bodies align into a query loop' => array(array_fill(0, 10, 8), 1),
-    'unequal bodies stay as captured' => array(array(12, 10, 7), 0),
+    'unequal bodies align into a query loop' => array(array(12, 10, 7), 1),
 ) as $name => [$counts, $loops]) {
     $actual = $outcome($plan($site($counts)), count($counts));
     $assert(array('listing' => 'page', 'query_loops' => $loops, 'posts' => count($counts)) === $actual, "{$name}: outcome", $actual);
@@ -58,6 +59,6 @@ $pages = $plan($site($counts));
 $elapsed = microtime(true) - $started;
 $assert($elapsed < 20.0, 'full-body cards plan within the bound', array('seconds' => round($elapsed, 2)));
 $actual = $outcome($pages, count($counts));
-$assert(array('listing' => 'page', 'query_loops' => 0, 'posts' => count($counts)) === $actual, 'full-body cards keep the unalignable outcome', $actual);
+$assert(array('listing' => 'page', 'query_loops' => 1, 'posts' => count($counts)) === $actual, 'full-body cards align into a query loop', $actual);
 
 echo "listing card alignment bound: ok\n";
