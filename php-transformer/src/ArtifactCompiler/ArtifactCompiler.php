@@ -2232,10 +2232,22 @@ final class ArtifactCompiler
             $sharedStylesheets = array($transformer->concatenateWithoutRedundantRules($sharedStylesheets));
             $fallbackSharedStylesheets = $sharedStylesheets;
             foreach ($pages as $owner => $_) $pages[$owner] = $pageProjections[$owner] ?? $pages[$owner];
+            $timer?->start('compose.author_stylesheet_projections.route_budget');
+            // Measure the copy deltas once. Including every candidate gives an
+            // upper bound until the reconciler identifies unsupported owners.
+            $copyDeltas = array();
+            $largestCopy = $totalCopyBytes = 0;
+            foreach ($pageProjections as $owner => $projection) {
+                $copyDeltas[$owner] = $transformer->rulesAbsentFrom($projection, $fallbackSharedStylesheets, true, $routeMatchIndex, (string) $owner);
+                $copyBytes = strlen($copyDeltas[$owner]);
+                $largestCopy = max($largestCopy, $copyBytes);
+                $totalCopyBytes += $copyBytes;
+            }
+            $routeBudget = max(self::ROUTE_SCOPE_BYTES_FACTOR * $largestCopy, intdiv($totalCopyBytes, self::ROUTE_SCOPE_COPY_TOTAL_DIVISOR), self::ROUTE_SCOPE_BYTES_FLOOR);
             $timer?->start('compose.author_stylesheet_projections.route_variants');
             $routed = $transformer->scopeRouteVariants($sharedStylesheets, $pageProjections, $routeIdentities, preg_match('/@namespace\b/i', implode('', $preambles)) ? '@namespace' : null, $pageMarkup, $routeMatchIndex, $this->routeClasses, $sharedMarkup, function (array $classes): string {
                 return \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentRootContext::routeSetClass($classes, $this->routeSets);
-            }, $rootTokens ??= $this->documentRootTokens($files));
+            }, $rootTokens ??= $this->documentRootTokens($files), $routeBudget);
             // Recompact only at serialization, merging compatible marker arms.
             $recompact = static function (string $css) use ($timer): string {
                 // Native-block projection expands selectors even for a single
@@ -2243,20 +2255,19 @@ final class ArtifactCompiler
                 $compact = static fn(): string => CssSelectorListCompactor::stylesheet($css, true);
                 return null === $timer ? $compact() : $timer->measure('compose.compaction', $compact);
             };
-            $timer?->start('compose.author_stylesheet_projections.route_budget');
-            // A cached shared download replaces separate page-copy downloads.
-            // Both costs are measured before compaction.
-            $largestCopy = $totalCopyBytes = 0;
-            if (0 < $routed['route_bytes']) {
+            // Keep the original budget for mixed sheets: only owners that
+            // could have used variants count toward their byte allowance.
+            if (0 < $routed['route_bytes'] && $routed['reasons']) {
+                $largestCopy = $totalCopyBytes = 0;
                 foreach ($routed['scoped'] as $owner) {
-                    $copyBytes = strlen($transformer->rulesAbsentFrom($pageProjections[$owner] ?? array(), $fallbackSharedStylesheets, true, $routeMatchIndex, (string) $owner));
+                    $copyBytes = strlen($copyDeltas[$owner]);
                     $largestCopy = max($largestCopy, $copyBytes);
                     $totalCopyBytes += $copyBytes;
                 }
+                $routeBudget = max(self::ROUTE_SCOPE_BYTES_FACTOR * $largestCopy, intdiv($totalCopyBytes, self::ROUTE_SCOPE_COPY_TOTAL_DIVISOR), self::ROUTE_SCOPE_BYTES_FLOOR);
             }
-            $routeBudget = max(self::ROUTE_SCOPE_BYTES_FACTOR * $largestCopy, intdiv($totalCopyBytes, self::ROUTE_SCOPE_COPY_TOTAL_DIVISOR), self::ROUTE_SCOPE_BYTES_FLOOR);
             if (array() !== $routed['scoped'] && $routed['route_bytes'] > $routeBudget) {
-                $projectionDiagnostics[] = ArtifactDiagnostics::make('author_stylesheet_route_scope_fallback', 'warning', sprintf('%s: route-scoped variants add %d cached-sheet bytes, over budget %d = max(%dx largest copy %d, total copies %d / %d, floor %d); emitting page copies', $path, $routed['route_bytes'], $routeBudget, self::ROUTE_SCOPE_BYTES_FACTOR, $largestCopy, $totalCopyBytes, self::ROUTE_SCOPE_COPY_TOTAL_DIVISOR, self::ROUTE_SCOPE_BYTES_FLOOR));
+                $projectionDiagnostics[] = ArtifactDiagnostics::make('author_stylesheet_route_scope_fallback', 'warning', sprintf('%s: route-scoped variants add %d cached-sheet bytes%s, over budget %d = max(%dx largest copy %d, total copies %d / %d, floor %d); emitting page copies', $path, $routed['route_bytes'], !empty($routed['stopped_early']) ? ' accumulated at early stop' : '', $routeBudget, self::ROUTE_SCOPE_BYTES_FACTOR, $largestCopy, $totalCopyBytes, self::ROUTE_SCOPE_COPY_TOTAL_DIVISOR, self::ROUTE_SCOPE_BYTES_FLOOR));
                 foreach ($routed['scoped'] as $owner) $pages[$owner] ??= $pageProjections[$owner] ?? array();
                 $routed['stylesheet'] = implode("\n", $fallbackSharedStylesheets);
             } else {
@@ -2270,7 +2281,9 @@ final class ArtifactCompiler
             $projectedFile['metadata']['native_selectors'] = array_keys($native);
             $output[] = $projectedFile;
             foreach ( $pages as $owner => $pageStylesheets ) {
-                $delta = $recompact($transformer->rulesAbsentFrom($pageStylesheets, $fallbackSharedStylesheets, true, $routeMatchIndex, (string) $owner));
+                $delta = $recompact($pageStylesheets === ($pageProjections[$owner] ?? null)
+                    ? $copyDeltas[$owner]
+                    : $transformer->rulesAbsentFrom($pageStylesheets, $fallbackSharedStylesheets, true, $routeMatchIndex, (string) $owner));
                 if ( '' === trim($delta) ) {
                     continue;
                 }
