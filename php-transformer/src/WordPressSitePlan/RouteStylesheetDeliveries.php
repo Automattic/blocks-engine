@@ -93,6 +93,12 @@ final class RouteStylesheetDeliveries
     private const CLASS_SPELLING = '/(?<!\\\\)\.((?:[\w-]|\\\\[^0-9a-fA-F\s])++)(?![\w\\\\-])/';
     /** A copy saving less than this costs more theme bytes than visitors gain. */
     private const MIN_SAVED_BYTES = 4096;
+    /**
+     * The theme CSS a route can load before its weight matters: the import
+     * loop's per-route `theme_css_weight` limit (90 KB). A route under it
+     * with the whole shared sheet gains nothing a copy is written for.
+     */
+    private const ROUTE_CSS_BUDGET_BYTES = 92160;
 
     /**
      * @param list<array<string,mixed>> $assets
@@ -353,6 +359,45 @@ final class RouteStylesheetDeliveries
         $chain = array_merge($chain, 'page' === $type ? array('page-' . $slug, 'page') : array('single-' . $type . '-' . $slug, 'single-' . $type, 'single'), array('singular', 'index'));
         foreach ($chain as $candidate) if (isset($templates[$candidate])) return $candidate;
         return null;
+    }
+
+    /**
+     * The assets without the route copies of a sheet that buy nothing: every
+     * route the copies serve stays within {@see ROUTE_CSS_BUDGET_BYTES} when
+     * it loads the whole shared sheet instead, and the copies together add
+     * more theme bytes than they save across those routes (each counted
+     * once). Each such route loads the shared sheet again, as the frame
+     * fallback already does, so a small site ships one sheet rather than one
+     * near-full copy per route.
+     *
+     * @param list<array<string,mixed>> $assets
+     * @param list<array<string,mixed>> $pages
+     * @param list<array<string,mixed>> $rootDocuments
+     * @return list<array<string,mixed>>
+     */
+    public static function withoutUnneededCopies(array $assets, array $pages, array $rootDocuments = array()): array
+    {
+        $bytes = array();
+        foreach ($assets as $asset) $bytes[(string) ($asset['target_path'] ?? '')] = is_string($asset['content'] ?? null) ? strlen($asset['content']) : (int) ($asset['size_bytes'] ?? 0);
+        $plan = array('assets' => $assets, 'pages' => $pages, 'theme' => array('document_roots' => $rootDocuments));
+        $weights = $dropped = array();
+        foreach ($assets as $index => $asset) {
+            if (empty($asset[self::FIELD])) continue;
+            $shared = $bytes[(string) $asset['target_path']];
+            $copies = array_unique(array_values($asset[self::FIELD]));
+            $saved = 0;
+            foreach ($asset[self::FIELD] as $copy) $saved += $shared - $bytes[$copy];
+            if ($saved > array_sum(array_map(static fn(string $copy): int => $bytes[$copy], $copies))) continue;
+            foreach ($asset[self::FIELD] as $source => $copy) {
+                $weights[$source] ??= array_sum(array_map(static fn(array $sheet): int => 'editor' === $sheet['stylesheet_target'] ? 0 : $bytes[$sheet['target_path']] ?? 0, ThemeBootstrap::documentStylesheets($plan, (string) $source)));
+                if ($weights[$source] - $bytes[$copy] + $shared > self::ROUTE_CSS_BUDGET_BYTES) continue 2;
+            }
+            foreach ($asset[self::FIELD] as $source => $copy) $weights[$source] += $shared - $bytes[$copy];
+            $dropped += array_fill_keys($copies, true);
+            unset($assets[$index][self::FIELD]);
+        }
+        if (array() === $dropped) return $assets;
+        return array_values(array_filter($assets, static fn(array $asset): bool => !isset($dropped[(string) ($asset['target_path'] ?? '')])));
     }
 
     /**
