@@ -1,0 +1,51 @@
+{
+  "schema": "blocks-engine/php-transformer/parity-fixture/v1",
+  "name": "html-table-cell-navigation-list-keeps-table-layout",
+  "description": "A menu list laid out as a table row (`ul{display:table;width:100%}`, every `li{display:table-cell}` with an inline `width:25%`) sizes its cells with automatic table layout: the long label's cell widens to fit on one line and the other cells give way. The list's box rule used to give the navigation root Core's flex row instead of the authored table, so every item held exactly 25% and the long label wrapped onto a second line (at 1440px the link boxes were 140px each and the long one 111px tall instead of 83px). The root now keeps the list's table display, so the items stay its table cells and the browser distributes the row as in the source.",
+  "source_reference": {
+    "repo": "php-transformer",
+    "path": "tests/fixtures/parity/html-table-cell-navigation-list-keeps-table-layout.json",
+    "notes": "Table-row menu list variant of issues #6734 and #6748."
+  },
+  "legacy_comparison": {
+    "skip": true,
+    "reason": "This upstream primitive fixture has no downstream legacy comparison."
+  },
+  "operation": "html_transformer.transform",
+  "input": {
+    "content": "<style>body { margin: 0; font-family: Arial, sans-serif; }.nav { width: 600px; margin: 0 auto; }.nav ul { display: table; width: 100%; margin: 0; padding: 0; list-style: none; }.nav ul > li { display: table-cell; }.nav ul > li > a { display: block; padding: 40px 10px 15px; margin: 0 5px; font-size: 24px; text-transform: uppercase; color: #252525; text-decoration: none; }</style><nav class=\"nav\"><ul><li style=\"width:25%\"><a href=\"index.html\">Home</a></li><li style=\"width:25%\"><a href=\"about.html\">About</a></li><li style=\"width:25%\"><a href=\"services.html\">Accreditations</a></li><li style=\"width:25%\"><a href=\"contact.html\">Contact</a></li></ul></nav><main><h1>Welcome</h1></main>"
+  },
+  "expect": [
+    {
+      "path": "status",
+      "assert": "equals",
+      "value": "success"
+    },
+    {
+      "path": "serialized_blocks",
+      "assert": "contains",
+      "value": "\"itemStyle\":\"width:25%\""
+    },
+    {
+      "path": "source_reports.author_stylesheet_projections.0.content",
+      "assert": "contains",
+      "value": "{display:table;width:100%;margin:0;padding:0}"
+    },
+    {
+      "path": "source_reports.author_stylesheet_projections.0.content",
+      "assert": "not_contains",
+      "value": "{display:flex;width:100%;margin:0;padding:0}"
+    },
+    {
+      "path": "source_reports.author_stylesheet_projections.0.content",
+      "assert": "contains",
+      "value": "> .wp-block-navigation-item:not(be-t-0):not(.be-c-0):not(.be-c-0):not(.be-c-0) { display: table-cell; }"
+    }
+  ],
+  "expected_blocks": [
+    {
+      "path": "blocks.0.innerBlocks.0",
+      "name": "core/navigation"
+    }
+  ]
+}
