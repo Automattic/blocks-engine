@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RouteStateProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
@@ -136,9 +137,13 @@ final class ListItemLowering
                 $directLists[] = $child;
             }
         }
+        // A menu item kept as rich text is saved at rest; the served route
+        // restores its current link.
+        $this->session->reusableComponentState()->withRestingNavigationEvidence($item, $content);
         foreach ( $directLists as $directList ) {
             $content->removeChild($directList);
         }
+        RouteStateProjector::withRestingNavigation($content);
         // A render-neutral sole paragraph is the item's own text.
         // Wrapped rich HTML remains inside core/list-item content so its authored
         // topology survives. Materialize every source-tag marker that author CSS
