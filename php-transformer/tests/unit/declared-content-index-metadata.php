@@ -24,6 +24,8 @@ $compile = static function (bool $declared): array {
         $add('2021/' . $file . '.html', '/2021/' . $file, '<h1>Story ' . $file . '</h1><p>Body.</p>', $declared ? array('post_type' => 'post', 'declared_content' => array('slug' => $slug, 'published' => $published, 'updated' => '2022-01-01T00:00:00Z', 'author' => 'Ada', 'terms' => $terms)) : array());
     }
     $add('search/label/travel.html', '/search/label/travel', '<h1>Posts labelled Travel</h1><article><h2><a href="/2021/one">Story one</a></h2></article><article><h2><a href="/2021/two">Story two</a></h2></article>', $declared ? array('declared_content' => array('term_archive' => array('name' => 'Travel'), 'slug' => 42)) : array());
+    // The exporter generated Food's archive: a stand-in list the source never rendered.
+    $add('terms/food.html', '/search/label/food', '<h1>Food</h1><ul><li><a href="/2021/one">Story one</a></li><li><a href="/2021/three">Story three</a></li></ul>', $declared ? array('declared_content' => array('term_archive' => array('name' => 'Food', 'generated' => true))) : array());
     $add('about.html', '/about', '<h1>About</h1><p>Undeclared page.</p>', $declared ? array('declared_content' => array('slug' => '', 'published' => 'yesterday', 'terms' => 'Travel')) : array());
     $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray();
     if (!isset($result['source_reports']['wordpress_site_plan'])) throw new RuntimeException('Fixture must produce a valid plan: ' . json_encode($result['diagnostics'] ?? $result));
@@ -49,7 +51,12 @@ $assert(array('food', 'travel') === array_values(array_intersect(array('food', '
 $assert('post_tag' === $terms['travel']['taxonomy'] && 'Travel' === $terms['travel']['name'] && array('2021/one.html', '2021/two.html') === $terms['travel']['membership_source_paths'], 'Travel memberships.');
 $assert('post_tag' === $terms['food']['taxonomy'] && 'Food' === $terms['food']['name'] && array('2021/one.html', '2021/three.html') === $terms['food']['membership_source_paths'], 'Food memberships.');
 $assert('/search/label/travel' === ($terms['travel']['archive']['source_route'] ?? null) && 'search/label/travel.html' === $terms['travel']['archive']['source_path'], 'The archive file is the term source route.');
-$assert(array('membership' => true, 'name' => true, 'archive' => true) === $terms['travel']['evidence'] && array('membership' => true, 'name' => true) === $terms['food']['evidence'] && !isset($terms['food']['archive']), 'Evidence shapes match the importer contract.');
+$assert(array('membership' => true, 'name' => true, 'archive' => true) === $terms['travel']['evidence'], 'Evidence shapes match the importer contract.');
+// A captured archive keeps its presentation as a per-term template; a generated
+// one keeps its term and route but renders through the template hierarchy.
+$templates = array_column($plan['templates'], 'slug');
+$assert(isset($terms['travel']['archive']['presentation_markup']) && in_array('tag-travel', $templates, true), 'The captured archive keeps its own template.');
+$assert('/search/label/food' === ($terms['food']['archive']['source_route'] ?? null) && !array_key_exists('presentation_markup', $terms['food']['archive']) && !in_array('tag-food', $templates, true) && !isset($terms['food']['_generated_archive']), 'The generated archive has no presentation or template: ' . json_encode($terms['food']['archive'] ?? null));
 // Invalid declarations are dropped: the page behaves as undeclared.
 $about = $pages['about.html'];
 $assert('page' === $about['post_type'] && 'about' === $about['slug'] && !isset($about['metadata']['declared_content']) && !isset($about['publication_timestamp']) && 'metadata:content_index' !== ($about['content_decision']['provenance'] ?? null), 'Invalid declarations are dropped.');

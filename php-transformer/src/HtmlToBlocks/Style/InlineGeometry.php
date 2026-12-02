@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\CssUrlRewriter;
-use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -178,11 +177,14 @@ final class InlineGeometry
             return $this->positioningCarrierProperties();
         }
 
+        // An inline `clear` ends the float context on its own (#7649); carry it
+        // even when nothing else positions the box.
+        $clear = '' !== CssValueInspector::declared($declarations, 'clear') ? array( 'clear' ) : array();
         if ( ! $this->inlineDeclaresOffsets($declarations) ) {
-            return array();
+            return $clear;
         }
 
-        return $this->authorResolvedPositionCarriesOffsets($element, $declarations) ? $this->offsetCarrierProperties() : array();
+        return array_merge($clear, $this->authorResolvedPositionCarriesOffsets($element, $declarations) ? $this->offsetCarrierProperties() : array());
     }
 
     /**
@@ -297,7 +299,7 @@ final class InlineGeometry
     /**
      * @return list<string>
      */
-    private function backgroundCarrierProperties(): array
+    public function backgroundCarrierProperties(): array
     {
         return array(
             'background',
@@ -362,42 +364,6 @@ final class InlineGeometry
         }
 
         return $this->className($element, $excludedProperties, $forced);
-    }
-
-    /**
-     * Absolute inline properties whose observed used value differs between
-     * box-tree viewports. A constant `px` or unitless declaration cannot
-     * compute differently, so the difference proves a runtime rewrote it.
-     *
-     * @param array<string, string> $declarations
-     * @return list<string>
-     */
-    private function viewportRewrittenInlineProperties(DOMElement $element, array $declarations): array
-    {
-        $observations = $this->session->boxTreeEvidence($element);
-        if (count($observations) < 2 || count($observations) !== count($this->session->boxTreeViewports())) {
-            return array();
-        }
-        $properties = array();
-        foreach ($declarations as $property => $value) {
-            if (! in_array($property, BoxTree::PROPERTIES, true) || CssValueInspector::isImportant((string) $value)) {
-                continue;
-            }
-            if (1 !== preg_match('/^-?(?:\d+|\d*\.\d+)(?:px)?$/i', trim((string) $value))) {
-                continue;
-            }
-            $used = array();
-            foreach ($observations as $observation) {
-                if (! isset($observation['used_styles'][$property])) {
-                    continue 2;
-                }
-                $used[CssValueInspector::comparable((string) $observation['used_styles'][$property])] = true;
-            }
-            if (1 < count($used)) {
-                $properties[] = $property;
-            }
-        }
-        return $properties;
     }
 
     /**
@@ -507,12 +473,13 @@ final class InlineGeometry
         if (is_numeric($opacity) && 0.0 === (float) $opacity) {
             $properties[] = 'opacity';
         }
-        $collapsedHeight = CssValueInspector::comparable((string) ($declarations['height'] ?? $declarations['max-height'] ?? ''));
-        if (
-            1 === preg_match('/^0(?:px|em|rem|%|vh|vw)?$/', $collapsedHeight)
-            && in_array(CssValueInspector::declared($declarations, 'overflow'), array('hidden', 'clip'), true)
-        ) {
-            $properties[] = 'overflow';
+        // An inline overflow other than visible clips or scrolls the source
+        // box's content (a carousel viewport hiding its off-screen slides, a
+        // collapsed panel). Core supports cannot express it; carry it.
+        foreach ( array( 'overflow', 'overflow-x', 'overflow-y' ) as $overflow ) {
+            if ( ! in_array(CssValueInspector::declared($declarations, $overflow), array( '', 'visible' ), true) ) {
+                $properties[] = $overflow;
+            }
         }
         $inlineBackground = (string) ($declarations['background'] ?? $declarations['background-image'] ?? '');
         $textClippedBackground = in_array(strtolower(trim((string) ($declarations['background-clip'] ?? ''))), array('text'), true)
@@ -631,13 +598,6 @@ final class InlineGeometry
             foreach ( $deviceStyles as $deviceStyle ) {
                 if ( is_string($deviceStyle) ) $deviceProperties += SourceDeclarations::parse($deviceStyle);
             }
-        }
-        // A runtime can rewrite an absolute inline value at each viewport,
-        // leaving only the capture viewport's value in the document. Complete
-        // box-tree evidence lets the projection restate each observed value;
-        // an important inline carrier would freeze it over those viewport rules.
-        foreach ($this->viewportRewrittenInlineProperties($element, $declarations) as $property) {
-            unset($geometry[$property]);
         }
         if (array() === $geometry) {
             return '';

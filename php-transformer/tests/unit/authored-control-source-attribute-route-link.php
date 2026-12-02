@@ -16,6 +16,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RouteLinks;
 
 $failures = 0;
 $assert = static function (bool $condition, string $message, string $context = '') use (&$failures): void {
@@ -58,6 +59,13 @@ $assert($saved === $pair, 'the source attribute pair carries the same resolved l
 [$pair, $saved, $markup] = $control('missing.html');
 $assert('#' === $saved, 'the saved control neutralizes the unresolved link', $markup);
 $assert($saved === $pair, 'the source attribute pair carries the same neutralized link', $markup);
+
+// Only `sourceAttributes` items are attribute pairs. A hidden input named
+// "action" keeps its submitted value, while the pair beside it still resolves.
+$links = new RouteLinks('https://example.test/', 'https://example.test', array('website/policies/index.html' => '/policies'), array(), null, array(), array());
+$markup = $links->markup('<!-- wp:custom/authored-input {"name":"action","type":"hidden","value":"subscribe"} /--><!-- wp:custom/authored-button {"sourceAttributes":[{"name":"href","value":"missing.html"}]} --><a href="missing.html">x</a><!-- /wp:custom/authored-button -->', 'website/policies/index.html');
+$assert(str_contains($markup, '{"name":"action","type":"hidden","value":"subscribe"}'), 'a hidden input named action keeps its value', $markup);
+$assert(!str_contains($markup, '"value":"missing.html"'), 'the source attribute pair still resolves', $markup);
 
 if ($failures > 0) exit(1);
 echo "Authored control source attribute route link passed\n";

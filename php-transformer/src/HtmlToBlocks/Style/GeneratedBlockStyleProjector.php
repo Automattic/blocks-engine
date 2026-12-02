@@ -54,6 +54,11 @@ final class GeneratedBlockStyleProjector
                 }
             }
         }
+        // Descendant selectors paint native text blocks too, even when they
+        // have no author class. Carry their static winning paint into block
+        // support before site-plan preset binding; class-list observations
+        // cannot identify these elements. Leave variants in the stylesheet.
+        $attrs = $this->withContextTextPaint($name, $attrs, $sourceElement);
         $normalized = $this->runtime->normalizeBlockSupportAttributes($name, $attrs);
         $fallback = $normalized['fallbackStyle'];
         $attrs = $normalized['attrs'];
@@ -137,7 +142,7 @@ final class GeneratedBlockStyleProjector
         if ( preg_match('/(?:^|\s)be-inline-geometry-[^\s]+/', (string) ($attrs['className'] ?? '')) ) {
             // The source geometry carrier preserves declaration priority and
             // custom-property case. Do not add a lossy mapped duplicate.
-            foreach ( $this->styleResolver->inlineGeometryProperties() as $property ) {
+            foreach ( $this->styleResolver->inlineStyle()->inlineGeometryProperties() as $property ) {
                 unset($fallbackDeclarations[$property]);
             }
             // `box-shadow` stays: the geometry carrier deliberately excludes it
@@ -149,9 +154,9 @@ final class GeneratedBlockStyleProjector
         if ( array() === $fallbackDeclarations ) {
             return $attrs;
         }
-        $carrier = $this->styleResolver->inlineGeometryClassName(
+        $carrier = $this->styleResolver->inlineStyle()->inlineGeometryClassName(
             $sourceElement,
-            array_diff($this->styleResolver->inlineGeometryProperties(), array_keys($fallbackDeclarations)),
+            array_diff($this->styleResolver->inlineStyle()->inlineGeometryProperties(), array_keys($fallbackDeclarations)),
             array_keys($fallbackDeclarations),
             $fallbackDeclarations,
             false,
@@ -161,6 +166,101 @@ final class GeneratedBlockStyleProjector
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $carrier);
         }
         return $attrs;
+    }
+
+    /**
+     * Text paint a descendant or marker selector (`.banner p`) gives a native
+     * text block, carried into the block's colour and typography support.
+     * Class-list observations cannot identify such an element, so without
+     * the handoff its paint stays in the projected rule, where Global Styles
+     * cannot reach it. Only the static winner moves: a property a state,
+     * media condition, `!important` or conditional custom property varies
+     * stays with the stylesheet, as does an element-local class recipe,
+     * which site-plan preset binding already owns.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    private function withContextTextPaint(string $name, array $attrs, DOMElement $sourceElement): array
+    {
+        // A paragraph or a heading. A heading's font already follows its
+        // Global Styles heading element, so only its colour moves: a
+        // contextual colour (`.card h3`) otherwise stays in the projected
+        // rule, where the heading element's colour cannot reach it. An
+        // element lowered to an inline RichText mark inside the paragraph
+        // keeps its paint on that mark, so the paragraph around it must not
+        // repeat it.
+        $marker = SourceDom::attr($sourceElement, 'data-blocks-engine-richtext-marker');
+        $heading = 'core/heading' === $name;
+        if ( ( 'core/paragraph' !== $name && ! $heading )
+            || ( '' !== $marker && str_contains((string) ( $attrs['content'] ?? '' ), '--blocks-engine-richtext-marker:' . $marker) ) ) {
+            return $attrs;
+        }
+        // Only a classless element: one with an author class is identified by
+        // class-list observations, so site-plan preset binding owns its paint
+        // through that class, even when a contextual selector names it
+        // (`.card .card-title`). Handing it off here as well would bind a
+        // second, literal copy of paint the class already carries.
+        if ( $this->hasAuthorClass($sourceElement) ) {
+            return $attrs;
+        }
+        // Check the resting declarations before any variant lookup, so a
+        // paragraph no rule paints costs no further selector matching.
+        $resting = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($sourceElement));
+        if ( ! isset($resting['color']) && ! isset($resting['font-family']) ) {
+            return $attrs;
+        }
+        // Only a context selector's paint: a class recipe is the site plan's.
+        $origins = $this->styleResolver->staticRecipeOrigins($sourceElement);
+        $wanted = array();
+        if ( isset($resting['color']) && '!context' === ( $origins['color'] ?? null ) && ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text'])
+            && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'color') ) {
+            $wanted['color'] = array( 'color' );
+        }
+        if ( ! $heading && isset($resting['font-family']) && '!context' === ( $origins['font-family'] ?? null ) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
+            && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font')
+            && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font-family')
+            && ! $this->styleResolver->hasConditionalStyleFamily($sourceElement, 'font') ) {
+            $wanted['font-family'] = array( 'font', 'font-family' );
+        }
+        if ( array() === $wanted ) {
+            return $attrs;
+        }
+        $declarations = $this->styleResolver->classOwnedResponsiveDeclarations($sourceElement, $resting);
+        foreach ( $wanted as $property => $spellings ) {
+            $value = (string) ( $declarations[$property] ?? '' );
+            if ( '' === $value || CssValueInspector::isImportant($value)
+                || in_array(strtolower(trim($value)), array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer', 'currentcolor' ), true)
+                || $this->styleResolver->readsConditionalCustomProperty($sourceElement, $spellings) ) {
+                continue;
+            }
+            $resolved = $this->styleResolver->customProperties->resolve($value, $sourceElement);
+            // An undefined author custom property has no static value to own.
+            if ( 1 === preg_match('/var\(\s*--(?!wp--preset--)/i', $resolved) ) {
+                continue;
+            }
+            $mapped = $this->styleResolver->styleAttributeMapper()->map(
+                array( $property => $resolved ),
+                static fn (string $value): string => $value
+            );
+            if ( 'color' === $property && isset($mapped['style']['color']['text']) ) {
+                $attrs['style']['color']['text'] = $mapped['style']['color']['text'];
+            } elseif ( 'font-family' === $property && isset($mapped['style']['typography']['fontFamily']) ) {
+                $attrs['style']['typography']['fontFamily'] = $mapped['style']['typography']['fontFamily'];
+            }
+        }
+        return $attrs;
+    }
+
+    /** Whether the source element carries a class its author wrote, as opposed to an engine marker. */
+    private function hasAuthorClass(DOMElement $sourceElement): bool
+    {
+        foreach ( preg_split('/\s+/', trim(SourceDom::attr($sourceElement, 'class'))) ?: array() as $class ) {
+            if ( '' !== $class && ! str_starts_with($class, 'blocks-engine-') ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -366,7 +466,7 @@ final class GeneratedBlockStyleProjector
                     $guardedDeclarations[':not([style*="border-width"]):not([style*="border-top-width"])'][] = 'border-width:0!important';
                 }
             }
-            $rootFontSize = $this->styleResolver->documentRootFontSize($sourceControl) ?? 16.0;
+            $rootFontSize = $this->styleResolver->typography()->documentRootFontSize($sourceControl) ?? 16.0;
             $controlOwnsHeight = (new ButtonStyleResolver())->heightNeedsControlBox($resolvedBox, CssLength::toPx($height, $rootFontSize) ?? INF, $rootFontSize);
             if (ButtonStyleResolver::sharesAnchorContainer($sourceControl, $this->styleResolver)) {
                 // The shared bar cannot provide an individual percentage height.
@@ -433,7 +533,7 @@ final class GeneratedBlockStyleProjector
             // keep it on the saved link, not its synthetic formatting wrappers.
             $inlineLayout = array_intersect_key(
                 SourceDeclarations::parse($sourceControl->getAttribute('style')),
-                array_flip(array( 'display', 'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'gap', 'column-gap', 'row-gap', 'width', 'min-width', 'max-width' ))
+                array_flip(array( 'display', 'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'gap', 'column-gap', 'row-gap', 'width', 'min-width', 'max-width', 'min-height' ))
             );
             if ( array() !== $inlineLayout ) {
                 $inlineLayout = array_intersect_key(
@@ -459,6 +559,13 @@ final class GeneratedBlockStyleProjector
         $wrapperDisplayRules = '';
         if ( $sourceControl instanceof DOMElement ) {
             $displayRules = $this->styleResolver->authoredControlPresentation($sourceControl, array('display'));
+            foreach ( $displayRules as $conditions => $properties ) {
+                // A display read from a custom property hides the control as
+                // surely as a literal none, so compare the value it resolves to.
+                if ( isset($properties['display']) ) {
+                    $displayRules[$conditions]['display'] = $this->styleResolver->customProperties->resolve($properties['display'], $sourceControl);
+                }
+            }
             $hasHiddenState = false;
             foreach ( $displayRules as $properties ) {
                 if ( 'none' === CssValueInspector::comparable($properties['display'] ?? '') ) $hasHiddenState = true;

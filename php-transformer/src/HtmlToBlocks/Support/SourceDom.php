@@ -94,9 +94,9 @@ final class SourceDom
     /** SVG definition elements that never render where they appear (SVG 2, 5.6 and 14). */
     private const NEVER_RENDERED_SVG_DEFINITIONS = array( 'clippath', 'filter', 'lineargradient', 'marker', 'mask', 'pattern', 'radialgradient', 'symbol' );
 
-    public static function innerHtml(DOMElement $element, ?callable $inlineStyleFor = null): string
+    public static function innerHtml(DOMElement $element, ?callable $inlineStyleFor = null, bool $keepEvidence = false): string
     {
-        $element = self::canonicalizedSerializationClone($element, $inlineStyleFor);
+        $element = self::canonicalizedSerializationClone($element, $inlineStyleFor, $keepEvidence);
         $html = '';
         foreach ( $element->childNodes as $child ) {
             $html .= $element->ownerDocument->saveHTML($child);
@@ -276,7 +276,8 @@ final class SourceDom
         return trim($element->ownerDocument->saveHTML($element) ?: '');
     }
 
-    public static function canonicalizedSerializationClone(DOMElement $element, ?callable $inlineStyleFor = null): DOMElement
+    /** @param bool $keepEvidence Keep capture node identity, for a source document read against box-tree evidence. */
+    public static function canonicalizedSerializationClone(DOMElement $element, ?callable $inlineStyleFor = null, bool $keepEvidence = false): DOMElement
     {
         $clone = $element->cloneNode(true);
         if ( ! $clone instanceof DOMElement ) {
@@ -285,11 +286,8 @@ final class SourceDom
         self::canonicalizeLinkUrls($clone);
         if (null !== $inlineStyleFor) self::projectInlineStyles($element, $clone, $inlineStyleFor);
         // Capture node identity binds evidence to the source document, not the output.
-        foreach ( self::subtreeElements($clone) as $node ) {
-            foreach ( iterator_to_array($node->attributes) as $attribute ) {
-                if ( BoxTree::isEvidenceAttribute($attribute->nodeName) ) $node->removeAttributeNode($attribute);
-            }
-        }
+        if ( $keepEvidence ) return $clone;
+        BoxTree::removeEvidenceAttributes($clone);
         return $clone;
     }
 
@@ -366,6 +364,28 @@ final class SourceDom
     public static function hasBlankHref(DOMElement $element): bool
     {
         return $element->hasAttribute('href') && '' === trim($element->getAttribute('href'), " \t\n\r\f");
+    }
+
+    /**
+     * The `<map>` an image's `usemap` names, resolved as the HTML spec's
+     * hash-name reference: the text after the first `#` names the first map
+     * in tree order whose id or name equals it, case-sensitively.
+     */
+    public static function imageMap(DOMElement $image): ?DOMElement
+    {
+        $reference = self::attr($image, 'usemap');
+        $hash = strpos($reference, '#');
+        $name = false === $hash ? '' : substr($reference, $hash + 1);
+        if ( '' === $name || null === $image->ownerDocument ) {
+            return null;
+        }
+        foreach ( $image->ownerDocument->getElementsByTagName('map') as $map ) {
+            if ( $name === $map->getAttribute('id') || $name === $map->getAttribute('name') ) {
+                return $map;
+            }
+        }
+
+        return null;
     }
 
     public static function attr(DOMElement $element, string $name): string
@@ -701,11 +721,13 @@ final class SourceDom
         $classes = $element->getAttribute('class');
         // Nearly every element on an ancestor walk carries none of the
         // variant classes; skip tokenizing those.
-        if ( ! str_contains($classes, 'site-document-variant-') && ! str_contains($classes, CaptureEvidence::DESKTOP_DOCUMENT_CLASS) && ! str_contains($classes, CaptureEvidence::MOBILE_DOCUMENT_CLASS) ) {
+        if ( ! str_contains($classes, 'site-document-variant-') && ! str_contains($classes, CaptureEvidence::ATTRIBUTE_PREFIX) ) {
             return false;
         }
         foreach ( self::tokens($classes) as $class ) {
-            if ( str_starts_with($class, 'site-document-variant-') || in_array($class, array( CaptureEvidence::DESKTOP_DOCUMENT_CLASS, CaptureEvidence::MOBILE_DOCUMENT_CLASS ), true) ) {
+            // Any captured device profile (desktop, mobile, or a middle width
+            // band) roots its own document, not only the desktop/mobile pair.
+            if ( str_starts_with($class, 'site-document-variant-') || CaptureEvidence::isDeviceDocumentClass($class) ) {
                 return true;
             }
         }
@@ -1351,16 +1373,51 @@ final class SourceDom
      * @param array<string, string>          $tagMarkers  Lowercased tag name => marker class name.
      * @param Closure(DOMElement): list<string>|null $pathMarkers Original element => marker classes.
      */
+    /**
+     * The rendition the capture recorded a `<picture>`'s image rendering
+     * (CaptureEvidence::CURRENT_SOURCE), or '' without usable evidence. The
+     * browser already resolved that picture's source selection.
+     */
+    public static function capturedPictureRendition(DOMElement $image): string
+    {
+        $picture = $image->parentNode;
+        if ( ! $picture instanceof DOMElement || 'picture' !== strtolower($picture->tagName) ) {
+            return '';
+        }
+        $url = trim(self::attr($image, CaptureEvidence::CURRENT_SOURCE));
+
+        return '' !== $url && ! str_starts_with(strtolower($url), 'data:') && self::safeFallbackUrl($url, 'src', 'img', true) ? $url : '';
+    }
+
     public static function safeFallbackHtml(DOMElement $element, array $tagMarkers = array(), ?Closure $pathMarkers = null): string
     {
         $clone = $element->cloneNode(true);
         if ( $clone instanceof DOMElement ) {
             self::materializeFallbackProjectionMarkers($element, $clone, $tagMarkers, $pathMarkers);
             self::materializeMissingImageSources($clone);
-            return self::safeFallbackHtmlString(trim($clone->ownerDocument->saveHTML($clone) ?: ''));
+            return self::safeFallbackHtmlString(trim($clone->ownerDocument->saveHTML($clone) ?: '') . self::outsideImageMapsHtml($element));
         }
 
-        return self::safeFallbackHtmlString(self::outerHtml($element));
+        return self::safeFallbackHtmlString(self::outerHtml($element) . self::outsideImageMapsHtml($element));
+    }
+
+    /**
+     * Raw markup keeps an image's `usemap`, but the `<map>` it names often
+     * sits outside the element, after it. The map follows the markup so its
+     * links still work; a map the element already holds is not repeated.
+     */
+    private static function outsideImageMapsHtml(DOMElement $element): string
+    {
+        $images = 'img' === strtolower($element->tagName) ? array( $element ) : iterator_to_array($element->getElementsByTagName('img'));
+        $maps = array();
+        foreach ( $images as $image ) {
+            $map = self::imageMap($image);
+            if ( null !== $map && ! self::elementContains($element, $map) && ! in_array($map, $maps, true) ) {
+                $maps[] = $map;
+            }
+        }
+
+        return implode('', array_map(static fn (DOMElement $map): string => self::outerHtml($map), $maps));
     }
 
     /** @param array<string, string> $tagMarkers @param Closure(DOMElement): list<string>|null $pathMarkers */
@@ -1405,6 +1462,9 @@ final class SourceDom
     {
         $html = preg_replace('@<(script|style)[^>]*?>.*?</\\1>@si', '', $html) ?? '';
         $html = preg_replace('@<link\b[^>]*\/?>@si', '', $html) ?? '';
+        $html = preg_replace('/\s+' . preg_quote(CaptureEvidence::CURRENT_SOURCE, '/') . '\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $html) ?? '';
+        // Capture node identity binds evidence to the source, never the output.
+        $html = preg_replace('/\s+' . preg_quote(BoxTree::NODE_ATTRIBUTE, '/') . '\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $html) ?? '';
         $html = preg_replace('/\s+on[a-z]+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $html) ?? '';
         $source = $html;
         $html = preg_replace_callback(
@@ -2275,6 +2335,50 @@ final class SourceDom
      * Whether $container is $element or one of its ancestors. Shared DOM
      * ancestry helper; consumed by form dispatch and navigation suppression.
      */
+    /**
+     * Copy into each `<svg>` of a detached clone the page-level definitions
+     * (a sprite `<symbol>`, gradients) it references by fragment, so markup
+     * serialized from the clone paints without the page store it leaves behind.
+     */
+    public static function copyReferencedSvgDefinitions(DOMElement $clone): DOMElement
+    {
+        $document = $clone->ownerDocument;
+        if ( ! $document instanceof DOMDocument ) {
+            return $clone;
+        }
+        $svgs = 'svg' === strtolower($clone->tagName) ? array( $clone ) : iterator_to_array($clone->getElementsByTagName('svg'), false);
+        foreach ( $svgs as $svg ) {
+            $references = array();
+            foreach ( $svg->getElementsByTagName('*') as $node ) {
+                foreach ( array( 'href', 'xlink:href' ) as $attribute ) {
+                    $value = trim(self::attr($node, $attribute));
+                    if ( str_starts_with($value, '#') && strlen($value) > 1 ) {
+                        $references[substr($value, 1)] = true;
+                    }
+                }
+            }
+            foreach ( $svg->getElementsByTagName('*') as $node ) {
+                unset($references[self::attr($node, 'id')]);
+            }
+            if ( array() === $references ) {
+                continue;
+            }
+            $defs = null;
+            // The first element with a referenced id is its definition, as in the browser.
+            foreach ( $document->getElementsByTagName('*') as $definition ) {
+                $id = $definition instanceof DOMElement ? self::attr($definition, 'id') : '';
+                if ( '' === $id || ! isset($references[$id]) || ! in_array(strtolower($definition->tagName), array( 'symbol', 'lineargradient', 'radialgradient', 'clippath', 'mask', 'pattern', 'filter', 'g', 'path' ), true) ) {
+                    continue;
+                }
+                unset($references[$id]);
+                $defs ??= $svg->appendChild($document->createElement('defs'));
+                $defs->appendChild($definition->cloneNode(true));
+            }
+        }
+
+        return $clone;
+    }
+
     public static function elementContains(DOMElement $container, DOMElement $element): bool
     {
         for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {

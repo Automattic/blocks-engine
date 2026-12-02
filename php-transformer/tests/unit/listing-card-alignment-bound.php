@@ -1,0 +1,63 @@
+<?php
+declare(strict_types=1);
+
+// Listing cards that hold full post bodies (many short paragraphs, a
+// different count per card) align in bounded time. Each short template
+// paragraph may match or be skipped; without memoization the search is
+// exponential in the paragraph counts (#7632).
+
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
+
+$assert = static function (bool $condition, string $message, mixed $context = null): void { if (!$condition) { fwrite(STDERR, "FAIL: {$message}\n" . (null === $context ? '' : json_encode($context, JSON_UNESCAPED_SLASHES) . "\n")); exit(1); } };
+$site = static function (array $counts): array {
+    $words = array('river', 'stone', 'garden', 'window', 'lantern', 'meadow', 'harbor', 'orchard', 'valley', 'forest');
+    $files = array('index.html' => '<main><h1>Home</h1><a href="/journal/">Journal</a></main>');
+    $cards = '';
+    foreach ($counts as $index => $count) {
+        $slug = 'entry-' . ($index + 1);
+        $title = 'Entry number ' . ($index + 1);
+        $date = 'March ' . (28 - $index) . ', 2026';
+        $body = '';
+        for ($paragraph = 0; $paragraph < $count; ++$paragraph) $body .= '<p>Note ' . ($paragraph + 1) . ' about the ' . $words[($index + $paragraph) % 10] . '.</p>';
+        $body = '<div class="post-body"><div class="entry-content">' . $body . '</div></div>';
+        $cards .= '<article><h2><a href="/journal/' . $slug . '/">' . $title . '</a></h2><time>' . $date . '</time>' . $body . '</article>';
+        $files['journal/' . $slug . '/index.html'] = '<html><head><title>' . $title . '</title></head><body><main><article><h1>' . $title . '</h1><time>' . $date . '</time>' . $body . '</article></main></body></html>';
+    }
+    $files['journal/index.html'] = '<html><head><title>Journal</title></head><body><main><h1>Journal</h1>' . $cards . '</main></body></html>';
+    return $files;
+};
+$plan = static function (array $files): array {
+    $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray();
+    return array_column((new WordPressSitePlan())->fromCompilerResult($result)['pages'], null, 'source_path');
+};
+$outcome = static function (array $pages, int $cards): array {
+    $posts = 0;
+    for ($index = 1; $index <= $cards; ++$index) $posts += 'post' === ($pages["journal/entry-{$index}/index.html"]['post_type'] ?? null) ? 1 : 0;
+    return array(
+        'listing' => $pages['journal/index.html']['post_type'] ?? null,
+        'query_loops' => substr_count((string) ($pages['journal/index.html']['canonical_block_markup'] ?? ''), '<!-- wp:query '),
+        'posts' => $posts,
+    );
+};
+
+// Outcomes trunk (unmemoized) also produced for inputs it can finish.
+foreach (array(
+    'equal bodies align into a query loop' => array(array_fill(0, 10, 8), 1),
+    'unequal bodies stay as captured' => array(array(12, 10, 7), 0),
+) as $name => [$counts, $loops]) {
+    $actual = $outcome($plan($site($counts)), count($counts));
+    $assert(array('listing' => 'page', 'query_loops' => $loops, 'posts' => count($counts)) === $actual, "{$name}: outcome", $actual);
+}
+
+// Unmemoized, this input did not finish its first alignment within 300 s.
+$counts = array(36, 30, 24, 21, 18, 16, 13, 12, 10, 7);
+$started = microtime(true);
+$pages = $plan($site($counts));
+$elapsed = microtime(true) - $started;
+$assert($elapsed < 20.0, 'full-body cards plan within the bound', array('seconds' => round($elapsed, 2)));
+$actual = $outcome($pages, count($counts));
+$assert(array('listing' => 'page', 'query_loops' => 0, 'posts' => count($counts)) === $actual, 'full-body cards keep the unalignable outcome', $actual);
+
+echo "listing card alignment bound: ok\n";

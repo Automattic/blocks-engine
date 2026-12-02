@@ -38,9 +38,18 @@ if (null !== $profiler) {
 $output = array('serialized_blocks' => $result['serialized_blocks'], 'site_plan' => $result['site_plan'] ?? $result['source_reports']['wordpress_site_plan'] ?? null);
 $hash = hash('sha256', serialize($output));
 if ('--contract' === ($argv[1] ?? '')) {
-    // Sprite-use admission changes the emitted navigation runtime, even for
-    // text-only menus; blocks and navigation entities remain unchanged.
-    if ('8e8ce8bbdba0d2142ca830fea3652a2167d74a00e02fec22d953f35ec8319d92' !== $hash) throw new RuntimeException('Generated fixture differs from pre-optimization blocks/site plan');
+    // Re-pinned for #7228: the classless `.tile p` paragraphs now own their
+    // descendant-selector colour through block colour support.
+    // Re-pinned for #7415: the site plan declares an empty `date_archives` list.
+    // Re-pinned for #6145: `.tile.kind-N p` arms pay their class weight with
+    // the paragraph's source class instead of a `:where()` and a class shim.
+    // Re-pinned: theme.json opts into appearanceTools.
+    // Re-pinned for #7528: navigation runtime also matches the document's own permalink.
+    // Re-pinned for #7356: sprite-use admission changes the emitted navigation
+    // runtime, even for text-only menus; blocks and navigation entities remain unchanged.
+    // Re-pinned for #7216: editor presentation file rows drop the dead
+    // per-file `scopes` and `template_part_slugs` aggregates.
+    if ('379d17d25841380994d5949c9d1820973f9d9a8e8f6713c116431971908ddb47' !== $hash) throw new RuntimeException('Generated fixture differs from pre-optimization blocks/site plan');
 } elseif (isset($argv[1])) {
     $encoded = json_encode($output, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
     if (is_file($argv[1]) && file_get_contents($argv[1]) !== $encoded) throw new RuntimeException('Compile output differs from baseline');

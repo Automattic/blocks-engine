@@ -33,7 +33,8 @@ final class InlineContentElementConverter implements ElementConverter
         private readonly InlineContentElementContext $context,
         private readonly StyleResolver $styleResolver,
         private readonly Runtime $runtime,
-        private readonly SourceBlockAttributeProjector $sourceAttributes
+        private readonly SourceBlockAttributeProjector $sourceAttributes,
+        private readonly ?PositionedImageFrameLowering $imageFrames = null
     ) {
     }
 
@@ -79,6 +80,12 @@ final class InlineContentElementConverter implements ElementConverter
                 $attrs['ariaLabel'] = $label;
             }
             return ConversionOutcome::handled($this->createBlock->createBlock('core/group', $attrs, $this->context->convertChildren($element, $fallbacks), $element));
+        }
+
+        // A ratio frame its lone image fills is that image's figure.
+        $framedImage = $this->imageFrames?->block($element);
+        if ( null !== $framedImage ) {
+            return ConversionOutcome::handled($framedImage);
         }
 
         // Captured markup can place flow content inside an inline wrapper. A
@@ -129,7 +136,7 @@ final class InlineContentElementConverter implements ElementConverter
         }
 
         if ( $this->context->hasAuthorSemanticMarker($element) ) {
-            $content = SourceDom::innerHtml($element);
+            $content = $this->richTextMaterializer->innerHtml($element);
             if ( $this->runtime->hasVisibleText($content) ) {
                 if ( $this->richTextMaterializer->hasStructuralHtml($content) ) {
                     $children = $this->context->convertChildren($element, $fallbacks);
@@ -145,7 +152,15 @@ final class InlineContentElementConverter implements ElementConverter
 
         $richTextMarker = $this->context->richTextMarker($element);
         if ( '' !== $richTextMarker ) {
-            if ( $this->sourceElementClassifier->hasBlockContentChildren($element) || $this->richTextMaterializer->hasStructuralHtml(SourceDom::innerHtml($element)) ) {
+            // The block-child heuristic treats anchors as structural. In a
+            // mixed phrasing run they belong to the surrounding text, so keep
+            // the run and its author marker together. Link-only wrappers still
+            // follow standalone link lowering.
+            $innerHtml = SourceDom::innerHtml($element);
+            if ( $this->richTextMaterializer->hasStructuralHtml($innerHtml)
+                || ( $this->sourceElementClassifier->hasBlockContentChildren($element)
+                    && ( ! $this->sourceElementClassifier->hasOnlyPhrasingChildren($element)
+                        || $this->richTextMaterializer->requiresHtmlFallbackWithoutNativeSvgImageObjects($innerHtml) ) ) ) {
                 $children = $this->context->convertChildren($element, $fallbacks);
                 if ( array() !== $children ) {
                     return ConversionOutcome::handled($this->group($element, $children));
@@ -193,7 +208,7 @@ final class InlineContentElementConverter implements ElementConverter
         // Generated icon text is absent from textContent. Offer its source
         // markup to the same RichText mark lowering used for icons in text,
         // before the empty-inline omission path can discard it.
-        if ('' === trim($element->textContent ?? '') && 0 === $element->childElementCount && $this->styleResolver->hasBeforeFontGlyph($element)) {
+        if ('' === trim($element->textContent ?? '') && 0 === $element->childElementCount && $this->styleResolver->typography()->hasBeforeFontGlyph($element)) {
             $carrier = $element->cloneNode(true);
             $declarations = $this->richTextMaterializer->inlineVisualDeclarations($element);
             // Pseudo typography no longer matches the lowered mark. Carry
@@ -202,7 +217,7 @@ final class InlineContentElementConverter implements ElementConverter
                 $this->styleResolver->beforePseudoDeclarations($element),
                 array_flip(array( 'font-family', 'font-size', 'font-style', 'font-weight', 'font-variant', 'font-stretch', 'line-height', 'letter-spacing', 'word-spacing', 'text-transform' ))
             ));
-            $declarations['font-family'] = (string) $this->styleResolver->beforeFontGlyphFamily($element);
+            $declarations['font-family'] = (string) $this->styleResolver->typography()->beforeFontGlyphFamily($element);
             $carrier->setAttribute('style', $this->styleResolver->cssDeclarationString($declarations));
             $content = SourceDom::outerHtml($carrier);
             if ($this->richTextMaterializer->requiresHtmlFallbackForElement($element, $content)) {
@@ -266,7 +281,7 @@ final class InlineContentElementConverter implements ElementConverter
             $presentation = $this->styleResolver->presentationAttributes($element);
             // The glyph sits in its parent's line box, so the alignment it
             // inherits is what positions it once the wrappers are gone.
-            $textAlign = $presentation['style']['typography']['textAlign'] ?? $this->styleResolver->inheritedTextAlignmentDeclaration($element);
+            $textAlign = $presentation['style']['typography']['textAlign'] ?? $this->styleResolver->typography()->inheritedTextAlignmentDeclaration($element);
             if ('' !== $textAlign) {
                 $attrs['style']['typography']['textAlign'] = $textAlign;
             }

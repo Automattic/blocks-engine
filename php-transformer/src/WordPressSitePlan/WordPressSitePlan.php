@@ -24,8 +24,12 @@ final class WordPressSitePlan
     public const NAVIGATION_TOKEN_PREFIX = '{{wordpress-site-plan:navigation:';
     /** A `core/block` ref naming a declared `synced_patterns` entity. */
     public const SYNCED_PATTERN_TOKEN_PREFIX = '{{wordpress-site-plan:pattern:';
-    /** Blocks whose serialized `url` attribute names a route rather than an asset. */
-    public const ROUTE_URL_BLOCKS = array('navigation-link', 'navigation-submenu', 'button', 'social-link');
+    /**
+     * Blocks whose serialized `url` attribute names a route rather than an asset.
+     * A frame `embed` of a captured same-site page carries that page's route; an
+     * oEmbed URL is absolute, so the route treatment leaves it as authored.
+     */
+    public const ROUTE_URL_BLOCKS = array('navigation-link', 'navigation-submenu', 'button', 'social-link', 'embed');
     /** Marks the post-content block of a template that holds a page's hoisted layout frame. */
     public const FRAME_CONTENT_CLASS = 'blocks-engine-frame-content';
     public const LISTING_QUERY_CLASS = 'blocks-engine-listing-query';
@@ -220,6 +224,8 @@ final class WordPressSitePlan
         $pageTemplateKeys = array_fill_keys(array_map(TemplateSlugs::forPage(...), $plan['pages']), true);
         foreach ($plan['pages'] as $page) if (!empty($page['synthetic']) && !isset($pageParents[$page['source_path']])) throw new InvalidArgumentException('WordPress site plan synthetic parent must have a materialized child.');
         ArchiveEntities::assertArchiveSources(array_merge($plan['taxonomy_entities'], $plan['author_entities']), $sourceCatalog, $pagesBySource);
+        DateArchives::assertValid(array_key_exists('date_archives', $plan) ? $plan['date_archives'] : array());
+        ArchiveEntities::assertArchiveSources($plan['date_archives'] ?? array(), $sourceCatalog, $pagesBySource);
         ArchiveEntities::assertTerms($plan['taxonomy_entities'], $pagesBySource);
         ArchiveEntities::assertAuthors($plan['author_entities'], $pagesBySource);
         $expectedCandidatePages = WholePageCandidates::attach(array_map(static function (array $page): array { unset($page['whole_page_candidates']); return $page; }, $plan['pages']), RuntimeDeclarations::materialize($plan['runtime_declarations'], $runtimeRecords), $records);

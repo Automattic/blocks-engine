@@ -227,8 +227,11 @@ final class PostBlocks
         }
         $encoded = BlockAttributes::encode($attrs);
         $pagination = '' !== $sourcePagination ? $sourcePagination : ($inherit
-            ? '<!-- wp:query-pagination {"paginationArrow":"arrow","layout":{"type":"flex","justifyContent":"space-between"}} --><!-- wp:query-pagination-previous /--><!-- wp:query-pagination-next /--><!-- /wp:query-pagination --><!-- wp:query-no-results --><!-- wp:paragraph --><p>No posts found.</p><!-- /wp:paragraph --><!-- /wp:query-no-results -->'
+            ? '<!-- wp:query-pagination {"paginationArrow":"arrow","layout":{"type":"flex","justifyContent":"space-between"}} --><!-- wp:query-pagination-previous /--><!-- wp:query-pagination-next /--><!-- /wp:query-pagination -->'
             : '');
+        // An inherited archive query can match no posts; core renders this
+        // block only then, whichever pagination the loop carries.
+        if ($inherit) $pagination .= '<!-- wp:query-no-results --><!-- wp:paragraph --><p>No posts found.</p><!-- /wp:paragraph --><!-- /wp:query-no-results -->';
         return '<!-- wp:query ' . $encoded . ' -->' . '<div class="wp-block-query ' . WordPressSitePlan::LISTING_QUERY_CLASS . '"><!-- wp:post-template -->' . $template . '<!-- /wp:post-template -->' . $pagination . '</div>' . '<!-- /wp:query -->';
     }
 
@@ -283,6 +286,16 @@ final class PostBlocks
     /** @return array<string,mixed> */
     public static function sourceAttributes(string $slice): array
     {
+        // A block slice opens with its comment: that is the first node, so
+        // read it without tokenizing the whole subtree. Anything else takes
+        // the tokenizer, which skips raw text and markup before a comment.
+        $start = strpos($slice, '<');
+        if (false !== $start && 0 === substr_compare($slice, '<!--', $start, 4)) {
+            $end = strpos($slice, '-->', $start + 4);
+            if (false === $end) return array();
+            $attributes = BlockAttributes::decodeComment(substr($slice, $start + 4, $end - $start - 4));
+            return is_array($attributes) ? $attributes : array();
+        }
         foreach (HtmlMarkupParser::htmlMarkupNodes($slice) as $node) {
             if ('comment' !== ($node['kind'] ?? null)) {
                 continue;
