@@ -3133,7 +3133,7 @@ final class ShellExtraction
             // Main content, an existing part, or a block a binding blocks ends
             // the edge with content beyond it; the other area's landmark ends
             // it without.
-            if (str_contains($block, 'wp:template-part') || preg_match('/"tagName":"main"|<main\b/', $block)) { $contentFollows = true; break; }
+            if (str_contains($block, 'wp:template-part') || self::containsMainLandmark($block)) { $contentFollows = true; break; }
             if (preg_match('/"tagName":"' . $other . '"|<' . $other . '\b/', $block)) break;
             if ($this->runtimeBindingsInRanges($runtimeDeclarations, $page, array(array('offset' => $offset, 'length' => $range['length'])))['blocked']) { $contentFollows = true; break; }
             $edge[] = array('offset' => $offset, 'length' => $range['length'], 'identity' => self::edgeBlockIdentity($block), 'nested' => 0 < $depth);
