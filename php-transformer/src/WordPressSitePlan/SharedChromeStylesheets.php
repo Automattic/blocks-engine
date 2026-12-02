@@ -484,6 +484,7 @@ final class SharedChromeStylesheets
         $rules .= self::detachedChromeBackdropRules($parts, $assets, $pages);
         $rules .= self::detachedViewportShellRules($parts, $assets, $pages);
         $rules .= self::detachedMinimumWidthRules($parts, $assets, $pages);
+        $rules .= self::detachedClipRules($parts, $assets, $pages);
         $rules .= self::detachedScrollFrameRules($parts, $assets, $pages);
         $rules .= self::detachedStaticStartRules($parts, $assets, $pages);
         // Every part reads the same positioning rules; collect them once.
@@ -761,6 +762,64 @@ final class SharedChromeStylesheets
                     foreach ($hooksBySelector[$candidate] as $hook) {
                         $rules[$hook] = '.wp-site-blocks:has(>.wp-block-post-content ' . $hook . '){min-width:' . trim((string) preg_replace('/\s*!important\s*$/i', '', $minimum)) . '}';
                     }
+                }
+                $result[self::ruleInContext(implode('', $rules), $context)] = true;
+            });
+        }
+        return implode('', array_keys($result));
+    }
+
+    /**
+     * An ancestor that clipped its overflow also enclosed the detached chrome,
+     * so its top (or bottom) edge sat at the chrome's outer edge. Content
+     * pulled under a transparent header by a negative margin painted inside
+     * that box. Once the chrome renders from the template, the ancestor starts
+     * below the header and cuts that content off, leaving the bare canvas
+     * behind the header. Hand the vertical clip to the template root, which
+     * again spans the chrome and the content, and keep the horizontal clip on
+     * the ancestor as `clip`: `hidden` would turn the visible axis into a
+     * scroll container that still clips it. Media and supports conditions
+     * survive because the rules are transformed in place.
+     *
+     * @param array<int,array<string,mixed>> $parts
+     * @param array<int,array<string,mixed>> $assets
+     * @param array<int,array<string,mixed>> $pages
+     */
+    private static function detachedClipRules(array $parts, array $assets, array $pages): string
+    {
+        $parts = array_filter($parts, static fn(array $part): bool => in_array($part['area'] ?? null, array('header', 'footer'), true));
+        $elements = self::detachedAncestorElements($parts, $pages);
+        if (array() === $elements) return '';
+        $result = array();
+        $index = null;
+        $hooksBySelector = array();
+        foreach ($assets as $asset) {
+            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
+            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $selector, string $body, array $context) use ($elements, &$index, &$hooksBySelector, &$result): void {
+                $axes = array('x' => null, 'y' => null);
+                foreach (CssRuleAnalyzer::declarations($body, array('overflow', 'overflow-x', 'overflow-y')) as $declaration) {
+                    $values = preg_split('/\s+/', strtolower(trim((string) preg_replace('/\s*!important\s*$/i', '', $declaration['value'])))) ?: array();
+                    if ('overflow-y' !== $declaration['name']) $axes['x'] = (string) reset($values);
+                    if ('overflow-x' !== $declaration['name']) $axes['y'] = (string) end($values);
+                }
+                $clips = static fn(?string $value): bool => in_array($value, array('hidden', 'clip'), true);
+                // A scrolling axis keeps the box a scroll container that clips
+                // every edge; nothing can be handed over.
+                if (!$clips($axes['y']) || !in_array($axes['x'], array(null, 'visible', 'hidden', 'clip'), true)) return;
+                $rules = array();
+                foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array($selector) as $candidate) {
+                    $candidate = trim($candidate);
+                    if (!isset($hooksBySelector[$candidate])) {
+                        $index ??= self::ancestorSubjectIndex($elements);
+                        $hooks = array();
+                        foreach (self::matchingAncestorPositions($elements, $index, CssSelectorMatcher::parse($candidate)) as $position) $hooks[$elements[$position][1]] = true;
+                        $hooksBySelector[$candidate] = array_keys($hooks);
+                    }
+                    if (array() === $hooksBySelector[$candidate]) continue;
+                    foreach ($hooksBySelector[$candidate] as $hook) $rules['root ' . $hook] = '.wp-site-blocks:has(>.wp-block-post-content ' . $hook . '){overflow-y:clip}';
+                    // The source selector itself names the ancestor, so the
+                    // release outranks it whatever weight it was compiled with.
+                    $rules[$candidate] = '.wp-site-blocks>.wp-block-post-content :is(' . $candidate . '){' . ($clips($axes['x']) ? 'overflow-x:clip;' : '') . 'overflow-y:visible}';
                 }
                 $result[self::ruleInContext(implode('', $rules), $context)] = true;
             });
