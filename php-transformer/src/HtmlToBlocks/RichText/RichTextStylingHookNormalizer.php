@@ -99,7 +99,7 @@ final class RichTextStylingHookNormalizer
         if (array() === $inline) {
             $anchor->removeAttribute('style');
         } else {
-            $anchor->setAttribute('style', $this->styleResolver->cssDeclarationString($inline));
+            $anchor->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($inline));
         }
     }
 
@@ -373,7 +373,7 @@ final class RichTextStylingHookNormalizer
         foreach ( $sourceIsLink ? array() : $this->richTextSafeIdentityAttributes($element) as $name => $value ) {
             $mark->setAttribute($name, $value);
         }
-        $mark->setAttribute('style', $this->styleResolver->cssDeclarationString($declarations));
+        $mark->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
         if ( ! $sourceTagWasMark ) {
             $mark->setAttribute('role', 'none');
         }
@@ -441,7 +441,7 @@ final class RichTextStylingHookNormalizer
                 }
                 // A mark's UA defaults must not override descendant styling.
                 $style = $declarations + array('color' => 'inherit', 'background-color' => 'transparent');
-                $mark->setAttribute('style', $this->styleResolver->cssDeclarationString($style));
+                $mark->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($style));
                 $element->replaceChild($mark, $child);
                 $mark->appendChild($child);
             }

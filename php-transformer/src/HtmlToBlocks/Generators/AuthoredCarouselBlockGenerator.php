@@ -1129,7 +1129,7 @@ JS;
             if (preg_match('/^[a-z-]+$/D', $display)) {
                 $declarations = SourceDeclarations::parse($item->getAttribute('style'));
                 $declarations['display'] = $display;
-                $item->setAttribute('style', $styleResolver->cssDeclarationString($declarations));
+                $item->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
             }
         }
         foreach ( $items as $sourceItem ) {
@@ -3257,7 +3257,7 @@ JS;
                 }
             }
             $sourceGeometry = $styleResolver->sourceGeometryPresentationDeclarations($ancestor);
-            $inlineStyle = $this->safeInlineStyle($styleResolver->cssDeclarationString($sourceGeometry) . ';' . SourceDom::attr($ancestor, 'style'));
+            $inlineStyle = $this->safeInlineStyle($styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($sourceGeometry) . ';' . SourceDom::attr($ancestor, 'style'));
             // Whether the stage ancestor is restated or folded is WrapperDecision's (#7471).
             if (WrapperDecision::carouselStageWrapper($className, $attributes, $inlineStyle)->isPreserve()) {
                 array_unshift($ancestors, array('className' => $className, 'attributes' => $attributes, 'style' => $inlineStyle));
@@ -3431,7 +3431,7 @@ JS;
             }
             $declarations = array_intersect_key($styleResolver->sourceGeometryPresentationDeclarations($element), $missing);
             if (array() !== $declarations) {
-                $element->setAttribute('style', $styleResolver->cssDeclarationString($declarations) . ';' . (string) $oldStyle);
+                $element->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations) . ';' . (string) $oldStyle);
             }
         }
         return $snapshot;

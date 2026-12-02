@@ -73,8 +73,9 @@ final class StyleResolver implements ElementPresentationResolver
 
     private ?HiddenStateResolver $hiddenState = null;
 
-    /** @var array<string, array{property: string, value: string, important: bool}> */
-    private array $mediaTextDeclarationNormalizationCache = array();
+    private ?MediaTextPresentationResolver $mediaTextPresentation = null;
+
+    private ?StylesheetRuleAnalyzer $stylesheetRuleAnalyzer = null;
 
     /**
      * Whether an element's block keeps a native core grid layout attribute,
@@ -101,7 +102,7 @@ final class StyleResolver implements ElementPresentationResolver
             $this->context,
             SourceDeclarations::parse(...),
             $this->hiddenState()->stripFrozenHiddenState(...),
-            $this->mediaTextInlineDeclarationEntries(...),
+            $this->mediaTextPresentation()->mediaTextInlineDeclarationEntries(...),
             $this->inlineStyle()->inlineDisplayOverridesAuthorLayout(...),
             $this->inlineStyle()->authorResolvedDisplayEstablishesFlexOrGrid(...),
             $this->inlineStyle()->inlineAuthorOverrideDeclarations(...),
@@ -131,7 +132,7 @@ final class StyleResolver implements ElementPresentationResolver
             $this->conditionalStyle()->authorDeclaredValuesAtAnyViewport(...),
             $this->conditionalStyle()->authoredControlPresentation(...),
             $this->conditionalStyle()->conditionedCustomProperties(...),
-            $this->cssDeclarationString(...),
+            $this->stylesheetRuleAnalyzer()->cssDeclarationString(...),
             $this->authorNormalDeclarationSpecificity(...),
             $this->authorDeclaredPropertyValues(...),
             $this->geometryStructuralPath(...),
@@ -172,7 +173,7 @@ final class StyleResolver implements ElementPresentationResolver
             $this->structuralPresentationDeclarations(...),
             $this->specificityResolvedPresentationStyle(...),
             $this->resolvedCascadeStyle(...),
-            $this->isSupportedCssSelector(...),
+            $this->stylesheetRuleAnalyzer()->isSupportedCssSelector(...),
             $this->unsupportedSelectorReferencesElement(...)
         );
     }
@@ -185,7 +186,27 @@ final class StyleResolver implements ElementPresentationResolver
             $this->cascade,
             $this->conditionalStyle(...),
             $this->inlineStyle(...),
-            $this->isSupportedCssSelector(...)
+            $this->stylesheetRuleAnalyzer()->isSupportedCssSelector(...)
+        );
+    }
+
+    /** Source presentation for native media-text blocks. */
+    public function mediaTextPresentation(): MediaTextPresentationResolver
+    {
+        return $this->mediaTextPresentation ??= new MediaTextPresentationResolver($this->session,
+            $this->stylesheetRuleAnalyzer(),
+            $this->resolvedPresentationAttributes(...)
+        );
+    }
+
+    /** Author stylesheet rule classification and declaration formatting. */
+    public function stylesheetRuleAnalyzer(): StylesheetRuleAnalyzer
+    {
+        return $this->stylesheetRuleAnalyzer ??= new StylesheetRuleAnalyzer($this->context,
+            $this->cascade,
+            $this->imageBox(...),
+            $this->mediaTextPresentation(...),
+            $this->customPropertiesReferencedByValues(...)
         );
     }
 
@@ -196,7 +217,7 @@ final class StyleResolver implements ElementPresentationResolver
             $this->cascade,
             $this->customProperties,
             self::stylesheetCascadeFact(...),
-            $this->applyMediaTextCascadeDeclaration(...),
+            $this->mediaTextPresentation()->applyMediaTextCascadeDeclaration(...),
             $this->conditionalStyle()->declaredPresentation(...),
             $this->authorDeclaredPropertyValues(...),
             $this->beforePseudoDeclarations(...),
@@ -244,17 +265,6 @@ final class StyleResolver implements ElementPresentationResolver
         }
         $mapped = $this->styleAttributeMapper()->map($defaults);
         return array_replace_recursive(array('style' => $mapped['style'] ?? array()), $attrs);
-    }
-
-    /**
-     * Preserve inline-only geometry entirely in the generated carrier because
-     * core/media-text cannot serialize arbitrary wrapper geometry inline.
-     *
-     * @return array<string, mixed>
-     */
-    public function mediaTextPresentationAttributes(DOMElement $element, array $excludedGeometryProperties = array()): array
-    {
-        return $this->resolvedPresentationAttributes($element, $excludedGeometryProperties, array(), true);
     }
 
     /**
@@ -324,7 +334,7 @@ final class StyleResolver implements ElementPresentationResolver
             ),
             'inlineGeometryStyle' => $this->inlineStyle()->inlineGeometryStyle($element, $excludedGeometryProperties, $forcedGeometryProperties),
             'style'     => $mapped['style'],
-            'layout'    => $this->inlineGeometry()->layoutAttribute($element, $this->cssDeclarationString($declarations)),
+            'layout'    => $this->inlineGeometry()->layoutAttribute($element, $this->stylesheetRuleAnalyzer()->cssDeclarationString($declarations)),
         )), static fn ($value): bool => is_array($value) ? array() !== $value : '' !== trim((string) $value));
 
         // Purely additive, cross-route current hooks cannot be frozen into a
@@ -505,7 +515,7 @@ final class StyleResolver implements ElementPresentationResolver
 
         return $this->coreGridParentCache[$key] = $this->inlineGeometry()->isCoreGridContainerParent(
             $parent,
-            $this->cssDeclarationString($declarations)
+            $this->stylesheetRuleAnalyzer()->cssDeclarationString($declarations)
         );
     }
 
@@ -527,7 +537,7 @@ final class StyleResolver implements ElementPresentationResolver
         $declarations = SourceDeclarations::parse($style);
         $effective = $this->typography()->withoutRedundantInheritedTypography($element, $declarations);
 
-        return $effective === $declarations ? $style : $this->cssDeclarationString($effective);
+        return $effective === $declarations ? $style : $this->stylesheetRuleAnalyzer()->cssDeclarationString($effective);
     }
 
     /**
@@ -819,7 +829,7 @@ final class StyleResolver implements ElementPresentationResolver
             // intact when expansion cannot supply a physical longhand.
             $expanded = SourceDeclarations::parse($property . ':' . $value);
             $value = $expanded[$physical] ?? $value;
-            $this->applyMediaTextCascadeDeclaration($cascade, 'all' === $property ? 'all' : $physical, $value, $inline, $specificity, ++$sequence, $layer);
+            $this->mediaTextPresentation()->applyMediaTextCascadeDeclaration($cascade, 'all' === $property ? 'all' : $physical, $value, $inline, $specificity, ++$sequence, $layer);
         }
     }
 
@@ -1870,190 +1880,12 @@ final class StyleResolver implements ElementPresentationResolver
     }
 
     /**
-     * Resolve media-text gate declarations without flattening CSS importance or
-     * shorthand/longhand order or layer priority. Inline declarations outrank
-     * matched stylesheet declarations at equal importance.
-     *
-     * @return array<string, string>
-     */
-    private function mediaTextPresentationDeclarations(DOMElement $element): array
-    {
-        $cascade = array();
-        $sequence = 0;
-        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'static') as $rule ) {
-            foreach ($rule['mediaTextDeclarations'] ?? array() as $entry) {
-                $this->applyMediaTextCascadeDeclaration(
-                    $cascade,
-                    $entry['property'],
-                    $entry['value'] . ($entry['important'] ? ' !important' : ''),
-                    false,
-                    $rule['mediaTextSpecificity'] ?? array( 0, 0, 0 ),
-                    ++$sequence,
-                    $rule['layerRank'] ?? null
-                );
-            }
-        }
-
-        foreach ($this->mediaTextInlineDeclarationEntries(SourceDom::attr($element, 'style')) as $entry) {
-            $this->applyMediaTextCascadeDeclaration(
-                $cascade,
-                $entry['property'],
-                $entry['value'] . ($entry['important'] ? ' !important' : ''),
-                true,
-                array( PHP_INT_MAX, PHP_INT_MAX, PHP_INT_MAX ),
-                ++$sequence
-            );
-        }
-
-        $declarations = array();
-        foreach ($cascade as $property => $entry) {
-            if ("\0all" !== $property) {
-                $declarations[$property] = $entry['value'] . ($entry['important'] ? ' !important' : '');
-            }
-        }
-
-        return $declarations;
-    }
-
-    /**
-     * @param array<string, array{value: string, important: bool, inline: bool, specificity: array{int, int, int}, sequence: int, layer: int|null}> $cascade
-     * @param array{int, int, int} $specificity
-     */
-    private function applyMediaTextCascadeDeclaration(
-        array &$cascade,
-        string $property,
-        string $rawValue,
-        bool $inline,
-        array $specificity,
-        int $sequence,
-        ?int $layer = null
-    ): void {
-        // Length-prefixed, so the pair stays unambiguous without serialize().
-        $cacheKey = strlen($property) . ':' . $property . $rawValue;
-        if (! isset($this->mediaTextDeclarationNormalizationCache[$cacheKey])) {
-            $normalizedProperty = str_starts_with($property, '--') ? $property : strtolower($property);
-            $important = 1 === preg_match('/\s*!\s*important\s*$/i', $rawValue);
-            $value = trim(preg_replace('/\s*!\s*important\s*$/i', '', $rawValue) ?? $rawValue);
-
-            if ('flex-flow' === $normalizedProperty) {
-                $normalizedProperty = 'flex-direction';
-                // A var() flow is statically unresolvable — keep it verbatim so the
-                // strict gate declines on it instead of defaulting to row.
-                if (1 !== preg_match('/var\s*\(/i', $value)) {
-                    $flowDirection = null;
-                    foreach (CssValueSplitter::splitTopLevelWhitespace(strtolower($value)) as $component) {
-                        if (in_array($component, array('row', 'row-reverse', 'column', 'column-reverse'), true)) {
-                            $flowDirection = $component;
-                            break;
-                        }
-                    }
-                    $value = $flowDirection ?? (in_array(strtolower($value), array('inherit', 'unset', 'revert', 'revert-layer'), true) ? strtolower($value) : 'row');
-                }
-            }
-
-            // The strict gates only read the grow factor of the `flex` shorthand;
-            // folding it into `flex-grow` lets source order decide between them.
-            if ('flex' === $normalizedProperty) {
-                $normalizedProperty = 'flex-grow';
-                $value = $this->flexShorthandGrowFactor($value);
-            }
-            $this->mediaTextDeclarationNormalizationCache[$cacheKey] = array(
-                'property' => $normalizedProperty,
-                'value' => $value,
-                'important' => $important,
-            );
-        }
-        $normalized = $this->mediaTextDeclarationNormalizationCache[$cacheKey];
-        $property = $normalized['property'];
-        $value = $normalized['value'];
-        $important = $normalized['important'];
-        if ('' === $property || '' === $value) {
-            return;
-        }
-
-        $incoming = array( 'important' => $important, 'inline' => $inline, 'specificity' => $specificity, 'sequence' => $sequence, 'layer' => $layer );
-        $resetsAll = 'all' === $property && SourceDeclarations::isAllReset($value);
-        // `all:unset|initial|revert` resets every longhand except custom
-        // properties, direction and unicode-bidi. A winning reset removes the
-        // weaker declarations and keeps blocking weaker later ones; the keyword
-        // itself is never serialized.
-        $resetExempt = str_starts_with($property, '--') || in_array($property, array( 'direction', 'unicode-bidi' ), true);
-        if ( ! $resetsAll && ! $resetExempt && isset($cascade["\0all"]) && $this->mediaTextCascadeEntryOutranks($cascade["\0all"], $incoming) ) {
-            return;
-        }
-        $current = $resetsAll ? ( $cascade["\0all"] ?? null ) : ( $cascade[$property] ?? null );
-        if (is_array($current) && $this->mediaTextCascadeEntryOutranks($current, $incoming)) {
-            return;
-        }
-        if ($resetsAll) {
-            foreach ( $cascade as $existing => $entry ) {
-                if ( "\0all" !== $existing && ! str_starts_with((string) $existing, '--') && ! in_array($existing, array( 'direction', 'unicode-bidi' ), true) && ! $this->mediaTextCascadeEntryOutranks($entry, $incoming) ) {
-                    unset($cascade[$existing]);
-                }
-            }
-            $cascade["\0all"] = $incoming + array( 'value' => $value );
-            return;
-        }
-
-        // Shorthands reset their entire family, just as `all` does above.
-        // Keep stronger descendants, but serialize them after the shorthand.
-        $longhands = SourceDeclarations::WHITE_SPACE_SHORTHAND_LONGHANDS[$property] ?? self::BOX_SHORTHAND_LONGHANDS[$property] ?? array();
-        $strongerLonghands = array();
-        foreach (self::shorthandsOf($property) as $shorthand) {
-            if (isset($cascade[$shorthand]) && $this->mediaTextCascadeEntryOutranks($cascade[$shorthand], $incoming)) {
-                return;
-            }
-        }
-        if (array() !== $longhands) {
-            foreach ($cascade as $existing => $entry) {
-                if (in_array($existing, $longhands, true)) {
-                    if ($this->mediaTextCascadeEntryOutranks($entry, $incoming)) {
-                        $strongerLonghands[$existing] = $entry;
-                    }
-                    unset($cascade[$existing]);
-                }
-            }
-        }
-        // Replacing a key must also replace its serialization position.
-        unset($cascade[$property]);
-        $cascade[$property] = array(
-            'value' => $value,
-            'important' => $important,
-            'inline' => $inline,
-            'specificity' => $specificity,
-            'sequence' => $sequence,
-            'layer' => $layer,
-        );
-        // Preserve relative order among surviving descendants (including nested
-        // border shorthands), rather than the order of the family map.
-        $cascade += $strongerLonghands;
-    }
-
-    /** @var array<string, list<string>>|null Shorthands, from both families below, keyed by each longhand they reset. */
-    private static ?array $shorthandsByLonghand = null;
-
-    /** @return list<string> */
-    private static function shorthandsOf(string $longhand): array
-    {
-        if (null === self::$shorthandsByLonghand) {
-            self::$shorthandsByLonghand = array();
-            foreach (SourceDeclarations::WHITE_SPACE_SHORTHAND_LONGHANDS + self::BOX_SHORTHAND_LONGHANDS as $shorthand => $longhands) {
-                foreach ($longhands as $member) {
-                    self::$shorthandsByLonghand[$member][] = $shorthand;
-                }
-            }
-        }
-
-        return self::$shorthandsByLonghand[$longhand] ?? array();
-    }
-
-    /**
      * Shorthand reset families projected by this resolver. Pending font and
      * logical box substitutions still reset longhands before value resolution.
      * Include intermediate shorthands as well as terminal longhands so border
      * resets compete at every level without parsing or expanding CSS values.
      */
-    private const BOX_SHORTHAND_LONGHANDS = array(
+    public const BOX_SHORTHAND_LONGHANDS = array(
         'font' => self::FONT_SHORTHAND_LONGHANDS,
         'margin-block' => array('margin-top', 'margin-bottom'),
         'margin-inline' => array('margin-left', 'margin-right'),
@@ -2085,7 +1917,7 @@ final class StyleResolver implements ElementPresentationResolver
      * @param array{important: bool, inline: bool, specificity: array<int, int>, sequence: int, layer: int|null} $current
      * @param array{important: bool, inline: bool, specificity: array<int, int>, sequence: int, layer: int|null} $incoming
      */
-    private function mediaTextCascadeEntryOutranks(array $current, array $incoming): bool
+    public static function mediaTextCascadeEntryOutranks(array $current, array $incoming): bool
     {
         // The incoming declaration wins exact ties. Keep the box-family reset
         // handling above, but do not give it a separate, layer-blind cascade.
@@ -2093,98 +1925,6 @@ final class StyleResolver implements ElementPresentationResolver
             $incoming + array('order' => $incoming['sequence']),
             $current + array('order' => $current['sequence'])
         );
-    }
-
-    /**
-     * Grow factor of a `flex` shorthand value: `none` is 0, `auto` and a
-     * basis-only value (`flex: 30px`) are 1, otherwise the first unitless
-     * number (`flex: 30px 2` grows by 2). var() and CSS-wide keywords stay
-     * verbatim for the gates to inspect.
-     */
-    private function flexShorthandGrowFactor(string $value): string
-    {
-        $value = strtolower($value);
-        if (1 === preg_match('/var\s*\(/i', $value) || in_array($value, array('inherit', 'initial', 'revert', 'revert-layer', 'unset'), true)) {
-            return $value;
-        }
-        if ('none' === $value) {
-            return '0';
-        }
-
-        foreach (CssValueSplitter::splitTopLevelWhitespace($value) as $component) {
-            if (is_numeric($component)) {
-                return $component;
-            }
-        }
-
-        return '1';
-    }
-
-    /**
-     * @return list<array{property: string, value: string, important: bool}>
-     */
-    private function mediaTextInlineDeclarationEntries(string $style): array
-    {
-        $entries = array();
-        foreach (CssRuleAnalyzer::declarationList($style) as ['name' => $property, 'value' => $rawValue]) {
-            $important = 1 === preg_match('/\s*!\s*important\s*$/i', $rawValue);
-            $value = trim(preg_replace('/\s*!\s*important\s*$/i', '', $rawValue) ?? $rawValue);
-            $value = preg_replace('/\s+/', ' ', $value) ?? $value;
-            if ('' === $property
-                || '' === $value
-                || array() === SourceDeclarations::parse($property . ':' . $value)
-                || ! $this->isValidMediaTextDeclarationValue($property, $value)
-            ) {
-                continue;
-            }
-
-            $entries[] = array(
-                'property' => $property,
-                'value' => $value,
-                'important' => $important,
-            );
-        }
-
-        return $entries;
-    }
-
-    private function isValidMediaTextDeclarationValue(string $property, string $rawValue): bool
-    {
-        if (str_starts_with($property, '--')) {
-            return true;
-        }
-
-        $value = strtolower(trim($rawValue));
-        if (in_array($value, array('inherit', 'initial', 'revert', 'revert-layer', 'unset'), true)) {
-            return true;
-        }
-
-        // var() values are valid CSS everywhere but statically unresolvable.
-        // They must SURVIVE into the cascade so the strict gates can fail
-        // closed on them — dropping them here makes the gate read "absent"
-        // and convert with the default layout.
-        if (1 === preg_match('/var\s*\(/i', $value)) {
-            return true;
-        }
-
-        return CssValueInspector::isValidMediaTextLayoutValue($property, $value);
-    }
-
-    /**
-     * Resolve full authored layout style for media-text strict gates, including
-     * low-value direct children that general presentation resolution skips.
-     */
-    public function mediaTextPresentationStyle(DOMElement $element): string
-    {
-        $cache = $this->session->presentationResolutionCache();
-        $cacheKey = $cache->elementKey($element);
-        if ( isset($cache->mediaTextStyles[$cacheKey]) ) {
-            return $cache->mediaTextStyles[$cacheKey];
-        }
-
-        $cache->mediaTextStyles[$cacheKey] = $this->cssDeclarationString($this->mediaTextPresentationDeclarations($element));
-
-        return $cache->mediaTextStyles[$cacheKey];
     }
 
     /**
@@ -2438,7 +2178,7 @@ final class StyleResolver implements ElementPresentationResolver
             )
             : $this->cascadeWinners($state->matchingRules($element, $collection), $viewportWidth, $excludeSelector, $style);
 
-        return $this->cssDeclarationString(array_replace(SourceCascade::presentationalHints($element), $declarations));
+        return $this->stylesheetRuleAnalyzer()->cssDeclarationString(array_replace(SourceCascade::presentationalHints($element), $declarations));
     }
 
     /**
@@ -2531,12 +2271,12 @@ final class StyleResolver implements ElementPresentationResolver
             $specificity = $this->cascade->specificity($rule['selector']);
             foreach ( $rule['declarations'] as $property => $value ) {
                 if ($recipeOrigins) $recipes[$sequence + 1] = $this->isClassRecipeSelector((string) $rule['selector']);
-                $this->applyMediaTextCascadeDeclaration($cascade, (string) $property, (string) $value, false, $specificity, ++$sequence, $rule['layerRank'] ?? null);
+                $this->mediaTextPresentation()->applyMediaTextCascadeDeclaration($cascade, (string) $property, (string) $value, false, $specificity, ++$sequence, $rule['layerRank'] ?? null);
             }
         }
 
         foreach ( SourceDeclarations::parse($inlineStyle) as $property => $value ) {
-            $this->applyMediaTextCascadeDeclaration($cascade, (string) $property, (string) $value, true, array( PHP_INT_MAX, PHP_INT_MAX, PHP_INT_MAX ), ++$sequence);
+            $this->mediaTextPresentation()->applyMediaTextCascadeDeclaration($cascade, (string) $property, (string) $value, true, array( PHP_INT_MAX, PHP_INT_MAX, PHP_INT_MAX ), ++$sequence);
         }
 
         // Replay surviving declarations weakest first. Families may overlap
@@ -2544,7 +2284,7 @@ final class StyleResolver implements ElementPresentationResolver
         // insertion order alone cannot preserve their per-longhand winners.
         // Keeping the authored shorthand also preserves resets for components
         // that our presentation mappers do not parse.
-        uasort($cascade, fn (array $left, array $right): int => $this->mediaTextCascadeEntryOutranks($left, $right) ? 1 : -1);
+        uasort($cascade, fn (array $left, array $right): int => self::mediaTextCascadeEntryOutranks($left, $right) ? 1 : -1);
         // What the element's own recipes and inline style give it without any
         // context rule. A context rule (`.header .label`) that only restates
         // that value changes nothing the element renders, so the recipe still
@@ -2562,12 +2302,12 @@ final class StyleResolver implements ElementPresentationResolver
                 foreach ( $rule['declarations'] as $property => $value ) {
                     ++$sequence;
                     if ( $recipes[$sequence] ?? false ) {
-                        $this->applyMediaTextCascadeDeclaration($recipeCascade, (string) $property, (string) $value, false, $specificity, $sequence, $rule['layerRank'] ?? null);
+                        $this->mediaTextPresentation()->applyMediaTextCascadeDeclaration($recipeCascade, (string) $property, (string) $value, false, $specificity, $sequence, $rule['layerRank'] ?? null);
                     }
                 }
             }
             foreach ( SourceDeclarations::parse($inlineStyle) as $property => $value ) {
-                $this->applyMediaTextCascadeDeclaration($recipeCascade, (string) $property, (string) $value, true, array( PHP_INT_MAX, PHP_INT_MAX, PHP_INT_MAX ), ++$sequence);
+                $this->mediaTextPresentation()->applyMediaTextCascadeDeclaration($recipeCascade, (string) $property, (string) $value, true, array( PHP_INT_MAX, PHP_INT_MAX, PHP_INT_MAX ), ++$sequence);
             }
         }
         $declarations = array();
@@ -2619,7 +2359,7 @@ final class StyleResolver implements ElementPresentationResolver
             }
         }
 
-        foreach ( $this->mediaTextInlineDeclarationEntries(SourceDom::attr($element, 'style')) as $entry ) {
+        foreach ( $this->mediaTextPresentation()->mediaTextInlineDeclarationEntries(SourceDom::attr($element, 'style')) as $entry ) {
             $this->applyGapCascadeDeclaration(
                 $cascade,
                 (string) ($entry['property'] ?? ''),
@@ -2654,13 +2394,13 @@ final class StyleResolver implements ElementPresentationResolver
                 return;
             }
             $suffix = $important ? ' !important' : '';
-            $this->applyMediaTextCascadeDeclaration($cascade, 'row-gap', $parts[0] . $suffix, $inline, $specificity, $sequence);
-            $this->applyMediaTextCascadeDeclaration($cascade, 'column-gap', ($parts[1] ?? $parts[0]) . $suffix, $inline, $specificity, $sequence);
+            $this->mediaTextPresentation()->applyMediaTextCascadeDeclaration($cascade, 'row-gap', $parts[0] . $suffix, $inline, $specificity, $sequence);
+            $this->mediaTextPresentation()->applyMediaTextCascadeDeclaration($cascade, 'column-gap', ($parts[1] ?? $parts[0]) . $suffix, $inline, $specificity, $sequence);
             return;
         }
 
         if ( in_array($property, array( 'row-gap', 'column-gap' ), true) ) {
-            $this->applyMediaTextCascadeDeclaration($cascade, $property, $value, $inline, $specificity, $sequence);
+            $this->mediaTextPresentation()->applyMediaTextCascadeDeclaration($cascade, $property, $value, $inline, $specificity, $sequence);
         }
     }
 
@@ -2711,414 +2451,6 @@ final class StyleResolver implements ElementPresentationResolver
         }
 
         return $this->backgroundPhotoRules[1];
-    }
-
-    /** Build every immutable source-style rule stream in one stylesheet traversal. */
-    public function stylesheetAnalysis(string $css): array
-    {
-        $analysis = array(
-            'static' => array(),
-            'conditional' => array(),
-            'navigation_state' => array(),
-            'reveal_state' => array(),
-            'image_shape' => array(),
-            'pseudo' => array(),
-            'cascaded_values' => array(),
-        );
-        $imageOrder = 0;
-        $cascadeOrder = 0;
-        $layers = array();
-        if (preg_match_all('/@layer\s+([a-z0-9_-]+(?:\.[a-z0-9_-]+)?(?:\s*,\s*[a-z0-9_-]+(?:\.[a-z0-9_-]+)?)*)\s*;/i', $css, $layerStatements)) {
-            foreach ($layerStatements[1] as $statement) foreach (explode(',', $statement) as $name) $layers[strtolower(trim($name))] ??= count($layers);
-        }
-        (new CssStylesheetTransformer())->visitStyleRules(
-            $css,
-            function (string $prelude, string $body, array $conditions) use (&$analysis, &$imageOrder, &$cascadeOrder, &$layers): void {
-                $this->analyzeStyleRule($prelude, $body, $conditions, $analysis, $imageOrder, $cascadeOrder, $layers);
-            }
-        );
-
-        $analysis['layer_names'] = array_keys($layers);
-        return $analysis;
-    }
-
-    /**
-     * @param array<int, array<string, mixed>> $analysis
-     * @param list<string> $conditions
-     * @param array<string, int> $layers
-     */
-    private function analyzeStyleRule(string $prelude, string $body, array $conditions, array &$analysis, int &$imageOrder, int &$cascadeOrder, array &$layers): void
-    {
-        $transformer = new CssStylesheetTransformer();
-        $parts = str_contains($body, '{') ? $transformer->splitStyleRuleBody($body) : array();
-        $nests = false;
-        foreach ($parts as $part) {
-            if (isset($part['prelude']) && $transformer->nestsStyleRules((string) $part['prelude'])) {
-                $nests = true;
-                break;
-            }
-        }
-        if (!$nests) {
-            $this->recordStyleRuleDeclarations($prelude, $body, $conditions, $analysis, $imageOrder, $cascadeOrder, $layers);
-            return;
-        }
-        foreach ($parts as $part) {
-            if (isset($part['declarations'])) {
-                if ('' !== trim($part['declarations'])) {
-                    $this->recordStyleRuleDeclarations($prelude, $part['declarations'], $conditions, $analysis, $imageOrder, $cascadeOrder, $layers);
-                }
-                continue;
-            }
-            if (!$transformer->nestsStyleRules((string) $part['prelude'])) {
-                continue;
-            }
-            $nested = $conditions;
-            $nested[] = trim((string) $part['prelude']);
-            $this->analyzeStyleRule($prelude, (string) $part['body'], $nested, $analysis, $imageOrder, $cascadeOrder, $layers);
-        }
-    }
-
-    /**
-     * Record one (possibly condition-scoped) style rule into the analysis
-     * streams.
-     *
-     * @param array<int, array<string, mixed>> $analysis
-     * @param list<string> $conditions
-     * @param array<string, int> $layers
-     */
-    private function recordStyleRuleDeclarations(string $prelude, string $body, array $conditions, array &$analysis, int &$imageOrder, int &$cascadeOrder, array &$layers): void
-    {
-        $rawDeclarations = SourceDeclarations::parse($body);
-        $declarations = $this->safeVisualDeclarations($rawDeclarations);
-        // A materialized SVG asset is an isolated document: it cannot
-        // inherit `fill`/`stroke`/`color` (or the custom properties they
-        // reference) from the host stylesheet the way the inline source
-        // could. This unfiltered stream — kept separate from the finite
-        // `safeVisualDeclarations()` allow-list used for classification —
-        // lets paint materialization resolve the same cascade a browser
-        // would, including id/class-scoped custom-property indirection.
-        $cascadedValueDeclarations = SourceCascade::relevantDeclarations($rawDeclarations);
-        // Which custom properties this rule READS, taken from the same
-        // unfiltered stream. Consumption is not confined to the
-        // classification allow-list — `opacity`, `transform`, `filter`
-        // and `transition` all read `var()` — and an inline definition
-        // an ancestor declares is only carried when the engine can see
-        // a reader for it. Names only: this rides every rule record.
-        $customPropertyReferences = array_keys($this->customPropertiesReferencedByValues($rawDeclarations));
-        // cssDeclarations() expands every `font` shorthand it can; one left
-        // whole is a pending substitution (`font: var(--type)`) or a system
-        // font. It still resets the family and size the element inherits,
-        // so its readers need it although no classified longhand carries it.
-        $pendingFont = array();
-        if ( isset($rawDeclarations['font']) ) {
-            $order = array_flip(array_keys($rawDeclarations));
-            $pendingFont['pendingFont'] = (string) $rawDeclarations['font'];
-            $pendingFont['pendingFontFollowingProperties'] = array_slice(array_keys($rawDeclarations), $order['font'] + 1);
-        }
-        // Image leaf classification needs source alignment, but adding it to
-        // safeVisualDeclarations would change unrelated box/style ownership.
-        $readingCustomProperties = static fn (array $rule): array => (array() === $customPropertyReferences
-            ? $rule
-            : $rule + array( 'customPropertyReferences' => $customPropertyReferences )) + $pendingFont
-                + array('sourceSpacingDeclarations' => array_filter($rawDeclarations, static fn(string $property): bool => 'all' === $property || 1 === preg_match('/^(margin|padding)(-|$)/', $property), ARRAY_FILTER_USE_KEY))
-                + (isset($rawDeclarations['vertical-align']) ? array('sourceVerticalAlign' => $rawDeclarations['vertical-align']) : array());
-        $mediaTextDeclarations = array() === $conditions
-            ? array_values(array_filter(
-                $this->mediaTextInlineDeclarationEntries($body),
-                static fn (array $entry): bool => in_array($entry['property'], array(
-                    'align-items',
-                    'direction',
-                    'display',
-                    'flex',
-                    'flex-basis',
-                    'flex-direction',
-                    'flex-flow',
-                    'flex-grow',
-                    'float',
-                    'grid-template-columns',
-                    'gap',
-                    'column-gap',
-                    'justify-content',
-                    'min-width',
-                    'max-width',
-                    'perspective',
-                    'transform',
-                    'filter',
-                    'box-shadow',
-                    'background',
-                    'background-color',
-                    'background-image',
-                    'order',
-                    'width',
-                ), true)
-            ))
-            : array();
-        $imageEntries = $this->imageBox()->imageShapeDeclarationEntries($body);
-        $layer = null;
-        foreach ($conditions as $condition) if (preg_match('/^@layer\s+([a-z0-9_-]+(?:\.[a-z0-9_-]+)*)\b/i', trim($condition), $match)) {
-            $name = strtolower($match[1]);
-            $layers[$name] ??= count($layers);
-            $layer = $name;
-        }
-        // A rule is static when every condition wrapping it resolves the
-        // same way for every reader. `@layer` always does. So does an
-        // `@supports` condition the engine knows to be true: the browser
-        // rendering the output will take that branch unconditionally, so
-        // the resting cascade has to see it too.
-        //
-        // Tailwind v4 writes each opacity-modified colour as an opaque
-        // fallback plus the real translucent value behind
-        // `@supports (color: color-mix(...))`. Leaving that branch out of
-        // the resting rules resolved every such colour to the fallback
-        // the framework only emits for browsers without the feature.
-        //
-        // `@media` stays conditional: it depends on the viewport, which
-        // is exactly what the conditional stream exists to model.
-        foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? explode(',', $prelude) as $selector) {
-            $selector = trim($selector);
-            if ('' === $selector || str_starts_with($selector, '@')) {
-                continue;
-            }
-            $lifted = ColorSchemeVariant::liftSelector($selector);
-            $selector = trim($lifted['prelude']);
-            $selectorConditions = $conditions;
-            if (null !== $lifted['scheme']) {
-                $selectorConditions[] = '@media (prefers-color-scheme: ' . $lifted['scheme'] . ')';
-            }
-            $selectorIsStaticLayerRule = array() !== $selectorConditions
-                && array_reduce($selectorConditions, fn (bool $static, string $condition): bool => $static && ConditionalStyleResolver::conditionResolvesStatically($condition), true);
-            $supportedRestingSelector = ! $this->selectorCarriesPseudoState($selector) && $this->isSupportedCssSelector($selector);
-            if ($supportedRestingSelector && (array() === $selectorConditions || $selectorIsStaticLayerRule) && (array() !== $declarations || array() !== $mediaTextDeclarations || array() !== $customPropertyReferences || isset($rawDeclarations['vertical-align']))) {
-                $staticRule = $readingCustomProperties(array(
-                    'selector' => $selector,
-                    'declarations' => $declarations,
-                    'mediaTextDeclarations' => $mediaTextDeclarations,
-                    'mediaTextSpecificity' => $this->cascade->specificity($selector),
-                    'layer' => $layer,
-                    'layerRank' => null === $layer ? null : ($layers[$layer] ?? null),
-                ));
-                $staticRule['cascadeOrder'] = $cascadeOrder++;
-                $analysis['static'][] = $staticRule;
-            }
-            if (! $this->selectorCarriesPseudoState($selector) && array() !== $selectorConditions && ! $selectorIsStaticLayerRule && (array() !== $declarations || array() !== $cascadedValueDeclarations || array() !== $customPropertyReferences || isset($rawDeclarations['vertical-align']))) {
-                $conditionalRule = $readingCustomProperties(array(
-                    'selector' => $selector,
-                    'declarations' => $declarations,
-                    'cascadedDeclarations' => $cascadedValueDeclarations,
-                    'conditions' => $selectorConditions,
-                    'layer' => $layer,
-                    'layerRank' => null === $layer ? null : ($layers[$layer] ?? null),
-                ));
-                $conditionalRule['cascadeOrder'] = $cascadeOrder++;
-                $analysis['conditional'][] = $conditionalRule;
-            }
-            if ($supportedRestingSelector) {
-                foreach ($imageEntries as $entry) {
-                    $analysis['image_shape'][] = array(
-                        'selector' => $selector,
-                        'property' => $entry['property'],
-                        'value' => $entry['value'],
-                        'conditions' => $selectorConditions,
-                        'order' => $imageOrder++,
-                        'layer' => $layer,
-                    );
-                }
-            }
-            if ($supportedRestingSelector && (array() === $selectorConditions || $selectorIsStaticLayerRule) && array() !== $cascadedValueDeclarations) {
-                $analysis['cascaded_values'][] = array('selector' => $selector, 'declarations' => $cascadedValueDeclarations);
-            }
-            // A `content`-only pseudo-element rule draws generated
-            // content while declaring no classified property, so it is
-            // collected before the empty-declaration guard below.
-            if (preg_match('/::?(before|after)\b/i', $selector, $pseudoMatch)) {
-                $baseSelector = trim((string) preg_replace('/::?(?:before|after)\b/i', '', $selector));
-                if ('' !== $baseSelector && ! $this->selectorCarriesPseudoState($baseSelector) && (array() !== $declarations || isset($rawDeclarations['content']))) {
-                    $pseudoDeclarations = $declarations;
-                    if (isset($rawDeclarations['content'])) {
-                        $pseudoDeclarations['content'] = $rawDeclarations['content'];
-                    }
-                    $analysis['pseudo'][] = $readingCustomProperties(array('selector' => $baseSelector, 'pseudo' => strtolower($pseudoMatch[1]), 'declarations' => $pseudoDeclarations, 'conditions' => $selectorConditions));
-                }
-            }
-            $positiveOpacity = CssValueInspector::declared($rawDeclarations, 'opacity');
-            if ($supportedRestingSelector && (array() === $selectorConditions || $selectorIsStaticLayerRule) && is_numeric($positiveOpacity) && 0.0 < (float) $positiveOpacity) {
-                $analysis['reveal_state'][] = array('base_selector' => $selector, 'state' => '', 'state_subject_selector' => '', 'declarations' => array('opacity' => $rawDeclarations['opacity']));
-            }
-            if (array() === $declarations && ! isset($rawDeclarations['opacity']) && array() === array_filter(array_keys($rawDeclarations), static fn(string $name): bool => str_starts_with($name, '--'))) {
-                continue;
-            }
-            $navigationStateConditions = array_filter(
-                $selectorConditions,
-                static fn (string $condition): bool => 1 !== preg_match('/^@layer\b/i', trim($condition))
-            );
-            $navigationStateConditionsSupported = array() === array_filter(
-                $navigationStateConditions,
-                static fn (string $condition): bool => 1 !== preg_match('/^@media\b/i', trim($condition))
-            );
-            if (($selectorConditions === array() || $selectorIsStaticLayerRule || $navigationStateConditionsSupported) && 0 < preg_match_all('/:(hover|focus-within|focus-visible|focus|active|checked)\b/i', $selector, $stateMatches, PREG_OFFSET_CAPTURE)) {
-                $state = strtolower((string) $stateMatches[1][0][0]);
-                $offset = (int) $stateMatches[0][0][1];
-                $baseSelector = trim((string) preg_replace('/:(hover|focus-within|focus-visible|focus|active|checked)\b/i', '', $selector));
-                // Disabled gates on authored button states are resting
-                // attribute constraints, not interaction states themselves.
-                $baseSelector = str_ireplace(':not(:disabled)', ':not([disabled])', $baseSelector);
-                if ('' !== $baseSelector && ! $this->selectorCarriesPseudoState($baseSelector) && $this->isSupportedCssSelector($baseSelector)) {
-                    $analysis['navigation_state'][] = array('selector' => $selector, 'base_selector' => $baseSelector, 'state' => $state, 'declarations' => $declarations, 'customProperties' => array_filter($rawDeclarations, static fn(string $name): bool => str_starts_with($name, '--'), ARRAY_FILTER_USE_KEY));
-                    $analysis['reveal_state'][] = array('base_selector' => $baseSelector, 'state' => $state, 'state_subject_selector' => trim(substr($selector, 0, $offset)), 'declarations' => $rawDeclarations);
-                }
-            }
-        }
-    }
-
-    /**
-     * @param array<string, string> $declarations
-     * @return array<string, string>
-     */
-    public function safeVisualDeclarations(array $declarations): array
-    {
-        $safe = array_flip(array(
-            'white-space',
-            'text-wrap',
-            'text-wrap-mode',
-            'text-wrap-style',
-            'white-space-collapse',
-            '-webkit-background-clip',
-            '-webkit-text-fill-color',
-            'alignment-baseline',
-            'background',
-            'background-attachment',
-            'background-clip',
-            'background-color',
-            'background-image',
-            'background-origin',
-            'background-position',
-            'background-repeat',
-            'background-size',
-            'aspect-ratio',
-            'baseline-shift',
-            'border',
-            'border-bottom',
-            'border-bottom-color',
-            'border-bottom-left-radius',
-            'border-bottom-right-radius',
-            'border-bottom-style',
-            'border-color',
-            'border-left',
-            'border-left-color',
-            'border-left-style',
-            'border-radius',
-            'border-start-start-radius',
-            'border-start-end-radius',
-            'border-end-start-radius',
-            'border-end-end-radius',
-            'border-right',
-            'border-right-color',
-            'border-right-style',
-            'border-style',
-            'border-bottom-width',
-            'border-collapse',
-            'border-left-width',
-            'border-right-width',
-            'border-spacing',
-            'caption-side',
-            'border-top',
-            'border-top-color',
-            'border-top-left-radius',
-            'border-top-right-radius',
-            'border-top-style',
-            'border-top-width',
-            'border-width',
-            'box-shadow',
-            'color',
-            'align-items',
-            'align-self',
-            'column-gap',
-            'direction',
-            'display',
-            'dominant-baseline',
-            'flex-direction',
-            'flex-flow',
-            'flex',
-            'flex-basis',
-            'flex-grow',
-            'flex-wrap',
-            // Unexpanded variable/system shorthands still own typography.
-            'font',
-            'font-family',
-            'font-size',
-            'font-style',
-            'font-variant',
-            'font-weight',
-            'letter-spacing',
-            'gap',
-            'grid-template-columns',
-            'grid-template-rows',
-            'height',
-            'inset',
-            'justify-content',
-            'line-height',
-            'margin',
-            'margin-block',
-            'margin-inline',
-            'margin-bottom',
-            'margin-left',
-            'margin-right',
-            'margin-top',
-            'max-height',
-            'max-width',
-            'min-height',
-            'min-width',
-            'object-fit',
-            'object-position',
-            'order',
-            'padding',
-            'padding-block',
-            'padding-inline',
-            'padding-bottom',
-            'padding-left',
-            'padding-right',
-            'padding-top',
-            'place-items',
-            'pointer-events',
-            'position',
-            'top',
-            'right',
-            'bottom',
-            'left',
-            'row-gap',
-            'text-align',
-            'text-decoration',
-            'text-decoration-line',
-            'text-transform',
-            'transition',
-            'transition-delay',
-            'transition-duration',
-            'transition-property',
-            'transition-timing-function',
-            'table-layout',
-            'width',
-            'z-index',
-        ));
-
-        return array_intersect_key($declarations, $safe);
-    }
-
-    /**
-     * @param array<string, string> $declarations
-     */
-    public function cssDeclarationString(array $declarations): string
-    {
-        $parts = array();
-        foreach ( $declarations as $name => $value ) {
-            $parts[] = $name . ':' . $value;
-        }
-
-        return implode(';', $parts);
-    }
-
-    private function isSupportedCssSelector(string $selector): bool
-    {
-        return (bool) ($this->context->parsedCssSelector($selector)['supported'] ?? false);
     }
 
     /** A parent selector's box declarations need a box on the lowered child. */
@@ -3459,7 +2791,7 @@ final class StyleResolver implements ElementPresentationResolver
         foreach ($this->session->sourceStyleResolutionState()->navigationStateRules() as $rule) {
             if ($state !== $rule['state'] || !$this->session->sourceStyleResolutionState()->matches($element, (string) $rule['base_selector'])) continue;
             foreach ($rule['customProperties'] ?? array() as $name => $declared) {
-                $this->applyMediaTextCascadeDeclaration($cascade, $name, $declared, false, $this->cascade->specificity((string) $rule['selector']), ++$sequence, null);
+                $this->mediaTextPresentation()->applyMediaTextCascadeDeclaration($cascade, $name, $declared, false, $this->cascade->specificity((string) $rule['selector']), ++$sequence, null);
             }
         }
         foreach ($cascade as $name => $winner) $properties[$name] = $winner['value'];

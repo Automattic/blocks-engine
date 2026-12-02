@@ -203,7 +203,7 @@ final class RichTextMaterializer implements RichTextMaterialization
                 $headerCarrier = array_intersect_key($inline, array( 'place-items' => true, 'box-shadow' => true ));
                 if ( array() !== $headerCarrier && SourceDom::hasAncestorTag($sourceInline, array( 'header' )) ) {
                     $selector = RichTextMarkerSelector::carrierSelectorList($marker);
-                    $this->session->generatedSupportStylesheetState()->registerHeaderRichText($marker, $selector . '{' . $this->styleResolver->cssDeclarationString($headerCarrier) . '}');
+                    $this->session->generatedSupportStylesheetState()->registerHeaderRichText($marker, $selector . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($headerCarrier) . '}');
                 }
                 $inline['--blocks-engine-richtext-marker'] = $marker;
             }
@@ -229,7 +229,7 @@ final class RichTextMaterializer implements RichTextMaterialization
             }
 
             $existing = SourceDeclarations::inline($targetInline);
-            $targetInline->setAttribute('style', $this->styleResolver->cssDeclarationString(array_merge($inline, $existing)));
+            $targetInline->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge($inline, $existing)));
         }
 
         // Comments are authoring metadata that Gutenberg would expose as visible RichText.
@@ -476,7 +476,7 @@ final class RichTextMaterializer implements RichTextMaterialization
             }
             $declarations = SourceDeclarations::inline($target);
             $declarations['color'] = $color;
-            $target->setAttribute('style', $this->styleResolver->cssDeclarationString($declarations));
+            $target->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
         }
 
         return $includeElement ? SourceDom::outerHtml($copy) : SourceDom::innerHtml($copy);
@@ -604,7 +604,7 @@ final class RichTextMaterializer implements RichTextMaterialization
         }
 
         $mark = $document->createElement('mark');
-        $mark->setAttribute('style', $this->styleResolver->cssDeclarationString($declarations));
+        $mark->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
         $mark->setAttribute('role', 'button');
         $mark->setAttribute('tabindex', '0');
 

@@ -246,7 +246,7 @@ final class NavigationOpenerPresentation
                     ? $this->styles->customProperties->resolveAtViewport(CssValueInspector::withoutImportant($value), $source, StyleResolver::MOBILE_REFERENCE_WIDTH)
                     : $this->styles->customProperties->resolve(CssValueInspector::withoutImportant($value), $source);
                 if ('' === $value || preg_match('/[{}<>;]|var\(|url\(/i', $value)) continue;
-                $safeValues = $this->styles->safeVisualDeclarations(array($property => $value));
+                $safeValues = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations(array($property => $value));
                 // Resting classification deliberately omits transforms and
                 // logical box sides; a replaced control owns those families.
                 if (in_array($property, array('box-sizing', 'transform', 'transform-origin', 'translate', 'rotate', 'scale', 'margin-inline', 'margin-inline-start', 'margin-inline-end', 'fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin'), true)) $safeValues[$property] = $value;

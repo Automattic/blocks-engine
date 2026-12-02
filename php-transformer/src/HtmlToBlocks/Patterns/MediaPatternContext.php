@@ -37,7 +37,7 @@ final class MediaPatternContext
     public function mediaTextAttributes(DOMElement $element, array $excludedGeometryProperties = array()): array
     {
         return array_merge(
-            $this->styleResolver->mediaTextPresentationAttributes($element, $excludedGeometryProperties),
+            $this->styleResolver->mediaTextPresentation()->mediaTextPresentationAttributes($element, $excludedGeometryProperties),
             array( 'mediaTextImageMarker' => '' === $this->session->authorStyleAnalysis()->combinedCss()
                 ? ''
                 : $this->session->authorSelectorProjectionState()->ensureMediaTextImageMarker($element->getNodePath() ?? '') )
@@ -66,7 +66,7 @@ final class MediaPatternContext
         }
         return false;
     }
-    public function mediaTextStyle(DOMElement $element): string { return $this->styleResolver->mediaTextPresentationStyle($element); }
+    public function mediaTextStyle(DOMElement $element): string { return $this->styleResolver->mediaTextPresentation()->mediaTextPresentationStyle($element); }
     /** Whether a media/container-conditional rule varies the element's min-height. */
     public function hasConditionalMinHeight(DOMElement $element): bool { return array() === $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($element, array( 'min-height' => '0' )); }
     /**
