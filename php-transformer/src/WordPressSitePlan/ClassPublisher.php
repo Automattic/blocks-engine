@@ -64,6 +64,9 @@ final class ClassPublisher
 
     private const SEMANTIC_MAX = 40;
 
+    /** Selectors renamed and re-read by the fold cascade proof; a work-count seam. */
+    private static int $cascadeEvaluations = 0;
+
     /** Markup groups whose block content ships. */
     private const UNIT_GROUPS = array('pages', 'template_parts', 'templates', 'synced_patterns', 'menus', 'taxonomy_entities', 'author_entities');
 
@@ -558,33 +561,36 @@ final class ClassPublisher
             if (isset($carriers[$token])) $groups[implode(',', $carriers[$token])][] = $token;
         }
         $folds = array();
-        $selectors = null;
+        $index = null;
         foreach ($groups as $tokens) {
             if (count($tokens) < 2) continue;
-            $selectors ??= self::cascadeSelectors($sheets);
+            $index ??= self::cascadeIndex($sheets);
             $candidate = array_fill_keys($tokens, $tokens[0]);
-            if (self::foldPreservesCascade($selectors, $folds + $candidate)) $folds += $candidate;
+            if (self::foldPreservesCascade($index, $folds + $candidate)) $folds += $candidate;
         }
         return $folds;
     }
 
     /**
-     * Every style-rule selector in cascade order, read once with the class
-     * tokens it names. Specificity is weighed lazily by foldPreservesCascade().
+     * Every style-rule selector in cascade order, read once per publish with
+     * its class count, plus an index from class token to the selectors naming
+     * it. Specificity is weighed lazily by foldPreservesCascade().
      *
      * @param list<string> $sheets
-     * @return list<array{selector:string,classes:array<string,true>}>
+     * @return array{selectors:list<array{0:string,1:int}>,tokens:array<string,list<int>>,weights:array<int,?int>,histogram?:array<int,int>,unknown?:int}
      */
-    private static function cascadeSelectors(array $sheets): array
+    private static function cascadeIndex(array $sheets): array
     {
-        $selectors = array();
+        $index = array('selectors' => array(), 'tokens' => array(), 'weights' => array());
         $prelude = '';
         foreach ($sheets as $sheet) foreach (self::cssPieces($sheet) as $piece) {
             if ('{' === $piece) {
                 if (!str_starts_with(ltrim($prelude), '@')) {
                     foreach (CssValueSplitter::splitTopLevel($prelude, array(',')) as $selector) {
-                        preg_match_all(self::CLASS_SELECTOR, $selector, $matches);
-                        $selectors[] = array('selector' => $selector, 'classes' => array_fill_keys($matches[1], true));
+                        $id = count($index['selectors']);
+                        $classes = preg_match_all(self::CLASS_SELECTOR, $selector, $matches);
+                        $index['selectors'][] = array($selector, (int) $classes);
+                        foreach (array_unique($matches[1]) as $token) $index['tokens'][$token][] = $id;
                     }
                 }
                 $prelude = '';
@@ -594,7 +600,7 @@ final class ClassPublisher
                 $prelude .= $piece;
             }
         }
-        return $selectors;
+        return $index;
     }
 
     /** Specificity, or null for selector syntax we cannot weigh. */
@@ -605,48 +611,71 @@ final class ClassPublisher
     }
 
     /**
+     * Memoized specificity of one indexed selector.
+     *
+     * @param array{selectors:list<array{0:string,1:int}>,tokens:array<string,list<int>>,weights:array<int,?int>,histogram?:array<int,int>,unknown?:int} $index
+     */
+    private static function indexedWeight(array &$index, int $id): ?int
+    {
+        if (!array_key_exists($id, $index['weights'])) $index['weights'][$id] = self::selectorWeight($index['selectors'][$id][0]);
+        return $index['weights'][$id];
+    }
+
+    /**
      * A conservative cascade proof: if any selector loses weight, require its
      * ordering against every other selector to stay unchanged. Comparing even
      * disjoint rules/properties/conditions is deliberate: we need no assumptions
      * about runtime state, shorthand expansion, layers or stylesheet order.
      * Unknown selector syntax vetoes a specificity-changing fold, not publishing.
-     * A selector naming none of the folded classes keeps its text and weight,
-     * so only those that do are renamed; weights are memoized in $selectors.
      *
-     * @param list<array{selector:string,classes:array<string,true>,weight?:?int}> $selectors
+     * A selector naming none of the folded classes keeps its text and weight,
+     * so only those the token index names are renamed and re-read. Pairwise
+     * ordering holds exactly when before-weight -> after-weight is a strictly
+     * increasing function, which one sort over the distinct pairs checks.
+     *
+     * @param array{selectors:list<array{0:string,1:int}>,tokens:array<string,list<int>>,weights:array<int,?int>,histogram?:array<int,int>,unknown?:int} $index
      * @param array<string,string> $map
      */
-    private static function foldPreservesCascade(array &$selectors, array $map): bool
+    private static function foldPreservesCascade(array &$index, array $map): bool
     {
-        $weigh = static function (int $index) use (&$selectors): ?int {
-            if (!array_key_exists('weight', $selectors[$index])) $selectors[$index]['weight'] = self::selectorWeight($selectors[$index]['selector']);
-            return $selectors[$index]['weight'];
-        };
+        $touched = array();
+        foreach ($map as $token => $_) foreach ($index['tokens'][$token] ?? array() as $id) $touched[$id] = true;
         $renamed = array();
         $changed = false;
-        foreach ($selectors as $index => $row) {
-            if (array() === array_intersect_key($row['classes'], $map)) continue;
-            $selector = $row['selector'];
+        foreach ($touched as $id => $_) {
+            [$selector, $classes] = $index['selectors'][$id];
+            ++self::$cascadeEvaluations;
             $after = self::renamedPrelude($selector, $map);
             if ($after === $selector) continue;
-            $before = $weigh($index);
+            $before = self::indexedWeight($index, $id);
             $afterWeight = null === $before ? null : self::selectorWeight($after);
-            $renamed[$index] = $afterWeight;
-            if (preg_match_all(self::CLASS_SELECTOR, $after) < preg_match_all(self::CLASS_SELECTOR, $selector) && (null === $afterWeight || $before !== $afterWeight)) $changed = true;
+            $renamed[$id] = array($before, $afterWeight);
+            if (preg_match_all(self::CLASS_SELECTOR, $after) < $classes && (null === $afterWeight || $before !== $afterWeight)) $changed = true;
         }
         if (!$changed) return true;
-        $weights = array();
-        foreach ($selectors as $index => $_) {
-            $before = $weigh($index);
-            $after = array_key_exists($index, $renamed) ? $renamed[$index] : $before;
-            $weights[] = null === $before || null === $after ? array(null, null) : array($before, $after);
-        }
-        foreach ($weights as [$before, $after]) {
-            if (null === $before) return false;
-            if ($before === $after) continue;
-            foreach ($weights as [$otherBefore, $otherAfter]) {
-                if (null === $otherBefore || ($before <=> $otherBefore) !== ($after <=> $otherAfter)) return false;
+        if (!isset($index['histogram'], $index['unknown'])) {
+            $histogram = array();
+            $unknown = 0;
+            foreach ($index['selectors'] as $id => $_) {
+                $weight = self::indexedWeight($index, $id);
+                if (null === $weight) ++$unknown;
+                else $histogram[$weight] = ($histogram[$weight] ?? 0) + 1;
             }
+            $index['histogram'] = $histogram;
+            $index['unknown'] = $unknown;
+        }
+        if ($index['unknown'] > 0) return false;
+        $weights = $index['histogram'];
+        $pairs = array();
+        foreach ($renamed as [$before, $afterWeight]) {
+            if (null === $before || null === $afterWeight) return false;
+            --$weights[$before];
+            $pairs[$before . ':' . $afterWeight] = array($before, $afterWeight);
+        }
+        foreach ($weights as $weight => $count) if ($count > 0) $pairs[$weight . ':' . $weight] = array($weight, $weight);
+        usort($pairs, static fn (array $a, array $b): int => array($a[0], $a[1]) <=> array($b[0], $b[1]));
+        for ($i = 1, $count = count($pairs); $i < $count; ++$i) {
+            if ($pairs[$i][0] === $pairs[$i - 1][0] || $pairs[$i][1] <= $pairs[$i - 1][1]) return false;
         }
         return true;
     }
