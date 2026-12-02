@@ -3175,12 +3175,17 @@ final class ShellExtraction
 
     /**
      * Whether a block is chrome rather than page content: it carries site
-     * navigation, its own element is a dialog, drawer or hidden layer, or it
-     * holds no text or media at all (an overlay or scrim).
+     * navigation beside nothing but links and controls, its own element is a
+     * dialog, drawer or hidden layer, or it holds no text or media at all (an
+     * overlay or scrim). A region holding navigation beside its own copy, such
+     * as a page body opening with breadcrumbs, is page content.
      */
     private static function isOutOfFlowChrome(string $block): bool
     {
-        if (1 === preg_match('/<!--\s*wp:navigation\b/', $block)) return true;
+        if (1 === preg_match('/<!--\s*wp:navigation\b/', $block)) {
+            $rest = preg_replace('/<!--\s*\/?wp:navigation(?:-[a-z]+)?\b.*?-->/s', '', $block) ?? $block;
+            return self::hasEmptyContent(preg_replace('#<(a|button)\b[^>]*>.*?</\1\s*>#is', '', $rest) ?? $rest);
+        }
         $html = preg_replace('/<!--.*?-->/s', '', $block) ?? '';
         if (1 !== preg_match('/<([a-z][a-z0-9-]*)\b([^>]*)>/i', $html, $tag)) return false;
         if (self::hasEmptyContent($block)) return true;
