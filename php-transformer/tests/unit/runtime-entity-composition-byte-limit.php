@@ -26,37 +26,49 @@ $factored = RuntimeDeclarations::factor(array($collection($bounded)));
 $assert(RuntimeEntityManifest::SCHEMA === ($factored['declarations'][0]['payload']['schema'] ?? null) && array() === $factored['diagnostics'], 'Representable entities move into an entity manifest.');
 $assert($bounded === RuntimeEntityManifest::resolve($factored['declarations'][0]['payload'], $factored['entity_records']), 'Factoring preserves representable entities.');
 
-// Recompose a real compiler envelope. The shared block is modest, but one
-// entity references it many times, as shared collection bindings can do.
-$envelope = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<main><p>' . str_repeat('Neutral content. ', 9000) . '</p></main>')))->toArray();
-// Use the emitted native paragraph, not the surrounding document wrapper.
-$plan = $envelope['source_reports']['wordpress_site_plan'];
-$markup = $plan['pages'][0]['canonical_block_markup'];
-$start = strpos($markup, '<!-- wp:paragraph');
-$end = strpos($markup, '<!-- /wp:paragraph -->', $start);
-$paragraph = substr($markup, $start, $end + strlen('<!-- /wp:paragraph -->') - $start);
-$binding = array('schema' => 'generic/block-binding/v1', 'role' => 'commerce_collection', 'source_path' => 'index.html', 'search_block_markup' => $paragraph, 'occurrence' => 1);
-$entities = array(array('id' => 'small', 'bindings' => array($binding)), array('id' => 'large', 'bindings' => array_fill(0, 40, $binding)));
-$assert(strlen(RuntimeDeclarations::canonicalJson($entities[1]['bindings'])) > RuntimeDeclarations::MAX_PAYLOAD_BYTES, 'The second entity bindings exceed 5 MiB.');
+// A binding whose own anchor block no record can carry drops its entity.
+$screened = RuntimeEntityManifest::screenEntities(array(array('id' => 'huge', 'bindings' => array(array('schema' => 'generic/block-binding/v1', 'role' => 'commerce_collection', 'source_path' => 'index.html', 'search_block_markup' => str_repeat('x', RuntimeDeclarations::MAX_PAYLOAD_BYTES), 'occurrence' => 1)))), 'example/widgets/v1', 'index.html');
+$assert(array() === $screened['entities'] && 'runtime_entity_exceeds_byte_limit' === ($screened['diagnostics'][0]['reason_code'] ?? null), 'An entity whose anchor block exceeds a record is dropped.');
+
+// Recompose a real compiler envelope. A product listed in many collections
+// binds each listing's whole block, and each listing binds every member: the
+// product's anchors together exceed one record, though each listing fits.
+$files = array();
+foreach (array('index.html', 'shop.html', 'sale.html') as $page => $path) {
+    $html = '<main>';
+    for ($listing = 0; $listing < 4; ++$listing) $html .= '<p>' . str_repeat("Listing {$page}-{$listing} neutral content. ", 17000) . '</p>';
+    $files[$path] = $html . '</main>';
+}
+$envelope = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray();
+$binding = static fn (string $path, string $anchor): array => array('schema' => 'generic/block-binding/v1', 'role' => 'commerce_collection', 'source_path' => $path, 'search_block_markup' => $anchor, 'occurrence' => 1);
+$anchors = array(); $listed = array(); $entities = array();
+foreach ($envelope['source_reports']['wordpress_site_plan']['pages'] as $page) {
+    preg_match_all('/<!-- wp:paragraph.*?<!-- \/wp:paragraph -->/s', $page['canonical_block_markup'], $paragraphs);
+    foreach ($paragraphs[0] as $anchor) {
+        $anchors[] = $anchor;
+        $listed[] = $binding($page['source_path'], $anchor);
+        $entities[] = array('id' => 'member-' . count($entities), 'bindings' => array($binding($page['source_path'], $anchor)));
+    }
+}
+array_unshift($entities, array('id' => 'listed-everywhere', 'bindings' => $listed));
+$assert(12 === count($anchors) && strlen(RuntimeDeclarations::canonicalJson($listed)) > RuntimeDeclarations::MAX_PAYLOAD_BYTES, 'The listed product binds more than 5 MiB of listing markup.');
 $envelope['source_reports']['compiled_site']['runtime_declarations'] = array($collection($entities));
 $envelope['source_reports']['compiled_site']['runtime_records'] = array();
 $envelope['source_reports']['compiled_site']['runtime_entity_records'] = array();
 try {
     $composed = (new WordPressSitePlan())->fromResult($envelope);
     WordPressSitePlan::assertValid($composed);
-    $dropped = array_values(array_filter($composed['diagnostics'], static fn (array $row): bool => 'runtime_entity_dropped' === ($row['code'] ?? null)));
-    $assert(1 === count($dropped), 'Exactly one oversized entity is reported.');
-    $finding = $dropped[0] ?? array();
-    $assert('runtime_entity_exceeds_byte_limit' === ($finding['reason_code'] ?? null) && 'warning' === ($finding['severity'] ?? null), 'The existing drop finding and severity are used.');
-    $assert(($finding['metrics']['bytes'] ?? 0) > RuntimeDeclarations::MAX_PAYLOAD_BYTES && RuntimeDeclarations::MAX_PAYLOAD_BYTES === ($finding['metrics']['limit_bytes'] ?? null), 'The finding reports measured bytes and limit.');
+    $assert(array() === array_filter($composed['diagnostics'], static fn (array $row): bool => 'runtime_entity_dropped' === ($row['code'] ?? null)), 'No listed product is dropped.');
     $kept = array();
     foreach (RuntimeDeclarations::materialize($composed['runtime_declarations'], $composed['runtime_records']) as $declaration) {
         if ('widgets' !== ($declaration['type'] ?? null)) continue;
         $kept = RuntimeEntityManifest::SCHEMA === $declaration['payload']['schema'] ? RuntimeEntityManifest::resolve($declaration['payload'], $composed['runtime_entity_records']) : $declaration['payload']['entities'];
     }
-    $assert(array('small') === array_column($kept, 'id') && 1 === count($kept[0]['bindings'] ?? array()), 'Only the small entity and its binding survive.');
-    $assert($markup === $composed['pages'][0]['canonical_block_markup'], 'Dropped entity blocks remain static and unchanged.');
-    $assert('success_with_warnings' === $composed['quality']['status'] && in_array('runtime_entity_dropped', $composed['reporting']['diagnostic_codes'], true), 'The valid plan reports the warning.');
+    $byId = array_column($kept, null, 'id');
+    $assert($anchors === array_column($byId['listed-everywhere']['bindings'] ?? array(), 'search_block_markup'), 'The listed product resolves with every listing anchor whole.');
+    $assert($anchors[5] === ($byId['member-5']['bindings'][0]['search_block_markup'] ?? null), 'A listing member resolves with its listing anchor.');
+    $stored = strlen(RuntimeDeclarations::canonicalJson($composed['runtime_entity_records']));
+    $assert($stored < 2 * strlen(implode('', $anchors)), "Each listing anchor is stored once, not once per member ({$stored} bytes).");
 } catch (InvalidArgumentException $error) {
     $assert(false, 'Composition remains valid: ' . $error->getMessage());
 }

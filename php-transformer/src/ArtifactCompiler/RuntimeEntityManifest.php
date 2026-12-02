@@ -6,10 +6,20 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\EntityBindings;
 use InvalidArgumentException;
 
-/** Bounded, content-addressed records for declaration entities. */
+/**
+ * Bounded, content-addressed records for declaration entities.
+ *
+ * Every binding's anchor block is its own record, keyed by the SHA-256 of its
+ * markup, and the binding names it by that hash (`search_block_anchor`). One
+ * product in a dozen listings then carries a dozen hashes instead of a dozen
+ * copies of each whole listing, and every member of one listing shares that
+ * listing's single anchor record. resolve() restores `search_block_markup`, so
+ * consumers only ever see whole entities.
+ */
 final class RuntimeEntityManifest
 {
     public const SCHEMA = 'blocks-engine/runtime-entity-manifest/v1';
+    private const ANCHOR = 'search_block_anchor';
 
     /** @param array<int,array<string,mixed>> $entities @return array{payload:array<string,mixed>,records:array<int,array<string,mixed>>} */
     public static function fromEntities(string $entitySchema, array $entities): array
@@ -17,11 +27,12 @@ final class RuntimeEntityManifest
         $records = array(); $references = array();
         foreach ($entities as $entity) {
             if (!is_array($entity)) throw new InvalidArgumentException('Runtime entity manifest records must be objects.');
-            $entity = RuntimeDeclarations::canonical($entity);
+            [$entity, $anchors] = self::stored(RuntimeDeclarations::canonical($entity));
             $hash = RuntimeDeclarations::hash($entity);
-            $record = array('content_hash' => $hash, 'entity' => $entity);
-            if (strlen(RuntimeDeclarations::canonicalJson($record)) > RuntimeDeclarations::MAX_PAYLOAD_BYTES) throw new InvalidArgumentException('Runtime entity manifest record exceeds the 5 MiB payload limit.');
-            $records[$hash] = $record;
+            foreach (array_merge(array(array('content_hash' => $hash, 'entity' => $entity)), self::anchorRecords($anchors)) as $record) {
+                if (strlen(RuntimeDeclarations::canonicalJson($record)) > RuntimeDeclarations::MAX_PAYLOAD_BYTES) throw new InvalidArgumentException('Runtime entity manifest record exceeds the 5 MiB payload limit.');
+                $records[$record['content_hash']] = $record;
+            }
             $references[] = array('content_hash' => $hash);
         }
         ksort($records, SORT_STRING);
@@ -88,7 +99,12 @@ final class RuntimeEntityManifest
         $kept = array();
         $diagnostics = array();
         foreach ($entities as $entity) {
-            $reason = RuntimeDeclarations::unrepresentableEntityReason(self::planForm($entity), $bytes);
+            [$stored, $anchors] = is_array($entity) ? self::stored(self::planForm($entity)) : array($entity, array());
+            $reason = RuntimeDeclarations::unrepresentableEntityReason($stored, $bytes);
+            foreach (null === $reason ? self::anchorRecords($anchors) : array() as $record) {
+                $anchorBytes = strlen(RuntimeDeclarations::canonicalJson($record));
+                if ($anchorBytes > RuntimeDeclarations::MAX_PAYLOAD_BYTES) { $reason = 'byte_limit'; $bytes = $anchorBytes; break; }
+            }
             if (null === $reason) $kept[] = $entity;
             else $diagnostics[] = self::droppedEntityDiagnostic($entity, $reason, $bytes, $schema, $sourcePath);
         }
@@ -159,16 +175,67 @@ final class RuntimeEntityManifest
         return $entity;
     }
 
+    /**
+     * The entity as its record stores it, and the anchor blocks it names.
+     *
+     * @param array<string,mixed> $entity
+     * @return array{0:array<string,mixed>,1:array<string,string>}
+     */
+    private static function stored(array $entity): array
+    {
+        $anchors = array();
+        if (!is_array($entity['bindings'] ?? null)) return array($entity, $anchors);
+        foreach ($entity['bindings'] as &$binding) {
+            if (!is_array($binding) || !is_string($binding['search_block_markup'] ?? null)) continue;
+            $hash = hash('sha256', $binding['search_block_markup']);
+            $anchors[$hash] = $binding['search_block_markup'];
+            unset($binding['search_block_markup']);
+            $binding[self::ANCHOR] = $hash;
+            ksort($binding, SORT_STRING);
+        }
+        unset($binding);
+        return array($entity, $anchors);
+    }
+
+    /** @param array<string,string> $anchors @return list<array{content_hash:string,anchor:string}> */
+    private static function anchorRecords(array $anchors): array
+    {
+        $records = array();
+        foreach ($anchors as $hash => $markup) $records[] = array('content_hash' => (string) $hash, 'anchor' => $markup);
+        return $records;
+    }
+
+    /**
+     * The whole entity a record stores, each binding's anchor block restored.
+     *
+     * @param array<string,mixed> $entity @param array<string,string> $anchors
+     * @return array<string,mixed>
+     */
+    private static function restored(array $entity, array $anchors): array
+    {
+        if (!is_array($entity['bindings'] ?? null)) return $entity;
+        foreach ($entity['bindings'] as &$binding) {
+            if (!is_array($binding) || !array_key_exists(self::ANCHOR, $binding)) continue;
+            $hash = $binding[self::ANCHOR];
+            if (!is_string($hash) || !isset($anchors[$hash])) throw new InvalidArgumentException('Runtime entity manifest references an undeclared anchor record.');
+            unset($binding[self::ANCHOR]);
+            $binding['search_block_markup'] = $anchors[$hash];
+            ksort($binding, SORT_STRING);
+        }
+        unset($binding);
+        return $entity;
+    }
+
     /** @param array<int,mixed> $records @return array<int,array<string,mixed>> */
     public static function normalizeRecords(array $records): array
     {
         $normalized = array();
         foreach ($records as $record) {
-            if (!is_array($record) || array('content_hash', 'entity') !== array_keys($record) || !is_string($record['content_hash'] ?? null) || !preg_match('/^[a-f0-9]{64}$/', $record['content_hash']) || !is_array($record['entity'] ?? null)) throw new InvalidArgumentException('Runtime entity manifest record is invalid or exceeds the 5 MiB payload limit.');
+            $anchor = is_array($record) && array('content_hash', 'anchor') === array_keys($record);
+            if (!is_array($record) || (!$anchor && array('content_hash', 'entity') !== array_keys($record)) || !is_string($record['content_hash'] ?? null) || !preg_match('/^[a-f0-9]{64}$/', $record['content_hash']) || ($anchor ? !is_string($record['anchor']) || !self::verifiedAnchor($record['content_hash'], $record['anchor']) : !is_array($record['entity'] ?? null))) throw new InvalidArgumentException('Runtime entity manifest record is invalid or exceeds the 5 MiB payload limit.');
             $hash = $record['content_hash'];
-            $entity = self::verifiedEntity($hash, $record);
             if (isset($normalized[$hash])) throw new InvalidArgumentException('Runtime entity manifest record hashes must be unique.');
-            $normalized[$hash] = array('content_hash' => $hash, 'entity' => $entity);
+            $normalized[$hash] = $anchor ? $record : array('content_hash' => $hash, 'entity' => self::verifiedEntity($hash, $record));
         }
         ksort($normalized, SORT_STRING);
         return array_values($normalized);
@@ -202,9 +269,21 @@ final class RuntimeEntityManifest
         return $canonical;
     }
 
+    /** Whether one anchor record's hash and size hold, remembering the verified bytes. */
+    private static function verifiedAnchor(string $hash, string $markup): bool
+    {
+        $verified = self::$verifiedRecords[$hash] ?? null;
+        if (null !== $verified && $verified[0] === $markup) return true;
+        if ($hash !== hash('sha256', $markup) || strlen(RuntimeDeclarations::canonicalJson(array('content_hash' => $hash, 'anchor' => $markup))) > RuntimeDeclarations::MAX_PAYLOAD_BYTES) return false;
+        if (count(self::$verifiedRecords) >= self::VERIFIED_RECORD_CACHE_LIMIT) unset(self::$verifiedRecords[array_key_first(self::$verifiedRecords)]);
+        self::$verifiedRecords[$hash] = array($markup, $markup);
+        return true;
+    }
+
     /**
      * Entity records still referenced once factoring dropped declarations.
-     * Records only a dropped manifest referenced leave the plan with it.
+     * Records only a dropped manifest referenced leave the plan with it, and
+     * so do anchor records only their entities named.
      *
      * @param array<int,array<string,mixed>> $declarations @param array<int,array<string,mixed>> $records
      * @return array<int,array<string,mixed>>
@@ -213,6 +292,7 @@ final class RuntimeEntityManifest
     {
         $referenced = array();
         foreach ($declarations as $declaration) if (self::SCHEMA === ($declaration['payload']['schema'] ?? null)) foreach ($declaration['payload']['entities'] ?? array() as $reference) if (is_string($reference['content_hash'] ?? null)) $referenced[$reference['content_hash']] = true;
+        foreach ($records as $record) if (is_array($record) && is_array($record['entity'] ?? null) && isset($referenced[$record['content_hash'] ?? '']) && is_array($record['entity']['bindings'] ?? null)) foreach ($record['entity']['bindings'] as $binding) if (is_string($binding[self::ANCHOR] ?? null)) $referenced[$binding[self::ANCHOR]] = true;
         return array_values(array_filter($records, static fn (mixed $record): bool => is_array($record) && isset($referenced[$record['content_hash'] ?? ''])));
     }
 
@@ -220,12 +300,16 @@ final class RuntimeEntityManifest
     public static function resolve(array $payload, array $records): array
     {
         if (array('entities', 'entity_schema', 'schema') !== array_keys($payload) || self::SCHEMA !== ($payload['schema'] ?? null) || !is_string($payload['entity_schema'] ?? null) || !is_array($payload['entities'] ?? null) || !array_is_list($payload['entities'])) throw new InvalidArgumentException('Runtime entity manifest payload is invalid.');
-        $byHash = array_column(self::normalizeRecords($records), 'entity', 'content_hash');
+        $byHash = array(); $anchors = array();
+        foreach (self::normalizeRecords($records) as $record) {
+            if (isset($record['anchor'])) $anchors[$record['content_hash']] = $record['anchor'];
+            else $byHash[$record['content_hash']] = $record['entity'];
+        }
         $entities = array();
         foreach ($payload['entities'] as $reference) {
             $hash = is_array($reference) ? ($reference['content_hash'] ?? null) : null;
             if (!is_array($reference) || array('content_hash') !== array_keys($reference) || !is_string($hash) || !isset($byHash[$hash])) throw new InvalidArgumentException('Runtime entity manifest references an undeclared record.');
-            $entities[] = $byHash[$hash];
+            $entities[] = self::restored($byHash[$hash], $anchors);
         }
         return $entities;
     }
