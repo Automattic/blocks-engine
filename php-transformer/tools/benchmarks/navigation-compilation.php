@@ -49,7 +49,8 @@ if ('--contract' === ($argv[1] ?? '')) {
     // runtime, even for text-only menus; blocks and navigation entities remain unchanged.
     // Re-pinned for #7216: editor presentation file rows drop the dead
     // per-file `scopes` and `template_part_slugs` aggregates.
-    if ('379d17d25841380994d5949c9d1820973f9d9a8e8f6713c116431971908ddb47' !== $hash) throw new RuntimeException('Generated fixture differs from pre-optimization blocks/site plan');
+    // Re-pinned for #7541: the archive path helper resolves captured terms and authors to their captured routes.
+    if ('3c350b5cf945099c86451ef4c6d8cf135c13f61b5ff25e4ef5f527f104e4552a' !== $hash) throw new RuntimeException('Generated fixture differs from pre-optimization blocks/site plan');
 } elseif (isset($argv[1])) {
     $encoded = json_encode($output, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
     if (is_file($argv[1]) && file_get_contents($argv[1]) !== $encoded) throw new RuntimeException('Compile output differs from baseline');
