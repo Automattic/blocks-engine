@@ -5,7 +5,9 @@ namespace Automattic\BlocksEngine\PhpTransformer\Support;
 
 use DOMComment;
 use DOMDocument;
+use DOMElement;
 use DOMProcessingInstruction;
+use DOMXPath;
 
 /**
  * Owns the UTF-8 HTML round trip through DOMDocument.
@@ -15,9 +17,16 @@ use DOMProcessingInstruction;
  * an `xml` processing instruction and libxml2 2.14+ as a bogus comment
  * (`<!--?xml encoding="UTF-8"-->`). Parsing removes those nodes at once, so
  * every caller gets a clean tree and saveHTML() never writes the hint back.
+ *
+ * Browsers keep a `<p>` inside an open heading (`<h2><p>Title</p></h2>`, as
+ * rich-text editors write headings), but libxml's HTML 4 parser closes the
+ * heading at the `<p>` start tag. Every parse here keeps the browser's tree,
+ * so a stage that parses and reserializes a page cannot split its headings.
  */
 final class HtmlSerialization
 {
+    private const HEADING_PARAGRAPH_MARKER = 'data-blocks-engine-heading-paragraph';
+
     /** A UTF-8 document parsed from HTML, with the implied html, body and doctype libxml adds. */
     public static function parseDocument(string $html): DOMDocument
     {
@@ -37,14 +46,84 @@ final class HtmlSerialization
      */
     private static function parse(string $html, int $options): DOMDocument
     {
+        $protected = self::protectHeadingParagraphs($html);
         $document = new DOMDocument('1.0', 'UTF-8');
         $previous = libxml_use_internal_errors(true);
-        $document->loadHTML('<?xml encoding="UTF-8">' . $html, $options | LIBXML_NONET);
+        $document->loadHTML('<?xml encoding="UTF-8">' . $protected, $options | LIBXML_NONET);
         libxml_clear_errors();
         libxml_use_internal_errors($previous);
         self::removeEncodingHints($document);
+        if ( $protected !== $html ) {
+            self::restoreHeadingParagraphs($document);
+        }
 
         return $document;
+    }
+
+    /**
+     * Carry each paragraph inside an open heading through libxml as a marked
+     * `<div>`, which libxml keeps inside the heading.
+     */
+    private static function protectHeadingParagraphs(string $html): string
+    {
+        if ( ! preg_match('/<h[1-6][\s>]/i', $html) || ! preg_match('/<p[\s>]/i', $html) ) {
+            return $html;
+        }
+        $heading = null;
+        $paragraphOpen = false;
+
+        return preg_replace_callback(
+            '/<!--.*?-->|<(script|style|textarea|title|xmp)\b[^>]*>.*?<\/\1\s*>|<(\/?)(h[1-6]|p)\b([^>]*)>/is',
+            static function (array $match) use (&$heading, &$paragraphOpen): string {
+                if ( ! isset($match[3]) || '' === $match[3] ) {
+                    return $match[0];
+                }
+                $closing = '/' === $match[2];
+                $tag = strtolower($match[3]);
+                if ( 'p' !== $tag ) {
+                    // Any heading tag ends the paragraph in the open heading;
+                    // a new heading also ends that heading, as in HTML.
+                    $prefix = $paragraphOpen ? '</div>' . ( $closing ? '' : '</' . $heading . '>' ) : '';
+                    $heading = $closing ? null : $tag;
+                    $paragraphOpen = false;
+                    return $prefix . $match[0];
+                }
+                if ( null === $heading ) {
+                    return $match[0];
+                }
+                if ( $closing ) {
+                    $wasOpen = $paragraphOpen;
+                    $paragraphOpen = false;
+                    return $wasOpen ? '</div>' : $match[0];
+                }
+                // A new paragraph start closes the open one, as in HTML.
+                $prefix = $paragraphOpen ? '</div>' : '';
+                $paragraphOpen = true;
+                return $prefix . '<div ' . self::HEADING_PARAGRAPH_MARKER . $match[4] . '>';
+            },
+            $html
+        ) ?? $html;
+    }
+
+    /** Turn the marked `<div>`s from protectHeadingParagraphs() back into `<p>` elements. */
+    private static function restoreHeadingParagraphs(DOMDocument $document): void
+    {
+        $marked = (new DOMXPath($document))->query('//div[@' . self::HEADING_PARAGRAPH_MARKER . ']');
+        foreach ( false === $marked ? array() : iterator_to_array($marked) as $div ) {
+            if ( ! $div instanceof DOMElement || null === $div->parentNode ) {
+                continue;
+            }
+            $paragraph = $document->createElement('p');
+            foreach ( iterator_to_array($div->attributes) as $attribute ) {
+                if ( self::HEADING_PARAGRAPH_MARKER !== $attribute->name ) {
+                    $paragraph->setAttribute($attribute->name, $attribute->value);
+                }
+            }
+            while ( null !== $div->firstChild ) {
+                $paragraph->appendChild($div->firstChild);
+            }
+            $div->parentNode->replaceChild($paragraph, $div);
+        }
     }
 
     /**
