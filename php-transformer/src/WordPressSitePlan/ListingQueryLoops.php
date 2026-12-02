@@ -794,6 +794,10 @@ final class ListingQueryLoops
         $titled = array();
         foreach ($cards as $cardIndex => $card) {
             $postIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($card['post']['canonical_block_markup']);
+            $paragraphs = array();
+            foreach ($postIndex->ranges() as $postRange) {
+                if (array() === $postIndex->children($postRange)) $paragraphs[] = ListingExcerptProjection::text(substr($postIndex->markup, $postRange['offset'], $postRange['length']));
+            }
             $slice = substr($markup, $card['offset'], $card['length']);
             $index = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($slice);
             foreach ($index->ranges() as $range) {
@@ -804,14 +808,17 @@ final class ListingQueryLoops
                 if ('paragraph' !== PostBlocks::sourceBlockName($leaf)) continue;
                 // A card that shows its description already has its excerpt.
                 if (ListingExcerptProjection::matches($leaf, $card['post'])) return null;
+                // Unlinked prose cut from the post's own text is its summary,
+                // even when its first declared description differs.
+                $cut = array() === $anchors && ListingExcerptProjection::isCutSummary($text, $card['post'], $paragraphs);
                 // The prose is the link itself, not text under a linked wrapper.
-                if ('' === $text || 1 !== preg_match('/<p\b[^>]*>\s*<a\b[^>]*>.*<\/a>\s*<\/p>/s', $leaf) || array_filter($anchors, static fn(array $anchor): bool => !self::hrefMatchesRoute($anchor['href'], $card['route']))) continue;
+                if (!$cut && ('' === $text || 1 !== preg_match('/<p\b[^>]*>\s*<a\b[^>]*>.*<\/a>\s*<\/p>/s', $leaf) || array_filter($anchors, static fn(array $anchor): bool => !self::hrefMatchesRoute($anchor['href'], $card['route'])))) continue;
                 $parent = $index->parent($range);
                 $slot = null === $parent ? '' : (string) (PostBlocks::sourceAttributes(substr($slice, $parent['offset'], $parent['length']))['className'] ?? '');
                 $kind = $this->classifyCardBlock($leaf, $card['post'], $card['route'], $postIndex, $sharedText);
                 if ('title' === $kind) $titled[$slot] = true;
                 // An excerpt may repeat a whole body paragraph verbatim.
-                if (in_array($kind, array('unbound', 'body'), true)) $slots[$slot][$cardIndex][] = $text;
+                if ($cut || in_array($kind, array('unbound', 'body'), true)) $slots[$slot][$cardIndex][] = $text;
             }
         }
         $slots = array_filter(array_diff_key($slots, $titled), static fn(array $texts): bool => count($texts) === count($cards) && !array_filter($texts, static fn(array $found): bool => 1 !== count($found)));
