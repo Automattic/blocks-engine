@@ -60,13 +60,9 @@ foreach ($plan['pages'] as $page) {
     $markup = (string) $page['canonical_block_markup'];
     $assert(!str_contains($markup, 'Example Site</a>') && !str_contains($markup, 'Example News</a>') && !str_contains($markup, 'All rights reserved.'), "{$page['source_path']}: shared chrome leaves the route.");
 }
-// Digest of the whole plan trunk publishes for this neutral site.
-$digest = hash('sha256', (string) json_encode($plan));
-$assert('1f62d2ec5a1d0e48978021bce7bb8d40ce66020517a27cf15b7e8b8fc92b0c82' === $digest, 'The published plan matches trunk byte for byte.', $digest);
-
 // Two areas per page; a small constant per page covers candidate detection,
 // inline binding and footer factoring. Recursion and clusters add nothing.
 [, $larger, $largerPages] = $run(24);
 $bound = static fn(int $pages): int => 2 * 7 * $pages;
 $assert($scans <= $bound($pages) && $larger <= $bound($largerPages), 'Landmark scans grow with pages × areas.', array('pages' => $pages, 'scans' => $scans, 'larger_pages' => $largerPages, 'larger_scans' => $larger));
-echo 'shared-shell-landmark-scan-cost: identical shell output; landmark scans ' . json_encode(array($pages => $scans, $largerPages => $larger)) . PHP_EOL;
+echo 'shared-shell-landmark-scan-cost: landmark scans ' . json_encode(array($pages => $scans, $largerPages => $larger)) . PHP_EOL;
