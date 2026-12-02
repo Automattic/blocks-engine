@@ -41,6 +41,7 @@ $requiredPaths = array(
     'docs/contracts/php-transformer-visual-parity-report.schema.json',
     'docs/contracts/visual-parity-report.md',
     'docs/contracts/wordpress-site-plan-v3.md',
+    'resources/editor/copy-to-clipboard/index.js',
     'resources/wordpress-latest-core-block-attributes.json',
     'resources/wordpress-latest-core-block-supports.json',
 );

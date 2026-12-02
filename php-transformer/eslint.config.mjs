@@ -14,4 +14,15 @@ export default [
             'valid-typeof': 'error',
         },
     },
+    {
+        // Preserve the extracted nowdoc verbatim; EditorScript binds the placeholder.
+        files: ['resources/editor/copy-to-clipboard/index.js'],
+        languageOptions: { globals: { __BLOCK_ATTRIBUTES__: 'readonly' } },
+        rules: {
+            'curly': 'off',
+            'no-nested-ternary': 'off',
+            'no-var': 'off',
+            'object-shorthand': 'off',
+        },
+    },
 ];
