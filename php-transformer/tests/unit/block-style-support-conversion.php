@@ -374,7 +374,7 @@ $assert(! isset($paintAttrs['style']['background-position']) && ! isset($paintAt
 
 // Style resolution moved to StyleResolver under #242.
 $styleResolverProperty = new ReflectionProperty(HtmlCompilation::class, 'styleResolver');
-$paintRules = $styleResolverProperty->getValue(new HtmlCompilation())->stylesheetAnalysis($paintCss)['static'];
+$paintRules = $styleResolverProperty->getValue(new HtmlCompilation())->stylesheetRuleAnalyzer()->stylesheetAnalysis($paintCss)['static'];
 $paintDeclarations = $paintRules[0]['declarations'] ?? array();
 
 $assert(($paintDeclarations['background'] ?? '') === 'radial-gradient(circle at 20% 10%,rgba(255,255,255,.9),rgba(255,255,255,0) 38%),linear-gradient(180deg,#fff,#f5efe4)', '42: radial and layered backgrounds survive safe CSS resolution', json_encode($paintDeclarations));

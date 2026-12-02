@@ -192,7 +192,7 @@ final class NavigationPatternContext
             $separator = $children[1];
             $glyph = $separator->textContent ?? '';
             if ('true' !== strtolower($separator->getAttribute('aria-hidden')) || $separator->getElementsByTagName('*')->length > 0 || '' === trim($glyph)) return;
-            $style = $this->styleResolver->safeVisualDeclarations($this->styleResolver->resolvedPresentationDeclarations($separator));
+            $style = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($this->styleResolver->resolvedPresentationDeclarations($separator));
             $current = array($glyph, $style);
             if (null !== $signature && $signature !== $current) return;
             $signature = $current;
@@ -203,7 +203,7 @@ final class NavigationPatternContext
         // CSS string escaping also handles whitespace and control characters;
         // never interpolate source text as raw CSS syntax.
         $content = '"' . preg_replace_callback('/["\\\\\x00-\x1f\x7f]/', static fn(array $m): string => '\\' . dechex(ord($m[0])) . ' ', $signature[0]) . '"';
-        $this->projectSourceToNativeTarget($separators[0], $target, 'content:' . $content . ';' . $this->styleResolver->cssDeclarationString($signature[1]));
+        $this->projectSourceToNativeTarget($separators[0], $target, 'content:' . $content . ';' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($signature[1]));
         foreach ($separators as $separator) {
             $this->recordInnerSubject($separator, $target);
         }
@@ -295,7 +295,7 @@ final class NavigationPatternContext
             $properties += $this->styleResolver->inlineStyle()->consumedInlineCustomProperties($node);
         }
         $properties = array_intersect_key($this->styleResolver->cascade->customProperties($element), $properties);
-        return $this->styleResolver->cssDeclarationString($properties) . (array() === $properties ? '' : ';') . $style;
+        return $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($properties) . (array() === $properties ? '' : ';') . $style;
     }
 
     public function ownsLabelTypography(DOMElement $element): bool
@@ -1518,11 +1518,11 @@ final class NavigationPatternContext
                     $value = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, $property, true, $conditions);
                     if ('' !== $value) $typography[$property] = $value;
                 }
-                $typography = $this->styleResolver->safeVisualDeclarations($typography);
+                $typography = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($typography);
                 if (array() !== $typography) {
                     $this->session->generatedSupportStylesheetState()->registerNavigationEditorTypography(
                         $this->navigationSubjectMarker($anchor, 'anchor'),
-                        $this->styleResolver->cssDeclarationString($typography),
+                        $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($typography),
                         $conditions
                     );
                 }
@@ -1884,7 +1884,7 @@ final class NavigationPatternContext
             $width = $expanded['breakpoint'];
             $source = $expanded['source'];
             $properties = array('background', 'background-color', 'color', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'font-family', 'font-size', 'font-weight', 'line-height', 'text-align', 'text-decoration', 'border', 'border-radius');
-            $declarations = fn (array $values): string => $this->styleResolver->cssDeclarationString($values);
+            $declarations = fn (array $values): string => $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($values);
             $css = $host . '{display:flex!important;flex-direction:column!important;align-items:stretch!important;'
                 . $declarations($this->styleResolver->authorViewport->atViewport($source, $properties, $width)) . '}'
                 . $host . ' .wp-block-navigation__container{display:flex!important;flex-direction:column!important;align-items:stretch!important;width:100%}'
@@ -2390,9 +2390,9 @@ final class NavigationPatternContext
                     $declarations[ $property ] = $this->navigationProjectionValue($values[0]);
                 }
             }
-            $declarations = $this->styleResolver->safeVisualDeclarations($declarations);
+            $declarations = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($declarations);
             if ( array() !== $declarations ) {
-                $variants[] = array( 'conditions' => $conditions, 'declarations' => $this->styleResolver->cssDeclarationString($declarations) );
+                $variants[] = array( 'conditions' => $conditions, 'declarations' => $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations) );
             }
         }
 

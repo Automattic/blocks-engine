@@ -206,7 +206,7 @@ final class DisclosureControlPresentation
      */
     public function accordionItemBox(DOMElement $item): array
     {
-        $declarations = $this->styles->safeVisualDeclarations($this->styles->resolvedPresentationDeclarations($item));
+        $declarations = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations($this->styles->resolvedPresentationDeclarations($item));
         $box = array();
         foreach ( $declarations as $property => $value ) {
             if ( ! preg_match('/^(?:padding|border)(?:-(?:top|right|bottom|left))?(?:-(?:width|style|color))?$/', $property) ) {
@@ -284,7 +284,7 @@ final class DisclosureControlPresentation
         $carrierDeclarations = $hasContentCarrier
             ? SourceDeclarations::parse($this->disclosureControlCarriedCss($control, true, true))
             : array();
-        $carrierCss = $this->styles->cssDeclarationString(array_filter(
+        $carrierCss = $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(array_filter(
             $carrierDeclarations,
             static fn (string $property): bool => (bool) preg_match('/^(?:color|font(?:-[a-z-]+)?|letter-spacing|line-height|text-align|text-transform)$/', $property),
             ARRAY_FILTER_USE_KEY
@@ -297,7 +297,7 @@ final class DisclosureControlPresentation
         }
         $conditionalPresentation = $this->conditionalPresentation($control, $isSummary);
         $titleCss = str_starts_with($prefix, 'blocks-engine-accordion-toggle-')
-            ? $this->styles->cssDeclarationString($this->disclosureSummaryLabelTypography($control)) : '';
+            ? $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($this->disclosureSummaryLabelTypography($control)) : '';
         if ( '' !== $titleCss && in_array($this->styles->resolvedPresentationDeclarations($control)['display'] ?? '', array('flex', 'inline-flex'), true) ) {
             // The retained source label was a flex item. Core's extra title
             // span must not turn it into inline text and change its wrapping.
@@ -367,7 +367,7 @@ final class DisclosureControlPresentation
         $isPadding = static fn (string $property): bool => 1 === preg_match('/^padding(?:-[a-z-]+)?$/', $property);
         $hasPadding = array() !== array_filter(array_keys($carried), $isPadding);
         if ( ! $hasPadding && $row instanceof DOMElement && ! $row->isSameNode($control) ) {
-            foreach ( $this->styles->safeVisualDeclarations($this->styles->resolvedPresentationDeclarations($row)) as $property => $value ) {
+            foreach ( $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations($this->styles->resolvedPresentationDeclarations($row)) as $property => $value ) {
                 if ( $isPadding($property) ) {
                     $carried[$property] = $value;
                     $hasPadding = true;
@@ -382,7 +382,7 @@ final class DisclosureControlPresentation
             $box = array_merge($box, $this->accordionIconRowLayout($iconSource));
         }
 
-        return $this->styles->cssDeclarationString(array_merge($box, $carried));
+        return $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge($box, $carried));
     }
 
     /**
@@ -418,7 +418,7 @@ final class DisclosureControlPresentation
             }
         }
 
-        return $this->styles->safeVisualDeclarations($layout);
+        return $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations($layout);
     }
 
     /** Core owns the icon span; carry matching text-icon geometry or passive SVG artwork.
@@ -434,9 +434,9 @@ final class DisclosureControlPresentation
             // glyph with an intrinsic box must not acquire that minimum height.
             foreach ( $control->getElementsByTagName('span') as $span ) {
                 if ( 'true' !== $span->getAttribute('aria-hidden') || '+' !== trim($span->textContent) ) continue;
-                $declarations = $this->styles->safeVisualDeclarations($this->styles->resolvedPresentationDeclarations($span));
+                $declarations = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations($this->styles->resolvedPresentationDeclarations($span));
                 $box = array_intersect_key($declarations, array_flip(array('width', 'height', 'min-width', 'min-height', 'font-size', 'line-height')));
-                $css = $this->styles->cssDeclarationString(array_merge(array('width' => 'auto', 'height' => 'auto'), $box));
+                $css = $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge(array('width' => 'auto', 'height' => 'auto'), $box));
                 return array('closed' => $css, 'open' => $css);
             }
         }
@@ -462,20 +462,20 @@ final class DisclosureControlPresentation
         $color = (string) ($declarations['color'] ?? $this->styles->typography()->authoredInheritedPropertyWinner($svg, 'color'));
         if ( '' !== $color ) {
             $color = $this->styles->customProperties->resolve($color, $svg);
-            $paint = $this->styles->safeVisualDeclarations(array('color' => $color));
+            $paint = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations(array('color' => $color));
             $inline = array_merge($inline, $paint);
         }
-        $clone->setAttribute('style', $this->styles->cssDeclarationString($inline));
+        $clone->setAttribute('style', $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($inline));
         // Producer state annotations describe the capture, not the artwork.
         foreach ( iterator_to_array($clone->attributes) as $attribute ) {
             if ( str_starts_with($attribute->nodeName, CaptureEvidence::ATTRIBUTE_PREFIX) ) $clone->removeAttribute($attribute->nodeName);
         }
         $markup = SvgMaterializer::ensureSvgImageNamespace($this->svg->inlineSvgMarkup($clone));
         if ( ! SourceDom::isSafeSvgContent($markup) ) return array();
-        $base = $this->styles->cssDeclarationString($dimensions)
+        $base = $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($dimensions)
             . ';display:inline-block;flex-shrink:0;font-size:0;line-height:0;transform:none;rotate:none'
             . ';background-image:url("data:image/svg+xml,' . rawurlencode($markup) . '");background-repeat:no-repeat;background-position:center;background-size:contain';
-        $stateCss = fn (array $values): string => $this->styles->cssDeclarationString(array_merge(
+        $stateCss = fn (array $values): string => $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge(
             array('transform' => 'none', 'rotate' => 'none'),
             array_intersect_key($values, array_flip(array('transform', 'rotate', 'transform-origin', 'translate', 'scale', 'opacity', 'transition-property', 'transition-duration', 'transition-timing-function', 'transition-delay')))
         ));
@@ -520,7 +520,7 @@ final class DisclosureControlPresentation
     private function disclosureControlCarriedCss(DOMElement $control, bool $displayIsConditional = false, bool $carrySummaryLayout = false, bool $preserveReferenceDisplay = false): string
     {
         $summary = $control;
-        $declarations = $this->styles->safeVisualDeclarations(
+        $declarations = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations(
             $this->styles->resolvedPresentationDeclarations($summary)
         );
         // core renders `<summary>` with no box of its own, so the toggle's own
@@ -584,7 +584,7 @@ final class DisclosureControlPresentation
             }
         }
 
-        return $this->styles->cssDeclarationString($carried);
+        return $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($carried);
     }
 
     private function summaryHasContentCarrier(DOMElement $summary): bool
@@ -611,11 +611,11 @@ final class DisclosureControlPresentation
         }
         foreach ( $properties as $property ) {
             foreach ( $this->styles->conditionalStyle()->declaredPresentation($control, $property)->conditional() as $condition => $value ) {
-                $declarations = $this->styles->safeVisualDeclarations(array($property => $this->styles->customProperties->resolve($value, $control)));
+                $declarations = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations(array($property => $this->styles->customProperties->resolve($value, $control)));
                 $rules[$condition] = array_merge($rules[$condition] ?? array(), $declarations);
             }
         }
-        return array_map($this->styles->cssDeclarationString(...), $rules);
+        return array_map($this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(...), $rules);
     }
 
     /**
@@ -641,7 +641,7 @@ final class DisclosureControlPresentation
             return array();
         }
 
-        $declarations = $this->styles->safeVisualDeclarations(
+        $declarations = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations(
             $this->styles->resolvedPresentationDeclarations($label)
         );
 

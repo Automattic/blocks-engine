@@ -560,7 +560,7 @@ final class NavigationStyleProjector
                 || str_starts_with($name, 'grid-column'),
             ARRAY_FILTER_USE_KEY
         );
-        return $this->styleResolver->cssDeclarationString($placement);
+        return $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($placement);
     }
 
     /**
@@ -678,7 +678,7 @@ final class NavigationStyleProjector
             foreach ( array( 'top', 'right', 'bottom', 'left' ) as $side ) {
                 $property = 'padding-' . $side;
                 $value = trim((string) ($padding[$side] ?? ''));
-                $safe = $this->styleResolver->safeVisualDeclarations(SourceDeclarations::parse($property . ':' . $value));
+                $safe = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations(SourceDeclarations::parse($property . ':' . $value));
                 if ( '' !== $value
                     && ($safe[$property] ?? null) === $value
                     && ! $this->navigationDeclarationIsImportant($value)
@@ -1173,7 +1173,7 @@ final class NavigationStyleProjector
         $rules = array();
         $order = 0;
         foreach ( $this->session->authorStyleAnalysis()->styleRules() as $authorRule ) {
-            $declarations = $this->styleResolver->safeVisualDeclarations(
+            $declarations = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations(
                 ArrayField::array($authorRule, 'declarations')
             );
             if ( array() === $declarations ) {
@@ -1318,7 +1318,7 @@ final class NavigationStyleProjector
             }
 
             if ( array() === ($candidate['conditions'] ?? array()) && '' === ($candidate['pseudo'] ?? '') ) {
-                $inline = $this->styleResolver->safeVisualDeclarations(SourceDeclarations::inline($anchor));
+                $inline = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations(SourceDeclarations::inline($anchor));
                 if ( array_key_exists($property, $inline) ) {
                     $entry = array(
                         'id' => -1,
@@ -1504,7 +1504,7 @@ final class NavigationStyleProjector
                 return null;
             }
 
-            $itemDeclarations = $this->styleResolver->safeVisualDeclarations(
+            $itemDeclarations = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations(
                 SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($item))
             );
             foreach ( $itemDeclarations as $itemProperty => $_itemValue ) {
@@ -1559,7 +1559,7 @@ final class NavigationStyleProjector
                 return null;
             }
 
-            $wrapperDeclarations = $this->styleResolver->safeVisualDeclarations(
+            $wrapperDeclarations = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations(
                 SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($node))
             );
             foreach ( $wrapperDeclarations as $wrapperProperty => $wrapperValue ) {

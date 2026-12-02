@@ -738,7 +738,7 @@ final class AuthorStylesheetProjector
         // Keep the normal bridge defaults, then the authored replaced-box
         // declarations at this rule's cascade position. Do not promote them
         // above SvgMaterializer's inline-geometry carrier or replay SVG paint.
-        $svgLeafDeclarations = $this->styleResolver->cssDeclarationString(array_diff_key($this->imageApplicableSvgDeclarations($declarations), $svgFigureBox));
+        $svgLeafDeclarations = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString(array_diff_key($this->imageApplicableSvgDeclarations($declarations), $svgFigureBox));
         $svgImageRule = '' === $svgImagePrelude
             ? ''
             : $svgImagePrelude . '{' . $this->imageProjectionBridgeDeclarations($declarations, true, ! $this->everySubjectStaysOnImage($prelude, $context)) . ('' === $svgLeafDeclarations ? '' : ';' . $svgLeafDeclarations) . '}'
@@ -763,10 +763,10 @@ final class AuthorStylesheetProjector
         }
 
         $inner = array_diff_key($declarations, $margins, $svgLeaf['owned']);
-        $rules = '' === $this->styleResolver->cssDeclarationString($inner)
+        $rules = '' === $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($inner)
             ? ''
-            : $this->rewriteStyleRule($prelude, $this->styleResolver->cssDeclarationString($inner), $context, $inConditional);
-        $carrierReset = $this->buttonCarrierMarginReset($this->styleResolver->cssDeclarationString($margins));
+            : $this->rewriteStyleRule($prelude, $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($inner), $context, $inConditional);
+        $carrierReset = $this->buttonCarrierMarginReset($this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($margins));
         $carrierPrelude = '' === $carrierReset ? '' : $this->buttonCarrierResetPrelude($prelude, $context);
         if ( '' !== $carrierPrelude ) {
             $rules .= $carrierPrelude . '{' . $carrierReset . '}';
@@ -793,7 +793,7 @@ final class AuthorStylesheetProjector
         $marginRules = '';
         $marginVariables = self::referencedCustomProperties($margins, $declarations);
         foreach ( $marginGroups as $marginPrelude => $marginDeclarations ) {
-            $marginCss = $this->styleResolver->cssDeclarationString($marginDeclarations);
+            $marginCss = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($marginDeclarations);
             [ $carriers, $others ] = array() === $marginVariables ? array( array(), array() ) : self::partitionButtonCarrierArms($marginPrelude);
             if ( array() === $carriers ) {
                 $marginRules .= $marginPrelude . '{' . $marginCss . '}';
@@ -809,7 +809,7 @@ final class AuthorStylesheetProjector
             if ( array() !== $others ) {
                 $marginRules .= implode(',', $others) . '{' . $marginCss . '}';
             }
-            $marginRules .= implode(',', $carriers) . '{' . $this->styleResolver->cssDeclarationString($marginVariables) . ';' . $marginCss . '}';
+            $marginRules .= implode(',', $carriers) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($marginVariables) . ';' . $marginCss . '}';
         }
         $css = $rules
             . $marginRules
@@ -910,8 +910,8 @@ final class AuthorStylesheetProjector
             }
         }
         $cellTargets = array_diff(array_unique($cellTargets), $targets);
-        return (array() === $targets ? '' : implode(',', array_unique($targets)) . '{' . $this->styleResolver->cssDeclarationString($lifted) . '}')
-            . (array() === $cellTargets ? '' : implode(',', $cellTargets) . '{' . $this->styleResolver->cssDeclarationString(array('display' => $declarations['display'])) . '}');
+        return (array() === $targets ? '' : implode(',', array_unique($targets)) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($lifted) . '}')
+            . (array() === $cellTargets ? '' : implode(',', $cellTargets) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString(array('display' => $declarations['display'])) . '}');
     }
 
     /** Whether an emitted core/navigation root carries every class of a class compound (`.a.b`). */
@@ -1176,7 +1176,7 @@ final class AuthorStylesheetProjector
         $scope = ':where(.wp-block-separator):not(.' . $context->authorStyles->classSpecificityShim() . ')';
 
         return implode(',', array_map(static fn (string $selector): string => trim($selector) . $scope, $projected))
-            . '{' . $this->styleResolver->cssDeclarationString($borders) . '}';
+            . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($borders) . '}';
     }
 
     /** @param array<string, string> $margins */
@@ -1209,7 +1209,7 @@ final class AuthorStylesheetProjector
                     continue;
                 }
                 $target = $this->selectors->projectSemanticLeafSelector($selector, $parsed, $marker, $context);
-                $rules[] = $target . ':not(.' . $context->authorStyles->classSpecificityShim() . '){' . $this->styleResolver->cssDeclarationString($vertical) . '}';
+                $rules[] = $target . ':not(.' . $context->authorStyles->classSpecificityShim() . '){' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($vertical) . '}';
                 // The inner table remains the horizontal-margin and border owner.
                 $rules[] = '.' . $marker . '>table{margin-block:0!important}';
             }
@@ -1377,8 +1377,8 @@ final class AuthorStylesheetProjector
                 static fn (string $selector): string => $selector . ':not(.blocks-engine-authored-carousel__track)',
                 CssStylesheetTransformer::splitSelectorList($projectedPrelude) ?? array()
             );
-            return (array() === $static || '' === $projectedPrelude ? '' : $projectedPrelude . '{' . $this->styleResolver->cssDeclarationString($static) . '}')
-                . (array() === $motionSelectors ? '' : implode(',', $motionSelectors) . '{' . $this->styleResolver->cssDeclarationString($motion) . '}');
+            return (array() === $static || '' === $projectedPrelude ? '' : $projectedPrelude . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($static) . '}')
+                . (array() === $motionSelectors ? '' : implode(',', $motionSelectors) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($motion) . '}');
         }
         if ( $inConditional ) {
             $projectedPrelude = $this->withoutMergedDeviceNavigationHide($prelude, $projectedPrelude, $body, $context);
@@ -2394,10 +2394,10 @@ final class AuthorStylesheetProjector
         $others = array_diff_key($placement, $margins);
         $originalRules = '';
         if ( array() !== $margins ) {
-            $originalRules .= implode(',', $guard($this->marginShimmedSelectors(array_map('trim', $original), $context))) . '{' . $this->styleResolver->cssDeclarationString($margins) . '}';
+            $originalRules .= implode(',', $guard($this->marginShimmedSelectors(array_map('trim', $original), $context))) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($margins) . '}';
         }
         if ( array() !== $others ) {
-            $originalRules .= implode(',', $guard($original)) . '{' . $this->styleResolver->cssDeclarationString($others) . '}';
+            $originalRules .= implode(',', $guard($original)) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($others) . '}';
         }
         $leaves = array();
         foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
@@ -2409,7 +2409,7 @@ final class AuthorStylesheetProjector
                 $leaves[] = ':where(' . $leaf . ')' . $this->selectors->selectorSpecificityShims($parsed, $context, true);
             }
         }
-        $placed = $this->styleResolver->cssDeclarationString($placement);
+        $placed = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($placement);
         return array(
             'body' => implode(';', $retained),
             'rules' => $originalRules . implode(',', $leaves) . '{' . $placed . '}',
@@ -2517,7 +2517,7 @@ final class AuthorStylesheetProjector
             return '';
         }
 
-        $css = array() === $bodySelectors ? '' : implode(',', $bodySelectors) . '{' . $this->styleResolver->cssDeclarationString($declarations) . '}';
+        $css = array() === $bodySelectors ? '' : implode(',', $bodySelectors) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations) . '}';
         if (array() === $rootSelectors) {
             return $css;
         }
@@ -2540,8 +2540,8 @@ final class AuthorStylesheetProjector
             static fn (string $name): bool => str_starts_with($name, '--'),
             ARRAY_FILTER_USE_KEY
         );
-        $default = $this->styleResolver->cssDeclarationString(array_diff_key($declarations, $tokens));
-        $carrier = $this->styleResolver->cssDeclarationString($tokens);
+        $default = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString(array_diff_key($declarations, $tokens));
+        $carrier = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($tokens);
         $carrierSelectors = implode(',', $rootSelectors);
         $defaultSelectors = implode(',', array_map(
             static fn (string $selector): string => $selector . ' .editor-styles-wrapper',
@@ -2731,7 +2731,7 @@ final class AuthorStylesheetProjector
             return false;
         }
         for ( $parent = $element->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
-            $declarations = SourceDeclarations::parse($this->styleResolver->mediaTextPresentationStyle($parent));
+            $declarations = SourceDeclarations::parse($this->styleResolver->mediaTextPresentation()->mediaTextPresentationStyle($parent));
             if ( in_array(CssValueInspector::declared($declarations, 'display'), array( 'flex', 'grid' ), true)
                 && $this->hasMediaTextBranches($parent, $element) ) {
                 return true;
@@ -2878,7 +2878,7 @@ final class AuthorStylesheetProjector
         return array(
             'body' => implode(';', $retained),
             'owned' => $owned,
-            'rules' => array() === $guarded ? '' : implode(',', $original) . '{' . $this->styleResolver->cssDeclarationString($guarded) . '}',
+            'rules' => array() === $guarded ? '' : implode(',', $original) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($guarded) . '}',
         );
     }
 
@@ -3076,7 +3076,7 @@ final class AuthorStylesheetProjector
                 || ( $ownsPositioning && NativeImageLeafPresentation::isPositioningProperty($property) ), ARRAY_FILTER_USE_KEY);
             if ( array() !== $box ) {
                 $rule .= str_replace('.wp-block-image', '.wp-block-image:where(.' . $figure . ')', $imagePrelude)
-                    . '{' . $this->styleResolver->cssDeclarationString($box) . '}';
+                    . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($box) . '}';
             }
         }
 
@@ -3295,7 +3295,7 @@ final class AuthorStylesheetProjector
             $target = $this->selectors->projectParagraphCarrierChildSelector($selector, $parsed, $context, true);
             if ( null !== $target ) $targets[] = $this->selectors->rewriteSourceTagTypes($target, CssSelectorMatcher::parse($target), $context);
         }
-        return array() === $targets ? '' : implode(',', array_unique($targets)) . '{' . $this->styleResolver->cssDeclarationString($placement) . '}';
+        return array() === $targets ? '' : implode(',', array_unique($targets)) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($placement) . '}';
     }
 
     /**
@@ -3333,7 +3333,7 @@ final class AuthorStylesheetProjector
                 $rendered = '' === $display ? $box : array('display' => $display) + $box;
                 if ('' !== $packing && $this->packsInlineItems($element)) $rendered['justify-content'] = $packing;
                 if (array() === $rendered) continue;
-                $groups[$this->styleResolver->cssDeclarationString($rendered)][] = ':root ' . $target . $this->selectors->selectorSpecificityShims($parsed, $context) . $suffix;
+                $groups[$this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($rendered)][] = ':root ' . $target . $this->selectors->selectorSpecificityShims($parsed, $context) . $suffix;
             }
         }
         $rules = '';
@@ -3525,7 +3525,7 @@ final class AuthorStylesheetProjector
             }
         }
 
-        return array() === $targets ? '' : implode(',', array_unique($targets)) . '{' . $this->styleResolver->cssDeclarationString($item) . '}';
+        return array() === $targets ? '' : implode(',', array_unique($targets)) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($item) . '}';
     }
 
     /** One spelling for the initial value, so a reset restating it compares equal to no statement. */

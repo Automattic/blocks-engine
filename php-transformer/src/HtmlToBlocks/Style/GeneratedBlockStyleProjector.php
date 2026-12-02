@@ -541,7 +541,7 @@ final class GeneratedBlockStyleProjector
                     $inlineLayout
                 );
                 $inlineLayout = array_map(fn (string $value): string => $this->styleResolver->customProperties->resolve($value, $sourceControl), $inlineLayout);
-                $inlineLayout = $this->styleResolver->safeVisualDeclarations($inlineLayout);
+                $inlineLayout = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($inlineLayout);
             }
             foreach ( $inlineLayout as $property => $value ) {
                 $declarations[] = $property . ':' . CssValueInspector::withoutImportant($value) . '!important';

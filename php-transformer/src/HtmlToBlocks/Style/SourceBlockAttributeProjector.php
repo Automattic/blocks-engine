@@ -1015,7 +1015,7 @@ final class SourceBlockAttributeProjector
                                 $childStyle = array_replace($this->styleResolver->cascade->declarations($child), SourceDeclarations::parse($this->styleResolver->mergedPresentationStyle($child)));
                                 if ( in_array(CssValueInspector::declared($childStyle, 'display'), array( 'flex', 'inline-flex' ), true) ) {
                                     $paint = array_replace($childStyle, $this->styleResolver->conditionalStyle()->authoredControlPresentation($child, array( 'box-sizing', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' ))[''] ?? array());
-                                    $paint = SourceDeclarations::parse($this->styleResolver->cssDeclarationString($paint));
+                                    $paint = SourceDeclarations::parse($this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($paint));
                                     break;
                                 }
                                 $candidate = $child;
@@ -1406,7 +1406,7 @@ final class SourceBlockAttributeProjector
         if ( array() === $declarations ) {
             return $attrs;
         }
-        $css = $this->styleResolver->cssDeclarationString($declarations);
+        $css = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations);
         $className = self::SYNTHETIC_HEADER_ANCHOR_CLASS_PREFIX . substr(hash('sha256', $css), 0, 16);
         $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $className);
         $generatedStyles->registerSyntheticHeaderAnchor($className, 'p.' . $className . '>a{' . $css . '}');

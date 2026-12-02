@@ -163,7 +163,7 @@ final class ButtonPatternContext
             $declarations['border-radius'] = '0px';
         }
 
-        return $this->styleResolver->cssDeclarationString($this->styleResolver->resolvedPresentationDeclarations(
+        return $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($this->styleResolver->resolvedPresentationDeclarations(
             $element,
             $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($element, $declarations),
             true
