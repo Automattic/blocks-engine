@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RichTextRoundTrip;
 use DOMElement;
 
 final class TableClassificationPolicy
@@ -42,6 +43,25 @@ final class TableClassificationPolicy
             'representable'  => true,
             'signals'        => $signals,
         );
+    }
+
+    /**
+     * core/table saves each cell as RichText. A cell holding markup RichText
+     * drops, such as a bare `<hr>`, saves differently from what was stored, so
+     * the editor flags the table invalid (a spanned cell has no deprecated save
+     * to fall back on). Layout lowerings own their cells' blocks and need not ask.
+     */
+    public function cellsRoundTripRichText(DOMElement $table): bool
+    {
+        foreach ( $this->rowsForTable($table) as $row ) {
+            foreach ( $this->cellsForRow($row) as $cell ) {
+                if ( ! RichTextRoundTrip::keepsContent(SourceDom::canonicalizedSerializationClone($cell)) ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
