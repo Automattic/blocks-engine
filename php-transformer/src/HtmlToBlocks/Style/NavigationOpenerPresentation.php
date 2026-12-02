@@ -62,7 +62,7 @@ final class NavigationOpenerPresentation
         if (0 === $control->childElementCount && preg_match('/^[\x{2630}\x{2261}][\x{FE0E}\x{FE0F}]?$/u', $text)
             && in_array(CssValueInspector::withoutImportant($glyphStyle['border'] ?? ''), array('0', '0px', 'none'), true)
             && '' !== CssValueInspector::withoutImportant($glyphStyle['font-size'] ?? '')) {
-            $button = $this->styles->authoredControlPresentation($control, array('box-sizing', 'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border', 'border-width', 'border-style', 'border-color', 'border-radius', 'background', 'background-color', 'color', 'font', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'transform', 'transform-origin', 'translate', 'rotate', 'scale'));
+            $button = $this->styles->conditionalStyle()->authoredControlPresentation($control, array('box-sizing', 'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border', 'border-width', 'border-style', 'border-color', 'border-radius', 'background', 'background-color', 'color', 'font', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'transform', 'transform-origin', 'translate', 'rotate', 'scale'));
             return array('artwork' => '', 'text' => $text, 'button' => $button, 'icon' => array());
         }
         // One visible passive SVG is a proven visual control. Accessible
@@ -78,15 +78,15 @@ final class NavigationOpenerPresentation
         $markup = ($this->svgMarkup)($svg);
         if ('' === $markup || !SourceDom::isSafeSvgContent($markup)) return null;
         $box = array('box-sizing', 'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-inline', 'margin-inline-start', 'margin-inline-end', 'border', 'border-width', 'border-style', 'border-color', 'border-radius', 'background', 'background-color', 'color', 'display', 'align-items', 'justify-content', 'transform', 'transform-origin', 'translate', 'rotate', 'scale');
-        $button = $this->styles->authoredControlPresentation($control, $box);
+        $button = $this->styles->conditionalStyle()->authoredControlPresentation($control, $box);
         $paint = array('fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin');
-        $icon = $this->styles->authoredControlPresentation($svg, array_merge($box, $paint));
+        $icon = $this->styles->conditionalStyle()->authoredControlPresentation($svg, array_merge($box, $paint));
         $icon[''] ??= array();
         // A wrapped SVG's intrinsic attributes need not describe its painted
         // box: its wrapper can size it through inherited tokens or percentages.
         if (!$svg->parentNode->isSameNode($control)) {
             for ($wrapper = $svg->parentNode; $wrapper instanceof DOMElement && !$wrapper->isSameNode($control); $wrapper = $wrapper->parentNode) {
-                $dimensions = $this->styles->authoredControlPresentation($wrapper, array('width', 'height'));
+                $dimensions = $this->styles->conditionalStyle()->authoredControlPresentation($wrapper, array('width', 'height'));
                 foreach ($dimensions as $condition => $values) {
                     foreach ($values as $property => $value) {
                         $value = $this->styles->customProperties->resolveAtViewport($value, $wrapper, StyleResolver::MOBILE_REFERENCE_WIDTH);
@@ -188,7 +188,7 @@ final class NavigationOpenerPresentation
         }
         if (count($bars) < 2 || count($bars) > 3 || $boxWidth <= 0) return null;
         $artwork = '<svg xmlns="http://www.w3.org/2000/svg" width="' . $boxWidth . '" height="' . $boxHeight . '" viewBox="0 0 ' . $boxWidth . ' ' . $boxHeight . '" aria-hidden="true">' . implode('', $bars) . '</svg>';
-        $button = $this->styles->authoredControlPresentation($control, array('width', 'height', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'background', 'background-color', 'border', 'box-sizing'));
+        $button = $this->styles->conditionalStyle()->authoredControlPresentation($control, array('width', 'height', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'background', 'background-color', 'border', 'box-sizing'));
         return array('artwork' => $artwork, 'button' => $button, 'icon' => array('' => array('width' => $boxWidth . 'px', 'height' => $boxHeight . 'px', 'fill' => 'none')));
     }
 
@@ -209,7 +209,7 @@ final class NavigationOpenerPresentation
         $inherited = array_filter($rules[''] ?? array(), static fn (string $value, string $property): bool => 'inherit' === strtolower(trim(CssValueInspector::withoutImportant($value))) && ('font' === $property || isset($defaults[$property])), ARRAY_FILTER_USE_BOTH);
         if (array() !== $inherited) {
             for ($ancestor = $parent; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
-                foreach ($this->styles->authoredControlPresentation($ancestor, array_merge(array('font'), array_keys($defaults))) as $key => $declarations) {
+                foreach ($this->styles->conditionalStyle()->authoredControlPresentation($ancestor, array_merge(array('font'), array_keys($defaults))) as $key => $declarations) {
                     if ('' !== $key && array() !== $declarations) $rules[$key] = array_replace($inherited, $rules[$key] ?? array());
                 }
             }

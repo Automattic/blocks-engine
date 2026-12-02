@@ -1916,7 +1916,7 @@ JS;
     private function thumbnailVisibility(array $thumbnailGeometry, array $pagerItems, DOMElement $element, StyleResolver $styleResolver, HtmlTransformerSession $session): array
     {
         for ( $node = $this->commonAncestor($pagerItems); $node instanceof DOMElement && ! $node->isSameNode($element); $node = $node->parentNode ) {
-            $breakpoint = $styleResolver->displayHiddenBelow($node);
+            $breakpoint = $styleResolver->conditionalStyle()->displayHiddenBelow($node);
             if ( null !== $breakpoint ) {
                 $thumbnailGeometry['thumbnailsHiddenBelow'] = max($thumbnailGeometry['thumbnailsHiddenBelow'] ?? 0, $breakpoint);
             }
@@ -2891,7 +2891,7 @@ JS;
         $resolved = $styleResolver->structuralPresentationDeclarations($control);
         $result = array();
         foreach (array('width' => 'width', 'height' => 'height', 'padding' => 'padding', 'border' => 'border', 'border-radius' => 'border-radius', 'background' => 'background', 'background-color' => 'background-color', 'color' => 'color', 'font' => 'font') as $property => $key) {
-            if ($styleResolver->hasConditionalStyleFamily($control, ResponsivePropertyFamily::of($property))) {
+            if ($styleResolver->conditionalStyle()->hasConditionalStyleFamily($control, ResponsivePropertyFamily::of($property))) {
                 continue;
             }
             $value = trim((string) ($resolved[$property] ?? ''));
@@ -2911,7 +2911,7 @@ JS;
      */
     private function sourceControlOrientation(DOMElement $control, StyleResolver $styleResolver): array
     {
-        $transforms = $styleResolver->authoredControlPresentation($control, array('transform', 'translate', 'rotate', 'scale'));
+        $transforms = $styleResolver->conditionalStyle()->authoredControlPresentation($control, array('transform', 'translate', 'rotate', 'scale'));
         foreach ($transforms as $declarations) {
             foreach (array('translate', 'rotate', 'scale') as $property) {
                 if (isset($declarations[$property]) && 'none' !== trim($declarations[$property])) {
@@ -3328,13 +3328,13 @@ JS;
      */
     private function ownsAuthoredSlideBox(DOMElement $item, StyleResolver $styleResolver): bool
     {
-        return '' !== trim($item->textContent ?? '') && array() !== $styleResolver->authorDeclaredValuesAtAnyViewport($item, array('width', 'max-width', 'flex-basis'));
+        return '' !== trim($item->textContent ?? '') && array() !== $styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($item, array('width', 'max-width', 'flex-basis'));
     }
 
     /** Preserve authored responsive image holders below the runtime slide. */
     private function imageSlideContainers(array $imageBlock, DOMElement $image, DOMElement $item, StyleResolver $styleResolver, SourceBlockCreator $createBlock): array
     {
-        $positions = $styleResolver->authorDeclaredValuesAtAnyViewport($image, array('position'))['position'] ?? array();
+        $positions = $styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($image, array('position'))['position'] ?? array();
         $outOfFlow = in_array('absolute', array_map(static fn (string $value): string => strtolower(trim(CssValueInspector::withoutImportant($value))), $positions), true);
         $containers = array();
         for ( $node = $image->parentNode; $node instanceof DOMElement && $node !== $item; $node = $node->parentNode ) {
@@ -3359,7 +3359,7 @@ JS;
             // A responsive crop holder owns the image even when all of its
             // geometry is conditional. Recognize it at any viewport; the
             // preserved source classes keep those conditions stylesheet-owned.
-            $geometry = $styleResolver->authorDeclaredValuesAtAnyViewport($container, array('width', 'max-width', 'height', 'min-height', 'aspect-ratio', 'padding', 'padding-top', 'padding-bottom', 'position'));
+            $geometry = $styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($container, array('width', 'max-width', 'height', 'min-height', 'aspect-ratio', 'padding', 'padding-top', 'padding-bottom', 'position'));
             if ( array() === $geometry ) {
                 continue;
             }

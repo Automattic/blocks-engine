@@ -325,7 +325,7 @@ final class AuthorStylesheetMaterialization
             return false;
         };
         return $paints($html) && ! $paints($body)
-            && array() === $this->styleResolver->conditionalAuthorDeclaredPropertyValues($body, $properties);
+            && array() === $this->styleResolver->conditionalStyle()->conditionalAuthorDeclaredPropertyValues($body, $properties);
     }
 
     private function richTextMarkerResetCss(): string

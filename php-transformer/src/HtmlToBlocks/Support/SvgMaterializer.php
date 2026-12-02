@@ -1103,7 +1103,7 @@ final class SvgMaterializer implements SvgElementMaterializer
      * `position:absolute; inset:0` reach the materializer only as media rules
      * that the resting cascade leaves out. Each condition stack that states a
      * width or height for the SVG (see
-     * {@see StyleResolver::mediaConditionedBoxDeclarations()}) is checked on
+     * {@see ConditionalStyleResolver::mediaConditionedBoxDeclarations()}) is checked on
      * its own: the SVG must resolve both axes to 100% (custom properties
      * resolved under the same conditions first) and its parent must be pinned
      * by declarations that hold under exactly those conditions or at rest.
@@ -1114,7 +1114,7 @@ final class SvgMaterializer implements SvgElementMaterializer
     private function mediaConditionedFillStacks(DOMElement $element, DOMElement $parent, array $presentation): array
     {
         $groups = array();
-        foreach ( $this->styleResolver->mediaConditionedBoxDeclarations($element, array( 'width', 'height' )) as $entry ) {
+        foreach ( $this->styleResolver->conditionalStyle()->mediaConditionedBoxDeclarations($element, array( 'width', 'height' )) as $entry ) {
             $key = implode("\n", $entry['conditions']);
             $groups[$key] ??= array( 'conditions' => $entry['conditions'], 'values' => array(), 'customProperties' => array() );
             $groups[$key]['values'][$entry['property']] = $entry['value'];
@@ -1126,7 +1126,7 @@ final class SvgMaterializer implements SvgElementMaterializer
 
         $parentDeclared = array();
         foreach ( array( 'position', 'inset', 'top', 'right', 'bottom', 'left' ) as $property ) {
-            $parentDeclared[$property] = $this->styleResolver->declaredPresentation($parent, $property);
+            $parentDeclared[$property] = $this->styleResolver->conditionalStyle()->declaredPresentation($parent, $property);
         }
 
         $stacks = array();
@@ -1213,7 +1213,7 @@ final class SvgMaterializer implements SvgElementMaterializer
     {
         $rules = array();
         $selector = '.wp-block-image.{carrier}>img,.wp-block-image.{carrier}>a>img';
-        foreach ( $this->styleResolver->conditionalDisplayRules($parent) as $conditions => $display ) {
+        foreach ( $this->styleResolver->conditionalStyle()->conditionalDisplayRules($parent) as $conditions => $display ) {
             $display = $this->plainDeclarationValue((string) $display);
             if ( 'contents' === $display ) {
                 continue;
@@ -1264,7 +1264,7 @@ final class SvgMaterializer implements SvgElementMaterializer
 
         $rules = array();
         $current = null;
-        foreach ( $this->styleResolver->mediaConditionedBoxDeclarations($element, $properties) as $entry ) {
+        foreach ( $this->styleResolver->conditionalStyle()->mediaConditionedBoxDeclarations($element, $properties) as $entry ) {
             if ( null === $current || $current['conditions'] !== $entry['conditions'] ) {
                 if ( null !== $current ) {
                     $rules[] = $current;

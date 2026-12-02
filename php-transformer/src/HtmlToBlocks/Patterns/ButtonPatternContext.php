@@ -106,7 +106,7 @@ final class ButtonPatternContext
             return false;
         }
         $inline = SourceDeclarations::inline($element)['display'] ?? null;
-        $declared = $this->styleResolver->declaredPresentation($element, 'display');
+        $declared = $this->styleResolver->conditionalStyle()->declaredPresentation($element, 'display');
         $displays = null === $inline ? array_merge(array( $declared->base() ), array_values($declared->conditional())) : array( $inline );
         foreach ( $displays as $display ) {
             if ( 'flex' !== CssValueInspector::comparable($this->styleResolver->customProperties->resolve((string) $display, $element)) ) {
@@ -124,7 +124,7 @@ final class ButtonPatternContext
         }
 
         return $this->styleResolver->customProperties->resolve(
-            $this->styleResolver->controlSurfaceResolvedStyle($element),
+            $this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($element),
             $element
         );
     }
@@ -165,7 +165,7 @@ final class ButtonPatternContext
 
         return $this->styleResolver->cssDeclarationString($this->styleResolver->resolvedPresentationDeclarations(
             $element,
-            $this->styleResolver->classOwnedResponsiveDeclarations($element, $declarations),
+            $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($element, $declarations),
             true
         ));
     }

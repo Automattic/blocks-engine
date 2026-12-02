@@ -5,7 +5,7 @@ declare(strict_types=1);
  * Regression coverage for a responsive-hidden flex/grid container silently
  * losing its authored `gap`.
  *
- * Root cause: `StyleResolver::classOwnedResponsiveDeclarations()` keeps a
+ * Root cause: `ConditionalStyleResolver::classOwnedResponsiveDeclarations()` keeps a
  * static (unconditional) declaration under author-stylesheet ownership
  * whenever ANY conditional (media-scoped) rule matching the same element
  * touches a property in the same `ResponsivePropertyFamily::of()` bucket. That

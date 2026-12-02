@@ -212,7 +212,7 @@ final class DisclosureControlPresentation
             if ( ! preg_match('/^(?:padding|border)(?:-(?:top|right|bottom|left))?(?:-(?:width|style|color))?$/', $property) ) {
                 continue;
             }
-            if ( array() !== $this->styles->declaredPresentation($item, $property)->conditional() ) {
+            if ( array() !== $this->styles->conditionalStyle()->declaredPresentation($item, $property)->conditional() ) {
                 continue;
             }
             $box[$property] = $this->styles->customProperties->resolve($value, $item);
@@ -251,7 +251,7 @@ final class DisclosureControlPresentation
      */
     private function disclosureControlPresentation(DOMElement $control, string $prefix, ?DOMElement $row = null): array
     {
-        $conditionalDisplay = $this->styles->conditionalDisplayRules($control);
+        $conditionalDisplay = $this->styles->conditionalStyle()->conditionalDisplayRules($control);
         $isSummary = str_starts_with($prefix, 'blocks-engine-disclosure-summary-');
         $isAccordionToggle = str_starts_with($prefix, 'blocks-engine-accordion-toggle-');
         $hasContentCarrier = $isSummary && $this->summaryHasContentCarrier($control);
@@ -610,7 +610,7 @@ final class DisclosureControlPresentation
             $properties = array_merge($properties, array('gap', 'row-gap', 'column-gap', 'flex-direction', 'flex-wrap'));
         }
         foreach ( $properties as $property ) {
-            foreach ( $this->styles->declaredPresentation($control, $property)->conditional() as $condition => $value ) {
+            foreach ( $this->styles->conditionalStyle()->declaredPresentation($control, $property)->conditional() as $condition => $value ) {
                 $declarations = $this->styles->safeVisualDeclarations(array($property => $this->styles->customProperties->resolve($value, $control)));
                 $rules[$condition] = array_merge($rules[$condition] ?? array(), $declarations);
             }

@@ -317,7 +317,7 @@ final class RichTextStylingHookNormalizer
             // out-ranks every stylesheet rule — a base value projected here
             // would freeze the breakpoint it came from onto the mark and
             // silence the responsive class rule at every other width.
-            $declarations = $this->styleResolver->stripResponsiveClassOwnedDeclarations($element, $declarations);
+            $declarations = $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations($element, $declarations);
         }
         if ( ! $carrierReplacesSource && ! $sourceIsLink ) {
             $declarations = $this->richTextMaterializer->withoutKeptFormatTagDeclarations($element, $declarations);

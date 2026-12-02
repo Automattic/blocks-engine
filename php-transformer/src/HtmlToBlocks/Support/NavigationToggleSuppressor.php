@@ -363,7 +363,7 @@ final class NavigationToggleSuppressor
                 || ( null !== $stop && $node->isSameNode($stop) ) ) {
                 return false;
             }
-            $value = $this->styleResolver->declaredPresentation($node, 'display')->resolvedValueWhere(
+            $value = $this->styleResolver->conditionalStyle()->declaredPresentation($node, 'display')->resolvedValueWhere(
                 fn (array $conditions): bool => $this->styleResolver->cascade->conditionsApplyAtViewport($conditions, $width)
             );
             $value = $this->styleResolver->customProperties->resolveAtViewport(CssValueInspector::withoutImportant(trim($value)), $node, $width);
@@ -1779,7 +1779,7 @@ final class NavigationToggleSuppressor
         }
 
         $textProperties = $isLabelDescendant ? array( 'visibility', 'text-indent', 'font-size' ) : array( 'text-indent', 'font-size' );
-        $declared = $this->styleResolver->authorDeclaredValuesAtAnyViewport(
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport(
             $element,
             array_merge($textProperties, $isLabelDescendant ? array( 'display', 'position', 'overflow', 'width', 'height', 'clip', 'clip-path' ) : array())
         );
@@ -1934,7 +1934,7 @@ final class NavigationToggleSuppressor
             if ( null === $boundary ) {
                 continue;
             }
-            $display = $this->styleResolver->declaredPresentation($select, 'display');
+            $display = $this->styleResolver->conditionalStyle()->declaredPresentation($select, 'display');
             $at = fn (float $width): string => strtolower(CssValueInspector::withoutImportant(trim($display->resolvedValueWhere(
                 fn (array $conditions): bool => $this->styleResolver->cascade->conditionsApplyAtViewport($conditions, $width)
             ))));
@@ -1947,7 +1947,7 @@ final class NavigationToggleSuppressor
                     }
                 }
             }
-            $navDisplay = $this->styleResolver->declaredPresentation($menu, 'display');
+            $navDisplay = $this->styleResolver->conditionalStyle()->declaredPresentation($menu, 'display');
             $navAt = fn (float $width): string => strtolower(CssValueInspector::withoutImportant(trim($navDisplay->resolvedValueWhere(
                 fn (array $conditions): bool => $this->styleResolver->cascade->conditionsApplyAtViewport($conditions, $width)
             ))));
@@ -2401,7 +2401,7 @@ final class NavigationToggleSuppressor
             if ( $this->sourceElementIsHidden($node) ) {
                 return true;
             }
-            foreach ( $this->styleResolver->declaredPresentation($node, 'display')->conditional() as $value ) {
+            foreach ( $this->styleResolver->conditionalStyle()->declaredPresentation($node, 'display')->conditional() as $value ) {
                 if ( 'none' === CssValueInspector::comparable($value) ) {
                     return true;
                 }
@@ -2547,7 +2547,7 @@ final class NavigationToggleSuppressor
         $displayOf = function (DOMElement $element) use (&$displays): DeclaredPresentation {
             $id = spl_object_id($element);
             if ( ! isset($displays[ $id ]) ) {
-                $displays[ $id ] = $this->styleResolver->declaredPresentation($element, 'display');
+                $displays[ $id ] = $this->styleResolver->conditionalStyle()->declaredPresentation($element, 'display');
             }
 
             return $displays[ $id ];

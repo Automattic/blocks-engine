@@ -86,9 +86,9 @@ final class InertElements implements ElementConverter
         $isDomStore = $element->hasAttribute('data-dom-store');
         if ( ! $this->sourceVisibility->startsHidden($element)
             || (! $isDomStore && (
-                $this->styleResolver->hasConditionalStyleFamily($element, 'layout')
-                || $this->styleResolver->hasConditionalStyleFamily($element, 'visibility')
-                || $this->styleResolver->hasConditionalStyleFamily($element, 'opacity')
+                $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, 'layout')
+                || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, 'visibility')
+                || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, 'opacity')
             ))
             || '' !== trim(SourceDom::attr($element, 'aria-label'))
             || '' !== trim(SourceDom::attr($element, 'aria-labelledby'))

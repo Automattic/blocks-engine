@@ -1182,7 +1182,7 @@ final class FormControlMetadataBuilder
             for ( $ancestor = $node; $ancestor instanceof DOMElement && ! $ancestor->isSameNode($wrapper); $ancestor = $ancestor->parentNode ) {
                 if ( $ancestor->hasAttribute('hidden')
                     || 'true' === strtolower(SourceDom::attr($ancestor, 'aria-hidden'))
-                    || ($this->presentation?->isDisplayNoneAtEveryViewport($ancestor) ?? false) ) {
+                    || ($this->presentation?->conditionalStyle()->isDisplayNoneAtEveryViewport($ancestor) ?? false) ) {
                     $hidden = true;
                     break;
                 }

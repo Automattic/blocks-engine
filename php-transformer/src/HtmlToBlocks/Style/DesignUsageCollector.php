@@ -297,7 +297,7 @@ final class DesignUsageCollector
     /** Whether a media rule that applies at the desktop reference viewport overrides a resting `display: none`. */
     private function shownAtReference(DOMElement $element): bool
     {
-        if (isset(SourceDeclarations::inline($element)['display']) || !$this->resolver->hasConditionalStyleFamily($element, 'layout')) return false;
+        if (isset(SourceDeclarations::inline($element)['display']) || !$this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, 'layout')) return false;
         $display = $this->resolver->authorViewport->reference($element, array('display'))['display'] ?? null;
         return null !== $display && 'none' !== strtolower(self::clean($display));
     }
@@ -358,8 +358,8 @@ final class DesignUsageCollector
                 $value = 'background' === $field ? $background : ($lookDeclarations[$property] ?? null);
                 $family = 'background' === $field ? 'background' : $property;
                 $color = in_array($field, array('background', 'color'), true);
-                $conditional = in_array($family, $context['conditional'], true) || ($color && self::schemeDependent((string) $value)) || $this->resolver->hasConditionalStyleFamily($element, $family)
-                    || $this->resolver->readsConditionalCustomProperty($element, 'padding' === $property ? array_merge(array('padding'), array_keys(self::PADDING_SIDES)) : array($property, $family));
+                $conditional = in_array($family, $context['conditional'], true) || ($color && self::schemeDependent((string) $value)) || $this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, $family)
+                    || $this->resolver->conditionalStyle()->readsConditionalCustomProperty($element, 'padding' === $property ? array_merge(array('padding'), array_keys(self::PADDING_SIDES)) : array($property, $family));
                 if (null !== $value && !$conditional && ($color || !$this->resolver->hasStateStyleFamily($element, $family))) $look[$field] = 'font_size' === $field ? CssLength::format((float) $context['size']) : $value;
                 if ($color && !$conditional) foreach (array('hover', 'focus', 'focus-visible', 'focus-within', 'active') as $state) {
                     $stateValue = $this->resolver->statePaintValue($element, $state, $property);
@@ -391,9 +391,9 @@ final class DesignUsageCollector
                 $value = self::clean($own[$property] ?? '');
                 // Inherited, relative, unresolved and varying values cannot be
                 // replaced with one fixed element value at every viewport.
-                $safe = '' !== $value && !$this->resolver->hasConditionalStyleFamily($element, $property)
+                $safe = '' !== $value && !$this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, $property)
                     && !$this->resolver->hasStateStyleFamily($element, $property)
-                    && !$this->resolver->readsConditionalCustomProperty($element, array($property));
+                    && !$this->resolver->conditionalStyle()->readsConditionalCustomProperty($element, array($property));
                 $observation[$field] = match ($property) {
                     'font-size' => $safe && preg_match('/^\d*\.?\d+(?:px|rem)$/i', $value) ? $observation['size_px'] : null,
                     'font-weight' => $safe && preg_match('/^(?:[1-9][0-9]{0,2}|1000|normal|bold)$/', $value) ? $this->fontWeight($value, $tag, (int) $parent['weight']) : null,
@@ -408,7 +408,7 @@ final class DesignUsageCollector
             if ($opaque) $context['role'] = 'button';
             $this->addText($context, $inputMass);
         }
-        if ($opaque) $this->addBackground((string) CssColor::hex($background), $control || 'input' === $tag ? 'cta' : 'surface', $mass + 1, $background, $control ? $this->hoverColor($element, array('background-color', 'background')) : null, $control && (self::schemeDependent($background) || $this->resolver->hasConditionalStyleFamily($element, 'background') || $this->resolver->readsConditionalCustomProperty($element, array('background', 'background-color'))));
+        if ($opaque) $this->addBackground((string) CssColor::hex($background), $control || 'input' === $tag ? 'cta' : 'surface', $mass + 1, $background, $control ? $this->hoverColor($element, array('background-color', 'background')) : null, $control && (self::schemeDependent($background) || $this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, 'background') || $this->resolver->conditionalStyle()->readsConditionalCustomProperty($element, array('background', 'background-color'))));
         // Retain translucent paint as usage without treating it as the opaque
         // backdrop for descendant contrast calculations.
         if (!$opaque && null !== $background && (CssColor::parse($background)[3] ?? 0) > 0) {
@@ -499,7 +499,7 @@ final class DesignUsageCollector
                 ? (null !== CssLength::toPx($value) && !preg_match('/(?:[\d.](?:r?em|%)|\b(?:smaller|larger))/', $value))
                 : ('' !== $value && !in_array($value, array('inherit', 'unset', 'currentcolor', 'bolder', 'lighter'), true));
             if ($independent) $context['conditional'] = array_values(array_diff($context['conditional'], array($family)));
-            if (!in_array($family, $context['conditional'], true) && (self::schemeDependent($value) || $this->resolver->hasConditionalStyleFamily($element, $family) || $this->resolver->readsConditionalCustomProperty($element, array($family)))) $context['conditional'][] = $family;
+            if (!in_array($family, $context['conditional'], true) && (self::schemeDependent($value) || $this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, $family) || $this->resolver->conditionalStyle()->readsConditionalCustomProperty($element, array($family)))) $context['conditional'][] = $family;
         }
         // A link or button changes colour on hover only through its own
         // state rules; text that sets its own colour stops following them.
@@ -710,7 +710,7 @@ final class DesignUsageCollector
      */
     private function conditionalRootFamily(DOMElement $element, string $family): bool
     {
-        if ($this->resolver->hasConditionalStyleFamily($element, $family)) return true;
+        if ($this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, $family)) return true;
         $properties = match ($family) {
             'background' => array('background', 'background-color'),
             'font-family', 'font-size' => array('font', $family),
@@ -737,7 +737,7 @@ final class DesignUsageCollector
             'font-size' === $property, 'font-family' === $property => array('font', $property),
             default => array($property),
         };
-        return $this->resolver->readsConditionalCustomProperty($element, $properties);
+        return $this->resolver->conditionalStyle()->readsConditionalCustomProperty($element, $properties);
     }
 
     /** The resting observation followed by the values media-conditional rules give the property, or `!` and the reason. */
@@ -747,12 +747,12 @@ final class DesignUsageCollector
         if ($this->resolver->hasStateStyleFamily($element, $family)) return '!state';
         $fontFamily = in_array($family, array('font-size', 'font-family'), true);
         if ($fontFamily && $this->resolver->hasStateStyleFamily($element, 'font')) return '!state';
-        if ($fontFamily && $this->resolver->hasConditionalStyleFamily($element, 'font')) return '!breakpoint';
-        if (!$this->resolver->hasConditionalStyleFamily($element, $family)) return $observation;
+        if ($fontFamily && $this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, 'font')) return '!breakpoint';
+        if (!$this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, $family)) return $observation;
         if (!in_array($property, array('color', 'background-color', 'font-size'), true)) return '!breakpoint';
         $variants = array();
         $properties = 'background-color' === $property ? array('background', 'background-color') : array($property);
-        foreach ($this->resolver->conditionalAuthorDeclaredPropertyValues($element, $properties) as $name => $values) {
+        foreach ($this->resolver->conditionalStyle()->conditionalAuthorDeclaredPropertyValues($element, $properties) as $name => $values) {
             foreach ($values as $value) {
                 $value = $this->resolver->customProperties->resolve((string) $value, $element);
                 $variant = match ($property) {
@@ -961,7 +961,7 @@ final class DesignUsageCollector
         }
         $conditional = array();
         foreach (self::DESKTOP_READ_FAMILIES as $family => $properties) {
-            if ((array() === array_intersect_key($declarations, array_flip($properties)) || ($headingReference && in_array($family, array('font-size', 'font-weight', 'line-height'), true))) && $this->resolver->hasConditionalStyleFamily($element, $family)) array_push($conditional, ...$properties);
+            if ((array() === array_intersect_key($declarations, array_flip($properties)) || ($headingReference && in_array($family, array('font-size', 'font-weight', 'line-height'), true))) && $this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, $family)) array_push($conditional, ...$properties);
         }
         if (array() === $conditional) return $declarations;
         foreach ($this->resolver->authorViewport->reference($element, $conditional) as $property => $value) {
