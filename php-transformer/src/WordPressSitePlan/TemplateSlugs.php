@@ -28,7 +28,37 @@ final class TemplateSlugs
     }
 
     /** @param array<string,mixed> $part */
-    public static function partAppliesToOverride(array $part, string $slug): bool
+    public static function partBindsTemplate(array $part, string $slug): bool
+    {
+        return in_array($slug, $part['placement']['template_slugs'] ?? array(), true) || self::partAppliesToOverride($part, $slug);
+    }
+
+    /**
+     * A template cut from another template keeps its base's shell placement.
+     * Make the binding explicit so the new route slug cannot change it.
+     *
+     * @param array<string,mixed> $part
+     * @return array<string,mixed>
+     */
+    public static function withDerivedTemplate(array $part, string $base, string $derived): array
+    {
+        if ($base === $derived) return $part;
+        $shell = in_array($part['placement']['kind'] ?? null, array('entry_shell', 'shared_shell'), true);
+        $bindingField = self::partBindsTemplate($part, $base) ? 'template_slugs' : 'excluded_template_slugs';
+        foreach (array('template_slugs', 'excluded_template_slugs') as $field) {
+            $slugs = $part['placement'][$field] ?? array();
+            if ($shell ? $bindingField === $field : in_array($base, $slugs, true)) {
+                if (!in_array($derived, $slugs, true)) $part['placement'][$field][] = $derived;
+            } elseif ($shell && in_array($derived, $slugs, true)) {
+                $part['placement'][$field] = array_values(array_diff($slugs, array($derived)));
+            }
+        }
+        if (isset($part['placement']['template_wrappers'][$base])) $part['placement']['template_wrappers'][$derived] = $part['placement']['template_wrappers'][$base];
+        return $part;
+    }
+
+    /** @param array<string,mixed> $part */
+    private static function partAppliesToOverride(array $part, string $slug): bool
     {
         if (!preg_match('/^(?:page|single)-[a-z0-9_-]+$/', $slug) || in_array($slug, $part['placement']['excluded_template_slugs'] ?? array(), true)) return false;
         $types = $part['placement']['post_types'] ?? (isset($part['placement']['post_type']) ? array($part['placement']['post_type']) : null);
