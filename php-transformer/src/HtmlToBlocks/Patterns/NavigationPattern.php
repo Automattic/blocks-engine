@@ -3616,8 +3616,11 @@ final class NavigationPattern implements PatternRecognizerInterface
         for ($box = $anchor->parentNode; !$hasAuthoredCurrentState && $box instanceof DOMElement && !$box->isSameNode($item); $box = $box->parentNode) {
             $hasAuthoredCurrentState = $this->hasCurrentNavigationSignal($box);
         }
+        // An item the captures never mark, in a navigation that marks its
+        // served item, rests unpainted where its URL names the served route.
+        $currentSources = json_decode($item->getAttribute(RouteStateProjector::CURRENT_SOURCES_ATTRIBUTE) ?: $anchor->getAttribute(RouteStateProjector::CURRENT_SOURCES_ATTRIBUTE), true);
         $isCurrentNavigationItem = $hasAuthoredCurrentState
-            || (null !== $navigationContext && $navigationContext->targetsCurrentDocument($anchor->getAttribute('href')));
+            || (null !== $navigationContext && array() !== $currentSources && $navigationContext->targetsCurrentDocument($anchor->getAttribute('href')));
         $itemAttrs = $item->isSameNode($anchor) ? array() : $this->withoutCoreNavigationClasses($presentationAttributes($item));
         $anchorAttrs = $this->withoutCoreNavigationClasses($presentationAttributes($anchor));
         if ($isCurrentNavigationItem) $navigationContext?->recordCurrentNavigationItem($item, $anchor);
@@ -3784,7 +3787,6 @@ final class NavigationPattern implements PatternRecognizerInterface
 
         // Captures that marked this item current where its URL cannot say so:
         // the runtime marks it current on exactly those routes.
-        $currentSources = json_decode($item->getAttribute(RouteStateProjector::CURRENT_SOURCES_ATTRIBUTE) ?: $anchor->getAttribute(RouteStateProjector::CURRENT_SOURCES_ATTRIBUTE), true);
         if ( is_array($currentSources) && array() !== $currentSources ) {
             $itemAttrs['metadata']['blocksEngineCurrentSources'] = array_values(array_filter($currentSources, 'is_string'));
         }
