@@ -551,7 +551,7 @@ final class ListingQueryLoops
                 // post-content slot: bodies of different posts never share a
                 // shape, and only the chrome around them must correspond.
                 if (isset($postBodies[$range['offset']])) {
-                    $row[$range['offset']] = array('markup' => '<!-- wp:post-content /-->', 'offset' => $card['offset'] + $range['offset'], 'children' => array());
+                    $row[$range['offset']] = array('markup' => '<!-- wp:post-content /-->', 'offset' => $card['offset'] + $range['offset'], 'children' => array(), 'name' => 'post-content', 'short' => false);
                     continue;
                 }
                 $leaf = substr($slice, $range['offset'], $range['length']);
