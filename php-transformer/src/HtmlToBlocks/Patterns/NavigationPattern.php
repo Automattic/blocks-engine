@@ -31,6 +31,9 @@ final class NavigationPattern implements PatternRecognizerInterface
     /** Recognizes a source breadcrumb trail as Core's breadcrumbs block. */
     private readonly BreadcrumbTrailRecognizer $breadcrumbs;
 
+    /** The context of the recognition in progress, for menu items that lower through another pattern. */
+    private ?PatternContext $recognitionContext = null;
+
     public function __construct(
         private readonly ?\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator $createBlock = null
     ) {
@@ -299,7 +302,13 @@ final class NavigationPattern implements PatternRecognizerInterface
         if ( null === $navigationContext ) {
             return null;
         }
-        $result = $this->recognizeNavigation($element, $context, $navigationContext);
+        $outerContext = $this->recognitionContext;
+        $this->recognitionContext = $context;
+        try {
+            $result = $this->recognizeNavigation($element, $context, $navigationContext);
+        } finally {
+            $this->recognitionContext = $outerContext;
+        }
         if (null !== $result) {
             $blocks = array($result->block());
             // Recognition can rebuild the same menu at its list and again at
@@ -2912,6 +2921,9 @@ final class NavigationPattern implements PatternRecognizerInterface
                 }
             }
             if ( null === $block ) {
+                $block = $this->socialLinksItemBlock($item);
+            }
+            if ( null === $block ) {
                 return array();
             }
 
@@ -2924,6 +2936,39 @@ final class NavigationPattern implements PatternRecognizerInterface
         }
 
         return $blocks;
+    }
+
+    /**
+     * Lower a menu item that holds only a row of social profile icons to
+     * core/social-links.
+     *
+     * Header menus often end with an item that holds the site's social icons
+     * (`<li><div><a href="https://instagram.com/…"><svg/></a>…</div></li>`).
+     * The item is not one link, so it used to reject the whole list, and every
+     * menu link fell back to loose paragraphs or buttons with no menu for the
+     * owner to edit. Core's navigation block accepts core/social-links as one
+     * of its items and renders it inside its own list item, so the row stays
+     * in place and the rest of the list stays one menu. Only neutral sole-child
+     * wrappers may sit between the item and the row; anything else still
+     * declines the item.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function socialLinksItemBlock(DOMElement $item): ?array
+    {
+        if ( null === $this->recognitionContext || null === $this->createBlock ) {
+            return null;
+        }
+        $row = $this->soleMeaningfulChild($item);
+        while ( $row instanceof DOMElement && ! SocialLinksPattern::hasSocialRowCandidate($row) ) {
+            $row = in_array(strtolower($row->tagName), array( 'div', 'span' ), true) ? $this->soleMeaningfulChild($row) : null;
+        }
+        if ( ! $row instanceof DOMElement ) {
+            return null;
+        }
+        $block = ( new SocialLinksPattern($this->createBlock) )->recognize($row, $this->recognitionContext)?->block();
+
+        return 'core/social-links' === ( $block['blockName'] ?? null ) ? $block : null;
     }
 
     /**
