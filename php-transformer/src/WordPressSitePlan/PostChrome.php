@@ -34,13 +34,21 @@ final class PostChrome
     private array $relatedSectionProjections = array();
 
     /**
-     * Each post's related sections, keyed by its markup and the shared
-     * identities that lead a section. Indexed once per group rather than
+     * Each post's related sections, keyed by the shared identities that lead
+     * a section, then by its markup. Indexed once per group rather than
      * once per post and shared heading.
      *
-     * @var array<string,array{index:\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex,sections:list<array{owner:array{offset:int,length:int},section:array{heading:string,items:list<array{offset:int,length:int}>}}>}>
+     * @var array<string,array<string,array{index:\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex,sections:list<array{owner:array{offset:int,length:int},section:array{heading:string,items:list<array{offset:int,length:int}>}}>}>>
      */
     private array $peerSections = array();
+
+    /**
+     * Peer related sections an empty loading state reuses, by shared
+     * identities and peer set. See emptyStateSections().
+     *
+     * @var array<string,list<array{class:string,heading:string,before:string,after:string,count:int}>>
+     */
+    private array $emptyStateSections = array();
 
     /**
      * Related-section term scopes by shared heading, then by post source
@@ -315,6 +323,7 @@ final class PostChrome
             $shared = $this->sharedIdentities($posts);
             $this->relatedSectionProjections = array();
             $this->peerSections = array();
+            $this->emptyStateSections = array();
             $this->relatedTermScopes = array();
             $groups = array();
             $finalFindings = $this->orderRetained;
@@ -699,6 +708,7 @@ final class PostChrome
         $shared = $this->sharedIdentities($evidence);
         $this->relatedSectionProjections = array();
         $this->peerSections = array();
+        $this->emptyStateSections = array();
         // Only promote a common lead-image slot when every post owns one
         // ahead of its body, and the asset actually varies between posts.
         $documents = array();
@@ -1050,28 +1060,22 @@ final class PostChrome
         // A textless counterpart of a proven related section is its empty
         // loading state, not a second article body. Use the same query slot.
         // Each candidate's class is read once, not once per peer section.
-        $emptyClasses = array();
-        foreach ($posts as $peer) {
-            $peerSections = $this->peerSections($peer['canonical_block_markup'], $shared, $sharedKey, $sectionItems);
-            $peerIndex = $peerSections['index'];
-            foreach ($peerSections['sections'] as ['owner' => $owner, 'section' => $section]) {
-                if (!array_key_exists($section['heading'], $this->relatedSectionProjections)) $this->relatedSectionProjections[$section['heading']] = $this->relatedSectionProjection($section['heading'], $sectionItems, $posts, $shared, $sharedKey);
-                $projection = $this->relatedSectionProjections[$section['heading']];
-                if (null === $projection) continue;
-                $slice = substr($peerIndex->markup, $owner['offset'], $owner['length']);
-                $class = PostBlocks::sourceAttributes($slice)['className'] ?? '';
-                $class = preg_replace('/\s*be-inline-geometry-[\w-]+/', '', $class);
-                if ('' === $class) continue;
-                foreach ($index->ranges() as $candidate) {
-                    if ($candidate['offset'] < $best['offset'] + $best['length'] || isset($slots[$candidate['offset']])) continue;
-                    $empty = substr($index->markup, $candidate['offset'], $candidate['length']);
-                    $emptyClass = $emptyClasses[$candidate['offset']] ??= preg_replace('/\s*be-inline-geometry-[\w-]+/', '', PostBlocks::sourceAttributes($empty)['className'] ?? '');
-                    if ($class !== $emptyClass || '' !== ListingExcerptProjection::text($empty)) continue;
-                    $items = $section['items'];
-                    $start = $items[0]['offset'] - $owner['offset'];
-                    $last = $items[array_key_last($items)];
-                    $end = $last['offset'] + $last['length'] - $owner['offset'];
-                    $slots[$candidate['offset']] = substr($slice, 0, $start) . $this->relatedQuery($section['heading'], $post, count($items), $projection['template']) . substr($slice, $end);
+        $emptyStates = $this->emptyStateSections($posts, $shared, $sharedKey, $sectionItems);
+        if (array() !== $emptyStates) {
+            // Candidates grouped by class in document order, read once per post.
+            $candidatesByClass = array();
+            foreach ($index->ranges() as $candidate) {
+                if ($candidate['offset'] < $best['offset'] + $best['length']) continue;
+                $empty = substr($index->markup, $candidate['offset'], $candidate['length']);
+                $candidatesByClass[preg_replace('/\s*be-inline-geometry-[\w-]+/', '', PostBlocks::sourceAttributes($empty)['className'] ?? '')][] = $candidate;
+            }
+            $textless = array();
+            foreach ($emptyStates as $state) {
+                foreach ($candidatesByClass[$state['class']] ?? array() as $candidate) {
+                    if (isset($slots[$candidate['offset']])) continue;
+                    $textless[$candidate['offset']] ??= '' === ListingExcerptProjection::text(substr($index->markup, $candidate['offset'], $candidate['length']));
+                    if (!$textless[$candidate['offset']]) continue;
+                    $slots[$candidate['offset']] = $state['before'] . $this->relatedQuery($state['heading'], $post, $state['count'], $this->relatedSectionProjections[$state['heading']]['template']) . $state['after'];
                     $this->listings->registerQueryContainer($slots[$candidate['offset']]);
                 }
             }
@@ -1256,6 +1260,44 @@ final class PostChrome
     }
 
     /**
+     * Every proven related section among the peers, in peer and document
+     * order, as the parts an empty loading state of the same class reuses
+     * around its query. Pure in the peers and shared identities, so built
+     * once per group rather than once per transformed post.
+     *
+     * @param array<int,array<string,mixed>> $posts
+     * @param array<string,true> $shared
+     * @return list<array{class:string,heading:string,before:string,after:string,count:int}>
+     */
+    private function emptyStateSections(array $posts, array $shared, string $sharedKey, callable $sectionItems): array
+    {
+        $key = $sharedKey . "\0" . implode("\0", array_map(static fn(array $peer): string => (string) ($peer['source_path'] ?? ''), $posts));
+        if (isset($this->emptyStateSections[$key])) return $this->emptyStateSections[$key];
+        $states = array();
+        foreach ($posts as $peer) {
+            $peerSections = $this->peerSections($peer['canonical_block_markup'], $shared, $sharedKey, $sectionItems);
+            $peerIndex = $peerSections['index'];
+            foreach ($peerSections['sections'] as ['owner' => $owner, 'section' => $section]) {
+                if (!array_key_exists($section['heading'], $this->relatedSectionProjections)) $this->relatedSectionProjections[$section['heading']] = $this->relatedSectionProjection($section['heading'], $sectionItems, $posts, $shared, $sharedKey);
+                if (null === $this->relatedSectionProjections[$section['heading']]) continue;
+                $slice = substr($peerIndex->markup, $owner['offset'], $owner['length']);
+                $class = preg_replace('/\s*be-inline-geometry-[\w-]+/', '', PostBlocks::sourceAttributes($slice)['className'] ?? '');
+                if ('' === $class) continue;
+                $items = $section['items'];
+                $last = $items[array_key_last($items)];
+                $states[] = array(
+                    'class' => $class,
+                    'heading' => $section['heading'],
+                    'before' => substr($slice, 0, $items[0]['offset'] - $owner['offset']),
+                    'after' => substr($slice, $last['offset'] + $last['length'] - $owner['offset']),
+                    'count' => count($items),
+                );
+            }
+        }
+        return $this->emptyStateSections[$key] = $states;
+    }
+
+    /**
      * A post's related sections in document order, with the index they
      * address. Pure in the markup and shared identities, so cached per group.
      *
@@ -1264,17 +1306,18 @@ final class PostChrome
      */
     private function peerSections(string $markup, array $shared, string $sharedKey, callable $sectionItems): array
     {
-        $key = hash('sha256', $markup) . ':' . $sharedKey;
-        if (!isset($this->peerSections[$key])) {
+        // The markup string itself is the key: PHP caches a string's hash,
+        // so a lookup does not rehash the post's full markup.
+        if (!isset($this->peerSections[$sharedKey][$markup])) {
             $index = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup);
             $sections = array();
             foreach ($index->ranges() as $owner) {
                 $section = $sectionItems($index, $owner, $shared);
                 if (null !== $section) $sections[] = array('owner' => $owner, 'section' => $section);
             }
-            $this->peerSections[$key] = array('index' => $index, 'sections' => $sections);
+            $this->peerSections[$sharedKey][$markup] = array('index' => $index, 'sections' => $sections);
         }
-        return $this->peerSections[$key];
+        return $this->peerSections[$sharedKey][$markup];
     }
 
     /**
