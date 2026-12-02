@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../../vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ShellCandidateDiscovery;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ShellExtraction;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RouteLinks;
@@ -17,13 +18,9 @@ $assert = static function (bool $condition, string $message, string $detail = ''
 
 $scanner = new ReflectionClass(ShellExtraction::class);
 foreach (array('blockCommentTokens', 'blockRangesAtDepth', 'topLevelBlockRanges', 'directChildBlockRanges') as $retired) {
-    $assert(!$scanner->hasMethod($retired), 'retired structure helper stays deleted: ' . $retired);
+    $assert(!$scanner->hasMethod($retired) && !method_exists(ShellCandidateDiscovery::class, $retired), 'retired structure helper stays deleted: ' . $retired);
 }
-$extraction = new ShellExtraction(new RouteLinks('', '', array(), array(), null, array(), array()));
-$call = static function (string $method, string $markup) use ($scanner, $extraction): array {
-    $arguments = array(new BlockMarkupIndex($markup), '', 'header');
-    return $scanner->getMethod($method)->invoke($extraction, ...$arguments);
-};
+$discovery = new ShellCandidateDiscovery(new RouteLinks('', '', array(), array(), null, array(), array()));
 
 // A block attribute may carry a raw '>' (a label, hand-written or older
 // serialized content). Every structural walk must see the same block tree.
@@ -53,8 +50,8 @@ $assert(1 === count(array_filter($tokens, static fn (array $token): bool => $tok
 
 $sharedHeader = '<!-- wp:group {"tagName":"header"} --><header><!-- wp:navigation --><!-- /wp:navigation --></header><!-- /wp:group -->';
 $articleHeader = '<!-- wp:group {"tagName":"article"} --><article><!-- wp:group {"tagName":"header"} --><header><!-- wp:heading --><h1>Hero</h1><!-- /wp:heading --></header><!-- /wp:group --></article><!-- /wp:group -->';
-$assert(1 === count($call('nestedLandmarkCandidates', $sharedHeader)), 'root-level navigational headers are semantic shell candidates');
-$assert(array() === $call('nestedLandmarkCandidates', $articleHeader), 'article-owned hero headers remain page content');
+$assert(1 === count($discovery->nestedLandmarkCandidates(new BlockMarkupIndex($sharedHeader), '', 'header')), 'root-level navigational headers are semantic shell candidates');
+$assert(array() === $discovery->nestedLandmarkCandidates(new BlockMarkupIndex($articleHeader), '', 'header'), 'article-owned hero headers remain page content');
 
 if ( 0 < $failures ) {
     fwrite(STDERR, "shell block scanner FAILED: {$passes} passed, {$failures} failed\n");

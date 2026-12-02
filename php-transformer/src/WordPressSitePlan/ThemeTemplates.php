@@ -483,7 +483,7 @@ final class ThemeTemplates
         $copies = 0;
         if (preg_match_all('/<[a-z][a-z0-9-]*\\s[^>]*?\\bclass="([^"]*)"/i', $html, $matches)) {
             foreach ($matches[1] as $classes) {
-                if (array_filter(preg_split('/\\s+/', $classes) ?: array(), ShellExtraction::isResponsiveVariantClass(...))) ++$copies;
+                if (array_filter(preg_split('/\\s+/', $classes) ?: array(), ShellCandidateDiscovery::isResponsiveVariantClass(...))) ++$copies;
             }
         }
 

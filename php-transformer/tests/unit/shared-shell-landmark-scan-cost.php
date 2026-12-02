@@ -9,11 +9,11 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
-use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ShellExtraction;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ShellCandidateDiscovery;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 $assert = static function (bool $condition, string $message, mixed $context = null): void { if (!$condition) { fwrite(STDERR, "FAIL: {$message}\n" . (null === $context ? '' : json_encode($context, JSON_UNESCAPED_SLASHES) . "\n")); exit(1); } };
-$assert(method_exists(ShellExtraction::class, 'landmarkScans'), 'Shell extraction exposes its landmark scan count.');
+$assert(method_exists(ShellCandidateDiscovery::class, 'landmarkScans'), 'Shell candidate discovery exposes its landmark scan count.');
 
 $site = static function (int $count): array {
     $nav = '<nav><ul><li><a href="/">Home</a></li><li><a href="/about-1/">About</a></li><li><a href="/news/">News</a></li></ul></nav>';
@@ -39,9 +39,9 @@ $site = static function (int $count): array {
 $run = static function (int $count) use ($site): array {
     $files = $site($count);
     $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray();
-    $before = ShellExtraction::landmarkScans();
+    $before = ShellCandidateDiscovery::landmarkScans();
     $plan = (new WordPressSitePlan())->fromCompilerResult($result);
-    return array($plan, ShellExtraction::landmarkScans() - $before, count($files));
+    return array($plan, ShellCandidateDiscovery::landmarkScans() - $before, count($files));
 };
 
 [$plan, $scans, $pages] = $run(12);
