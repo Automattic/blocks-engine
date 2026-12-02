@@ -172,7 +172,7 @@ final class MetadataGridConverter
     {
         // Layout is structural evidence, so inspect matching stylesheet rules even
         // when the element is not otherwise a high-value style boundary.
-        return $this->styleResolver->cssDeclarationString($this->styleResolver->structuralPresentationDeclarations($element));
+        return $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($this->styleResolver->structuralPresentationDeclarations($element));
     }
 
     /** @return array<string, mixed> */

@@ -75,7 +75,7 @@ final class SyntheticImageFigureFlow
 
         // A link that is a flex or grid item is the item itself. Its in-flow
         // image still sits on the link's own line, so the strut sizes the link.
-        if ($parent instanceof DOMElement && 'a' === strtolower($parent->tagName) && $this->styleResolver->imageIsFlexOrGridItem($parent)
+        if ($parent instanceof DOMElement && 'a' === strtolower($parent->tagName) && $this->styleResolver->imageBox()->imageIsFlexOrGridItem($parent)
             && ! in_array($this->styleResolver->resolvedDeclaration($element, 'position'), array( 'absolute', 'fixed' ), true)
             && in_array($this->styleResolver->resolvedDeclaration($element, 'float'), array( '', 'none' ), true)) {
             return true;
@@ -128,16 +128,16 @@ final class SyntheticImageFigureFlow
         // viewport sample alone does not describe the source's layout contract.
         $parent = $element->parentNode;
         if ($parent instanceof DOMElement) {
-            $positions = $this->styleResolver->authorDeclaredValuesAtAnyViewport($parent, array( 'position' ))['position'] ?? array();
+            $positions = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($parent, array( 'position' ))['position'] ?? array();
             if (array() !== array_intersect($positions, array( 'absolute', 'fixed' ))) {
                 return false;
             }
         }
-        $floats = $this->styleResolver->authorDeclaredValuesAtAnyViewport($element, array( 'float' ))['float'] ?? array();
+        $floats = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'float' ))['float'] ?? array();
         if ( array() !== array_diff($floats, array( '', 'none' )) ) {
             return false;
         }
-        return ! $this->styleResolver->imageIsFlexOrGridItem($element)
+        return ! $this->styleResolver->imageBox()->imageIsFlexOrGridItem($element)
             && ! in_array($this->styleResolver->resolvedDeclaration($element, 'position'), array( 'absolute', 'fixed' ), true)
             && in_array($this->styleResolver->resolvedDeclaration($element, 'float'), array( '', 'none' ), true);
     }

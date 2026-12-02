@@ -81,7 +81,7 @@ final class ReferenceAnalyzer
     }
 
     /**
-     * @return array<int, array{source_path: string, selector: string, element: string, attribute: string, value: string, url: string}>
+     * @return array<int, array{source_path: string, selector: string, element: string, attribute: string, value: string, url: string, context?: string, rel?: string}>
      */
     public function htmlReferenceCandidates(string $html, string $sourcePath): array
     {
@@ -100,7 +100,7 @@ final class ReferenceAnalyzer
             foreach ( $this->referenceAttributesForElement($element, $attributes) as $attribute ) {
                 $value = (string) ($attributes[$attribute] ?? '');
                 foreach ( $this->urlsFromAttributeValue($attribute, $value) as $url ) {
-                    $candidates[] = array(
+                    $candidate = array(
                         'source_path' => $sourcePath,
                         'selector'    => $selector,
                         'element'     => $element,
@@ -108,6 +108,11 @@ final class ReferenceAnalyzer
                         'value'       => $value,
                         'url'         => $url,
                     );
+                    // A link's rel says whether it applies the resource or only hints at it.
+                    if ( 'link' === $element && isset($attributes['rel']) ) {
+                        $candidate['rel'] = $attributes['rel'];
+                    }
+                    $candidates[] = $candidate;
                 }
             }
 
@@ -141,7 +146,7 @@ final class ReferenceAnalyzer
 
         $candidates = array();
 
-        if ( preg_match_all('/@import\s+(?:url\(\s*)?(["\']?)([^"\'\)\s;]+)\1\s*\)?[^;]*;/i', \Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner::withoutComments($css), $matches, PREG_SET_ORDER) ) {
+        if ( preg_match_all('/' . \Automattic\BlocksEngine\PhpTransformer\Css\CssImport::PREFIX . '(?:url\(\s*)?(["\']?)([^"\'\)\s;]+)\1\s*\)?[^;]*;/i', \Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner::withoutComments($css), $matches, PREG_SET_ORDER) ) {
             foreach ( $matches as $index => $match ) {
                 $url = html_entity_decode(trim((string) $match[2]), ENT_QUOTES | ENT_HTML5);
                 $candidates[] = array(
@@ -178,7 +183,7 @@ final class ReferenceAnalyzer
     }
 
     /**
-     * @param array{source_path: string, selector: string, element: string, attribute: string, value: string, url: string, context?: string} $candidate
+     * @param array{source_path: string, selector: string, element: string, attribute: string, value: string, url: string, context?: string, rel?: string} $candidate
      * @param array<string, array<string, mixed>> $filesByPath
      * @param callable(array<string, mixed>): bool|null $isLinkableDocument
      * @param callable(array<string, mixed>): bool|null $isSafeImageAsset
@@ -207,6 +212,7 @@ final class ReferenceAnalyzer
                 'value'         => $candidate['value'],
                 'url'           => $candidate['url'],
                 'context'       => $candidate['context'] ?? '',
+                'rel'           => $candidate['rel'] ?? '',
                 'resolved_path' => $resolvedPath,
             ),
             static fn (mixed $value): bool => '' !== $value

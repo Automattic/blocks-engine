@@ -117,7 +117,8 @@ final class LinkWrapperPropagator
      * The wrapper's own colour counts only when it is owned by the wrapper's
      * identity (an inline style, a class, id or attribute selector). That
      * identity stays on the container block the wrapper became, so the rebuilt
-     * bare anchor loses it; a colour reaching the wrapper by type alone still
+     * bare anchor loses it, including an explicit `color:inherit` that opts out
+     * of generic link paint; a colour reaching the wrapper by type alone still
      * reaches the rebuilt anchor, and no repaint is owed. Text sitting directly
      * in the anchor is unpainted from within, so a wrapper that holds any is
      * left exactly as it is.
@@ -158,13 +159,16 @@ final class LinkWrapperPropagator
     private function wrapperIdentityOwnsTextColor(DOMElement $anchor): bool
     {
         $inline = SourceDeclarations::inline($anchor);
-        if ( $this->isPaintedColor((string) ($inline['color'] ?? '')) ) {
+        if ( '' !== trim((string) ($inline['color'] ?? '')) ) {
             return true;
         }
         $declarations = SourceDeclarations::parse(
-            $this->styleResolver->controlSurfaceResolvedStyle($anchor)
+            $this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($anchor)
         );
-        if ( ! $this->isPaintedColor((string) ($declarations['color'] ?? '')) ) {
+        // An explicit inheritance/reset value is still presentation owned by
+        // this identity. It stays on the replacement container, while the new
+        // bare anchor would otherwise pick up the site's generic link colour.
+        if ( '' === trim((string) ($declarations['color'] ?? '')) ) {
             return false;
         }
         list( $ids, $classes ) = $this->styleResolver->authorNormalDeclarationSpecificity($anchor, array( 'color' ));
@@ -186,7 +190,7 @@ final class LinkWrapperPropagator
      * must inherit.
      *
      * The paint is read through
-     * {@see \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver::controlSurfaceResolvedStyle()}
+     * {@see \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ConditionalStyleResolver::controlSurfaceResolvedStyle()}
      * because this is a classification signal, not a projection: a capture
      * routinely serialises a site's desktop paint behind a width query, and the
      * static-only view would call such a leaf unpainted — leaving the rebuilt
@@ -198,7 +202,7 @@ final class LinkWrapperPropagator
     {
         for ( $node = $element; $node instanceof DOMElement && ! $node->isSameNode($anchor); $node = $node->parentNode ) {
             $declarations = SourceDeclarations::parse(
-                $this->styleResolver->controlSurfaceResolvedStyle($node)
+                $this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($node)
             );
             if ( $this->isPaintedColor((string) ($declarations['color'] ?? '')) ) {
                 return true;

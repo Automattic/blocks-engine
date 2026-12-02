@@ -106,7 +106,7 @@ final class ButtonPatternContext
             return false;
         }
         $inline = SourceDeclarations::inline($element)['display'] ?? null;
-        $declared = $this->styleResolver->declaredPresentation($element, 'display');
+        $declared = $this->styleResolver->conditionalStyle()->declaredPresentation($element, 'display');
         $displays = null === $inline ? array_merge(array( $declared->base() ), array_values($declared->conditional())) : array( $inline );
         foreach ( $displays as $display ) {
             if ( 'flex' !== CssValueInspector::comparable($this->styleResolver->customProperties->resolve((string) $display, $element)) ) {
@@ -124,7 +124,7 @@ final class ButtonPatternContext
         }
 
         return $this->styleResolver->customProperties->resolve(
-            $this->styleResolver->controlSurfaceResolvedStyle($element),
+            $this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($element),
             $element
         );
     }
@@ -139,7 +139,7 @@ final class ButtonPatternContext
         $declarations = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element));
         // Read before conditional/class-owned declarations are filtered: an
         // authored line-height must stay owned by its projected selector.
-        $uaLineHeight = $this->styleResolver->buttonUserAgentLineHeight($element, $declarations);
+        $uaLineHeight = $this->styleResolver->typography()->buttonUserAgentLineHeight($element, $declarations);
         if ( null !== $uaLineHeight ) {
             $declarations['line-height'] = $uaLineHeight;
         }
@@ -163,9 +163,9 @@ final class ButtonPatternContext
             $declarations['border-radius'] = '0px';
         }
 
-        return $this->styleResolver->cssDeclarationString($this->styleResolver->resolvedPresentationDeclarations(
+        return $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($this->styleResolver->resolvedPresentationDeclarations(
             $element,
-            $this->styleResolver->classOwnedResponsiveDeclarations($element, $declarations),
+            $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($element, $declarations),
             true
         ));
     }

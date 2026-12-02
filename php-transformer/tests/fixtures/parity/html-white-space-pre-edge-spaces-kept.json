@@ -1,0 +1,41 @@
+{
+  "schema": "blocks-engine/php-transformer/parity-fixture/v1",
+  "name": "html-white-space-pre-edge-spaces-kept",
+  "description": "An element lowered to its own RichText value keeps edge spaces that its cascade paints. A `white-space: pre` separator (`<span>  |  </span>` between a date and a location) was serialized as `|`, gluing the date, the bar and the location together; a `white-space: pre` paragraph lost its leading and trailing spaces the same way. Edge whitespace in a collapsing cascade is still dropped.",
+  "source_reference": {
+    "repo": "php-transformer",
+    "path": "tests/fixtures/parity/html-white-space-pre-edge-spaces-kept.json",
+    "notes": "Product-neutral reduction of an event page's short date/location line."
+  },
+  "legacy_comparison": {
+    "skip": true,
+    "reason": "This upstream primitive fixture has no downstream legacy comparison."
+  },
+  "operation": "html_transformer.transform",
+  "input": {
+    "content": "<!doctype html><html><head><style>.row p,.row span{display:inline}.sep{white-space:pre}</style></head><body><div class=\"row\"><p class=\"date\">Tue, 24 June</p><span class=\"sep\">  |  </span><p class=\"place\">Zoom</p></div><p class=\"sep\">  ~  </p></body></html>"
+  },
+  "expected_fallbacks": [],
+  "expect": [
+    {
+      "path": "status",
+      "assert": "equals",
+      "value": "success"
+    },
+    {
+      "path": "blocks.0.innerBlocks.1.attrs.content",
+      "assert": "contains",
+      "value": ">  |  </mark>"
+    },
+    {
+      "path": "blocks.0.innerBlocks.0.attrs.content",
+      "assert": "equals",
+      "value": "Tue, 24 June"
+    },
+    {
+      "path": "blocks.1.attrs.content",
+      "assert": "equals",
+      "value": "  ~  "
+    }
+  ]
+}

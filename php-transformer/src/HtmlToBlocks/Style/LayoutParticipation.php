@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 
@@ -52,7 +53,7 @@ final class LayoutParticipation
 
     public static function resolve(DOMElement $element, StyleResolver $styleResolver): self
     {
-        $positioned = $styleResolver->hasChildOwnedPositionedOffsets($element);
+        $positioned = $styleResolver->inlineStyle()->hasChildOwnedPositionedOffsets($element);
         $parent = $element->parentNode;
         $parentDisplays = array();
         if ( $parent instanceof DOMElement ) {
@@ -61,9 +62,9 @@ final class LayoutParticipation
             // the parent only establishes that context at another breakpoint,
             // including its unconditional one: a bar hidden at the reference
             // viewport is still a flex container wherever it shows.
-            $base = $styleResolver->declaredPresentation($parent, 'display')->base();
+            $base = $styleResolver->conditionalStyle()->declaredPresentation($parent, 'display')->base();
             $displays = '' === $base ? array() : array( $base );
-            foreach ( array_merge($displays, array_values($styleResolver->conditionalDisplayRules($parent))) as $display ) {
+            foreach ( array_merge($displays, array_values($styleResolver->conditionalStyle()->conditionalDisplayRules($parent))) as $display ) {
                 $parentDisplays[] = CssValueInspector::comparable(
                     $styleResolver->customProperties->resolve($display, $parent)
                 );
@@ -117,7 +118,7 @@ final class LayoutParticipation
             // An inline control alone on a line its wrapper aligns: the
             // synthesized core/buttons wrapper restates that alignment as
             // justifyContent, which needs the wrapper's flex box.
-            self::INLINE === $context && ! $positioned && $styleResolver->inheritedTextAlignmentNeedsLineBox($element)
+            self::INLINE === $context && ! $positioned && $styleResolver->typography()->inheritedTextAlignmentNeedsLineBox($element)
         );
     }
 
@@ -170,11 +171,12 @@ final class LayoutParticipation
      * would add a second padding box as a flex/grid item. Flatten both
      * synthesized wrappers so the link is the item. Anchors already project
      * onto the link, so the outer wrapper can remain the participating box
-     * (with the direct-flex repair).
+     * (with the direct-flex repair). The decision ({@see WrapperDecision::innerSaveWrapper()},
+     * `css-owned`) is owned by WrapperDecision (#7471).
      */
     public function flattensInnerSaveWrapper(): bool
     {
-        return $this->isLayoutItem() && $this->sourceIsNativeControl;
+        return WrapperDecision::innerSaveWrapper($this)->isCssOwned();
     }
 
     /**
@@ -182,21 +184,23 @@ final class LayoutParticipation
      * the source element's participation (inline / flattened flex item) or
      * steal a positioned child's containing block. An inline control that
      * fills an aligned line alone keeps the wrapper's flex box: it is the
-     * only box left to hold the restated justifyContent.
+     * only box left to hold the restated justifyContent. Decided by
+     * {@see WrapperDecision::buttonsSaveWrapper()} (#7471).
      */
     public function neutralizeButtonsWrapper(): bool
     {
-        return $this->positioned || ( $this->isInline() && ! $this->ownsAlignedLine ) || $this->flattensInnerSaveWrapper();
+        return WrapperDecision::buttonsSaveWrapper($this)->isCssOwned();
     }
 
     /**
      * The inner .wp-block-button save wrapper is extra relative to the source
      * control. Flatten it unless it is the positioning box for an out-of-flow
-     * control — that box has to keep generating a containing-block child.
+     * control — that box has to keep generating a containing-block child. Decided by
+     * {@see WrapperDecision::buttonSaveWrapper()} (#7471).
      */
     public function neutralizeButtonWrapper(): bool
     {
-        return ! $this->positioned && ( $this->isInline() || $this->flattensInnerSaveWrapper() );
+        return WrapperDecision::buttonSaveWrapper($this)->isCssOwned();
     }
 
     /**
@@ -338,14 +342,14 @@ final class LayoutParticipation
         $declarations = $styleResolver->authorViewport->reference($element, array( 'float', 'position' ));
         $float = CssValueInspector::declared($declarations, 'float');
         $position = CssValueInspector::declared($declarations, 'position');
-        $width = CssValueInspector::comparable((string) (SourceDeclarations::parse($styleResolver->controlSurfaceResolvedStyle($element))['width'] ?? ''));
+        $width = CssValueInspector::comparable((string) (SourceDeclarations::parse($styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($element))['width'] ?? ''));
 
         return ( '' !== $float && 'none' !== $float ) || in_array($position, array( 'absolute', 'fixed' ), true) || 100 === self::widthPreset('width:' . $width);
     }
 
     private static function resolvedDisplay(DOMElement $element, StyleResolver $styleResolver): string
     {
-        $declarations = SourceDeclarations::parse($styleResolver->controlSurfaceResolvedStyle($element));
+        $declarations = SourceDeclarations::parse($styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($element));
         // A declared `var(--d)` (Wix states container display this way) classifies
         // only after expansion against the element's cascaded custom properties;
         // the raw reference matches neither flex nor grid.

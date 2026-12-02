@@ -17,7 +17,7 @@ final class FocusRevealedSkipLinkConverter implements ElementConverter
     /** @param array<int, array<string, mixed>> $fallbacks */
     public function convert(DOMElement $element, string $tagName, array &$fallbacks, bool $captureUnsupported = false): ConversionOutcome
     {
-        if ( 'a' !== $tagName || ! $this->styleResolver->isFocusRevealedSkipLink($element, $this->session->sourcePath()) ) {
+        if ( 'a' !== $tagName || ! $this->styleResolver->hiddenState()->isFocusRevealedSkipLink($element, $this->session->sourcePath()) ) {
             return ConversionOutcome::unhandled();
         }
         $this->session->transformationEvidenceState()->recordOmittedSkipLink((string) $element->getNodePath());

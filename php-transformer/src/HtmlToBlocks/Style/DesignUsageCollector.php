@@ -98,6 +98,8 @@ final class DesignUsageCollector
     private array $widths = array();
 
     private ?float $proseWidth = null;
+    /** @var array{0:float,1:float} Inline padding around the prose column, left and right. */
+    private array $prosePadding = array(0.0, 0.0);
     /** @var array<string,array{viewport:int,left:float,width:float}> */
     private array $proseColumns = array();
     /** @var array<string,array<string,array<string,true>>> Class list => property => observations. */
@@ -106,6 +108,8 @@ final class DesignUsageCollector
     private array $headingTypography = array();
     /** @var list<array<string,string>> Resolved, explicitly authored button looks. */
     private array $buttonLooks = array();
+    /** @var array<string,int> Family each rendered core/button control inherits from its parent ('' when none is resolved) => controls. */
+    private array $buttonContextFamilies = array();
     /** @var \SplObjectStorage<DOMElement,null> Source controls emitted as core/button, deduplicated by DOM identity. */
     private \SplObjectStorage $buttonElements;
     private float $rootPx = 16.0;
@@ -131,6 +135,7 @@ final class DesignUsageCollector
         $this->text = $this->backgrounds = $this->spacing = $this->widths = $this->classStyles = array();
         $this->elements = 0;
         $this->proseWidth = null;
+        $this->prosePadding = array(0.0, 0.0);
         $this->proseColumns = array();
         // Browser boxes prove columns that max-width alone cannot describe,
         // including prose in a grid. Keep the widest body paragraph per viewport.
@@ -153,8 +158,8 @@ final class DesignUsageCollector
             }
         }
         if (array() === $viewports) $this->proseColumns = DeclarativeProseColumns::collect($body, $this->resolver);
-        $this->headingTypography = $this->buttonLooks = $this->schemeColors = array();
-        $resolvedRootPx = $this->resolver->documentRootFontSize($body);
+        $this->headingTypography = $this->buttonLooks = $this->buttonContextFamilies = $this->schemeColors = array();
+        $resolvedRootPx = $this->resolver->typography()->documentRootFontSize($body);
         $this->rootPx = $resolvedRootPx ?? 16.0;
         $html = $body->parentNode instanceof DOMElement && 'html' === strtolower($body->parentNode->tagName) ? $body->parentNode : null;
         $htmlDeclarations = null !== $html ? $this->declarations($html) : array();
@@ -192,7 +197,7 @@ final class DesignUsageCollector
             'font_family' => $bodyContext['family'],
             'font_size_px' => self::number($bodyContext['size']),
             'line_height' => $bodyContext['line_height'],
-            'font_size_authored' => isset($bodyDeclarations['font-size']) || isset($htmlDeclarations['font-size']) || $this->resolver->hasAuthoredHtmlFontSize($body),
+            'font_size_authored' => isset($bodyDeclarations['font-size']) || isset($htmlDeclarations['font-size']) || $this->resolver->typography()->hasAuthoredHtmlFontSize($body),
             'conditional' => array_values(array_filter(
                 array('color', 'background', 'font-family', 'font-size', 'line-height'),
                 fn(string $family): bool => $this->conditionalRootFamily($body, $family) || (null !== $html && $this->conditionalRootFamily($html, $family))
@@ -215,7 +220,7 @@ final class DesignUsageCollector
         return array(
             'schema' => self::SCHEMA,
             'root_font_size_px' => null !== $resolvedRootPx ? self::number($resolvedRootPx) : null,
-            'root_font_size_authored' => $this->resolver->hasAuthoredHtmlFontSize($body),
+            'root_font_size_authored' => $this->resolver->typography()->hasAuthoredHtmlFontSize($body),
             'root' => $root,
             'root_color_tokens' => $rootColorTokens,
             'root_design_tokens' => $rootDesignTokens,
@@ -224,9 +229,11 @@ final class DesignUsageCollector
             'spacing' => self::rows($this->spacing),
             'widths' => self::rows($this->widths),
             'prose_width_px' => $this->proseWidth,
+            'prose_padding_px' => null === $this->proseWidth ? null : array_map(self::number(...), $this->prosePadding),
             'class_styles' => $this->classStyleRows(),
             'heading_typography' => $this->headingTypography,
             'button_looks' => $this->buttonLooks,
+            'button_context_families' => $this->buttonContextFamilies,
             'total_mass' => max(1, $mass),
             'element_count' => $this->elements,
         ) + (array() === $this->proseColumns ? array() : array('prose_columns' => array_values($this->proseColumns)));
@@ -272,22 +279,25 @@ final class DesignUsageCollector
      * reference viewport (a desktop-only hero beside its phone copy) renders
      * its headings there, at the size usage reads for every heading. Record
      * those heading observations so their rendered sizes get a preset, while
-     * the resting document alone keeps weighting the usage scale.
+     * the resting document alone keeps weighting the usage scale. Class-list
+     * observations are not usage weight: they prove what an author class
+     * renders where it is shown, so text in that subtree can still bind its
+     * class paint to native block support instead of staying CSS-owned.
      *
      * @param array<string,mixed> $parent
      * @param array<string,string> $declarations
      */
     private function walkReferenceHeadings(DOMElement $element, array $parent, array $declarations): void
     {
-        $usage = array($this->text, $this->backgrounds, $this->spacing, $this->widths, $this->classStyles, $this->buttonLooks, $this->elements);
+        $usage = array($this->text, $this->backgrounds, $this->spacing, $this->widths, $this->buttonLooks, $this->buttonContextFamilies, $this->elements);
         $this->walkVisible($element, $parent, $declarations, strtolower($element->tagName));
-        [$this->text, $this->backgrounds, $this->spacing, $this->widths, $this->classStyles, $this->buttonLooks, $this->elements] = $usage;
+        [$this->text, $this->backgrounds, $this->spacing, $this->widths, $this->buttonLooks, $this->buttonContextFamilies, $this->elements] = $usage;
     }
 
     /** Whether a media rule that applies at the desktop reference viewport overrides a resting `display: none`. */
     private function shownAtReference(DOMElement $element): bool
     {
-        if (isset(SourceDeclarations::inline($element)['display']) || !$this->resolver->hasConditionalStyleFamily($element, 'layout')) return false;
+        if (isset(SourceDeclarations::inline($element)['display']) || !$this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, 'layout')) return false;
         $display = $this->resolver->authorViewport->reference($element, array('display'))['display'] ?? null;
         return null !== $display && 'none' !== strtolower(self::clean($display));
     }
@@ -306,9 +316,21 @@ final class DesignUsageCollector
         $context['prose_grid'] = !empty($parent['prose_grid']) || in_array(self::clean($declarations['display'] ?? ''), array('grid', 'inline-grid', 'flex', 'inline-flex'), true);
         $maximum = CssLength::toPx(self::clean($declarations['max-width'] ?? ''), $this->rootPx, $context['size']);
         $context['prose_width'] = $parent['prose_width'] ?? null;
-        if (null !== $maximum && $maximum > 0) $context['prose_width'] = null === $context['prose_width'] ? $maximum : min($maximum, $context['prose_width']);
-        if ('p' === $tag && !$context['prose_excluded'] && !$context['prose_grid'] && '' !== trim($element->textContent) && null !== $context['prose_width']) {
-            $this->proseWidth = max($this->proseWidth ?? 0, $context['prose_width']);
+        $context['prose_padding'] = $parent['prose_padding'] ?? array(0.0, 0.0);
+        if (null !== $maximum && $maximum > 0) {
+            // The column is the box's content: a border-box container's inline
+            // padding insets its text from the max-width edge.
+            $padding = $this->paddingObservations($declarations, (float) $context['size']);
+            $inset = array_map(static fn(string $side): float => str_ends_with($side, 'px') ? (float) $side : 0.0, array($padding['padding-left'], $padding['padding-right']));
+            $content = 'border-box' === strtolower(self::clean($this->resolver->cascade->declarations($element)['box-sizing'] ?? '')) ? $maximum - $inset[0] - $inset[1] : $maximum;
+            if ($content > 0 && (null === $context['prose_width'] || $content < $context['prose_width'])) {
+                $context['prose_width'] = $content;
+                $context['prose_padding'] = $inset;
+            }
+        }
+        if ('p' === $tag && !$context['prose_excluded'] && !$context['prose_grid'] && '' !== trim($element->textContent) && null !== $context['prose_width'] && $context['prose_width'] > ($this->proseWidth ?? 0)) {
+            $this->proseWidth = $context['prose_width'];
+            $this->prosePadding = $context['prose_padding'];
         }
         $background = $this->backgroundColor($declarations);
         $opaque = null !== $background && CssColor::opaque($background);
@@ -316,6 +338,13 @@ final class DesignUsageCollector
         if ($opaque) {
             $context['background'] = (string) CssColor::hex($background);
             if ($control) $context['role'] = 'button';
+        }
+        // The family a button would render if it inherited instead of
+        // stating one: its parent's. A button element typeface may yield to
+        // inheritance only where that is the family it states.
+        if ($this->buttonElements->offsetExists($element)) {
+            $contextFamily = is_string($parent['family']) ? $parent['family'] : '';
+            $this->buttonContextFamilies[$contextFamily] = ($this->buttonContextFamilies[$contextFamily] ?? 0) + 1;
         }
         if ($this->buttonElements->offsetExists($element) && isset($declarations['border-radius'], $declarations['font-size'])) {
             $lookDeclarations = array_map(self::clean(...), $declarations);
@@ -329,8 +358,8 @@ final class DesignUsageCollector
                 $value = 'background' === $field ? $background : ($lookDeclarations[$property] ?? null);
                 $family = 'background' === $field ? 'background' : $property;
                 $color = in_array($field, array('background', 'color'), true);
-                $conditional = in_array($family, $context['conditional'], true) || ($color && self::schemeDependent((string) $value)) || $this->resolver->hasConditionalStyleFamily($element, $family)
-                    || $this->resolver->readsConditionalCustomProperty($element, 'padding' === $property ? array_merge(array('padding'), array_keys(self::PADDING_SIDES)) : array($property, $family));
+                $conditional = in_array($family, $context['conditional'], true) || ($color && self::schemeDependent((string) $value)) || $this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, $family)
+                    || $this->resolver->conditionalStyle()->readsConditionalCustomProperty($element, 'padding' === $property ? array_merge(array('padding'), array_keys(self::PADDING_SIDES)) : array($property, $family));
                 if (null !== $value && !$conditional && ($color || !$this->resolver->hasStateStyleFamily($element, $family))) $look[$field] = 'font_size' === $field ? CssLength::format((float) $context['size']) : $value;
                 if ($color && !$conditional) foreach (array('hover', 'focus', 'focus-visible', 'focus-within', 'active') as $state) {
                     $stateValue = $this->resolver->statePaintValue($element, $state, $property);
@@ -350,7 +379,7 @@ final class DesignUsageCollector
         if (isset(self::HEADING_EM[$tag])) {
             $own = $this->declarations($element, true);
             $ownFamily = self::clean($own['font-family'] ?? '');
-            $ownFont = $this->resolver->restingFontShorthand($element);
+            $ownFont = $this->resolver->typography()->restingFontShorthand($element);
             if (null !== $ownFont) $ownFamily = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($ownFont, $element))['font-family'] ?? '';
             $observation = array(
                 'level' => (int) $tag[1],
@@ -362,9 +391,9 @@ final class DesignUsageCollector
                 $value = self::clean($own[$property] ?? '');
                 // Inherited, relative, unresolved and varying values cannot be
                 // replaced with one fixed element value at every viewport.
-                $safe = '' !== $value && !$this->resolver->hasConditionalStyleFamily($element, $property)
+                $safe = '' !== $value && !$this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, $property)
                     && !$this->resolver->hasStateStyleFamily($element, $property)
-                    && !$this->resolver->readsConditionalCustomProperty($element, array($property));
+                    && !$this->resolver->conditionalStyle()->readsConditionalCustomProperty($element, array($property));
                 $observation[$field] = match ($property) {
                     'font-size' => $safe && preg_match('/^\d*\.?\d+(?:px|rem)$/i', $value) ? $observation['size_px'] : null,
                     'font-weight' => $safe && preg_match('/^(?:[1-9][0-9]{0,2}|1000|normal|bold)$/', $value) ? $this->fontWeight($value, $tag, (int) $parent['weight']) : null,
@@ -379,7 +408,7 @@ final class DesignUsageCollector
             if ($opaque) $context['role'] = 'button';
             $this->addText($context, $inputMass);
         }
-        if ($opaque) $this->addBackground((string) CssColor::hex($background), $control || 'input' === $tag ? 'cta' : 'surface', $mass + 1, $background, $control ? $this->hoverColor($element, array('background-color', 'background')) : null, $control && (self::schemeDependent($background) || $this->resolver->hasConditionalStyleFamily($element, 'background') || $this->resolver->readsConditionalCustomProperty($element, array('background', 'background-color'))));
+        if ($opaque) $this->addBackground((string) CssColor::hex($background), $control || 'input' === $tag ? 'cta' : 'surface', $mass + 1, $background, $control ? $this->hoverColor($element, array('background-color', 'background')) : null, $control && (self::schemeDependent($background) || $this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, 'background') || $this->resolver->conditionalStyle()->readsConditionalCustomProperty($element, array('background', 'background-color'))));
         // Retain translucent paint as usage without treating it as the opaque
         // backdrop for descendant contrast calculations.
         if (!$opaque && null !== $background && (CssColor::parse($background)[3] ?? 0) > 0) {
@@ -416,7 +445,7 @@ final class DesignUsageCollector
         // Pending font substitutions are absent from the classified cascade.
         // Family and leading have independent longhand winners: a later family
         // does not prevent the shorthand from setting (or resetting) leading.
-        $leadingFont = $this->resolver->restingFontShorthand($element, 'line-height');
+        $leadingFont = $this->resolver->typography()->restingFontShorthand($element, 'line-height');
         if (null !== $leadingFont) {
             $expanded = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($leadingFont, $element));
             if (isset($expanded['line-height'])) $declarations['line-height'] = $expanded['line-height'];
@@ -470,7 +499,7 @@ final class DesignUsageCollector
                 ? (null !== CssLength::toPx($value) && !preg_match('/(?:[\d.](?:r?em|%)|\b(?:smaller|larger))/', $value))
                 : ('' !== $value && !in_array($value, array('inherit', 'unset', 'currentcolor', 'bolder', 'lighter'), true));
             if ($independent) $context['conditional'] = array_values(array_diff($context['conditional'], array($family)));
-            if (!in_array($family, $context['conditional'], true) && (self::schemeDependent($value) || $this->resolver->hasConditionalStyleFamily($element, $family) || $this->resolver->readsConditionalCustomProperty($element, array($family)))) $context['conditional'][] = $family;
+            if (!in_array($family, $context['conditional'], true) && (self::schemeDependent($value) || $this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, $family) || $this->resolver->conditionalStyle()->readsConditionalCustomProperty($element, array($family)))) $context['conditional'][] = $family;
         }
         // A link or button changes colour on hover only through its own
         // state rules; text that sets its own colour stops following them.
@@ -482,7 +511,7 @@ final class DesignUsageCollector
         // system font) resets the family without a classified longhand. Read
         // the family it substitutes to; one it cannot state is unknown, never
         // the ancestor's.
-        $shorthand = $this->resolver->restingFontShorthand($element);
+        $shorthand = $this->resolver->typography()->restingFontShorthand($element);
         if (null === $shorthand && isset($fontDeclarations['font'])) {
             // Pending shorthands in media rules are absent from the resting
             // classified cascade. The author declarations retain them and
@@ -681,7 +710,7 @@ final class DesignUsageCollector
      */
     private function conditionalRootFamily(DOMElement $element, string $family): bool
     {
-        if ($this->resolver->hasConditionalStyleFamily($element, $family)) return true;
+        if ($this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, $family)) return true;
         $properties = match ($family) {
             'background' => array('background', 'background-color'),
             'font-family', 'font-size' => array('font', $family),
@@ -708,7 +737,7 @@ final class DesignUsageCollector
             'font-size' === $property, 'font-family' === $property => array('font', $property),
             default => array($property),
         };
-        return $this->resolver->readsConditionalCustomProperty($element, $properties);
+        return $this->resolver->conditionalStyle()->readsConditionalCustomProperty($element, $properties);
     }
 
     /** The resting observation followed by the values media-conditional rules give the property, or `!` and the reason. */
@@ -718,12 +747,12 @@ final class DesignUsageCollector
         if ($this->resolver->hasStateStyleFamily($element, $family)) return '!state';
         $fontFamily = in_array($family, array('font-size', 'font-family'), true);
         if ($fontFamily && $this->resolver->hasStateStyleFamily($element, 'font')) return '!state';
-        if ($fontFamily && $this->resolver->hasConditionalStyleFamily($element, 'font')) return '!breakpoint';
-        if (!$this->resolver->hasConditionalStyleFamily($element, $family)) return $observation;
+        if ($fontFamily && $this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, 'font')) return '!breakpoint';
+        if (!$this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, $family)) return $observation;
         if (!in_array($property, array('color', 'background-color', 'font-size'), true)) return '!breakpoint';
         $variants = array();
         $properties = 'background-color' === $property ? array('background', 'background-color') : array($property);
-        foreach ($this->resolver->conditionalAuthorDeclaredPropertyValues($element, $properties) as $name => $values) {
+        foreach ($this->resolver->conditionalStyle()->conditionalAuthorDeclaredPropertyValues($element, $properties) as $name => $values) {
             foreach ($values as $value) {
                 $value = $this->resolver->customProperties->resolve((string) $value, $element);
                 $variant = match ($property) {
@@ -932,7 +961,7 @@ final class DesignUsageCollector
         }
         $conditional = array();
         foreach (self::DESKTOP_READ_FAMILIES as $family => $properties) {
-            if ((array() === array_intersect_key($declarations, array_flip($properties)) || ($headingReference && in_array($family, array('font-size', 'font-weight', 'line-height'), true))) && $this->resolver->hasConditionalStyleFamily($element, $family)) array_push($conditional, ...$properties);
+            if ((array() === array_intersect_key($declarations, array_flip($properties)) || ($headingReference && in_array($family, array('font-size', 'font-weight', 'line-height'), true))) && $this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, $family)) array_push($conditional, ...$properties);
         }
         if (array() === $conditional) return $declarations;
         foreach ($this->resolver->authorViewport->reference($element, $conditional) as $property => $value) {

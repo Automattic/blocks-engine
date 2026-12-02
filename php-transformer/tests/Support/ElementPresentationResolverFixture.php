@@ -3,8 +3,10 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\Tests\Support;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ConditionalPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DeclaredPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TypographyPresentation;
 use Closure;
 use DOMElement;
 
@@ -30,21 +32,33 @@ final class ElementPresentationResolverFixture implements ElementPresentationRes
     public function authorStructuralDeclarations(DOMElement $element): array
     { return null === $this->authorStructuralDeclarations ? array() : ($this->authorStructuralDeclarations)($element); }
 
-    public function bakedTypographyFontSize(DOMElement $element): string
-    { return null === $this->bakedTypographyFontSize ? '' : ($this->bakedTypographyFontSize)($element); }
+    public function typography(): TypographyPresentation
+    {
+        $bakedTypographyFontSize = $this->bakedTypographyFontSize;
 
-    public function responsiveTypographyClassName(DOMElement $element): string
-    { return ''; }
+        return new class ($bakedTypographyFontSize) implements TypographyPresentation {
+            public function __construct(private readonly ?Closure $bakedTypographyFontSize) {}
 
-    public function declaredPresentation(DOMElement $element, string $property): DeclaredPresentation
-    { return DeclaredPresentation::none(); }
+            public function bakedTypographyFontSize(DOMElement $element): string
+            { return null === $this->bakedTypographyFontSize ? '' : ($this->bakedTypographyFontSize)($element); }
 
-    public function hasPropertyValueAtEveryViewport(DOMElement $element, string $property, string $value): bool
-    { return false; }
+            public function responsiveTypographyClassName(DOMElement $element): string
+            { return ''; }
+        };
+    }
 
-    public function isDisplayNoneAtEveryViewport(DOMElement $element): bool
-    { return false; }
+    public function conditionalStyle(): ConditionalPresentation
+    {
+        return new class implements ConditionalPresentation {
+            public function declaredPresentation(DOMElement $element, string $property): DeclaredPresentation
+            { return DeclaredPresentation::none(); }
 
-    public function boxTreeElementCarrier(DOMElement $source, bool $block = false): string
-    { return ''; }
+            public function hasPropertyValueAtEveryViewport(DOMElement $element, string $property, string $value): bool
+            { return false; }
+
+            public function isDisplayNoneAtEveryViewport(DOMElement $element): bool
+            { return false; }
+        };
+    }
+
 }

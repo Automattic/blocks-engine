@@ -68,7 +68,7 @@ final class StandaloneBreakLowering
 
         $leading = $this->inheritedTypography($parent, 'line-height');
         $font = $this->inheritedTypography($parent, 'font-size');
-        $root = $this->styleResolver->documentRootFontSize($parent) ?? 16.0;
+        $root = $this->styleResolver->typography()->documentRootFontSize($parent) ?? 16.0;
         $fontPx = '' === $font ? 16.0 : CssLength::toPx($font, $root);
         $height = CssLength::toPx($leading, $root, $fontPx);
         if ( null !== $fontPx && is_numeric($leading) ) $height = (float) $leading * $fontPx;
@@ -92,7 +92,7 @@ final class StandaloneBreakLowering
      */
     private function inheritedTypography(DOMElement $element, string $property): string
     {
-        $value = $this->styleResolver->authoredInheritedPropertyWinner($element, $property);
+        $value = $this->styleResolver->typography()->authoredInheritedPropertyWinner($element, $property);
         if ( '' !== $value ) return $value;
         for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
             $declarations = $this->styleResolver->authorViewport->reference($node, array($property, 'font'));
