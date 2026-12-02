@@ -289,7 +289,7 @@ final class AnchorLowering implements ButtonLinkLeftovers
     {
         $displays = fn (DOMElement $element): array => array_map(
             CssValueInspector::comparable(...),
-            $this->styleResolver->authorDeclaredValuesAtAnyViewport($element, array( 'display' ))['display'] ?? array()
+            $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'display' ))['display'] ?? array()
         );
         $parent = $anchor->parentNode;
         $blockLevel = array() !== array_diff($displays($anchor), array( 'inline', 'contents', 'none' ))
@@ -297,7 +297,7 @@ final class AnchorLowering implements ButtonLinkLeftovers
         if ( ! $blockLevel ) {
             return false;
         }
-        foreach ( $this->styleResolver->authoredPresentationDeclarations($box) as $property => $value ) {
+        foreach ( $this->styleResolver->conditionalStyle()->authoredPresentationDeclarations($box) as $property => $value ) {
             if ( str_starts_with($property, 'padding') && str_contains($value, '%') ) {
                 return true;
             }
