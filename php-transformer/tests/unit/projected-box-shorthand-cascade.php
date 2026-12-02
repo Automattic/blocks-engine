@@ -81,9 +81,8 @@ foreach ($layerCases as $label => [$critical, $baseImportance, $utilityImportanc
 }
 // Exercise the shared cascade helper directly for all box families and ranking
 // dimensions; downstream value projection is deliberately not under test here.
-$resolver = (new ReflectionClass(Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver::class))->newInstanceWithoutConstructor();
-$apply = new ReflectionMethod($resolver, 'applyMediaTextCascadeDeclaration');
-$families = (new ReflectionClass($resolver))->getConstant('BOX_SHORTHAND_LONGHANDS');
+$resolver = (new ReflectionClass(Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\MediaTextPresentationResolver::class))->newInstanceWithoutConstructor();
+$families = Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver::BOX_SHORTHAND_LONGHANDS;
 foreach ($families as $shorthand => $longhands) {
     foreach ($longhands as $longhand) {
         foreach (array('specificity', 'importance', 'order', 'inline') as $ranking) {
@@ -103,7 +102,7 @@ foreach ($families as $shorthand => $longhands) {
                     );
                     if ($reverse) $entries = array_reverse($entries);
                     foreach ($entries as [$property, [$inline, $specificity, $sequence, $value]]) {
-                        $apply->invokeArgs($resolver, array(&$cascade, $property, $value, $inline, $specificity, $sequence));
+                        $resolver->applyMediaTextCascadeDeclaration($cascade, $property, $value, $inline, $specificity, $sequence);
                     }
                     $expectedKeys = $longhandWins ? array($shorthand, $longhand) : array($shorthand);
                     if (array_keys($cascade) !== $expectedKeys) {

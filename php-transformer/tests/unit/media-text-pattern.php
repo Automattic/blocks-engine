@@ -1094,9 +1094,9 @@ $memoizedElement = $elementFromHtml('<section style="display:flex"><img src="mem
 $styleResolverProperty = new ReflectionProperty(HtmlCompilation::class, 'styleResolver');
 $memoizedResolver = $styleResolverProperty->getValue($memoizedCompilation);
 $sessionProperty = new ReflectionProperty(HtmlCompilation::class, 'session');
-$firstMediaStyle = $memoizedResolver->mediaTextPresentationStyle($memoizedElement);
+$firstMediaStyle = $memoizedResolver->mediaTextPresentation()->mediaTextPresentationStyle($memoizedElement);
 $memoizedElement->setAttribute('style', 'display:grid');
-$secondMediaStyle = $memoizedResolver->mediaTextPresentationStyle($memoizedElement);
+$secondMediaStyle = $memoizedResolver->mediaTextPresentation()->mediaTextPresentationStyle($memoizedElement);
 $presentationCache = $sessionProperty->getValue($memoizedCompilation)->presentationResolutionCache();
 $mediaStyleCache = $presentationCache->mediaTextStyles;
 $presentationKey = $presentationCache->elementKey($memoizedElement);

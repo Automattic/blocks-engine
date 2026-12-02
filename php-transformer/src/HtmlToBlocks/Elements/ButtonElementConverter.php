@@ -153,7 +153,7 @@ final class ButtonElementConverter implements ElementConverter
         foreach ( $element->childNodes as $image ) {
             if ( $image instanceof DOMElement
                 && 'img' === strtolower($image->tagName)
-                && $this->presentationResolver->hasPropertyValueAtEveryViewport($image, 'width', '100%') ) {
+                && $this->presentationResolver->conditionalStyle()->hasPropertyValueAtEveryViewport($image, 'width', '100%') ) {
                 return true;
             }
         }

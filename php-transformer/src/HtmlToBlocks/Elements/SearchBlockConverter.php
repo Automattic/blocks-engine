@@ -303,7 +303,7 @@ final class SearchBlockConverter implements ElementConverter
             $svg = $carrier->firstElementChild;
             if ( ! $svg instanceof DOMElement || 'svg' !== strtolower($svg->tagName)
                 || 1 !== SourceDom::childElementCount($carrier)
-                || ! $this->presentationResolver->hasPropertyValueAtEveryViewport($carrier, 'position', 'absolute') ) {
+                || ! $this->presentationResolver->conditionalStyle()->hasPropertyValueAtEveryViewport($carrier, 'position', 'absolute') ) {
                 continue;
             }
             $markup = SvgMaterializer::ensureSvgImageNamespace($this->svgMaterializer->restoreSvgCasing(SourceDom::outerHtml($svg)));
@@ -362,12 +362,12 @@ final class SearchBlockConverter implements ElementConverter
         $inline = SourceDeclarations::inline($control);
         foreach ( $properties as $property ) {
             if ( isset($inline[$property]) || isset($inline['all'])
-                || ! $this->presentationResolver->declaredPresentation($control, $property)->isEmpty() ) {
+                || ! $this->presentationResolver->conditionalStyle()->declaredPresentation($control, $property)->isEmpty() ) {
                 return true;
             }
         }
 
-        return ! $this->presentationResolver->declaredPresentation($control, 'all')->isEmpty();
+        return ! $this->presentationResolver->conditionalStyle()->declaredPresentation($control, 'all')->isEmpty();
     }
 
     private function sourceControlPadding(DOMElement $control, string $uaPadding): string

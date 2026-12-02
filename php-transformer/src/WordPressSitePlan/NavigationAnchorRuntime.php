@@ -18,6 +18,7 @@ final class NavigationAnchorRuntime
     /**
      * Retained native labels use the same served-route ownership as menu links,
      * as do the list items of a dialog's menu: each item's first link is its own.
+     * A paragraph of menu links binds each link to itself.
      */
     public static function retainedLabelSource(): string
     {
@@ -26,7 +27,8 @@ add_filter( 'render_block', static function ( string $content, array $block ): s
     // A generated component keeps a whole menu as markup: each bound item
     // resolves against its own link rather than the block's first link.
     $component = is_string( $block['attrs']['content'] ?? null );
-    if ( ! $component && ! isset( $block['attrs']['labelMarkup'] ) && ! isset( $block['attrs']['label'] ) && 'core/list-item' !== ( $block['blockName'] ?? null ) ) return $content;
+    $own = $component || 'core/paragraph' === ( $block['blockName'] ?? null );
+    if ( ! $own && ! isset( $block['attrs']['labelMarkup'] ) && ! isset( $block['attrs']['label'] ) && 'core/list-item' !== ( $block['blockName'] ?? null ) ) return $content;
     if ( ! str_contains( $content, 'data-blocks-engine-route-state' ) ) return $content;
     // Pass one reads where each tag sits relative to the links.
     $links = new WP_HTML_Tag_Processor( $content ); $tags = array(); $first = null;
@@ -43,9 +45,9 @@ add_filter( 'render_block', static function ( string $content, array $block ): s
         ++$position;
         $binding = json_decode( (string) $processor->get_attribute( 'data-blocks-engine-route-state' ), true );
         if ( ! is_array( $binding ) ) continue;
-        $url = $component ? ( $tags[ $position ] ?? null ) : $first;
-        if ( $component && 'next' === ( $binding['link'] ?? null ) ) for ( $url = null, $next = $position + 1; $next < count( $tags ) && null === $url; ++$next ) $url = $tags[ $next ];
-        if ( $component && 'previous' === ( $binding['link'] ?? null ) ) for ( $url = null, $previous = $position - 1; $previous >= 0 && null === $url; --$previous ) $url = $tags[ $previous ];
+        $url = $own ? ( $tags[ $position ] ?? null ) : $first;
+        if ( $own && 'next' === ( $binding['link'] ?? null ) ) for ( $url = null, $next = $position + 1; $next < count( $tags ) && null === $url; ++$next ) $url = $tags[ $next ];
+        if ( $own && 'previous' === ( $binding['link'] ?? null ) ) for ( $url = null, $previous = $position - 1; $previous >= 0 && null === $url; --$previous ) $url = $tags[ $previous ];
         $current = $is_current( $url );
         foreach ( array_replace( $binding[ $current ? 'current' : 'rest' ] ?? array(), $binding['routes'][ $served ?? '' ] ?? array() ) as $name => $value ) {
             if ( ! in_array( $name, array( 'class', 'style', 'aria-current' ), true ) && ! preg_match( '/^data-[a-z0-9_.:-]+$/D', $name ) ) continue;
@@ -79,10 +81,10 @@ $blocks_engine_navigation_anchor = static function ( string $content, array $blo
     }
     $content = $processor->get_updated_html();
     if ( is_string( $presentation['svg'] ?? null ) && '' !== $presentation['svg'] ) {
-        $attributes = array_fill_keys( array( 'xmlns', 'width', 'height', 'viewbox', 'fill', 'fill-rule', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-opacity', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'x1', 'x2', 'y1', 'y2', 'points', 'transform', 'class', 'style' ), true );
-        $svg = wp_kses( $presentation['svg'], array_fill_keys( array( 'svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon' ), $attributes ) );
-        if ( str_starts_with( $svg, '<svg' ) ) {
-            $svg = preg_replace( '/^<svg\b/', '<svg aria-hidden="true" focusable="false"', $svg, 1 );
+        $attributes = array_fill_keys( array( 'xmlns', 'xmlns:xlink', 'href', 'xlink:href', 'width', 'height', 'viewbox', 'fill', 'fill-rule', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-opacity', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'x1', 'x2', 'y1', 'y2', 'points', 'transform', 'class', 'style' ), true );
+        $svg = wp_kses( $presentation['svg'], array_fill_keys( array( 'svg', 'div', 'span', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'use' ), $attributes ) );
+        if ( str_contains( $svg, '<svg' ) ) {
+            $svg = preg_replace( '/<svg\b/', '<svg aria-hidden="true" focusable="false"', $svg, 1 );
             // An icon-only anchor's label is its hidden accessible name; an
             // icon beside visible text keeps that text painted after it.
             $visible = true === ( $presentation['labelVisible'] ?? null );

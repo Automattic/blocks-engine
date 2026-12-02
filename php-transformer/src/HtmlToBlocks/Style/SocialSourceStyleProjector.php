@@ -75,12 +75,12 @@ final class SocialSourceStyleProjector
                     if (array() === $declarations) return;
                     foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
                         if ($this->sourceStyles->matches($candidate, $selector)) {
-                            $targets->record($source, $target, $this->styles->cssDeclarationString($declarations), $conditions);
+                            $targets->record($source, $target, $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($declarations), $conditions);
                         }
                     }
                 });
                 $inline = array_intersect_key(SourceDeclarations::verbatim($candidate->getAttribute('style')), $properties);
-                if (array() !== $inline) $targets->record($source, $target, $this->styles->cssDeclarationString($inline));
+                if (array() !== $inline) $targets->record($source, $target, $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($inline));
                 return $attrs;
             }
         }
@@ -92,7 +92,7 @@ final class SocialSourceStyleProjector
                 $defaults = array('font-size' => 'inherit', 'font-family' => 'inherit', 'font-style' => 'inherit', 'font-weight' => 'inherit', 'line-height' => 'inherit', 'color' => 'inherit', 'display' => 'inline', 'width' => 'auto', 'height' => 'auto', 'vertical-align' => 'baseline');
                 $declarations = array();
                 foreach ($defaults as $property => $default) $declarations[$property] = 'var(--blocks-engine-social-glyph-' . $property . ',' . $default . ')';
-                $targets->record(SourceDom::elementSelector($glyph), ':root :where(.' . $marker . '>a)::before', $this->styles->cssDeclarationString($declarations));
+                $targets->record(SourceDom::elementSelector($glyph), ':root :where(.' . $marker . '>a)::before', $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
             }
             $nativeGlyph = $fontGlyph ? '>a::before' : '>a>svg';
             $properties = array_fill_keys(array('font-size', 'font-family', 'font-style', 'font-weight', 'line-height', 'vertical-align', 'width', 'height', 'display', 'color', 'content', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left'), true);
@@ -110,7 +110,7 @@ final class SocialSourceStyleProjector
             // above that reset; its own specificity, condition and order stay
             // authoritative among them. Size hints stay below authored rules.
             $scope = str_repeat(':not(.' . $author->classSpecificityShim() . ')', 4);
-            if (array() !== $hinted) $targets->record(SourceDom::elementSelector($glyph), ':root :where(.' . $marker . $nativeGlyph . '):not(.' . $author->classSpecificityShim() . '):not(' . $author->specificityShim() . ')', $this->styles->cssDeclarationString($hinted));
+            if (array() !== $hinted) $targets->record(SourceDom::elementSelector($glyph), ':root :where(.' . $marker . $nativeGlyph . '):not(.' . $author->classSpecificityShim() . '):not(' . $author->specificityShim() . ')', $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($hinted));
             // Painted artwork takes its colour from the block's icon colour
             // setting, so a colour the source set on the glyph itself is not copied.
             $glyphOwnsColor = false;
@@ -139,7 +139,7 @@ final class SocialSourceStyleProjector
                     // Pseudo-elements cannot occur inside :where(). Their
                     // own type weight is already the source's before weight.
                     $target = ':root :where(.' . $marker . ($ownPseudo ? '>a' : ($fontGlyph ? '>a' : $nativeGlyph)) . ')' . $scope . CssSpecificityProjection::shims($parsed, $author->specificityShim(), $author->classSpecificityShim(), $author->idSpecificityShim()) . ($ownPseudo ? '::before' : '');
-                    $targets->record(SourceDom::elementSelector($glyph), $target, $this->styles->cssDeclarationString($projected), $conditions);
+                    $targets->record(SourceDom::elementSelector($glyph), $target, $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($projected), $conditions);
                 }
             });
             $inline = array_intersect_key(SourceDeclarations::verbatim($glyph->getAttribute('style')), $properties);
@@ -147,7 +147,7 @@ final class SocialSourceStyleProjector
                 $glyphOwnsColor = true;
                 unset($inline['color']);
             }
-            if (array() !== $inline) $targets->record(SourceDom::elementSelector($glyph), ':root .' . $marker . $nativeGlyph . $scope, $this->styles->cssDeclarationString($inline));
+            if (array() !== $inline) $targets->record(SourceDom::elementSelector($glyph), ':root .' . $marker . $nativeGlyph . $scope, $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($inline));
             if ($artwork && 'svg' === strtolower($glyph->tagName)) $this->projectArtwork($glyph, $marker, $targets, $glyphOwnsColor);
         }
         $separator = '';

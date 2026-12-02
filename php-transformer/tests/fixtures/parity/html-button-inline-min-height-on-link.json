@@ -1,0 +1,36 @@
+{
+  "schema": "blocks-engine/php-transformer/parity-fixture/v1",
+  "name": "html-button-inline-min-height-on-link",
+  "description": "A control's inline `min-height` rides the native button link together with its inline `min-width`. The link is the painted box (its background and the label it centers); a minimum height left only on the wrapper carriers does not grow the link, and a flattened (display: contents) wrapper holds no size at all, so a `min-height:42px` button rendered at its 37px label height.",
+  "source_reference": {
+    "repo": "php-transformer",
+    "path": "tests/fixtures/parity/html-button-inline-min-height-on-link.json",
+    "notes": "Product-neutral reduction of an events list's Details button (`style=\"min-width:160px;min-height:42px\"`)."
+  },
+  "legacy_comparison": {
+    "skip": true,
+    "reason": "This upstream primitive fixture has no downstream legacy comparison."
+  },
+  "operation": "html_transformer.transform",
+  "input": {
+    "content": "<!doctype html><html><head><style>.btn{display:inline-flex;align-items:center;justify-content:center;background:#0b5;color:#fff;text-decoration:none}.btn span{display:block;padding:6px 16px;font-size:18px;line-height:1.4}</style></head><body><div class=\"card\"><h3>Title</h3><a class=\"btn\" href=\"/x\" style=\"min-width:160px;min-height:42px\"><span class=\"lbl\">Details</span></a></div></body></html>"
+  },
+  "expected_fallbacks": [],
+  "expect": [
+    {
+      "path": "status",
+      "assert": "equals",
+      "value": "success"
+    },
+    {
+      "path": "blocks.0.innerBlocks.1.innerBlocks.0.blockName",
+      "assert": "equals",
+      "value": "core/button"
+    },
+    {
+      "path": "assets.2.content",
+      "assert": "contains",
+      "value": "min-width:160px!important;min-height:42px!important"
+    }
+  ]
+}

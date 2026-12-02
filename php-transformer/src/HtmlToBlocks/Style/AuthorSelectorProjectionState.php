@@ -94,6 +94,14 @@ final class AuthorSelectorProjectionState
     /** @var array<string, array<string, string>> */
     private array $stableAttributeMarkers = array();
 
+    /**
+     * Per path, whether each stable attribute marker was placed only because an
+     * ancestor compound of its selector tests an attribute.
+     *
+     * @var array<string, array<string, bool>>
+     */
+    private array $ancestorContextAttributeIdentities = array();
+
     /** @var array<string, list<string>> */
     private array $runtimeAttributeSelectorMarkers = array();
 
@@ -1135,9 +1143,11 @@ final class AuthorSelectorProjectionState
         return true === ( $this->navigationSourcePaths[self::NAVIGATION_ITEM][$path] ?? false );
     }
 
-    public function ensureAttributeMarker(string $path, ?string $stableIdentity = null): string
+    public function ensureAttributeMarker(string $path, ?string $stableIdentity = null, bool $ancestorContext = false): string
     {
         if ( null !== $stableIdentity ) {
+            $this->ancestorContextAttributeIdentities[$path][$stableIdentity] = $ancestorContext
+                && ($this->ancestorContextAttributeIdentities[$path][$stableIdentity] ?? true);
             return $this->stableAttributeMarkers[$path][$stableIdentity]
                 ??= $this->allocateStableAttributeMarker($stableIdentity);
         }
@@ -1149,6 +1159,24 @@ final class AuthorSelectorProjectionState
         return ($this->authorStyles
             ?? throw new \LogicException('Author styles have not been installed for selector projection.'))
             ->allocateStableMarker('attribute', $identity);
+    }
+
+    /**
+     * Markers a path carries only because an attribute test on an ancestor
+     * matched (`[data-state] .subject`). They are plain classes on the
+     * subject's own class list and say nothing about the subject's attributes.
+     *
+     * @return list<string>
+     */
+    public function ancestorContextAttributeMarkers(string $path): array
+    {
+        $markers = array();
+        foreach ($this->ancestorContextAttributeIdentities[$path] ?? array() as $identity => $ancestorOnly) {
+            if ($ancestorOnly && isset($this->stableAttributeMarkers[$path][$identity])) {
+                $markers[] = $this->stableAttributeMarkers[$path][$identity];
+            }
+        }
+        return $markers;
     }
 
     public function attributeMarker(string $path, ?string $stableIdentity = null): string

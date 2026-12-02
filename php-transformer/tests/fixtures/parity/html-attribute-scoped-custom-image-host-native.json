@@ -1,0 +1,56 @@
+{
+  "schema": "blocks-engine/php-transformer/parity-fixture/v1",
+  "name": "html-attribute-scoped-custom-image-host-native",
+  "description": "An image-only custom element host whose author rule is scoped by an attribute test on an ancestor (`:where([data-theme=light]) .frame`, the shape every captured device document gives its rules) still lowers to an editable core/image. The ancestor attribute test projects a marker class onto the host; that class travels with the retained figure, so it is not host semantics that veto splitting the host from its image. Before, the marker forced the host into the raw-HTML responsive-media companion, and a deep repeated list of such items then failed native component lowering and froze whole into a raw-HTML generated gallery block.",
+  "source_reference": {
+    "repo": "php-transformer",
+    "path": "tests/fixtures/parity/html-attribute-scoped-custom-image-host-native.json",
+    "notes": "Product-neutral reduction of a captured events list (a repeated list of image cards in a captured device document) that imported as a raw-HTML custom gallery block."
+  },
+  "legacy_comparison": {
+    "skip": true,
+    "reason": "This upstream primitive fixture has no downstream legacy comparison."
+  },
+  "operation": "html_transformer.transform",
+  "input": {
+    "content": "<!doctype html><html><head><style>:where([data-theme=\"light\"]) .frame{display:block;width:100%;height:100%}</style></head><body><div data-theme=\"light\"><div><div><div><div><div><div><div><div><div><div><div><div><div><div><div><ul><li><div class=\"media\"><media-frame class=\"frame\" data-image-info=\"{}\"><img src=\"one.jpg\" alt=\"One\" style=\"width:100%;height:100%\"></media-frame></div><h3>One</h3><p>Details</p></li><li><div class=\"media\"><media-frame class=\"frame\" data-image-info=\"{}\"><img src=\"two.jpg\" alt=\"Two\" style=\"width:100%;height:100%\"></media-frame></div><h3>Two</h3><p>Details</p></li></ul></div><div><ul><li><div class=\"media\"><media-frame class=\"frame\" data-image-info=\"{}\"><img src=\"one.jpg\" alt=\"One\" style=\"width:100%;height:100%\"></media-frame></div><h3>One</h3><p>Details</p></li><li><div class=\"media\"><media-frame class=\"frame\" data-image-info=\"{}\"><img src=\"two.jpg\" alt=\"Two\" style=\"width:100%;height:100%\"></media-frame></div><h3>Two</h3><p>Details</p></li></ul></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></div></body></html>"
+  },
+  "expected_fallbacks": [],
+  "expect": [
+    {
+      "path": "status",
+      "assert": "equals",
+      "value": "success"
+    },
+    {
+      "path": "serialized_blocks",
+      "assert": "not_contains",
+      "value": "/gallery-"
+    },
+    {
+      "path": "serialized_blocks",
+      "assert": "not_contains",
+      "value": "/responsive-media"
+    },
+    {
+      "path": "source_reports.generated_blocks",
+      "assert": "count",
+      "count": 0
+    },
+    {
+      "path": "source_reports.editability_report.metrics.raw_html_block_count",
+      "assert": "equals",
+      "value": 0
+    },
+    {
+      "path": "serialized_blocks",
+      "assert": "contains",
+      "value": "<!-- wp:image {\"className\":\"media frame blocks-engine-attribute-"
+    },
+    {
+      "path": "serialized_blocks",
+      "assert": "contains",
+      "value": "<img src=\"two.jpg\" alt=\"Two\""
+    }
+  ]
+}

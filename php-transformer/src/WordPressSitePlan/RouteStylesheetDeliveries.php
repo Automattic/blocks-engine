@@ -187,8 +187,8 @@ final class RouteStylesheetDeliveries
      * Per stylesheet and document whose markup is known, the sorted guarded
      * arms the document's own values exclude ({@see ExcludedGuardArms}). A
      * document's markup is indexed once and read against every sheet
-     * delivered to it before the next document's is indexed, so one index
-     * is held at a time; a sheet's arms are read once for every document.
+     * delivered to it before the next document's is indexed. The common
+     * markup's index is shared; each sheet's arms are read once.
      *
      * @param list<array<string,mixed>> $assets
      * @param array<int,mixed> $sheets The assets a copy can be specialized for, by index.
@@ -210,8 +210,11 @@ final class RouteStylesheetDeliveries
         }
         $generated = static fn(string $class): bool => 1 === preg_match(self::GENERATED_CLASS, $class) && !EngineMarker::isSelectorHook($class);
         $guarded = $arms = $reliable = array();
+        $sharedIndex = null;
         foreach ($bySource as $source => $indexes) {
-            $document = new ExcludedGuardArms((string) $documentsBySource[$source]['canonical_block_markup'] . "\n" . ($templateParts[$source] ?? '') . "\n" . $common);
+            $markup = (string) $documentsBySource[$source]['canonical_block_markup'] . "\n" . ($templateParts[$source] ?? '') . "\n";
+            if (count($bySource) > 1 && '' !== $common) $sharedIndex ??= new ExcludedGuardArms($common);
+            $document = null === $sharedIndex ? new ExcludedGuardArms($markup . $common) : new ExcludedGuardArms($markup, $sharedIndex);
             $loose = self::tokens($records . "\n" . json_encode($documentsBySource[$source]['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n" . ($entities[$source] ?? ''));
             foreach ($indexes as $index => $_) {
                 $content = (string) $assets[$index]['content'];

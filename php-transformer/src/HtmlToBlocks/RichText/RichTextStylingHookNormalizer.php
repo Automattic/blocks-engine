@@ -99,7 +99,7 @@ final class RichTextStylingHookNormalizer
         if (array() === $inline) {
             $anchor->removeAttribute('style');
         } else {
-            $anchor->setAttribute('style', $this->styleResolver->cssDeclarationString($inline));
+            $anchor->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($inline));
         }
     }
 
@@ -317,7 +317,7 @@ final class RichTextStylingHookNormalizer
             // out-ranks every stylesheet rule — a base value projected here
             // would freeze the breakpoint it came from onto the mark and
             // silence the responsive class rule at every other width.
-            $declarations = $this->styleResolver->stripResponsiveClassOwnedDeclarations($element, $declarations);
+            $declarations = $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations($element, $declarations);
         }
         if ( ! $carrierReplacesSource && ! $sourceIsLink ) {
             $declarations = $this->richTextMaterializer->withoutKeptFormatTagDeclarations($element, $declarations);
@@ -373,7 +373,7 @@ final class RichTextStylingHookNormalizer
         foreach ( $sourceIsLink ? array() : $this->richTextSafeIdentityAttributes($element) as $name => $value ) {
             $mark->setAttribute($name, $value);
         }
-        $mark->setAttribute('style', $this->styleResolver->cssDeclarationString($declarations));
+        $mark->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
         if ( ! $sourceTagWasMark ) {
             $mark->setAttribute('role', 'none');
         }
@@ -441,7 +441,7 @@ final class RichTextStylingHookNormalizer
                 }
                 // A mark's UA defaults must not override descendant styling.
                 $style = $declarations + array('color' => 'inherit', 'background-color' => 'transparent');
-                $mark->setAttribute('style', $this->styleResolver->cssDeclarationString($style));
+                $mark->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($style));
                 $element->replaceChild($mark, $child);
                 $mark->appendChild($child);
             }
