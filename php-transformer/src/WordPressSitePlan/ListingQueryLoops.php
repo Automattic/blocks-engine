@@ -545,7 +545,15 @@ final class ListingQueryLoops
             $row = array();
             $slice = substr($markup, $card['offset'], $card['length']);
             $sliceIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($slice);
+            $postBodies = $this->postBodyRanges($sliceIndex, $card['post'], $card['route']);
             foreach ($sliceIndex->ranges() as $range) {
+                // The card's rendering of its own post body is one opaque
+                // post-content slot: bodies of different posts never share a
+                // shape, and only the chrome around them must correspond.
+                if (isset($postBodies[$range['offset']])) {
+                    $row[$range['offset']] = array('markup' => '<!-- wp:post-content /-->', 'offset' => $card['offset'] + $range['offset'], 'children' => array());
+                    continue;
+                }
                 $leaf = substr($slice, $range['offset'], $range['length']);
                 $children = $sliceIndex->children($range);
                 // HTML lowering represents an empty source div as a group,
@@ -645,6 +653,52 @@ final class ListingQueryLoops
             foreach ($cards as $cardIndex => $card) $fields[$card['post']['source_path']][$key] = $values[$cardIndex];
         }
         return $bound;
+    }
+
+    /**
+     * The outermost card containers that render only the card's own post body:
+     * every leaf in them is a leaf of the post's article (the evidence
+     * classifyCardBlock() uses for 'body'), and at least one carries text.
+     * transformRange() renders such a container as core/post-content.
+     *
+     * @param array<string,mixed> $post
+     * @return array<int,true> Container offsets within the card.
+     */
+    private function postBodyRanges(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $cardIndex, array $post, string $route): array
+    {
+        $postIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex((string) ($post['canonical_block_markup'] ?? ''));
+        $articleLeaves = array();
+        foreach ($postIndex->ranges() as $range) {
+            if (array() !== $postIndex->children($range)) continue;
+            $articleLeaves[self::leafIdentity(substr($postIndex->markup, $range['offset'], $range['length']))] = true;
+        }
+        if (array() === $articleLeaves) return array();
+        $ranges = $cardIndex->ranges();
+        // Each leaf of the card: whether it is an article leaf, and whether it
+        // proves so by visible text.
+        $leaves = array();
+        foreach ($ranges as $range) {
+            if (array() !== $cardIndex->children($range)) continue;
+            $leaf = substr($cardIndex->markup, $range['offset'], $range['length']);
+            $identity = self::leafIdentity($leaf);
+            $leaves[] = array('offset' => $range['offset'], 'body' => isset($articleLeaves[$identity]) && 'body' === $this->classifyCardBlock($leaf, $post, $route, $postIndex), 'text' => '' !== ListingExcerptProjection::text($leaf));
+        }
+        $bodies = array();
+        $end = -1;
+        // The card root carries the title; only a container inside it can be the body.
+        foreach (array_slice($ranges, 1) as $range) {
+            if ($range['offset'] < $end || array() === $cardIndex->children($range)) continue;
+            $text = false;
+            foreach ($leaves as $leaf) {
+                if ($leaf['offset'] < $range['offset'] || $leaf['offset'] >= $range['offset'] + $range['length']) continue;
+                if (!$leaf['body']) continue 2;
+                $text = $text || $leaf['text'];
+            }
+            if (!$text) continue;
+            $bodies[$range['offset']] = true;
+            $end = $range['offset'] + $range['length'];
+        }
+        return $bodies;
     }
 
     /** @param array<string,mixed> $card @return list<array{offset:int,markup:string,paragraphs:list<string>}> */
