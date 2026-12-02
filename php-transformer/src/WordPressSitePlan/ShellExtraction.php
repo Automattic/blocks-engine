@@ -504,6 +504,34 @@ final class ShellExtraction
     private array $manifestEntities = array();
     /** @var array<string,array{position:array<string,mixed>,occurrence:mixed}> Source-markup anchors of bindings re-anchored while shells leave routes, by their current anchor. */
     private array $reanchoredOrigins = array();
+    /** @var array<string,\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex> Block indexes of page markup this extraction has read, by markup. */
+    private array $markupIndexes = array();
+    /** @var array<string,array<string,array<int,array<string,mixed>>>> Unattributed landmark rows of page markup, by area and markup. */
+    private array $documentLandmarks = array();
+    private static int $landmarkScans = 0;
+
+    /** Landmark scans run since process start, observable for bounded-work tests. */
+    public static function landmarkScans(): int
+    {
+        return self::$landmarkScans;
+    }
+
+    /** One block index per distinct markup for the life of this extraction (one site-plan run). */
+    private function markupIndex(string $markup): \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex
+    {
+        return $this->markupIndexes[$markup] ??= new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup);
+    }
+
+    /**
+     * Landmark rows of one markup and area without a source path. The scan is
+     * a pure function of both, so areas, clusters and type populations share it.
+     *
+     * @return array<int,array<string,mixed>>
+     */
+    private function documentLandmarks(string $markup, string $area): array
+    {
+        return $this->documentLandmarks[$area][$markup] ??= $this->nestedLandmarkCandidates($this->markupIndex($markup), '', $area);
+    }
 
     /**
      * Bind producer-owned parts to equivalent landmarks at their authored
@@ -1613,6 +1641,7 @@ final class ShellExtraction
         // Keep the existing shell-main rule, with an exception for a unique
         // document-edge landmark inside main/section. Article/aside landmarks
         // remain content even when they happen to sit at a document edge.
+        ++self::$landmarkScans;
         $markup = $index->markup;
         $tokens = $index->tokens();
         $landmarks = array();
@@ -2478,7 +2507,7 @@ final class ShellExtraction
      */
     private function sharesInlineShell(array $pages, array $applicable, array $clusterIndexes, array $candidates, string $area): bool
     {
-        $inlineShell = (bool) array_filter($clusterIndexes, fn(int $index): bool => (count($applicable) > 1 || empty($candidates[$index][0]['document_edge'])) && $this->hasLayoutAncestor(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($pages[$index]['canonical_block_markup']), $candidates[$index][0], $area));
+        $inlineShell = (bool) array_filter($clusterIndexes, fn(int $index): bool => (count($applicable) > 1 || empty($candidates[$index][0]['document_edge'])) && $this->hasLayoutAncestor($this->markupIndex($pages[$index]['canonical_block_markup']), $candidates[$index][0], $area));
         foreach ($clusterIndexes as $index) {
             if (!empty($candidates[$index][0]['device_document_bundle'])) return false;
             $variants = $this->scopedVariantLandmarks($pages[$index]['canonical_block_markup'], $area);
@@ -4197,7 +4226,7 @@ final class ShellExtraction
         if (1 !== preg_match('/(?:' . preg_quote(CaptureEvidence::ATTRIBUTE_PREFIX, '/') . '[a-z][a-z0-9_-]{0,63}-document|' . preg_quote(CaptureEvidence::DESKTOP_ONLY_CLASS, '/') . '|' . preg_quote(CaptureEvidence::MOBILE_ONLY_CLASS, '/') . '|site-document-variant-[a-z][a-z0-9_-]{0,31})/', $markup)) {
             return false;
         }
-        return array() !== $this->nestedLandmarkCandidates(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup), '', $area);
+        return array() !== $this->documentLandmarks($markup, $area);
     }
 
     /**
@@ -4380,7 +4409,7 @@ final class ShellExtraction
     private function scopedVariantLandmarks(string $markup, string $area): ?array
     {
         $scoped = array();
-        foreach ($this->nestedLandmarkCandidates(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup), '', $area) as $row) {
+        foreach ($this->documentLandmarks($markup, $area) as $row) {
             $class = self::responsiveVariantClass($row);
             if (null === $class) return null;
             $scoped[$class][] = $row;
