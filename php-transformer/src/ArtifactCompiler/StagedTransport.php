@@ -406,6 +406,12 @@ trait StagedTransport
      * the units expected, and is advisory: composition ignores its return value
      * and never lets a reporting failure change the composed result.
      *
+     * Within finalization, `finalize_artifact.<step>` events from the timer
+     * report step entries as `(i, i + 1)`, where `i` counts entries starting
+     * at 1 and the growing total is not a completion estimate. Counted work
+     * reports completed items against a fixed total for that loop or operation.
+     * `finalize_artifact` at `1/1` is the completion signal for the whole span.
+     *
      * @param array<string,mixed> $sharedPlan
      * @param array<int,array<string,mixed>> $pagePlans
      * @param null|callable(string,int,int):void $onProgress
@@ -511,6 +517,14 @@ trait StagedTransport
         $terminalReduction = $this->reduceCompiledReceipts($sharedPlan, $sharedArtifact, $reductions, $compiledDocuments);
         $this->reportProgress($onProgress, 'reduce_receipts', 1, 1);
         $this->reportProgress($onProgress, 'finalize_artifact', 0, 1);
+        if (null !== $onProgress) {
+            $report = fn (string $step, int $done, int $total) => $this->reportProgress($onProgress, 'finalize_artifact.' . $step, $done, $total);
+            $entered = 0;
+            $timer->setObserver(static function (string $step) use ($report, &$entered): void {
+                ++$entered;
+                $report($step, $entered, $entered + 1);
+            }, $report);
+        }
         $result = $this->finalizeArtifact($terminalReduction['artifact'], $terminalReduction, $timer);
         $this->reportProgress($onProgress, 'finalize_artifact', 1, 1);
         return $result;
