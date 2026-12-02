@@ -378,7 +378,7 @@ final class AuthorSelectorSemanticPreparer
                     }
                     $path = $element->getNodePath() ?? '';
                     if ( '' !== $path ) {
-                        $marker = $projections->ensureAttributeMarker($path, $selector);
+                        $marker = $projections->ensureAttributeMarker($path, $selector, true);
                         $element->setAttribute('class', SourceDom::mergeClassNames($element->getAttribute('class'), $marker));
                     }
                 }

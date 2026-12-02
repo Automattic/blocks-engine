@@ -850,7 +850,7 @@ $listMenuPlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.h
 $listMenuHeader = array_values(array_filter($listMenuPlan['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)))[0] ?? array();
 $listMenuPages = $pages($listMenuPlan);
 $assert('inline_shared_shell' === ($listMenuHeader['placement']['kind'] ?? null) && str_contains($listMenuHeader['canonical_block_markup'] ?? '', 'Studio Name'), 'A nested header whose menu marks each route current still has one shared owner in place: ' . json_encode(array_column($listMenuPlan['diagnostics'], 'code')));
-$assert(!str_contains($listMenuHeader['canonical_block_markup'] ?? '', 'aria-current'), 'The shared part does not freeze one route\'s aria-current selection.');
+$assert(1 !== preg_match('/\saria-current=/', $listMenuHeader['canonical_block_markup'] ?? ''), 'The shared part does not freeze one route\'s aria-current selection.');
 foreach (array('index.html', 'about.html', 'team.html') as $source) {
     $assert(!str_contains($listMenuPages[$source]['canonical_block_markup'] ?? '', 'Studio Name') && str_contains($listMenuPages[$source]['canonical_block_markup'] ?? '', 'Body for ' . $source), "{$source} keeps only its own content once the header is shared.");
 }

@@ -346,7 +346,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->runtime,
             $this->session,
             $this->analysisCache->cssFontAnalysis,
-            $this->styleResolver->isDisplayNoneAtEveryViewport(...)
+            $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport(...)
         );
         $this->sourceInterItemSpaces = new SourceInterItemSpaces($this->styleResolver, $this->sourceElementClassifier);
         $this->imageUrls = new ImageUrlResolver($this->session);
@@ -604,7 +604,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         ), $this->styleResolver, $this->runtime, $this->sourceBlockAttributeProjector, $imageFrames);
         $this->authoredFormControlBlockConverter = new AuthoredFormControlBlockConverter(
             $formControlMetadataBuilder,
-            $this->styleResolver->authoredPresentationDeclarations(...),
+            $this->styleResolver->conditionalStyle()->authoredPresentationDeclarations(...),
             $this->styleResolver,
             $this,
             $this->session,
@@ -926,10 +926,12 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $customImageHosts,
             $customVideoHosts,
             new Elements\ImagelessPictureConverter($this->sourceElementClassifier, $flowContainerConverter),
+            new Elements\ImageMapElementConverter(),
             $mediaDispatchConverter,
             new Elements\FocusRevealedSkipLinkConverter($this->styleResolver, $this->session),
             new Elements\ReducedModeButtonConverter($this->session, $this->styleResolver, $this->sourceElementClassifier, $this->runtime, $this),
             new Elements\AnchorElementConverter($buttonLinkDispatcher, $emptyVisualSpacers, $this->emptyVisualRetention, $this->unsupportedRecorder),
+            new Elements\PageLayoutBlockquoteConverter($flowContainerConverter),
             $structuralContentConverters,
             new Elements\LabelElementConverter($readableFormControlBlockConverter, $flowContainerConverter),
             // These delegates own disjoint tags; their declaration order is the
@@ -1165,7 +1167,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $styleAnalysis = $this->stylesheetAnalysisComposer->composedStyleAnalysis(
             $this->stylesheetAnalysisComposer->stylesheetPayloads($html, $staticCss, $options)
         );
-        $this->session->sourceStyleResolutionState()->installStylesheetAnalysis(StaticClassPromotions::detect($html), $styleAnalysis, $this->styleResolver->hiddenStateStyleRules(...));
+        $this->session->sourceStyleResolutionState()->installStylesheetAnalysis(StaticClassPromotions::detect($html), $styleAnalysis, $this->styleResolver->hiddenState()->hiddenStateStyleRules(...));
         $provenance               = array(
             array_merge(array(
                 'source_format' => 'html',
@@ -1178,12 +1180,13 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $sourceBodyClasses = $this->documentEnvelope->documentBodyClassNames($html);
         $this->session->installSourceDocument($this->documentEnvelope->documentRootTheme($html), NativeGetFormBlockBuilder::declaredDocumentHosts($html));
         $normalizedHtml = CaptureReplayScripts::withoutReplayScripts(
-            SourceDom::normalizeHtml5VoidElements($this->documentEnvelope->documentBodyHtml($this->documentEnvelope->normalizeExplicitPlaintextElements($html), $this->session->boxTreeWrapperEvidence()->hasEvidence()))
+            SourceDom::normalizeHtml5VoidElements($this->documentEnvelope->documentBodyHtml($this->documentEnvelope->protectHeadingParagraphs($this->documentEnvelope->normalizeExplicitPlaintextElements($html)), $this->session->boxTreeWrapperEvidence()->hasEvidence()))
         );
         $document = HtmlSerialization::parseFragment('<body>' . $normalizedHtml . '</body>');
+        Support\SourceDocumentEnvelope::restoreHeadingParagraphs($document);
         // Read capture node identity into the evidence and remove the carrier
         // before any stage reads or serializes the source document.
-        if ($this->session->boxTreeWrapperEvidence()->hasEvidence()) $this->session->boxTreeWrapperEvidence()->bindSourceDocument($document, $html);
+        $this->session->boxTreeWrapperEvidence()->bindSourceDocument($document, $html);
         CommerceStructureRecognizer::registerSourceDocument($document, (string) ($options['declarative_state_html'] ?? $html));
         if ( Support\SourceDocumentEnvelope::isDocument($html) ) {
             Classification\FormControlClassifier::registerWholeDocument($document);
@@ -1210,12 +1213,11 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // Capture evidence, not content: read before anything serializes the source.
         $this->session->installCapturedGlyphColors(CapturedGlyphColor::detach($body));
         $this->session->reusableComponentState()->liftRestingNavigation($body, $this->session->authorSelectorProjectionState());
+        $authorDeclares = fn (DOMElement $element, array $properties): bool => array() !== $this->styleResolver->authorDeclaredPropertyValues($element, $properties);
         if ( QuirksModeSource::isQuirksMode($html) ) {
-            QuirksModeSource::normalize(
-                $body,
-                fn (DOMElement $element, array $properties): bool => array() !== $this->styleResolver->authorDeclaredPropertyValues($element, $properties)
-            );
+            QuirksModeSource::normalize($body, $authorDeclares);
         }
+        Support\PageLayoutBlockquote::normalize($body, $authorDeclares);
 
         if ( array() !== $sourceBodyClasses ) {
             $body->setAttribute('class', implode(' ', $sourceBodyClasses));
@@ -1256,7 +1258,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
         $this->styleResolver->inlineStyle()->dropAuthorOverriddenInlineDeclarations($body);
         $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
-        $this->styleResolver->collectEditorHiddenStateFindings($body);
+        $this->styleResolver->hiddenState()->collectEditorHiddenStateFindings($body);
         $this->session->reusableComponentState()->installRecognition($this->reusableComponentRecognizer->recognize($body));
         $chromeJournal = $options['chrome_journal'] ?? null;
         $this->chromeJournal = is_array($chromeJournal) && ($chromeJournal['store'] ?? null) instanceof ChromeJournalStore
@@ -2021,7 +2023,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         }
         $sizes = array( 'width', 'min-width', 'max-width', 'height', 'min-height', 'max-height' );
         // Retain conditional rules rather than testing only the resting viewport.
-        foreach ( $this->styleResolver->authoredControlPresentation($button, $sizes) as $declarations ) {
+        foreach ( $this->styleResolver->conditionalStyle()->authoredControlPresentation($button, $sizes) as $declarations ) {
             foreach ( $declarations as $value ) {
                 if ( str_contains($this->styleResolver->customProperties->resolve($value, $button), '%') ) {
                     return true;

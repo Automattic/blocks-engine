@@ -1405,7 +1405,7 @@ final class WrapperCoalescer
             if (!is_array($proof) || SourceDom::elementSelector($element) !== ($proof['wrapper_selector'] ?? null)) continue;
             $child = ($this->soleElementChild)($element);
             if ($child instanceof DOMElement && SourceDom::elementSelector($child) === ($proof['target_selector'] ?? null)) {
-                return $this->definesConsumedCustomProperties($element) ? null : $proof;
+                return $this->definesConsumedCustomProperties($element) || $this->resolvesDifferentlyAcrossViewports($element) ? null : $proof;
             }
         }
         return null;
@@ -1446,6 +1446,41 @@ final class WrapperCoalescer
             }
         }
         return $this->consumedCustomPropertyDefinitions[$key] = $consumed;
+    }
+
+    /** @var array<string, bool> */
+    private array $viewportDependentWrappers = array();
+
+    /**
+     * A proof's corrective carrier has no media condition: it restates the
+     * wrapper's box as measured, at every width. A wrapper whose own author
+     * declarations change at a `@media` breakpoint (`display:none` below
+     * 640px, `block` above) loses that switch when it is reduced, so the
+     * proof does not cover it, whichever viewports the producer measured.
+     */
+    private function resolvesDifferentlyAcrossViewports(DOMElement $element): bool
+    {
+        $key = (string) $element->getNodePath();
+        if (isset($this->viewportDependentWrappers[$key])) return $this->viewportDependentWrappers[$key];
+        $properties = array_map('strval', array_keys($this->matchingAuthorDeclarations($element)));
+        $breakpoints = $this->styleResolver->authorViewport->widthBreakpoints();
+        $dependent = false;
+        if (array() !== $properties && array() !== $breakpoints) {
+            // One width inside each band the breakpoints cut, where every
+            // author condition resolves the same.
+            $widths = array(max(1.0, $breakpoints[0] - 1.0));
+            foreach ($breakpoints as $index => $breakpoint) {
+                $widths[] = isset($breakpoints[$index + 1]) ? ($breakpoint + $breakpoints[$index + 1]) / 2 : $breakpoint + 1.0;
+            }
+            $first = null;
+            foreach ($widths as $width) {
+                $declarations = $this->styleResolver->authorViewport->atViewport($element, $properties, $width);
+                ksort($declarations);
+                if (null !== $first && $declarations !== $first) { $dependent = true; break; }
+                $first ??= $declarations;
+            }
+        }
+        return $this->viewportDependentWrappers[$key] = $dependent;
     }
 
     /**
@@ -1505,7 +1540,10 @@ final class WrapperCoalescer
         $parts = array();
         foreach ($declarations as $declaration) if (is_array($declaration)) $parts[] = $declaration['property'] . ':' . $declaration['value'];
         if (array() === $parts) return '';
-        $className = 'be-layout-proof-' . substr(hash('sha256', (string) $proof['source_hash'] . "\n" . (string) $proof['wrapper_selector'] . "\n" . implode(';', $parts)), 0, 32);
+        // The class names its rule, not the route or node that proved it: the
+        // same chrome on every route then carries the same class, so shared
+        // shell identity does not split on per-route proof provenance.
+        $className = 'be-layout-proof-' . substr(hash('sha256', implode(';', $parts)), 0, 32);
         $this->session->layoutGeometryState()->registerRule($className, ':root .' . $className . '{' . implode(';', $parts) . '}');
         return $className;
     }

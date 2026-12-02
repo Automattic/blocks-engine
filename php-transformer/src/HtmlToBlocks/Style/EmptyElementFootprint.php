@@ -135,7 +135,7 @@ final class EmptyElementFootprint
         $conditions = array('' => array());
         foreach (array(array($parent, $parentProperties), array($element, $properties)) as $index => [$node, $wanted]) {
             foreach ($wanted as $property) {
-                $presentation = $this->styleResolver->declaredPresentation($node, $property);
+                $presentation = $this->styleResolver->conditionalStyle()->declaredPresentation($node, $property);
                 if (0 === $index) $parentDeclared[$property] = $presentation;
                 else $declared[$property] = $presentation;
                 foreach ($presentation->conditionStacks() as $stack) {
@@ -212,7 +212,8 @@ final class EmptyElementFootprint
     /**
      * An empty element that clears floats still sizes its block container.
      * `clear` is outside the source-style allow-list, so it resolves from the
-     * author analysis, which keeps every declaration.
+     * author analysis, which keeps every declaration, the element's inline
+     * style included (#7649).
      */
     private function hasFlowClear(DOMElement $element): bool
     {
@@ -354,7 +355,7 @@ final class EmptyElementFootprint
     public function declaresEmptyInlineLayoutBox(DOMElement $element): bool
     {
         foreach ( array_merge(array( $element ), SourceDom::descendantElements($element)) as $node ) {
-            $declared = $this->styleResolver->authorDeclaredValuesAtAnyViewport($node, array( 'display', 'gap', 'column-gap', 'row-gap', 'height', 'min-height', 'overflow', 'overflow-x', 'overflow-y' ));
+            $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($node, array( 'display', 'gap', 'column-gap', 'row-gap', 'height', 'min-height', 'overflow', 'overflow-x', 'overflow-y' ));
             foreach ( $declared['display'] ?? array() as $value ) {
                 if ( in_array(strtolower(trim($value)), array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true) ) {
                     return true;

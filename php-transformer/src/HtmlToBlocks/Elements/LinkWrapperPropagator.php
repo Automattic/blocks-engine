@@ -163,7 +163,7 @@ final class LinkWrapperPropagator
             return true;
         }
         $declarations = SourceDeclarations::parse(
-            $this->styleResolver->controlSurfaceResolvedStyle($anchor)
+            $this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($anchor)
         );
         // An explicit inheritance/reset value is still presentation owned by
         // this identity. It stays on the replacement container, while the new
@@ -190,7 +190,7 @@ final class LinkWrapperPropagator
      * must inherit.
      *
      * The paint is read through
-     * {@see \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver::controlSurfaceResolvedStyle()}
+     * {@see \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ConditionalStyleResolver::controlSurfaceResolvedStyle()}
      * because this is a classification signal, not a projection: a capture
      * routinely serialises a site's desktop paint behind a width query, and the
      * static-only view would call such a leaf unpainted — leaving the rebuilt
@@ -202,7 +202,7 @@ final class LinkWrapperPropagator
     {
         for ( $node = $element; $node instanceof DOMElement && ! $node->isSameNode($anchor); $node = $node->parentNode ) {
             $declarations = SourceDeclarations::parse(
-                $this->styleResolver->controlSurfaceResolvedStyle($node)
+                $this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($node)
             );
             if ( $this->isPaintedColor((string) ($declarations['color'] ?? '')) ) {
                 return true;

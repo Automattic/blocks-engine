@@ -84,7 +84,8 @@ try {
         if(items.length!==4||items.some(block=>!block.isValid||block.name!=='core/navigation-link'))throw new Error('Invalid/non-native menu');
         const inline=items.find(block=>block.attributes.label==='Inline');
         if(!inline.attributes.metadata?.blocksEngineNavigationAnchor?.style.includes('padding:2px 4px'))throw new Error('Explicit anchor ownership lost');
-        const icon=items.find(block=>block.attributes.label==='Social');
+        // An icon-only link keeps its name as a visually hidden label.
+        const icon=items.find(block=>String(block.attributes.label).replace(/<[^>]+>/g,'')==='Social');
         if(icon.attributes.metadata?.blocksEngineNavigationAnchor?.boxes.length!==2)throw new Error('Independent icon box chain lost');
         items[0].attributes.label='Services edited once';
         await wp.data.resolveSelect('core').getEntityRecord('postType','wp_navigation',menu.id);

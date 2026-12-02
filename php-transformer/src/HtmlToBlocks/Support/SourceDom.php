@@ -287,11 +287,7 @@ final class SourceDom
         if (null !== $inlineStyleFor) self::projectInlineStyles($element, $clone, $inlineStyleFor);
         // Capture node identity binds evidence to the source document, not the output.
         if ( $keepEvidence ) return $clone;
-        foreach ( self::subtreeElements($clone) as $node ) {
-            foreach ( iterator_to_array($node->attributes) as $attribute ) {
-                if ( BoxTree::isEvidenceAttribute($attribute->nodeName) ) $node->removeAttributeNode($attribute);
-            }
-        }
+        BoxTree::removeEvidenceAttributes($clone);
         return $clone;
     }
 
@@ -368,6 +364,28 @@ final class SourceDom
     public static function hasBlankHref(DOMElement $element): bool
     {
         return $element->hasAttribute('href') && '' === trim($element->getAttribute('href'), " \t\n\r\f");
+    }
+
+    /**
+     * The `<map>` an image's `usemap` names, resolved as the HTML spec's
+     * hash-name reference: the text after the first `#` names the first map
+     * in tree order whose id or name equals it, case-sensitively.
+     */
+    public static function imageMap(DOMElement $image): ?DOMElement
+    {
+        $reference = self::attr($image, 'usemap');
+        $hash = strpos($reference, '#');
+        $name = false === $hash ? '' : substr($reference, $hash + 1);
+        if ( '' === $name || null === $image->ownerDocument ) {
+            return null;
+        }
+        foreach ( $image->ownerDocument->getElementsByTagName('map') as $map ) {
+            if ( $name === $map->getAttribute('id') || $name === $map->getAttribute('name') ) {
+                return $map;
+            }
+        }
+
+        return null;
     }
 
     public static function attr(DOMElement $element, string $name): string
@@ -703,11 +721,13 @@ final class SourceDom
         $classes = $element->getAttribute('class');
         // Nearly every element on an ancestor walk carries none of the
         // variant classes; skip tokenizing those.
-        if ( ! str_contains($classes, 'site-document-variant-') && ! str_contains($classes, CaptureEvidence::DESKTOP_DOCUMENT_CLASS) && ! str_contains($classes, CaptureEvidence::MOBILE_DOCUMENT_CLASS) ) {
+        if ( ! str_contains($classes, 'site-document-variant-') && ! str_contains($classes, CaptureEvidence::ATTRIBUTE_PREFIX) ) {
             return false;
         }
         foreach ( self::tokens($classes) as $class ) {
-            if ( str_starts_with($class, 'site-document-variant-') || in_array($class, array( CaptureEvidence::DESKTOP_DOCUMENT_CLASS, CaptureEvidence::MOBILE_DOCUMENT_CLASS ), true) ) {
+            // Any captured device profile (desktop, mobile, or a middle width
+            // band) roots its own document, not only the desktop/mobile pair.
+            if ( str_starts_with($class, 'site-document-variant-') || CaptureEvidence::isDeviceDocumentClass($class) ) {
                 return true;
             }
         }
@@ -1375,10 +1395,29 @@ final class SourceDom
         if ( $clone instanceof DOMElement ) {
             self::materializeFallbackProjectionMarkers($element, $clone, $tagMarkers, $pathMarkers);
             self::materializeMissingImageSources($clone);
-            return self::safeFallbackHtmlString(trim($clone->ownerDocument->saveHTML($clone) ?: ''));
+            return self::safeFallbackHtmlString(trim($clone->ownerDocument->saveHTML($clone) ?: '') . self::outsideImageMapsHtml($element));
         }
 
-        return self::safeFallbackHtmlString(self::outerHtml($element));
+        return self::safeFallbackHtmlString(self::outerHtml($element) . self::outsideImageMapsHtml($element));
+    }
+
+    /**
+     * Raw markup keeps an image's `usemap`, but the `<map>` it names often
+     * sits outside the element, after it. The map follows the markup so its
+     * links still work; a map the element already holds is not repeated.
+     */
+    private static function outsideImageMapsHtml(DOMElement $element): string
+    {
+        $images = 'img' === strtolower($element->tagName) ? array( $element ) : iterator_to_array($element->getElementsByTagName('img'));
+        $maps = array();
+        foreach ( $images as $image ) {
+            $map = self::imageMap($image);
+            if ( null !== $map && ! self::elementContains($element, $map) && ! in_array($map, $maps, true) ) {
+                $maps[] = $map;
+            }
+        }
+
+        return implode('', array_map(static fn (DOMElement $map): string => self::outerHtml($map), $maps));
     }
 
     /** @param array<string, string> $tagMarkers @param Closure(DOMElement): list<string>|null $pathMarkers */

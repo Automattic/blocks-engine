@@ -106,6 +106,8 @@ final class CaptureEvidence
     public const VARIANT_ID_SUFFIX_PREFIX = '--data-blocks-engine-capture-';
     /** On `<style>`/`<link>`: the authored media condition, independent of the serialized `media` activation state. */
     public const SOURCE_MEDIA = 'data-blocks-engine-capture-source-media';
+    /** Query token on the font URLs of a capture's device stylesheet variant, which a width-gated `<style>` `@import`s after the default response's `<link>`. */
+    public const WIDTH_GATED_FONT_SOURCE = 'blocks-engine-capture-width-gated';
     /** On the document root: `BackCompat` when the source rendered in quirks mode. */
     public const COMPAT_MODE = 'data-blocks-engine-capture-compat-mode';
 

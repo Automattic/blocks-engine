@@ -69,7 +69,7 @@ final class ImageLowering
         // including link/import media conditions active at the reference viewport.
         $author = $this->styleResolver->authorViewport->reference($element, array('background-size', 'background-position'));
         foreach (array('background-size', 'background-position') as $property) {
-            $value = $this->styleResolver->declaredPresentation($element, $property)->resolvedValue();
+            $value = $this->styleResolver->conditionalStyle()->declaredPresentation($element, $property)->resolvedValue();
             if ('' !== $value) {
                 $declarations[$property] = $value;
             } elseif (isset($author[$property])) {
@@ -350,11 +350,11 @@ final class ImageLowering
         $element = $image;
         for ( $depth = 0; $depth < 4 && $element instanceof DOMElement; ++$depth ) {
             $inline = array_column(CssRuleAnalyzer::declarations(SourceDom::attr($element, 'style'), array( 'aspect-ratio' )), 'value');
-            $ratio = strtolower(CssValueInspector::withoutImportant(array() !== $inline ? (string) end($inline) : $this->styleResolver->declaredPresentation($element, 'aspect-ratio')->resolvedValue()));
+            $ratio = strtolower(CssValueInspector::withoutImportant(array() !== $inline ? (string) end($inline) : $this->styleResolver->conditionalStyle()->declaredPresentation($element, 'aspect-ratio')->resolvedValue()));
             if ( '' !== $ratio && 'auto' !== $ratio ) {
                 return true;
             }
-            $height = strtolower(trim($this->styleResolver->declaredPresentation($element, 'height')->resolvedValue()));
+            $height = strtolower(trim($this->styleResolver->conditionalStyle()->declaredPresentation($element, 'height')->resolvedValue()));
             if ( $element === $image ) {
                 $height = strtolower(trim((string) ($this->styleResolver->imageBox()->imageShapeDeclarations($image)['height']['value'] ?? $height)));
             }
@@ -395,7 +395,7 @@ final class ImageLowering
             || ! in_array($value('object-position'), array( '', 'center', 'center center', '50%', '50% 50%' ), true) ) {
             return;
         }
-        $outOfFlow = in_array(strtolower($this->styleResolver->declaredPresentation($image, 'position')->resolvedValue()), array( 'absolute', 'fixed' ), true);
+        $outOfFlow = in_array(strtolower($this->styleResolver->conditionalStyle()->declaredPresentation($image, 'position')->resolvedValue()), array( 'absolute', 'fixed' ), true);
         foreach ( array( 'width', 'height' ) as $axis ) {
             $size = $value($axis);
             // A percentage of an auto-height container is auto, the file's height.
@@ -754,12 +754,16 @@ final class ImageLowering
         if ( array() !== $selection ) {
             $attrs['metadata'] = array_merge(ArrayField::array($attrs, 'metadata'), array( 'blocksEngineImageSelection' => $selection ));
         }
+        $imageMap = $this->imageMap($image, (string) $attrs['url']);
+        if ( array() !== $imageMap ) {
+            $attrs['metadata'] = array_merge(ArrayField::array($attrs, 'metadata'), array( 'blocksEngineImageMap' => $imageMap ));
+        }
 
         if ($figure instanceof DOMElement && $link instanceof DOMElement) {
             $imagePresentation = SourceDeclarations::inline($image);
             foreach (array('display', 'vertical-align') as $property) {
                 if (! isset($imagePresentation[$property])) {
-                    $value = $this->styleResolver->declaredPresentation($image, $property)->resolvedValue();
+                    $value = $this->styleResolver->conditionalStyle()->declaredPresentation($image, $property)->resolvedValue();
                     if ('' !== $value) $imagePresentation[$property] = $value;
                 }
             }
@@ -774,7 +778,7 @@ final class ImageLowering
                         $linkPresentation = SourceDeclarations::inline($link);
                         foreach (array('display', 'vertical-align') as $property) {
                             if (! isset($linkPresentation[$property])) {
-                                $value = $this->styleResolver->declaredPresentation($link, $property)->resolvedValue();
+                                $value = $this->styleResolver->conditionalStyle()->declaredPresentation($link, $property)->resolvedValue();
                                 if ('' !== $value) $linkPresentation[$property] = $value;
                             }
                         }
@@ -906,6 +910,41 @@ final class ImageLowering
     }
 
     /**
+     * The client-side image map an image's `usemap` names.
+     *
+     * core/image saves no `usemap` and has no place for a `<map>`, so the map
+     * rides in block metadata and is restored at render while the image still
+     * shows the source `src`. Area hrefs stay in an `href` field, so route
+     * rewriting reaches them as it reaches other links.
+     *
+     * @return array<string, mixed>
+     */
+    private function imageMap(DOMElement $image, string $src): array
+    {
+        $map = SourceDom::imageMap($image);
+        if ( null === $map ) {
+            return array();
+        }
+        $areas = array();
+        foreach ( $map->getElementsByTagName('area') as $area ) {
+            $attributes = array();
+            foreach ( array('shape', 'coords', 'alt', 'title', 'target', 'rel') as $attribute ) {
+                if ( $area->hasAttribute($attribute) ) {
+                    $attributes[$attribute] = $area->getAttribute($attribute);
+                }
+            }
+            // An area without a safe href stays a dead region, as one without href is.
+            $href = $area->hasAttribute('href') ? LinkUrlSanitizer::sanitize($area->getAttribute('href')) : '';
+            if ( '' !== $href ) {
+                $attributes['href'] = $href;
+            }
+            $areas[] = $attributes;
+        }
+
+        return array() === $areas ? array() : array( 'name' => SourceDom::attr($map, 'name') ?: SourceDom::attr($map, 'id'), 'src' => $src, 'areas' => $areas );
+    }
+
+    /**
      * @return array<string, string>
      */
     private function imageLinkAttributes(DOMElement $link): array
@@ -977,7 +1016,7 @@ final class ImageLowering
 
     private function sourceDisplay(DOMElement $element): string
     {
-        $value = SourceDeclarations::inline($element)['display'] ?? $this->styleResolver->declaredPresentation($element, 'display')->resolvedValue();
+        $value = SourceDeclarations::inline($element)['display'] ?? $this->styleResolver->conditionalStyle()->declaredPresentation($element, 'display')->resolvedValue();
 
         return CssValueInspector::comparable('' !== $value ? $value : $this->styleResolver->defaultTagDisplay($element));
     }
@@ -987,9 +1026,9 @@ final class ImageLowering
     {
         return $figure instanceof DOMElement
             && ('' !== $this->nonCoreImageClassName($image)
-                || in_array(CssValueInspector::comparable($this->styleResolver->declaredPresentation($image, 'position')->resolvedValue()), array( 'absolute', 'fixed' ), true))
-            && array() !== $this->styleResolver->authoredPresentationDeclarations($figure)
-            && array() !== $this->styleResolver->authoredPresentationDeclarations($image);
+                || in_array(CssValueInspector::comparable($this->styleResolver->conditionalStyle()->declaredPresentation($image, 'position')->resolvedValue()), array( 'absolute', 'fixed' ), true))
+            && array() !== $this->styleResolver->conditionalStyle()->authoredPresentationDeclarations($figure)
+            && array() !== $this->styleResolver->conditionalStyle()->authoredPresentationDeclarations($image);
     }
 
     /** @return array<string, string> */

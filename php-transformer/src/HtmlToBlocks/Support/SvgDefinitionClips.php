@@ -63,10 +63,10 @@ final class SvgDefinitionClips
         // no space at any size, so dropping it is exact while it is never hidden:
         // browsers ignore clips inside a display:none SVG.
         $positioned = !$inert && null !== $styles
-            && ($styles->hasPropertyValueAtEveryViewport($svg, 'position', 'absolute') || $styles->hasPropertyValueAtEveryViewport($svg, 'position', 'fixed'))
+            && ($styles->conditionalStyle()->hasPropertyValueAtEveryViewport($svg, 'position', 'absolute') || $styles->conditionalStyle()->hasPropertyValueAtEveryViewport($svg, 'position', 'fixed'))
             && !in_array('none', array_map(
                 static fn (string $value): string => CssValueInspector::comparable($value),
-                array_merge(array($styles->declaredPresentation($svg, 'display')->base()), array_values($styles->declaredPresentation($svg, 'display')->conditional()))
+                array_merge(array($styles->conditionalStyle()->declaredPresentation($svg, 'display')->base()), array_values($styles->conditionalStyle()->declaredPresentation($svg, 'display')->conditional()))
             ), true);
         if (!$inert && !$positioned && (preg_match('/^0(?:\.0+)?(?:px)?$/', trim($svg->getAttribute('width'))) !== 1
             || preg_match('/^0(?:\.0+)?(?:px)?$/', trim($svg->getAttribute('height'))) !== 1)) {
@@ -199,7 +199,7 @@ final class SvgDefinitionClips
             return false;
         }
         foreach (array('d', 'transform', 'translate', 'rotate', 'scale', 'transform-origin', 'transform-box', 'clip-rule', 'display', 'visibility') as $property) {
-            if (!$styles->declaredPresentation($shape, $property)->isEmpty()) {
+            if (!$styles->conditionalStyle()->declaredPresentation($shape, $property)->isEmpty()) {
                 return false;
             }
         }

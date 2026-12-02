@@ -80,6 +80,24 @@ $secondPassWalks = CssRuleAnalyzer::stylesheetWalks() - $secondStart;
 $assert(160 === $firstPassWalks, 'first multi-sheet pass walks each sheet once across property lists; walked ' . $firstPassWalks);
 $assert(0 === $secondPassWalks && $firstMany === $secondMany, 'second multi-sheet pass reuses all streams with identical results; walked ' . $secondPassWalks);
 
+// Streams are bounded by bytes as well as entries. Route copies of a large
+// shared stylesheet hold few, very long selector lists; caching every copy
+// kept each one alive for the whole process. Without the bound this case
+// holds them all, so it needs more than the default memory limit to fail
+// cleanly.
+ini_set('memory_limit', '512M');
+$probeCss = '.probe{color:red}';
+$probeSheet = array( array( 'content' => $probeCss, 'source_path' => 'probe.css', 'source_hash' => hash('sha256', $probeCss) ) );
+$analyzeProbe = static fn(): array => (new CssRuleAnalyzer())->analyze($probeSheet, '', array( 'color' ), 2097152, 10, 10, 4);
+$analyzeProbe();
+for ( $i = 0; $i < 60; ++$i ) {
+    $copy = '.copy-' . $i . ':is(' . implode(',', array_map(static fn(int $arm): string => '.arm-' . $arm, range(1, 2000))) . '){color:red}';
+    (new CssRuleAnalyzer())->analyze(array( array( 'content' => $copy, 'source_path' => "copy-{$i}.css", 'source_hash' => hash('sha256', $copy) ) ), '', array( 'color' ), 2097152, 100, 100, 4);
+}
+$evictionStart = CssRuleAnalyzer::stylesheetWalks();
+$analyzeProbe();
+$assert(1 === CssRuleAnalyzer::stylesheetWalks() - $evictionStart, 'sixty streams of 2,000-arm selector lists evict an older stream instead of all staying cached');
+
 $selectors = static fn(array $analysis): array => array_column($analysis['rules'], 'selector');
 $limited = (new CssRuleAnalyzer())->analyze($sheet, '', array( 'color' ), 100000, 2, 10, 4, $keepAll, 10);
 $assert(array( '.a', '.b' ) === $selectors($limited) && $limited['truncated'] && in_array('css_rule_or_selector_limit', $limited['diagnostics'], true), 'rule limit keeps source order and reports truncation');
