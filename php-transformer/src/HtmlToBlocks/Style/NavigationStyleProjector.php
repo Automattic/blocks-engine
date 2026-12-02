@@ -222,7 +222,7 @@ final class NavigationStyleProjector
             $rules[] = ':root body{overflow:auto!important;height:auto!important;min-height:100%!important;width:auto!important}';
         }
 
-        foreach ( $this->styleResolver->closedStateRepairCssRules() as $repairRule ) {
+        foreach ( $this->styleResolver->hiddenState()->closedStateRepairCssRules() as $repairRule ) {
             $rules[] = $repairRule;
         }
 

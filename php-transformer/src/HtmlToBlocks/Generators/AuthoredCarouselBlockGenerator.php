@@ -1258,7 +1258,7 @@ JS;
                 SourceDom::boundedClassTokens((string) $sourceScope['stageClassName']),
                 $positionedStage ? array('blocks-engine-authored-carousel--positioned-stage') : array(),
                 $overlayControls ? array('blocks-engine-authored-carousel--overlay-controls') : array(),
-                $status instanceof DOMElement ? SourceDom::boundedClassTokens($styleResolver->liveRegionVisibilityClassName($status)) : array()
+                $status instanceof DOMElement ? SourceDom::boundedClassTokens($styleResolver->hiddenState()->liveRegionVisibilityClassName($status)) : array()
             ))),
             'sourceControlClasses' => $sourceScope['controlClassName'],
             'sourceControlAttributes' => $sourceScope['controlAttributes'],
