@@ -57,10 +57,6 @@ $card = static function (string $route, array $post, bool $single) use ($labelLi
         . '<div class="post-footer-line post-footer-line-2">' . $labelLinks($post) . '</div></div>'
         . '</div></div><div class="inline-ad"><!-- ad slot --></div></div></div>';
 };
-// A post's own page is a plain article; its labels link back to the archives.
-$article = static fn(array $post): string => '<!doctype html><html><head><title>' . $post[0] . ' | Field Journal</title></head><body>' . $header
-    . '<div class="post hentry"><h1 class="post-title entry-title">' . $post[0] . '</h1><p class="post-date"><time datetime="' . $post[2] . '">' . $post[1] . '</time></p>'
-    . '<div class="post-body entry-content">' . $post[4] . '</div><p class="post-footer">' . $labelLinks($post) . '</p></div>' . $footer . '</body></html>';
 $status = static fn(string $label): string => '<div class="status-msg-wrap"><div class="status-msg-body">Showing posts with label <b>' . $label . '</b>. <a href="/index.html">Show all posts</a></div></div><div style="clear: both"></div>';
 $pager = '<div class="blog-pager"><a class="home-link" href="/index.html">Home</a></div>';
 
@@ -73,7 +69,9 @@ $add = static function (string $path, string $content, array $declared = array()
 };
 $home = '';
 foreach ($posts as $route => $post) {
-    $add($route, $article($post), array('title' => $post[0], 'slug' => basename($route, '.html'), 'published' => $post[2], 'author' => 'Robin Hale', 'terms' => $post[5]));
+    $document = $page($post[0] . ' | Field Journal', $card($route, $post, true) . $pager);
+    if ('2025/10/old-mill.html' === $route) $document = str_replace('>Blog Archive</h2>', '>Mill Archive</h2>', $document);
+    $add($route, $document, array('title' => $post[0], 'slug' => basename($route, '.html'), 'published' => $post[2], 'author' => 'Robin Hale', 'terms' => $post[5]));
     $home .= $card($route, $post, false);
 }
 $add('index.html', $page('Field Journal', $home . $pager));
@@ -85,6 +83,21 @@ foreach ($labels as $label => $routes) {
 
 $plan = (new WordPressSitePlan())->fromCompilerResult((new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray());
 $writes = array_column($plan['writes'], null, 'target_path');
+$pages = array_column($plan['pages'], null, 'source_path');
+$north = $pages['2026/04/north-field.html'];
+$stone = $pages['2026/03/stone-bridge.html'];
+$shared = $north['route_template'] ?? 'single';
+$assert($shared === ($stone['route_template'] ?? 'single'), 'posts with the same layout share a single template', array($shared, $stone['route_template'] ?? null));
+$single = $writes['templates/' . $shared . '.html']['payload']['data'] ?? '';
+foreach (array('post-date', 'post-title', 'post-content') as $block) $assert(str_contains($single, '<!-- wp:' . $block), 'the shared template renders ' . $block);
+$assert(str_contains($single, 'Blog Archive'), 'the sidebar stays in the template');
+$mill = $pages['2025/10/old-mill.html']['route_template'] ?? 'single';
+$assert($mill !== $shared && str_contains($writes['templates/' . $mill . '.html']['payload']['data'] ?? '', 'Mill Archive'), 'a different sidebar keeps its own template');
+foreach (array($north, $stone) as $post) {
+    $assert(!str_contains($post['canonical_block_markup'], 'Blog Archive'), 'the article body excludes the sidebar');
+    $fragments = json_decode($post['metadata']['post_meta']['_blocks_engine_single_chrome'] ?? '{}', true);
+    $assert(str_contains($fragments['post-footer'] ?? '', 'https://comments.example.org/post/' . crc32($post['source_path'])), 'the footer keeps its own comment link');
+}
 $template = static function (string $label) use ($writes, $assert): string {
     $paths = array_values(array_filter(array_keys($writes), static fn(string $path): bool => (bool) preg_match('~^templates/(?:tag|category)-' . $label . '\.html$~', $path)));
     $assert(1 === count($paths), 'the ' . $label . ' label archive has a term template', array_keys($writes));

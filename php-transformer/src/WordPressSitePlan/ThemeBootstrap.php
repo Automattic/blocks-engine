@@ -355,6 +355,8 @@ PHP;
         $rootContext = DocumentRootContext::bootstrap($rootPages);
         if ('' !== $rootContext) $lines[] = $rootContext;
         self::serve($lines, $served, $units, 'document_attributes');
+        if (self::markupContains($templates, 'blocksEngineSingleChrome')) $lines[] = EntryContentTemplates::bootstrap();
+        self::serve($lines, $served, $units, 'single_chrome');
         $fields = ListingFieldProjection::bootstrap($pages);
         if ('' !== $fields) $lines[] = $fields;
         self::serve($lines, $served, $units, 'listing_fields');

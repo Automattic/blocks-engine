@@ -134,6 +134,7 @@ final class PostChrome
         $templates = array();
         $shells = array();
         $capturedComments = null;
+        $microformats = array();
         foreach ($pages as $page) {
             if ('post' !== ($page['post_type'] ?? null)) continue;
             $source = $page['canonical_block_markup'];
@@ -168,6 +169,7 @@ final class PostChrome
                 $slice = substr($markup, $content['offset'], $content['length']);
                 $slug = TemplateSlugs::forPage($post);
                 $templates[$slug] = substr_replace($markup, '<!-- wp:post-content /-->', $content['offset'], $content['length']);
+                $microformats[$slug] = true;
                 $pages[$index]['route_template'] = $slug;
                 $pages[$index]['metadata']['post_meta']['_wp_page_template'] = $slug;
                 $pages[$index]['canonical_block_markup'] = $slice;
@@ -271,7 +273,7 @@ final class PostChrome
             else foreach (array_reverse($replacements) as $range) $template = substr_replace($template, $capturedComments, $range['offset'], $range['length']);
             $templates['single'] = $template;
         }
-        return array('pages' => $pages, 'templates' => $templates, 'shells' => $shells);
+        return array('pages' => $pages, 'templates' => $templates, 'shells' => $shells, 'microformats' => $microformats);
     }
 
     /**

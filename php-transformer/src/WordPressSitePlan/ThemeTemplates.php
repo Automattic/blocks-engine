@@ -137,14 +137,16 @@ final class ThemeTemplates
      * @param array<int,array<string,mixed>> $pages
      * @param array<int,array<string,mixed>> $parts
      * @param array<int,array<string,mixed>> $templates
+     * @param array<string,true>|null $only Limit the pass to these overrides, or null for all.
      * @return array<string,string> Shared template titles.
      */
-    public static function shareOverrides(array &$pages, array &$parts, array &$templates): array
+    public static function shareOverrides(array &$pages, array &$parts, array &$templates, ?array $only = null): array
     {
         $bySlug = array_column($templates, null, 'slug');
         $groups = array(); $renames = array(); $redundant = array();
         foreach ($pages as $index => $page) {
             $key = TemplateSlugs::forPage($page);
+            if (null !== $only && !isset($only[$key])) continue;
             $template = $bySlug[$key] ?? null;
             if ('single' === $key || !empty($page['entrypoint']) || !is_array($template) || isset($template['source_path'])) continue;
             $generic = TemplateSlugs::genericForPage($page, array_keys($bySlug));
