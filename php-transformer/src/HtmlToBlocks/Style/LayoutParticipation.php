@@ -62,9 +62,9 @@ final class LayoutParticipation
             // the parent only establishes that context at another breakpoint,
             // including its unconditional one: a bar hidden at the reference
             // viewport is still a flex container wherever it shows.
-            $base = $styleResolver->declaredPresentation($parent, 'display')->base();
+            $base = $styleResolver->conditionalStyle()->declaredPresentation($parent, 'display')->base();
             $displays = '' === $base ? array() : array( $base );
-            foreach ( array_merge($displays, array_values($styleResolver->conditionalDisplayRules($parent))) as $display ) {
+            foreach ( array_merge($displays, array_values($styleResolver->conditionalStyle()->conditionalDisplayRules($parent))) as $display ) {
                 $parentDisplays[] = CssValueInspector::comparable(
                     $styleResolver->customProperties->resolve($display, $parent)
                 );
@@ -342,14 +342,14 @@ final class LayoutParticipation
         $declarations = $styleResolver->authorViewport->reference($element, array( 'float', 'position' ));
         $float = CssValueInspector::declared($declarations, 'float');
         $position = CssValueInspector::declared($declarations, 'position');
-        $width = CssValueInspector::comparable((string) (SourceDeclarations::parse($styleResolver->controlSurfaceResolvedStyle($element))['width'] ?? ''));
+        $width = CssValueInspector::comparable((string) (SourceDeclarations::parse($styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($element))['width'] ?? ''));
 
         return ( '' !== $float && 'none' !== $float ) || in_array($position, array( 'absolute', 'fixed' ), true) || 100 === self::widthPreset('width:' . $width);
     }
 
     private static function resolvedDisplay(DOMElement $element, StyleResolver $styleResolver): string
     {
-        $declarations = SourceDeclarations::parse($styleResolver->controlSurfaceResolvedStyle($element));
+        $declarations = SourceDeclarations::parse($styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($element));
         // A declared `var(--d)` (Wix states container display this way) classifies
         // only after expansion against the element's cascaded custom properties;
         // the raw reference matches neither flex nor grid.

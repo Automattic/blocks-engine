@@ -405,7 +405,7 @@ final class TableAttributesBuilder
                 }
                 // core/table cells have no style attribute: the rest of the
                 // cell's inline presentation keeps its inline precedence here.
-                $presentation = $this->styleResolver->safeVisualDeclarations($declarations);
+                $presentation = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($declarations);
                 if ( isset($declarations['vertical-align']) ) {
                     $presentation['vertical-align'] = $declarations['vertical-align'];
                 }

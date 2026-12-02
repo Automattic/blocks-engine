@@ -301,7 +301,7 @@ final class LinkedResponsiveContentProjector
             return null;
         }
 
-        return $this->styles->cssDeclarationString($parsed);
+        return $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($parsed);
     }
 
     /** @return array<string, string>|null */

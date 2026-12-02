@@ -25,8 +25,7 @@ foreach (array('center', 'right', 'left') as $alignment) {
         }
         $carriesAlignment = false;
         foreach (explode(' ', $group['attrs']['className'] ?? '') as $className) {
-            if ('' !== $className && (str_contains($css, '.' . $className . '{text-align:' . $alignment . '}')
-                || str_contains($css, '.' . $className . '{text-align:' . $alignment . ' !important}'))) {
+            if ('' !== $className && 1 === preg_match('/\.' . preg_quote($className, '/') . '\{(?:[^}]*;)?text-align:' . $alignment . '(?: !important)?(?:;[^}]*)?\}/', $css)) {
                 $carriesAlignment = true;
             }
         }

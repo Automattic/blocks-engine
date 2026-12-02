@@ -130,7 +130,7 @@ final class RichTextMaterializer implements RichTextMaterialization
     public function content(DOMElement $element, array $excludedTags = array(), bool $includeElement = false): string
     {
         $serialized = $this->styleResolver->richTextSerializationSource($element);
-        $content = $includeElement ? SourceDom::outerHtml($serialized) : (array() === $excludedTags ? SourceDom::innerHtml($serialized) : SourceDom::innerHtmlWithoutTags($serialized, $excludedTags));
+        $content = $includeElement ? SourceDom::outerHtml($serialized) : (array() === $excludedTags ? $this->innerHtml($element, $serialized) : SourceDom::innerHtmlWithoutTags($serialized, $excludedTags));
         // `<wbr>` is a void presentation hint, not editable RichText markup.
         // Browsers can serialize malformed source as a closing `</wbr>` too;
         // remove both forms so it cannot become structural HTML in a block.
@@ -203,7 +203,7 @@ final class RichTextMaterializer implements RichTextMaterialization
                 $headerCarrier = array_intersect_key($inline, array( 'place-items' => true, 'box-shadow' => true ));
                 if ( array() !== $headerCarrier && SourceDom::hasAncestorTag($sourceInline, array( 'header' )) ) {
                     $selector = RichTextMarkerSelector::carrierSelectorList($marker);
-                    $this->session->generatedSupportStylesheetState()->registerHeaderRichText($marker, $selector . '{' . $this->styleResolver->cssDeclarationString($headerCarrier) . '}');
+                    $this->session->generatedSupportStylesheetState()->registerHeaderRichText($marker, $selector . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($headerCarrier) . '}');
                 }
                 $inline['--blocks-engine-richtext-marker'] = $marker;
             }
@@ -212,7 +212,7 @@ final class RichTextMaterializer implements RichTextMaterialization
             // value projected here would freeze the breakpoint it came from onto
             // the carrier and silence the responsive class rule at every width.
             $projected = $inline;
-            $inline = $this->styleResolver->stripResponsiveClassOwnedDeclarations(
+            $inline = $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations(
                 $sourceInline,
                 $inline,
                 strtolower($sourceInline->tagName) === strtolower($targetInline->tagName)
@@ -229,7 +229,7 @@ final class RichTextMaterializer implements RichTextMaterialization
             }
 
             $existing = SourceDeclarations::inline($targetInline);
-            $targetInline->setAttribute('style', $this->styleResolver->cssDeclarationString(array_merge($inline, $existing)));
+            $targetInline->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge($inline, $existing)));
         }
 
         // Comments are authoring metadata that Gutenberg would expose as visible RichText.
@@ -239,6 +239,19 @@ final class RichTextMaterializer implements RichTextMaterialization
         }
 
         return SourceDom::innerHtml($body);
+    }
+
+    /**
+     * Inner markup for an element lowered to its own RichText value.
+     *
+     * Edge spaces are dropped as insignificant, except under a cascade that
+     * preserves spaces: there they are painted, as in a `white-space: pre`
+     * separator such as "  |  ".
+     */
+    public function innerHtml(DOMElement $element, ?DOMElement $serialized = null): string
+    {
+        $serialized ??= $element;
+        return $this->preservesInlineSpaces($element) ? SourceDom::innerHtmlPreservingWhitespace($serialized) : SourceDom::innerHtml($serialized);
     }
 
     /** A space-only run is not empty when its inherited source cascade preserves spaces. */
@@ -457,13 +470,13 @@ final class RichTextMaterializer implements RichTextMaterialization
             if ( ! is_string($color) ) {
                 continue;
             }
-            $color = $this->styleResolver->stripResponsiveClassOwnedDeclarations($source, array( 'color' => $color ), true)['color'] ?? null;
+            $color = $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations($source, array( 'color' => $color ), true)['color'] ?? null;
             if ( ! is_string($color) || in_array(strtolower(trim($color)), array( 'inherit', 'unset', 'initial', 'currentcolor' ), true) ) {
                 continue;
             }
             $declarations = SourceDeclarations::inline($target);
             $declarations['color'] = $color;
-            $target->setAttribute('style', $this->styleResolver->cssDeclarationString($declarations));
+            $target->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
         }
 
         return $includeElement ? SourceDom::outerHtml($copy) : SourceDom::innerHtml($copy);
@@ -591,7 +604,7 @@ final class RichTextMaterializer implements RichTextMaterialization
         }
 
         $mark = $document->createElement('mark');
-        $mark->setAttribute('style', $this->styleResolver->cssDeclarationString($declarations));
+        $mark->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
         $mark->setAttribute('role', 'button');
         $mark->setAttribute('tabindex', '0');
 

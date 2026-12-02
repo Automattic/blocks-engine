@@ -116,8 +116,8 @@ final class AuthoredFormControlBlockConverter
     /** A label whose display the source never changes from the UA's inline. */
     private function labelIsInline(DOMElement $label): bool
     {
-        return $this->presentation->declaredPresentation($label, 'display')->isEmpty()
-            || $this->presentation->hasPropertyValueAtEveryViewport($label, 'display', 'inline');
+        return $this->presentation->conditionalStyle()->declaredPresentation($label, 'display')->isEmpty()
+            || $this->presentation->conditionalStyle()->hasPropertyValueAtEveryViewport($label, 'display', 'inline');
     }
 
     /**

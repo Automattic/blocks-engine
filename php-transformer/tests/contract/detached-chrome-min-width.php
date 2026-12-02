@@ -3,6 +3,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\SharedChromeStylesheets;
 
 // A fixed-width page frame encloses header, content and footer. Detached into
 // shared parts, the header and footer must keep the frame's minimum width, or
@@ -33,4 +34,19 @@ foreach (array(
     $found = null === $expected ? !str_contains($css, '.wp-site-blocks:has(>.wp-block-post-content .frame){min-width') : str_contains(str_replace(array("\n", ' {'), array('', '{'), $css), $expected);
     if (!$found) throw new RuntimeException('FAIL ' . $label . ': template root minimum width');
 }
+// Repeated route projections of the same rules emit each minimum once. Within
+// a rule, hooks follow the selector list, then the order the ancestors are
+// listed in; a selector names its ancestor by id, class or tag alike.
+$parts = array(array(
+    'area' => 'footer',
+    'placement' => array('kind' => 'shared_shell'),
+    'ancestor_context' => array('classes' => array('frame'), 'ids' => array('shell')),
+    'canonical_block_markup' => '<!-- wp:group {"anchor":"site-footer"} --><div id="site-footer" class="wp-block-group"></div><!-- /wp:group -->',
+));
+$pages = array(array('source_path' => 'index.html', 'canonical_block_markup' => '<div id="shell"><div class="frame"><main class="content">Content</main></div></div>'));
+$assets = array_fill(0, 50, array('kind' => 'css', 'content' => '.frame,#shell{min-width:980px}div{min-width:50em}.content{min-width:10px}'));
+$css = '';
+foreach (array_reverse(SharedChromeStylesheets::projectDetachedPaintOrder($assets, $parts, $pages)) as $asset) if (str_ends_with((string) ($asset['source_path'] ?? ''), '.shared-chrome-context')) $css = (string) $asset['content'];
+$hook = static fn(string $hook, string $minimum): string => '.wp-site-blocks:has(>.wp-block-post-content ' . $hook . '){min-width:' . $minimum . '}';
+if ($hook('.frame', '980px') . $hook('#shell', '980px') . $hook('#shell', '50em') . $hook('.frame', '50em') !== $css) throw new RuntimeException('FAIL repeated projections: template root minimum widths ' . $css);
 echo "detached-chrome-min-width: ok\n";

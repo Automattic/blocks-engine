@@ -38,7 +38,7 @@ final class AddressableInlineLayoutLeaf
         foreach (\Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::authoredAttributes($element) as $attribute) {
             if (!in_array(strtolower($attribute->name), array('id', 'class'), true)) return null;
         }
-        $display = $styles->declaredPresentation($element, 'display');
+        $display = $styles->conditionalStyle()->declaredPresentation($element, 'display');
         if ($display->isConditional()) return null;
         return array('id' => $id, 'class_name' => SourceDom::attr($element, 'class'), 'display' => $display->base());
     }

@@ -8,7 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceEle
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InlineContentElementContext;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ListStructure;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InlineContentElementConverter;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\StyleResolverFixture;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\SourceBlockCreatorFixture;
@@ -47,15 +47,7 @@ $context = new InlineContentElementContext(
     static fn (DOMElement $element): bool => false,
     static fn (DOMElement $element): array => array( 'blockName' => 'core/spacer' )
 );
-$styleResolver = (new ReflectionClass(StyleResolver::class))->newInstanceWithoutConstructor();
-$styleSession = new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession(new Runtime(), new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\SourceElementDescription(new SourceElementClassifier(), new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer()));
-(new ReflectionProperty(StyleResolver::class, 'session'))->setValue($styleResolver, $styleSession);
-// Font-glyph evidence is read through the composed TypographyResolver, which
-// shares the resolver's cascade and custom-property collaborators.
-$styleCascade = new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceCascade($styleSession->sourceStyleResolutionState());
-$styleViewport = new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorViewportDeclarations($styleSession, $styleCascade);
-(new ReflectionProperty(StyleResolver::class, 'cascade'))->setValue($styleResolver, $styleCascade);
-(new ReflectionProperty(StyleResolver::class, 'customProperties'))->setValue($styleResolver, new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CustomPropertyResolver($styleSession, $styleCascade, $styleViewport));
+$styleResolver = (new StyleResolverFixture($elementFrom('<div></div>')))->styleResolver;
 $sourceAttributes = (new ReflectionClass(SourceBlockAttributeProjector::class))->newInstanceWithoutConstructor();
 $converter = new InlineContentElementConverter(new SourceElementClassifier(), new SourceBlockCreatorFixture(static fn (string $name, array $attributes, array $innerBlocks, ?DOMElement $sourceElement): array => array(
         'blockName' => $name,
