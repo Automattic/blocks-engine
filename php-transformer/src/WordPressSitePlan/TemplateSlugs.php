@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
+
 /**
  * Which WordPress template slug serves a page or archive, and which per-route
  * override templates a site plan's shared parts reach.
@@ -16,7 +18,10 @@ final class TemplateSlugs
     /** One key for placement, exclusions, template registration and assignment. */
     public static function forPage(array $page): string
     {
-        return $page['route_template'] ?? (!empty($page['entrypoint']) ? 'front-page' : ('page' === ($page['post_type'] ?? null) ? 'page-' . $page['slug'] : 'single-' . $page['post_type'] . '-' . $page['slug']));
+        if (isset($page['route_template'])) return $page['route_template'];
+        if (!empty($page['entrypoint'])) return 'front-page';
+        $slug = RouteSlug::identitySegment($page['slug']);
+        return 'page' === ($page['post_type'] ?? null) ? 'page-' . $slug : 'single-' . $page['post_type'] . '-' . $slug;
     }
 
     /** The generic hierarchy template used without a route override. */
@@ -111,13 +116,35 @@ final class TemplateSlugs
             $key = self::forPage($page);
             if (empty($page['entrypoint']) && 1 < count($templateOwners[$key] ?? array())) {
                 $prefix = 'page' === ($page['post_type'] ?? null) ? 'page-' : 'single-' . $page['post_type'] . '-';
-                $routeSlug = trim((string) preg_replace('/[^a-z0-9]+/', '-', strtolower(trim((string) $page['route']['path'], '/'))), '-');
-                $template = $prefix . ('' === $routeSlug ? $page['slug'] : $routeSlug);
+                $routeSlug = trim((string) preg_replace('/[^a-z0-9]+/', '-', RouteSlug::identityPath((string) $page['route']['path'])), '-');
+                $template = $prefix . ('' === $routeSlug ? RouteSlug::identitySegment($page['slug']) : $routeSlug);
                 if ($template === $key || isset($claimedTemplates[$template])) $template .= '-' . substr(hash('sha256', (string) $page['route']['path']), 0, 8);
                 $claimedTemplates[$template] = true;
                 $page['route_template'] = $template;
                 $page['metadata']['post_meta']['_wp_page_template'] = $template;
             }
+        }
+        unset($page);
+        return $pages;
+    }
+
+    /**
+     * WordPress cannot find an ASCII override by a Unicode post slug alone.
+     * Assign only overrides that survived generic-template deduplication.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<int,array<string,mixed>> $templates
+     * @return array<int,array<string,mixed>>
+     */
+    public static function assignUnicodeOverrides(array $pages, array $templates): array
+    {
+        $available = array_fill_keys(array_column($templates, 'slug'), true);
+        foreach ($pages as &$page) {
+            if (!empty($page['entrypoint']) || isset($page['route_template']) || !str_contains($page['slug'], '%')) continue;
+            $slug = self::forPage($page);
+            if (!isset($available[$slug])) continue;
+            $page['route_template'] = $slug;
+            $page['metadata']['post_meta']['_wp_page_template'] = $slug;
         }
         unset($page);
         return $pages;
