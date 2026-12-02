@@ -637,7 +637,7 @@ final class SharedChromeStylesheets
      * @param array<int,array<string,mixed>> $pages
      * @return list<array{0:\DOMElement,1:string}>
      */
-    private static function detachedAncestorElements(array $parts, array $pages): array
+    private static function detachedAncestorElements(array $parts, array $pages, bool $rejectBranchingHooks = true): array
     {
         $classes = $ids = array();
         foreach ($parts as $part) {
@@ -646,7 +646,7 @@ final class SharedChromeStylesheets
             array_push($ids, ...(array) ($part['ancestor_context']['ids'] ?? array()));
         }
         if (array() === $classes && array() === $ids) return array();
-        $elements = array();
+        $documents = $branching = array();
         foreach ($pages as $page) {
             $document = HtmlSerialization::parseDocument('<html><body>' . ($page['canonical_block_markup'] ?? '') . '</body></html>');
             // Rules conditioned on the document root (`body:not(.responsive) …`)
@@ -655,9 +655,17 @@ final class SharedChromeStylesheets
                 $root = $document->getElementsByTagName($tag)->item(0);
                 foreach ((array) ($page['document_metadata'][$key] ?? array()) as $name => $value) $root?->setAttribute((string) $name, (string) $value);
             }
-            foreach ((new \DOMXPath($document))->query('//*[@class or @id]') ?: array() as $element) {
-                if (!$element instanceof \DOMElement) continue;
-                $hooks = array_intersect(preg_split('/\s+/', trim($element->getAttribute('class'))) ?: array(), $classes);
+            $candidates = array();
+            foreach ((new \DOMXPath($document))->query('//*[@class or @id]') ?: array() as $element) if ($element instanceof \DOMElement) $candidates[] = $element;
+            // The generated rules apply to every route, so a class that fails
+            // to identify the ancestors on one route is no hook on any route.
+            if ($rejectBranchingHooks) array_push($branching, ...self::branchingClasses($candidates, array_diff($classes, $branching)));
+            $documents[] = array($document, $candidates);
+        }
+        $elements = array();
+        foreach ($documents as [, $candidates]) {
+            foreach ($candidates as $element) {
+                $hooks = array_diff(array_intersect(preg_split('/\s+/', trim($element->getAttribute('class'))) ?: array(), $classes), $branching);
                 $id = $element->getAttribute('id');
                 if ('' !== $id && in_array($id, $ids, true)) $hook = '#' . CssIdent::escape($id);
                 elseif (array() !== $hooks) $hook = '.' . CssIdent::escape((string) reset($hooks));
@@ -666,6 +674,39 @@ final class SharedChromeStylesheets
             }
         }
         return $elements;
+    }
+
+    /**
+     * Ancestor classes that cannot identify the detached part's ancestors.
+     * The ancestors of one element form a chain, so a class whose carriers
+     * branch inside another carrier (a class every element of a builder's
+     * output carries) also sits on content that never enclosed the part.
+     * Separate chains, such as one per device document, still qualify.
+     *
+     * @param list<\DOMElement> $elements
+     * @param array<int,string> $classes
+     * @return list<string>
+     */
+    private static function branchingClasses(array $elements, array $classes): array
+    {
+        $branching = array();
+        foreach (array_unique($classes) as $class) {
+            $carriers = new \SplObjectStorage();
+            foreach ($elements as $element) if (in_array($class, preg_split('/\s+/', trim($element->getAttribute('class'))) ?: array(), true)) $carriers[$element] = true;
+            // A second carrier whose nearest carrier ancestor is the same
+            // element is a branch.
+            $children = new \SplObjectStorage();
+            foreach ($carriers as $carrier) {
+                for ($parent = $carrier->parentNode; $parent instanceof \DOMElement && !isset($carriers[$parent]); $parent = $parent->parentNode);
+                if (!$parent instanceof \DOMElement) continue;
+                if (isset($children[$parent])) {
+                    $branching[] = $class;
+                    break;
+                }
+                $children[$parent] = true;
+            }
+        }
+        return $branching;
     }
 
     /**
@@ -806,8 +847,9 @@ final class SharedChromeStylesheets
     private static function detachedScrollFrameRules(array $parts, array $assets, array $pages): string
     {
         // The route's own html and body carry its root classes; they are the
-        // clipped document, not frames inside post-content.
-        $elements = array_filter(self::detachedAncestorElements($parts, $pages), static fn(array $row): bool => !in_array($row[0]->tagName, array('html', 'body'), true));
+        // clipped document, not frames inside post-content. Keep all ancestor
+        // candidates here: scroll frames validate their hooks after matching.
+        $elements = array_filter(self::detachedAncestorElements($parts, $pages, rejectBranchingHooks: false), static fn(array $row): bool => !in_array($row[0]->tagName, array('html', 'body'), true));
         if (array() === $elements) return '';
         // Route stylesheet projections repeat the same selectors, and a
         // percentage height is common: collect each distinct selector once,
