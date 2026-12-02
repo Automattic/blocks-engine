@@ -572,25 +572,28 @@ final class LayoutTableLowering
             );
         $inset = $spacing + ( $single ? $rows[0][1] : 0 );
 
-        // core/table renders at 100% width, so the table box is carried by core layout instead:
-        // the resolved table (or cell) width becomes the content size, and the box aligns
+        // core/table renders at 100% width, so the table box is carried by core layout instead.
+        // core/group has no width setting, so a sized table box sits in a constrained group
+        // whose content size is the box width (groups are border-box) and which aligns it
         // to the edge its `align`, <center> or <div align> names; an aligned table without
         // a width shrinks to fit. A table width includes the spacing and padding
         // around the cell content; a cell width only its content.
         $attrs     = $this->layoutTablePaintHints($table, $this->styleResolver->presentationAttributes($table));
         $tableWidth = $this->normalizeLayoutTableTrackWidth(SourceDom::attr($table, 'width'));
         $width      = $tableWidth ?? $cellWidth;
-        if ( null !== $width && str_ends_with($width, 'px') ) {
-            $content = null !== $tableWidth ? (float) $width - 2 * $inset : (float) $width + ( $single ? 0 : 2 * $padding );
-            $width   = CssLength::format(max(0.0, $content));
+        if ( null === $tableWidth && null !== $width && str_ends_with($width, 'px') ) {
+            $width = CssLength::format((float) $width + ( $single ? 0 : 2 * $padding ) + 2 * $inset);
         }
         if ( 0 < $inset && ! isset($attrs['style']['spacing']['padding']) ) {
             $attrs['style']['spacing']['padding'] = $boxPadding($inset);
         }
         $alignment = TableClassificationPolicy::boxAlignment($table);
         if ( null !== $width ) {
-            $attrs['layout'] = array( 'type' => 'constrained', 'contentSize' => $width, 'justifyContent' => $alignment ?? 'left' );
-        } elseif ( null !== $alignment ) {
+            $box = $this->blocks->createBlock('core/group', $attrs, $children, $table);
+            $root = array( 'layout' => array( 'type' => 'constrained', 'contentSize' => $width, 'justifyContent' => $alignment ?? 'left' ) );
+            return $this->blocks->createBlock('core/group', $this->layoutTableRootAttributes($root), array( $box ), $table);
+        }
+        if ( null !== $alignment ) {
             $attrs['layout'] = array( 'type' => 'flex', 'orientation' => 'vertical', 'justifyContent' => $alignment );
         }
 
