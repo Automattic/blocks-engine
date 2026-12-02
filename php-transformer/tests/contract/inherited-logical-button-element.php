@@ -19,8 +19,12 @@ $paddingValues = static function (array $styles, array $theme): array {
     return array_values(array_map(static fn(string $value): string => $scale[substr($value, strlen('var:preset|spacing|'))] ?? $value, $padding));
 };
 $plan = (new ArtifactCompiler())->compile($fixture)->toArray()['source_reports']['wordpress_site_plan'];
+$publishedDocuments = static fn(array $plan): array => array_merge($plan['writes'], array_map(
+    static fn(array $page): array => array('target_path' => $page['source_path'], 'payload' => array('data' => $page['canonical_block_markup'])),
+    $plan['pages'],
+));
 $markup = '';
-foreach ($plan['writes'] as $write) {
+foreach ($publishedDocuments($plan) as $write) {
     if ('theme.json' === $write['target_path']) $theme = json_decode($write['payload']['data'], true, 512, JSON_THROW_ON_ERROR);
     else $markup .= $write['payload']['data'];
 }
@@ -81,7 +85,7 @@ foreach (array('physical', 'focus', 'media', 'conditional-variable', 'unsupporte
 $input = require dirname(__DIR__) . '/fixtures/design-system/per-field-button-looks.php';
 $variant = (new ArtifactCompiler())->compile($input)->toArray()['source_reports']['wordpress_site_plan'];
 $radii = array();
-foreach ($variant['writes'] as $write) {
+foreach ($publishedDocuments($variant) as $write) {
     if ('theme.json' === $write['target_path']) {
         $styles = json_decode($write['payload']['data'], true, 512, JSON_THROW_ON_ERROR)['styles']['elements']['button'] ?? array();
         $shared = $button;
@@ -110,7 +114,7 @@ foreach ($input['files'] as &$html) {
 unset($html);
 $variant = (new ArtifactCompiler())->compile($input)->toArray()['source_reports']['wordpress_site_plan'];
 $minority = $majority = false;
-foreach ($variant['writes'] as $write) {
+foreach ($publishedDocuments($variant) as $write) {
     if ('theme.json' === $write['target_path']) {
         $theme = json_decode($write['payload']['data'], true, 512, JSON_THROW_ON_ERROR);
         $styles = $theme['styles']['elements']['button'] ?? array();
@@ -150,7 +154,7 @@ foreach ($variant['writes'] as $write) {
 $input = require dirname(__DIR__) . '/fixtures/design-system/preset-padding-buttons.php';
 $variant = (new ArtifactCompiler())->compile($input)->toArray()['source_reports']['wordpress_site_plan'];
 $majority = $minority = 0;
-foreach ($variant['writes'] as $write) {
+foreach ($publishedDocuments($variant) as $write) {
     if ('theme.json' === $write['target_path']) {
         $theme = json_decode($write['payload']['data'], true, 512, JSON_THROW_ON_ERROR);
         $padding = $theme['styles']['elements']['button']['spacing']['padding'] ?? array();
@@ -179,7 +183,7 @@ $assert($majority > 0 && $minority > 0, 'preset fixture covers majority and mino
 $input = require dirname(__DIR__) . '/fixtures/design-system/missing-family-preset-padding-buttons.php';
 $variant = (new ArtifactCompiler())->compile($input)->toArray()['source_reports']['wordpress_site_plan'];
 $buttons = 0;
-foreach ($variant['writes'] as $write) {
+foreach ($publishedDocuments($variant) as $write) {
     if ('theme.json' === $write['target_path']) {
         $theme = json_decode($write['payload']['data'], true, 512, JSON_THROW_ON_ERROR);
         $styles = $theme['styles']['elements']['button'] ?? array();
@@ -208,9 +212,7 @@ foreach ($result['source_reports']['compiled_site']['pages'] as $page) {
     foreach ($looks as $look) $assert('7.5px 15px' === ($look['padding'] ?? null), 'only emitted core/button controls contribute looks');
 }
 $buttons = 0;
-$documents = $variant['writes'];
-foreach ($variant['pages'] as $page) $documents[] = array('target_path' => $page['source_path'], 'payload' => array('data' => $page['canonical_block_markup']));
-foreach ($documents as $write) {
+foreach ($publishedDocuments($variant) as $write) {
     if ('theme.json' === $write['target_path']) {
         $theme = json_decode($write['payload']['data'], true, 512, JSON_THROW_ON_ERROR);
         $assert(array('7.5px', '15px', '7.5px', '15px') === $paddingValues($theme['styles']['elements']['button'] ?? array(), $theme), 'navigation CTA and form controls cannot vote against content padding');

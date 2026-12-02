@@ -2980,13 +2980,20 @@ final class ShellExtraction
                 foreach ($rows as $row) $repeats[self::landmarkIdentity($row)][$index] = true;
                 if (1 === count($rows)) $clusters[self::landmarkIdentity($rows[0])][] = $index;
             }
-            $edges = array();
-            foreach (array_keys($applicable) as $index) {
-                $edge = $this->routeEdge(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex((string) $pages[$index]['canonical_block_markup']), $pages[$index], $area, $runtimeDeclarations);
-                if (array() !== $edge) $edges[$index] = $edge;
+            // A leading block that differs on every route can still open with
+            // repeated chrome: a fixed canvas holds the navigation and the
+            // route's own elements as siblings. Look inside it only then, so
+            // a wrapper that repeats whole keeps its own element in the part.
+            foreach (array(false, true) as $openLead) {
+                $edges = array();
+                foreach (array_keys($applicable) as $index) {
+                    $edge = $this->routeEdge(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex((string) $pages[$index]['canonical_block_markup']), $pages[$index], $area, $runtimeDeclarations, $openLead);
+                    if (array() !== $edge) $edges[$index] = $edge;
+                }
+                $edges = self::normalizeEdgeLinks($edges, $pages);
+                $groups = self::edgeGroups($edges, $pages);
+                if (array() !== $groups || 'header' !== $area) break;
             }
-            $edges = self::normalizeEdgeLinks($edges, $pages);
-            $groups = self::edgeGroups($edges, $pages);
             $largestCluster = max(array_map('count', $clusters) ?: array(0));
             // Once an area has shared chrome, route-unique landmarks belong
             // to the same variant-part path, not to editable post content.
@@ -3031,7 +3038,7 @@ final class ShellExtraction
                 // the edge.
                 $at = -1;
                 foreach ($landmarks[$index] as $landmark) {
-                    if (count(array_intersect_key($repeats[self::landmarkIdentity($landmark)] ?? array(), array_flip($group['indexes']))) < 2) continue;
+                    if (self::sourceWitnesses(array_keys(array_intersect_key($repeats[self::landmarkIdentity($landmark)] ?? array(), array_flip($group['indexes']))), $pages) < 2) continue;
                     $position = $this->edgeLandmarkIndex((string) $pages[$index]['canonical_block_markup'], array_slice($edges[$index], 0, $group['length']), (string) ($landmark['markup'] ?? ''));
                     if (null === $position) continue 3;
                     $at = max($at, $position);
@@ -3174,7 +3181,7 @@ final class ShellExtraction
      * @param array<int,array<string,mixed>> $runtimeDeclarations
      * @return list<array{offset:int,length:int,identity:string}>
      */
-    private function routeEdge(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $page, string $area, array $runtimeDeclarations): array
+    private function routeEdge(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $page, string $area, array $runtimeDeclarations, bool $openLead = false): array
     {
         $markup = $index->markup;
         // Device-split documents keep their existing correspondence contract;
@@ -3208,6 +3215,18 @@ final class ShellExtraction
             if (count($children) > 1) {
                 array_splice($ranges, $position, 1, $children);
                 ++$depth;
+            }
+        } elseif ($openLead && 'header' === $area && self::isGroupBlock($block) && self::containsNavigation($block) && 1 !== preg_match('/^<!--\s*wp:group\s+\{[^}]*"tagName":"(?:header|footer|main|nav)"/', $block)) {
+            $children = $index->children($outer);
+            $levels = 1;
+            while (self::isExtraDepthWrapper($block, $children)) {
+                $block = substr($markup, $children[0]['offset'], $children[0]['length']);
+                $children = $index->children($children[0]);
+                ++$levels;
+            }
+            if (count($children) > 1 && self::containsNavigation(substr($markup, $children[0]['offset'], $children[0]['length']))) {
+                array_splice($ranges, $position, 1, $children);
+                $depth += $levels;
             }
         }
         if ('footer' === $area) $ranges = array_reverse($ranges);
@@ -3379,15 +3398,16 @@ final class ShellExtraction
     private static function edgeGroups(array $edges, array $pages): array
     {
         $groups = array();
+        $witnesses = static fn(array $indexes): int => self::sourceWitnesses($indexes, $pages);
         while (true) {
             $best = null;
             for ($length = 1; ; ++$length) {
                 $byPrefix = array();
                 foreach ($edges as $index => $edge) if (count($edge) >= $length) $byPrefix[implode("\0", array_column(array_slice($edge, 0, $length), 'identity'))][] = $index;
-                $byPrefix = array_filter($byPrefix, static fn(array $indexes): bool => count($indexes) >= 2);
+                $byPrefix = array_filter($byPrefix, static fn(array $indexes): bool => $witnesses($indexes) >= 2);
                 if (array() === $byPrefix) break;
                 foreach ($byPrefix as $indexes) {
-                    $score = count($indexes) * array_sum(array_column(array_slice($edges[$indexes[0]], 0, $length), 'length'));
+                    $score = $witnesses($indexes) * array_sum(array_column(array_slice($edges[$indexes[0]], 0, $length), 'length'));
                     if (null === $best || $score > $best['score'] || ($score === $best['score'] && self::holdsEntry($indexes, $pages) > self::holdsEntry($best['indexes'], $pages))) $best = array('score' => $score, 'indexes' => $indexes, 'length' => $length);
                 }
             }
@@ -3411,6 +3431,17 @@ final class ShellExtraction
         $blocks = array_slice($edge, 0, $length);
         $offset = min(array_column($blocks, 'offset'));
         return array('offset' => $offset, 'length' => max(array_map(static fn(array $block): int => $block['offset'] + $block['length'], $blocks)) - $offset);
+    }
+
+    /**
+     * Distinct source documents among routes. One document published at two
+     * paths is one witness: copy it repeats is not chrome other routes share.
+     *
+     * @param array<int,int> $indexes @param array<int,array<string,mixed>> $pages
+     */
+    private static function sourceWitnesses(array $indexes, array $pages): int
+    {
+        return count(array_unique(array_map(static fn(int $index): string => (string) ($pages[$index]['provenance']['hash'] ?? $index), $indexes)));
     }
 
     /** @param list<int> $indexes @param array<int,array<string,mixed>> $pages */
@@ -3856,6 +3887,13 @@ final class ShellExtraction
                 if (1 !== count($peers) || 'group' !== $nodes[$up]['name']) $chain = false;
             }
             if ($from <= $to && ($chain || count($refs) > 1 || self::nodesHoldPageHeading($markup, $nodes, array_slice($siblings, $from, $to - $from + 1)) || self::nodesHoldMain($markup, $nodes, array_slice($siblings, $from, $to - $from + 1)))) break;
+            // A header nested in a fixed canvas leads its route's own elements
+            // there, and the footer follows the canvas: the gap is the header's
+            // later siblings when only wrapper closings separate them.
+            if (isset($positions['header'], $positions['footer']) && $positions['header'] + 1 === $positions['footer'] && null !== ($gap = self::nestedHeaderGap($nodes, $refs['header'], $siblings[$positions['header']]))) {
+                [$siblings, $from, $to] = $gap;
+                break;
+            }
             if (null === $parent || count($refs) > 1) return null;
             $parent = $nodes[$parent]['parent'];
         }
@@ -3886,6 +3924,26 @@ final class ShellExtraction
         preg_match_all('/' . '(?:' . preg_quote(EngineMarker::DEVICE_SCOPE_ATTRIBUTE, '/') . '|' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . ')' . '(?:":"|=")([^"]+)"/', $opening . $closing, $documents);
         if (count(array_unique($documents[1])) > 1) return null;
         return array('opening' => $opening, 'closing' => $closing, 'content' => $content) + ($routeFooter ? array('route_footer' => true) : array());
+    }
+
+    /**
+     * The siblings after a nested header, when each wrapper from its parent up
+     * to $outer is its own parent's last child.
+     *
+     * @param array<int,array{name:string,attributes:string,offset:int,end:int,parent:?int,children:array<int,int>}> $nodes
+     * @return array{0:array<int,int>,1:int,2:int}|null
+     */
+    private static function nestedHeaderGap(array $nodes, int $header, int $outer): ?array
+    {
+        $parent = $nodes[$header]['parent'];
+        if ($header === $outer || null === $parent) return null;
+        for ($up = $parent; $up !== $outer; $up = $nodes[$up]['parent']) {
+            $peers = $nodes[$nodes[$up]['parent']]['children'];
+            if ('group' !== $nodes[$up]['name'] || end($peers) !== $up) return null;
+        }
+        $siblings = $nodes[$parent]['children'];
+        $from = (int) array_search($header, $siblings, true) + 1;
+        return $from < count($siblings) ? array($siblings, $from, count($siblings) - 1) : null;
     }
 
     /**
