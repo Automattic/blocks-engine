@@ -151,6 +151,7 @@ final class ArtifactNormalizer
         // it rather than rescanning every source document for inline payloads.
         if ($expandInlineFiles) {
             $rawFiles = (new HtmlFragmentIncludes())->expand($rawFiles, $entrypoints, $limits, fn(array $file, string $path): array => $this->payload($file, $path), $declaredReports, $diagnostics);
+            $rawFiles = CaptureWidthGatedFontVariants::complete($rawFiles, fn(array $file, string $path): string => $this->payload($file, $path)['content']);
             $rawFiles = $this->sourceFilesBeforeGeneratedExpansions(
                 $this->contentAddressInlineFiles($this->withInlineScriptFiles($this->withInlineStyleFiles($rawFiles))),
                 $limits['max_files']
