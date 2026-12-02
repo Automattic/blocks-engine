@@ -1139,13 +1139,87 @@ final class SharedChromeStylesheets
     /**
      * Whether a selector's rightmost compound names one of `$hooks`.
      *
+     * Only what the subject must be counts: a hook inside `:not()`, `:has()`
+     * or another functional pseudo-class (a guard such as
+     * `:where(:not(#page .x))`) describes some other element, and inside
+     * `:is()`/`:where()` only the rightmost compound of each argument is the
+     * subject. Otherwise a rule for a focused descendant of `#page` would
+     * count as a rule that gives `#page` its own box.
+     *
      * @param list<string> $hooks
      */
     private static function subjectNamesAny(string $selector, array $hooks): bool
     {
         $subject = CssSelectorTokenizer::tokenize($selector)['rightmost_compound'];
-        foreach ($hooks as $hook) if (1 === preg_match('/[#.]' . preg_quote($hook, '/') . '(?![\w-])/', $subject)) return true;
+        return self::compoundNamesAny($subject, $hooks);
+    }
+
+    /** @param list<string> $hooks */
+    private static function compoundNamesAny(string $compound, array $hooks, int $depth = 0): bool
+    {
+        $own = '';
+        $length = strlen($compound);
+        for ($i = 0; $i < $length; ++$i) {
+            $char = $compound[$i];
+            if ('\\' === $char) {
+                $own .= substr($compound, $i, 2);
+                ++$i;
+                continue;
+            }
+            if ('"' === $char || "'" === $char) {
+                $close = strpos($compound, $char, $i + 1);
+                $i = false === $close ? $length : $close;
+                continue;
+            }
+            if (':' !== $char || 1 !== preg_match('/\G:([a-z-]+)\(/i', $compound, $match, 0, $i)) {
+                $own .= $char;
+                continue;
+            }
+            $start = $i + strlen($match[0]);
+            $end = self::closingParenthesis($compound, $start);
+            if (null === $end) return self::namesAnyHook($compound, $hooks);
+            $i = $end;
+            if (!in_array(strtolower($match[1]), array('is', 'where', 'matches', 'any', '-webkit-any', '-moz-any'), true)) continue;
+            foreach (CssStylesheetTransformer::splitSelectorList(substr($compound, $start, $end - $start)) ?? array(substr($compound, $start, $end - $start)) as $argument) {
+                $tokens = CssSelectorTokenizer::tokenize(trim($argument));
+                // An argument the tokenizer cannot read may still name the subject.
+                if (!$tokens['supported'] || $depth > 8) {
+                    if (self::namesAnyHook($argument, $hooks)) return true;
+                    continue;
+                }
+                if (self::compoundNamesAny($tokens['rightmost_compound'], $hooks, $depth + 1)) return true;
+            }
+        }
+        return self::namesAnyHook($own, $hooks);
+    }
+
+    /** @param list<string> $hooks */
+    private static function namesAnyHook(string $text, array $hooks): bool
+    {
+        foreach ($hooks as $hook) if (1 === preg_match('/[#.]' . preg_quote($hook, '/') . '(?![\w-])/', $text)) return true;
         return false;
+    }
+
+    /** Offset of the `)` that closes the parenthesis opened just before `$start`. */
+    private static function closingParenthesis(string $text, int $start): ?int
+    {
+        $depth = 1;
+        $length = strlen($text);
+        for ($i = $start; $i < $length; ++$i) {
+            $char = $text[$i];
+            if ('"' === $char || "'" === $char) {
+                $close = strpos($text, $char, $i + 1);
+                if (false === $close) return null;
+                $i = $close;
+            } elseif ('\\' === $char) {
+                ++$i;
+            } elseif ('(' === $char) {
+                ++$depth;
+            } elseif (')' === $char && 0 === --$depth) {
+                return $i;
+            }
+        }
+        return null;
     }
 
     private static function declaresPosition(string $body): bool
