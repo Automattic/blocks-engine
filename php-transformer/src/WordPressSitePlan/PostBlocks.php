@@ -227,14 +227,22 @@ final class PostBlocks
         }
         $encoded = BlockAttributes::encode($attrs);
         $pagination = '' !== $sourcePagination ? $sourcePagination : ($inherit
-            ? '<!-- wp:query-pagination {"paginationArrow":"arrow","layout":{"type":"flex","justifyContent":"space-between"}} --><!-- wp:query-pagination-previous /--><!-- wp:query-pagination-next /--><!-- /wp:query-pagination --><!-- wp:query-no-results --><!-- wp:paragraph --><p>No posts found.</p><!-- /wp:paragraph --><!-- /wp:query-no-results -->'
+            ? '<!-- wp:query-pagination {"paginationArrow":"arrow","layout":{"type":"flex","justifyContent":"space-between"}} --><!-- wp:query-pagination-previous /--><!-- wp:query-pagination-next /--><!-- /wp:query-pagination -->'
             : '');
+        // An inherited archive query can match no posts; core renders this
+        // block only then, whichever pagination the loop carries.
+        if ($inherit) $pagination .= '<!-- wp:query-no-results --><!-- wp:paragraph --><p>No posts found.</p><!-- /wp:paragraph --><!-- /wp:query-no-results -->';
         return '<!-- wp:query ' . $encoded . ' -->' . '<div class="wp-block-query ' . WordPressSitePlan::LISTING_QUERY_CLASS . '"><!-- wp:post-template -->' . $template . '<!-- /wp:post-template -->' . $pagination . '</div>' . '<!-- /wp:query -->';
     }
 
-    public static function defaultQueryLoop(bool $inherit): string
+    public static function defaultQueryLoop(bool $inherit, bool $preserveParagraphMargin = false): string
     {
-        return '<!-- wp:query {"queryId":1,"query":{"perPage":10,"pages":0,"offset":0,"postType":"post","order":"desc","orderBy":"date","author":"","search":"","exclude":[],"sticky":"","inherit":' . ($inherit ? 'true' : 'false') . '},"layout":{"type":"constrained"}} -->' . "\n" . '<div class="wp-block-query"><!-- wp:post-template -->' . "\n" . '<!-- wp:post-title {"isLink":true} /-->' . "\n" . '<!-- wp:post-excerpt /-->' . "\n" . '<!-- wp:post-date {"isLink":true} /-->' . "\n" . '<!-- /wp:post-template -->' . "\n" . '<!-- wp:query-pagination {"paginationArrow":"arrow","layout":{"type":"flex","justifyContent":"space-between"}} -->' . "\n" . '<!-- wp:query-pagination-previous /-->' . "\n" . '<!-- wp:query-pagination-next /-->' . "\n" . '<!-- /wp:query-pagination -->' . "\n" . '<!-- wp:query-no-results -->' . "\n" . '<!-- wp:paragraph -->' . "\n" . '<p>No posts found.</p>' . "\n" . '<!-- /wp:paragraph -->' . "\n" . '<!-- /wp:query-no-results --></div>' . "\n" . '<!-- /wp:query -->';
+        // index is a real archive/search fallback. Preserve the no-results
+        // paragraph's UA margins when captured paragraphs hoist.
+        $paragraph = $preserveParagraphMargin
+            ? '<!-- wp:paragraph {"style":{"spacing":{"margin":{"top":"1em","bottom":"1em"}}}} --><p style="margin-top:1em;margin-bottom:1em">'
+            : '<!-- wp:paragraph -->' . "\n" . '<p>';
+        return '<!-- wp:query {"queryId":1,"query":{"perPage":10,"pages":0,"offset":0,"postType":"post","order":"desc","orderBy":"date","author":"","search":"","exclude":[],"sticky":"","inherit":' . ($inherit ? 'true' : 'false') . '},"layout":{"type":"constrained"}} -->' . "\n" . '<div class="wp-block-query"><!-- wp:post-template -->' . "\n" . '<!-- wp:post-title {"isLink":true} /-->' . "\n" . '<!-- wp:post-excerpt /-->' . "\n" . '<!-- wp:post-date {"isLink":true} /-->' . "\n" . '<!-- /wp:post-template -->' . "\n" . '<!-- wp:query-pagination {"paginationArrow":"arrow","layout":{"type":"flex","justifyContent":"space-between"}} -->' . "\n" . '<!-- wp:query-pagination-previous /-->' . "\n" . '<!-- wp:query-pagination-next /-->' . "\n" . '<!-- /wp:query-pagination -->' . "\n" . '<!-- wp:query-no-results -->' . "\n" . $paragraph . 'No posts found.</p>' . "\n" . '<!-- /wp:paragraph -->' . "\n" . '<!-- /wp:query-no-results --></div>' . "\n" . '<!-- /wp:query -->';
     }
 
     /**
@@ -278,6 +286,16 @@ final class PostBlocks
     /** @return array<string,mixed> */
     public static function sourceAttributes(string $slice): array
     {
+        // A block slice opens with its comment: that is the first node, so
+        // read it without tokenizing the whole subtree. Anything else takes
+        // the tokenizer, which skips raw text and markup before a comment.
+        $start = strpos($slice, '<');
+        if (false !== $start && 0 === substr_compare($slice, '<!--', $start, 4)) {
+            $end = strpos($slice, '-->', $start + 4);
+            if (false === $end) return array();
+            $attributes = BlockAttributes::decodeComment(substr($slice, $start + 4, $end - $start - 4));
+            return is_array($attributes) ? $attributes : array();
+        }
         foreach (HtmlMarkupParser::htmlMarkupNodes($slice) as $node) {
             if ('comment' !== ($node['kind'] ?? null)) {
                 continue;

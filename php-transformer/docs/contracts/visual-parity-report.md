@@ -4,8 +4,8 @@ Visual parity tooling should exchange product-neutral reports instead of importe
 
 Schemas live at:
 
-- `docs/contracts/php-transformer-visual-parity-report.schema.json`
-- `docs/contracts/php-transformer-visual-parity-fixture.schema.json`
+- [Report JSON Schema](php-transformer-visual-parity-report.schema.json)
+- [Fixture JSON Schema](php-transformer-visual-parity-fixture.schema.json)
 
 ## Report Shape
 

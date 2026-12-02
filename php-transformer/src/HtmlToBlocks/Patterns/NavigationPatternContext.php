@@ -86,9 +86,8 @@ final class NavigationPatternContext
         // Core KSES filters label style attributes at render time. Use the
         // same generated geometry owner as block boxes so inline offsets (in
         // particular inset and its logical forms) survive that filtering.
-        $geometry = $this->styleResolver->inlineGeometryClassName($element);
+        $geometry = $this->styleResolver->inlineStyle()->inlineGeometryClassName($element);
         if ('' !== $geometry) $markers[] = $geometry;
-        $markers[] = $this->styleResolver->boxTreeElementCarrier($element);
         return $markers;
     }
 
@@ -158,7 +157,7 @@ final class NavigationPatternContext
     {
         if (!$list instanceof DOMElement) return '';
         $columns = $this->declaresColumns($list);
-        if (!$columns && !array_filter(\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState::NAVIGATION_LIST_BOX_PROPERTIES, fn(string $property): bool => !$this->styleResolver->declaredPresentation($list, $property)->isEmpty())) {
+        if (!$columns && !array_filter(\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState::NAVIGATION_LIST_BOX_PROPERTIES, fn(string $property): bool => !$this->styleResolver->conditionalStyle()->declaredPresentation($list, $property)->isEmpty())) {
             return '';
         }
 
@@ -193,7 +192,7 @@ final class NavigationPatternContext
             $separator = $children[1];
             $glyph = $separator->textContent ?? '';
             if ('true' !== strtolower($separator->getAttribute('aria-hidden')) || $separator->getElementsByTagName('*')->length > 0 || '' === trim($glyph)) return;
-            $style = $this->styleResolver->safeVisualDeclarations($this->styleResolver->resolvedPresentationDeclarations($separator));
+            $style = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($this->styleResolver->resolvedPresentationDeclarations($separator));
             $current = array($glyph, $style);
             if (null !== $signature && $signature !== $current) return;
             $signature = $current;
@@ -204,7 +203,7 @@ final class NavigationPatternContext
         // CSS string escaping also handles whitespace and control characters;
         // never interpolate source text as raw CSS syntax.
         $content = '"' . preg_replace_callback('/["\\\\\x00-\x1f\x7f]/', static fn(array $m): string => '\\' . dechex(ord($m[0])) . ' ', $signature[0]) . '"';
-        $this->projectSourceToNativeTarget($separators[0], $target, 'content:' . $content . ';' . $this->styleResolver->cssDeclarationString($signature[1]));
+        $this->projectSourceToNativeTarget($separators[0], $target, 'content:' . $content . ';' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($signature[1]));
         foreach ($separators as $separator) {
             $this->recordInnerSubject($separator, $target);
         }
@@ -293,10 +292,10 @@ final class NavigationPatternContext
         // supply in the anchor's scope, without overriding its own definitions.
         $properties = array();
         for ($node = $element->parentNode; $node instanceof DOMElement && !$node->isSameNode($item); $node = $node->parentNode) {
-            $properties += $this->styleResolver->consumedInlineCustomProperties($node);
+            $properties += $this->styleResolver->inlineStyle()->consumedInlineCustomProperties($node);
         }
         $properties = array_intersect_key($this->styleResolver->cascade->customProperties($element), $properties);
-        return $this->styleResolver->cssDeclarationString($properties) . (array() === $properties ? '' : ';') . $style;
+        return $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($properties) . (array() === $properties ? '' : ';') . $style;
     }
 
     public function ownsLabelTypography(DOMElement $element): bool
@@ -316,7 +315,7 @@ final class NavigationPatternContext
         }
         $declarations = $hasElementChildren
             ? $this->styleResolver->presentationDeclarations($element)
-            : $this->styleResolver->withoutRedundantInheritedTypography($element, SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element)));
+            : $this->styleResolver->typography()->withoutRedundantInheritedTypography($element, SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element)));
         foreach ( array( 'font-family', 'font-size', 'font-weight', 'letter-spacing', 'text-transform', 'color', 'line-height', 'font-style' ) as $property ) {
             if ( '' !== trim((string) ($declarations[ $property ] ?? '')) ) {
                 return true;
@@ -476,7 +475,7 @@ final class NavigationPatternContext
         $style = $atRest ? $this->restingStyle(...) : $this->resolvedStyle(...);
         // A side with media variants stays with the author rule: core renders
         // the source class on the item, where those variants still win.
-        $declarations = $this->styleResolver->classOwnedResponsiveDeclarations($anchor, SourceDeclarations::parse($style($anchor)));
+        $declarations = $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($anchor, SourceDeclarations::parse($style($anchor)));
         $content = array();
         $paddingSides = array();
         $background = trim((string) ($declarations['background-color'] ?? ''));
@@ -527,7 +526,7 @@ final class NavigationPatternContext
             $excluded = false;
             for ( $node = $svg; $node instanceof DOMElement; $node = $node->parentNode ) {
                 if ( $node->isSameNode($item) ) break;
-                if ( $node->isSameNode($anchor) || $node->isSameNode($submenu) || $this->styleResolver->isVisuallyHiddenAtRest($node) ) { $excluded = true; break; }
+                if ( $node->isSameNode($anchor) || $node->isSameNode($submenu) || $this->styleResolver->hiddenState()->isVisuallyHiddenAtRest($node) ) { $excluded = true; break; }
             }
             if ( ! $excluded ) $candidates[] = $svg;
         }
@@ -693,12 +692,12 @@ final class NavigationPatternContext
     {
         $zero = false;
         foreach ( array( 'height', 'max-height' ) as $property ) {
-            $zero = $zero || CssValueInspector::isZeroLength($this->styleResolver->declaredPresentation($submenu, $property)->base());
+            $zero = $zero || CssValueInspector::isZeroLength($this->styleResolver->conditionalStyle()->declaredPresentation($submenu, $property)->base());
         }
         if ( ! $zero ) return false;
         // Overflow is structural, outside the visual rule store; read the author's own declarations.
         $clips = false;
-        foreach ( $this->styleResolver->authorDeclaredValuesAtAnyViewport($submenu, array( 'overflow', 'overflow-y' )) as $values ) {
+        foreach ( $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($submenu, array( 'overflow', 'overflow-y' )) as $values ) {
             foreach ( $values as $value ) {
                 $clips = $clips || 1 === preg_match('/^(?:hidden|clip)\b/', CssValueInspector::comparable($value));
             }
@@ -781,7 +780,7 @@ final class NavigationPatternContext
     /** Whether the source paints nothing for this control at rest (a focus-only affordance). */
     public function isVisuallyHiddenControl(DOMElement $control): bool
     {
-        return $this->styleResolver->isVisuallyHiddenAtRest($control);
+        return $this->styleResolver->hiddenState()->isVisuallyHiddenAtRest($control);
     }
 
     /** Whether a toggle under this source element paints its own indicator. */
@@ -811,7 +810,7 @@ final class NavigationPatternContext
         $own = SourceDeclarations::parse($this->resolvedStyle($control));
         $resets = array();
         foreach ( array( 'text-transform' => 'none', 'letter-spacing' => 'normal', 'word-spacing' => 'normal', 'text-indent' => '0', 'text-shadow' => 'none' ) as $property => $initial ) {
-            if ( ! isset($own[$property]) && '' === $this->styleResolver->conditionalDeclaration($control, $property) ) $resets[] = $property . ':' . $initial;
+            if ( ! isset($own[$property]) && '' === $this->styleResolver->conditionalStyle()->conditionalDeclaration($control, $property) ) $resets[] = $property . ':' . $initial;
         }
         return implode(';', $resets);
     }
@@ -824,8 +823,8 @@ final class NavigationPatternContext
     {
         $declarations = array();
         foreach ( array( 'font-family' => '', 'font-size' => '', 'font-weight' => 'normal', 'font-style' => 'normal' ) as $property => $initial ) {
-            $own = $this->styleResolver->resolvedInheritedTypographyValue($indicator, $property);
-            $label = $this->styleResolver->resolvedInheritedTypographyValue($control, $property);
+            $own = $this->styleResolver->typography()->resolvedInheritedTypographyValue($indicator, $property);
+            $label = $this->styleResolver->typography()->resolvedInheritedTypographyValue($control, $property);
             $own = '' === $own ? $initial : $own;
             if ( '' !== $own && '' !== $label && $own !== $label && ! preg_match('/[{}<>;"]/', $own) ) $declarations[] = $property . ':' . $own;
         }
@@ -865,6 +864,12 @@ final class NavigationPatternContext
         return false;
     }
 
+    /**
+     * Navigation inner blocks core renders as one list item each, in order,
+     * inside the menu's list.
+     */
+    private const NAVIGATION_LIST_ITEM_BLOCKS = array('core/navigation-link', 'core/navigation-submenu', 'core/home-link', 'core/site-title', 'core/site-logo', 'core/social-links');
+
     /** @var array<string, array{marker: string, target: string, source?: string}> */
     private array $pendingNavigationSubjects = array();
 
@@ -886,10 +891,14 @@ final class NavigationPatternContext
         $targets = $levelCounts = array();
         $collect = static function (array $items, string $parent) use (&$collect, &$targets, &$levelCounts): void {
             $position = 0;
-            $levelCounts[$parent] = count(array_filter($items, static fn(array $item): bool => in_array($item['blockName'] ?? '', array('core/navigation-link', 'core/navigation-submenu'), true)));
-            foreach ($items as $block) {
+            // Core renders other items, such as a social icons row, as list
+            // items too. They take a position but carry no item subject.
+            $listItems = array_values(array_filter($items, static fn(array $item): bool => in_array($item['blockName'] ?? '', self::NAVIGATION_LIST_ITEM_BLOCKS, true)));
+            $levelCounts[$parent] = count($listItems);
+            foreach ($listItems as $block) {
+                ++$position;
                 if (!in_array($block['blockName'] ?? '', array('core/navigation-link', 'core/navigation-submenu'), true)) continue;
-                $item = $parent . '>.wp-block-navigation-item:nth-child(' . (++$position) . ')';
+                $item = $parent . '>.wp-block-navigation-item:nth-child(' . $position . ')';
                 foreach (SourceDom::tokens($block['attrs']['className'] ?? '') as $marker) {
                     if (!str_starts_with($marker, 'blocks-engine-navigation-')) continue;
                     $targets[$marker][$item] = true;
@@ -913,6 +922,7 @@ final class NavigationPatternContext
                 continue;
             }
             $current = $this->withoutCurrentItemPresentation($block);
+            $liftedLabels = $this->liftUniformLabelWrapper($block, $source);
             $targets = $levelCounts = array();
             $collect($block['innerBlocks'] ?? array(), '');
             foreach ($targets as $marker => $pathSet) {
@@ -938,6 +948,7 @@ final class NavigationPatternContext
             }
             if (array() === $targets && array() === $current) {
                 $this->publishInheritedNavigationPresentation($block, $source, '');
+                $this->installLiftedLabelSubjects($liftedLabels, CssIdent::compoundClassSelector(SourceDom::tokens($block['attrs']['className'] ?? '')));
                 continue;
             }
             // The instance names the resting menu: per-item link colours follow
@@ -965,6 +976,7 @@ final class NavigationPatternContext
             $hasSubmenus = str_contains($markup, '"core\/navigation-submenu"');
             $root = $source->getNodePath() ?? '';
             $this->publishInheritedNavigationPresentation($block, $source, $scope);
+            $this->installLiftedLabelSubjects($liftedLabels, '.' . $scope);
             foreach ($this->pendingNavigationSubjects as $path => $subject) {
                 if ($path !== $root && !str_starts_with($path, $root . '/')) continue;
                 $marker = $subject['marker'];
@@ -980,6 +992,16 @@ final class NavigationPatternContext
                         : $itemTarget;
                 }
                 $this->session->authorSelectorProjectionState()->installNavigationSubject($path, $target);
+                // A retained text wrapper is inside Core's label, not another
+                // captured semantic subject. Keep its authored class address.
+                $anchor = $this->session->authorStyleAnalysis()->sourceElementAtPath($path);
+                if ($anchor instanceof DOMElement && 'a' === strtolower($anchor->tagName)) {
+                    foreach ($anchor->getElementsByTagName('*') as $label) {
+                        if (0 !== $label->childElementCount) continue;
+                        $classes = array_values(array_filter(SourceDom::tokens($label->getAttribute('class')), static fn(string $class): bool => '' !== $class && !str_starts_with($class, 'blocks-engine-')));
+                        if (array() !== $classes) $this->session->authorSelectorProjectionState()->installNavigationSubject($label->getNodePath() ?? '', $target . ' .wp-block-navigation-item__label ' . CssIdent::compoundClassSelector($classes));
+                    }
+                }
                 if (isset($subject['source'])) {
                     // Restore the source anchor's initial stacking below authored
                     // paint, but only when Core really supplies its replacement.
@@ -988,6 +1010,81 @@ final class NavigationPatternContext
             }
         }
         unset($block);
+    }
+
+    /**
+     * A menu whose every label is one classed span around plain text (a
+     * builder's `<a><span class="item-label">Services</span></a>`) states a
+     * menu-wide label style, not per-item rich text. Unwrap the labels and
+     * return the source spans, whose author rules then bind to Core's item
+     * label: siblings look the same and a later item matches them. Labels
+     * that differ, partial wraps, semantic tags and spans carrying identity,
+     * language, accessibility or inline style keep their markup.
+     *
+     * @param array<string, mixed> $block
+     * @return list<string> Source paths of the unwrapped spans.
+     */
+    private function liftUniformLabelWrapper(array &$block, DOMElement $source): array
+    {
+        $wrappers = array();
+        $collect = static function (array $items) use (&$collect, &$wrappers): bool {
+            foreach ($items as $item) {
+                if (!in_array($item['blockName'] ?? '', array('core/navigation-link', 'core/navigation-submenu'), true)) continue;
+                $label = (string) ($item['attrs']['label'] ?? '');
+                if (1 !== preg_match('/^<span\b([^<>]*)>([^<]*)<\/span>$/', $label, $match) || '' === trim($match[2])) return false;
+                preg_match_all('/\s([^\s=]+)(?:="([^"]*)")?/', $match[1], $attributes, PREG_SET_ORDER);
+                $classes = '';
+                foreach ($attributes as $attribute) {
+                    $name = strtolower($attribute[1]);
+                    if ('class' === $name) $classes = $attribute[2] ?? '';
+                    elseif (!str_starts_with($name, 'data-')) return false;
+                }
+                $wrappers[] = implode(' ', array_filter(SourceDom::tokens($classes), static fn(string $class): bool => !str_starts_with($class, 'blocks-engine-')));
+                if (!$collect($item['innerBlocks'] ?? array())) return false;
+            }
+            return true;
+        };
+        if (!$collect($block['innerBlocks'] ?? array()) || count($wrappers) < 2 || 1 !== count(array_unique($wrappers))) return array();
+        // Attribute-selector projections can also decorate the source span.
+        // Compare authored classes only on both sides; subject binding below
+        // carries those projected rules to Core's label without data attributes.
+        $isAuthored = static fn(string $class): bool => '' !== $class && !str_starts_with($class, 'blocks-engine-');
+        $authored = array_values(array_filter(SourceDom::tokens($wrappers[0]), $isAuthored));
+        if (array() === $authored) return array();
+        sort($authored);
+        $paths = array();
+        foreach ($source->getElementsByTagName('a') as $anchor) {
+            $children = array_values(array_filter(iterator_to_array($anchor->childNodes), static fn($node): bool => $node instanceof DOMElement || '' !== trim($node->textContent ?? '')));
+            $span = $children[0] ?? null;
+            if (1 !== count($children) || !$span instanceof DOMElement || 'span' !== strtolower($span->tagName) || 0 !== $span->childElementCount || $span->hasAttribute('style')) continue;
+            $classes = array_values(array_unique(array_filter(SourceDom::tokens($span->getAttribute('class')), $isAuthored)));
+            sort($classes);
+            if ($classes === $authored) $paths[] = $span->getNodePath() ?? '';
+        }
+        if (count($paths) < count($wrappers)) return array();
+        $unwrap = static function (array &$items) use (&$unwrap): void {
+            foreach ($items as &$item) {
+                if (!in_array($item['blockName'] ?? '', array('core/navigation-link', 'core/navigation-submenu'), true)) continue;
+                $item['attrs']['label'] = preg_replace('/^<span\b[^<>]*>([^<]*)<\/span>$/', '$1', (string) $item['attrs']['label']);
+                if (!empty($item['innerBlocks'])) $unwrap($item['innerBlocks']);
+            }
+            unset($item);
+        };
+        $unwrap($block['innerBlocks']);
+        return $paths;
+    }
+
+    /**
+     * Every item label of this menu, including one the owner adds later, is
+     * the native counterpart of an unwrapped source label span.
+     *
+     * @param list<string> $paths
+     */
+    private function installLiftedLabelSubjects(array $paths, string $menu): void
+    {
+        foreach ($paths as $path) {
+            $this->session->authorSelectorProjectionState()->installNavigationSubject($path, '.wp-block-navigation' . $menu . ' .wp-block-navigation-item__label');
+        }
     }
 
     /**
@@ -1137,7 +1234,13 @@ final class NavigationPatternContext
         for ($node = $anchor->parentNode; !$presented && $node instanceof DOMElement && $item instanceof DOMElement && !$node->isSameNode($item); $node = $node->parentNode) {
             $presented = $this->hasNavigationSubjectPresentation($node);
         }
-        if (!$presented) return '';
+        // Retained label wrappers also need a native subject for conditional
+        // paint, even when the anchor itself has no authored presentation.
+        $labelSubjects = array();
+        foreach ($anchor->getElementsByTagName('*') as $label) {
+            if ('div' === strtolower($label->tagName) && 0 === $label->childElementCount && '' !== trim($label->getAttribute('class'))) $labelSubjects[] = $label;
+        }
+        if (!$presented && array() === $labelSubjects) return '';
         $marker = $this->navigationSubjectMarker($anchor, 'anchor');
         $target = self::itemContentTarget('.wp-block-navigation .wp-block-navigation-item.' . $marker);
         $this->pendingNavigationSubjects[$anchor->getNodePath() ?? ''] = array('marker' => $marker, 'target' => $target, 'source' => SourceDom::elementSelector($anchor));
@@ -1393,8 +1496,9 @@ final class NavigationPatternContext
      */
     public function navigationAnchorBoxes(DOMElement $anchor, DOMElement $item, bool $submenuParent = false): array
     {
-        $boxes = array();
-        for ($node = $anchor->parentNode; $node instanceof DOMElement && !$node->isSameNode($item); $node = $node->parentNode) {
+        $boxes = $rendered = array();
+        $below = $anchor;
+        for ($node = $anchor->parentNode; $node instanceof DOMElement && !$node->isSameNode($item); $below = $node, $node = $node->parentNode) {
             $tag = strtolower($node->tagName);
             // A `<label>` holding the link is an inline box like a span; Core's
             // anchor cannot sit inside a label, so it keeps its paint as one.
@@ -1411,22 +1515,24 @@ final class NavigationPatternContext
             }
             if (1 !== count($children)) return array();
             $marker = $this->navigationSubjectMarker($node, 'box');
-            $boxes[] = array('tag' => $tag, 'marker' => $marker, 'style' => $node->getAttribute('style'), 'className' => SourceDom::mergeClassNames($node->getAttribute('class'), implode(' ', $this->sourcePresentationMarkers($node)), $this->styleResolver->boxTreeElementCarrier($node)));
+            $boxes[] = array('tag' => $tag, 'marker' => $marker, 'style' => SourceDeclarations::attributeText($node->getAttribute('style')), 'className' => SourceDom::mergeClassNames($node->getAttribute('class'), implode(' ', $this->sourcePresentationMarkers($node))));
+            $rendered[] = array($below, $node);
         }
+        // Each box renders again, so the node below it keeps its own box.
         if (array() !== $boxes) {
             // These carriers exist only at frontend render time. Resolve the
             // link's own cascade too, so a link override beats box inheritance.
-            foreach (array_merge(array(array()), $this->styleResolver->navigationEditorTypographyConditions($anchor)) as $conditions) {
+            foreach (array_merge(array(array()), $this->styleResolver->typography()->navigationEditorTypographyConditions($anchor)) as $conditions) {
                 $typography = array();
                 foreach (array('font-family', 'font-size', 'font-weight', 'letter-spacing', 'line-height', 'color', 'text-transform', 'text-align') as $property) {
-                    $value = $this->styleResolver->authoredInheritedPropertyWinner($anchor, $property, true, $conditions);
+                    $value = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, $property, true, $conditions);
                     if ('' !== $value) $typography[$property] = $value;
                 }
-                $typography = $this->styleResolver->safeVisualDeclarations($typography);
+                $typography = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($typography);
                 if (array() !== $typography) {
                     $this->session->generatedSupportStylesheetState()->registerNavigationEditorTypography(
                         $this->navigationSubjectMarker($anchor, 'anchor'),
-                        $this->styleResolver->cssDeclarationString($typography),
+                        $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($typography),
                         $conditions
                     );
                 }
@@ -1451,7 +1557,7 @@ final class NavigationPatternContext
             if (!$child instanceof DOMElement) continue;
             if ($child->isSameNode($branch)) { $after = true; continue; }
             if (!in_array(strtolower($child->tagName), array('span', 'div'), true) || $child->childElementCount || '' !== trim($child->textContent ?? '') || $child->hasAttribute('role') || $child->hasAttribute('tabindex')) continue;
-            $result[] = array('tag' => strtolower($child->tagName), 'after' => $after, 'className' => SourceDom::mergeClassNames($child->getAttribute('class'), implode(' ', $this->sourcePresentationMarkers($child)), $this->styleResolver->boxTreeElementCarrier($child)), 'style' => $child->getAttribute('style'));
+            $result[] = array('tag' => strtolower($child->tagName), 'after' => $after, 'className' => SourceDom::mergeClassNames($child->getAttribute('class'), implode(' ', $this->sourcePresentationMarkers($child))), 'style' => SourceDeclarations::attributeText($child->getAttribute('style')));
         }
         return $result;
     }
@@ -1463,13 +1569,6 @@ final class NavigationPatternContext
      */
     public function observeItemBoxOn(DOMElement $anchor, DOMElement $item): void
     {
-        $this->session->substituteBoxTreeBlockBox($anchor, $item);
-    }
-
-    /** An evidence route's observed box for source markup an item keeps ({@see StyleResolver::boxTreeElementCarrier()}). */
-    public function boxTreeElementCarrier(DOMElement $element): string
-    {
-        return $this->styleResolver->boxTreeElementCarrier($element);
     }
 
     /** A text-free, link-free sibling of the link that paints only an SVG glyph. */
@@ -1525,22 +1624,41 @@ final class NavigationPatternContext
     {
         if (!$this->svgMaterializer instanceof SvgMaterializer) return array();
         $children = array_values(array_filter(iterator_to_array($anchor->childNodes), static fn($node): bool => $node instanceof DOMElement));
-        if (1 !== count($children) || 'svg' !== strtolower($children[0]->tagName)) return array();
-        $svg = $children[0];
+        if (1 !== count($children)) return array();
+        $root = $children[0];
+        $svg = $root;
+        while (in_array(strtolower($svg->tagName), array('div', 'span'), true) && '' === trim($svg->textContent ?? '')) {
+            $nested = array_values(array_filter(iterator_to_array($svg->childNodes), static fn($node): bool => $node instanceof DOMElement));
+            if (1 !== count($nested)) return array();
+            $svg = $nested[0];
+        }
+        if ('svg' !== strtolower($svg->tagName)) return array();
         $leading = '';
         $trailing = '';
         $seen = false;
         foreach ($anchor->childNodes as $node) {
-            if ($node->isSameNode($svg)) $seen = true;
+            if ($node->isSameNode($root)) $seen = true;
             elseif ($node instanceof \DOMText) $seen ? $trailing .= $node->textContent : $leading .= $node->textContent;
         }
         // Text before the icon would reorder around it at render time.
         if ('' !== trim($leading)) return array();
         $labelVisible = '' !== trim($trailing);
-        if (!SvgMaterializer::isPassiveSvgMarkup($svg) || !SourceDom::svgHasDrawableContent($svg)) return array();
+        // Sprite uses are passive references, not embedded documents. Validate
+        // their URL separately, then apply the normal SVG admission policy to
+        // a clone with local references (without changing source evidence).
+        $passive = $svg->cloneNode(true);
+        foreach ($passive->getElementsByTagName('use') as $use) {
+            foreach (array('href', 'xlink:href') as $attribute) {
+                if (!$use->hasAttribute($attribute)) continue;
+                $reference = trim($use->getAttribute($attribute));
+                if (!str_starts_with($reference, '#') && !preg_match('~^(?:(?:https?:)?//[^/\s<>]+)?/[^\s<>]*\.svg#[^\s<>]+$~iD', $reference)) return array();
+                $use->setAttribute($attribute, '#icon');
+            }
+        }
+        if (!SvgMaterializer::isPassiveSvgMarkup($passive) || !SourceDom::svgHasDrawableContent($passive)) return array();
         $nodes = array($svg);
         foreach ($svg->getElementsByTagName('*') as $node) {
-            if (!in_array(strtolower($node->tagName), array('g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon'), true)) return array();
+            if (!in_array(strtolower($node->tagName), array('g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'use'), true)) return array();
             $nodes[] = $node;
         }
         $subjects = array();
@@ -1551,6 +1669,9 @@ final class NavigationPatternContext
         }
         $markup = $this->svgMaterializer->inlineSvgMarkup($svg);
         if ('' === $markup || !SourceDom::isSafeSvgContent($markup)) return array();
+        if (!$root->isSameNode($svg)) {
+            $markup = str_replace(SourceDom::outerHtml($svg), $markup, SourceDom::safeFallbackHtml($root));
+        }
         foreach ($subjects as [$path, $marker]) $this->pendingNavigationSubjects[$path] = array('marker' => $marker, 'target' => '.wp-block-navigation .wp-block-navigation-item .' . $marker);
         return $labelVisible ? array('svg' => $markup, 'labelVisible' => true) : array('svg' => $markup);
     }
@@ -1565,9 +1686,9 @@ final class NavigationPatternContext
             }
             // Relative units are computed on the source owner. Repeating them
             // on the anchor is equivalent only when both used the same font size.
-            if ($this->styleResolver->authoredInheritedPropertyWinner($anchor, 'font-size')
-                !== $this->styleResolver->authoredInheritedPropertyWinner($sourceItem, 'font-size')
-                || '' === $this->styleResolver->authoredInheritedPropertyWinner($anchor, 'line-height')
+            if ($this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, 'font-size')
+                !== $this->styleResolver->typography()->authoredInheritedPropertyWinner($sourceItem, 'font-size')
+                || '' === $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, 'line-height')
             ) {
                 return '';
             }
@@ -1624,13 +1745,13 @@ final class NavigationPatternContext
      */
     public function declaredValuesAtAnyViewport(DOMElement $element, ?array $properties): array
     {
-        return $this->styleResolver->authorDeclaredValuesAtAnyViewport($element, $properties);
+        return $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, $properties);
     }
 
     /** Whether the author cascade hides the element at every viewport its display rules distinguish. */
     public function isDisplayNoneAtEveryViewport(DOMElement $element): bool
     {
-        return $this->styleResolver->isDisplayNoneAtEveryViewport($element);
+        return $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport($element);
     }
 
     /** Whether the element is, or contains, the toggle recognized for this navigation. */
@@ -1642,7 +1763,7 @@ final class NavigationPatternContext
 
     public function resolvedDisplay(DOMElement $element): string
     {
-        return $this->styleResolver->resolvedConditionalDisplay($element);
+        return $this->styleResolver->conditionalStyle()->resolvedConditionalDisplay($element);
     }
 
     /**
@@ -1653,7 +1774,7 @@ final class NavigationPatternContext
      */
     public function cascadeDisplay(DOMElement $element, bool $includeUaDefault = false): string
     {
-        $display = CssValueInspector::declared(SourceDeclarations::parse($this->styleResolver->controlSurfaceResolvedStyle($element)), 'display');
+        $display = CssValueInspector::declared(SourceDeclarations::parse($this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($element)), 'display');
         if ( '' === $display ) {
             return $includeUaDefault ? $this->styleResolver->defaultTagDisplay($element) : '';
         }
@@ -1670,8 +1791,8 @@ final class NavigationPatternContext
     /** Compare the authored display contracts, including breakpoints outside the reference viewport. */
     public function hasDistinctDisplayBoxes(DOMElement $landmark, DOMElement $list): bool
     {
-        $landmarkDisplay = $this->styleResolver->declaredPresentation($landmark, 'display');
-        $listDisplay = $this->styleResolver->declaredPresentation($list, 'display');
+        $landmarkDisplay = $this->styleResolver->conditionalStyle()->declaredPresentation($landmark, 'display');
+        $listDisplay = $this->styleResolver->conditionalStyle()->declaredPresentation($list, 'display');
         // An unstyled block landmark can still fold a block-level flex/grid
         // list. An inline list changes that outer formatting contract.
         $usesDefaults = $landmarkDisplay->isEmpty() || $listDisplay->isEmpty();
@@ -1708,7 +1829,7 @@ final class NavigationPatternContext
      */
     public function isHiddenAtReferenceViewport(DOMElement $element): bool
     {
-        $declarations = SourceDeclarations::parse($this->styleResolver->controlSurfaceResolvedStyle($element));
+        $declarations = SourceDeclarations::parse($this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($element));
         $display = CssValueInspector::declared($declarations, 'display');
         if ( 'none' === $display ) {
             return true;
@@ -1773,7 +1894,7 @@ final class NavigationPatternContext
             $width = $expanded['breakpoint'];
             $source = $expanded['source'];
             $properties = array('background', 'background-color', 'color', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'font-family', 'font-size', 'font-weight', 'line-height', 'text-align', 'text-decoration', 'border', 'border-radius');
-            $declarations = fn (array $values): string => $this->styleResolver->cssDeclarationString($values);
+            $declarations = fn (array $values): string => $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($values);
             $css = $host . '{display:flex!important;flex-direction:column!important;align-items:stretch!important;'
                 . $declarations($this->styleResolver->authorViewport->atViewport($source, $properties, $width)) . '}'
                 . $host . ' .wp-block-navigation__container{display:flex!important;flex-direction:column!important;align-items:stretch!important;width:100%}'
@@ -1911,7 +2032,7 @@ final class NavigationPatternContext
         }
 
         $responsiveBoxes = array();
-        foreach ($this->styleResolver->inheritedBoxMediaConditions($svg) as $conditions) {
+        foreach ($this->styleResolver->conditionalStyle()->inheritedBoxMediaConditions($svg) as $conditions) {
             $responsiveBox = $this->navigationLinkIconBox($svg, $conditions);
             if ('' !== $responsiveBox && $responsiveBox !== $box) {
                 $responsiveBoxes[] = array('conditions' => $conditions, 'box' => $responsiveBox);
@@ -2012,7 +2133,7 @@ final class NavigationPatternContext
      */
     public function inheritedListPackingAlignment(DOMElement $list, array &$attrs): string
     {
-        $alignment = strtolower($this->styleResolver->authoredInheritedPropertyWinner($list, 'text-align'));
+        $alignment = strtolower($this->styleResolver->typography()->authoredInheritedPropertyWinner($list, 'text-align'));
         $justify = static fn (string $value): string => match ( strtolower($value) ) {
             'right', 'end' => 'flex-end',
             'center' => 'center',
@@ -2027,11 +2148,11 @@ final class NavigationPatternContext
         // Once any stack changes the packing, every stack that states one is
         // replayed, farthest declaration first, so where stacks overlap the
         // nearer box wins as it does in the source.
-        $base = $justify($this->styleResolver->authoredInheritedPropertyWinner($list, 'text-align', true));
+        $base = $justify($this->styleResolver->typography()->authoredInheritedPropertyWinner($list, 'text-align', true));
         $packings = array();
         $changes = false;
-        foreach ( $this->styleResolver->inheritedBoxMediaConditions($list) as $stack ) {
-            $origin = $this->styleResolver->conditionedInheritedPropertyOrigin($list, 'text-align', $stack);
+        foreach ( $this->styleResolver->conditionalStyle()->inheritedBoxMediaConditions($list) as $stack ) {
+            $origin = $this->styleResolver->typography()->conditionedInheritedPropertyOrigin($list, 'text-align', $stack);
             if ( '' === $origin['value'] ) continue;
             $packing = $justify($origin['value']);
             $changes = $changes || $packing !== $base;
@@ -2054,7 +2175,7 @@ final class NavigationPatternContext
     /** Core's vertical layout must still follow authored breakpoint changes. */
     public function projectNavigationDirection(DOMElement $element, string $marker): void
     {
-        $direction = $this->styleResolver->declaredPresentation($element, 'flex-direction');
+        $direction = $this->styleResolver->conditionalStyle()->declaredPresentation($element, 'flex-direction');
         if (!$direction->isConditional()) return;
         $target = ':root .wp-block-navigation.' . $marker . ' .wp-block-navigation__container';
         foreach ($direction->conditional() as $queries => $value) {
@@ -2080,8 +2201,8 @@ final class NavigationPatternContext
             || ! in_array($this->resolvedDisplay($navigation), array( 'flex', 'inline-flex' ), true) ) {
             return;
         }
-        $direction = $this->styleResolver->declaredPresentation($navigation, 'flex-direction');
-        $alignment = $this->styleResolver->declaredPresentation($navigation, 'align-items');
+        $direction = $this->styleResolver->conditionalStyle()->declaredPresentation($navigation, 'flex-direction');
+        $alignment = $this->styleResolver->conditionalStyle()->declaredPresentation($navigation, 'align-items');
         $isDefault = static fn (string $value, array $defaults): bool => in_array(strtolower(CssValueInspector::withoutImportant($value)), $defaults, true);
         if ( $direction->isConditional() || ! $isDefault($direction->base(), array( '', 'row', 'row-reverse' ))
             || $alignment->isConditional() || ! $isDefault($alignment->base(), array( '', 'normal', 'stretch' )) ) {
@@ -2129,7 +2250,7 @@ final class NavigationPatternContext
     {
         $presentation = fn (DOMElement $node): array => null === $conditions
             ? $this->styleResolver->resolvedPresentationDeclarations($node)
-            : $this->styleResolver->conditionedBoxPresentation($node, $conditions);
+            : $this->styleResolver->conditionalStyle()->conditionedBoxPresentation($node, $conditions);
         $declarations = $presentation($svg);
         $dimensions = array();
         foreach ( array( 'width', 'height' ) as $property ) {
@@ -2257,7 +2378,7 @@ final class NavigationPatternContext
         $stacks = array();
         foreach ( $anchors as $anchor ) {
             for ( $node = $anchor; $node instanceof DOMElement; $node = $node->parentNode ) {
-                foreach ( $this->styleResolver->screenMediaConditionsDeclaring($node, $properties) as $conditions ) {
+                foreach ( $this->styleResolver->typography()->screenMediaConditionsDeclaring($node, $properties) as $conditions ) {
                     $stacks[ serialize($conditions) ] = $conditions;
                 }
                 if ( $node->isSameNode($navigation) ) {
@@ -2271,17 +2392,17 @@ final class NavigationPatternContext
             foreach ( $properties as $property ) {
                 $values = $resting = array();
                 foreach ( $anchors as $anchor ) {
-                    $values[] = $this->styleResolver->authoredInheritedPropertyWinner($anchor, $property, true, $conditions);
-                    $resting[] = $this->styleResolver->authoredInheritedPropertyWinner($anchor, $property);
+                    $values[] = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, $property, true, $conditions);
+                    $resting[] = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, $property);
                 }
                 $values = array_unique($values);
                 if ( 1 === count($values) && '' !== $values[0] && array( $values[0] ) !== array_unique($resting) ) {
                     $declarations[ $property ] = $this->navigationProjectionValue($values[0]);
                 }
             }
-            $declarations = $this->styleResolver->safeVisualDeclarations($declarations);
+            $declarations = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($declarations);
             if ( array() !== $declarations ) {
-                $variants[] = array( 'conditions' => $conditions, 'declarations' => $this->styleResolver->cssDeclarationString($declarations) );
+                $variants[] = array( 'conditions' => $conditions, 'declarations' => $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations) );
             }
         }
 
@@ -2497,7 +2618,7 @@ final class NavigationPatternContext
                 $familyOf[ $property ] = $family;
             }
         }
-        $declared = $this->styleResolver->authorDeclaredValuesAtAnyViewport($element, array_keys($familyOf));
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array_keys($familyOf));
         $families = array();
         foreach ( $declared as $property => $values ) {
             foreach ( $values as $value ) {
@@ -2561,7 +2682,7 @@ final class NavigationPatternContext
             $declarations = $resolvedDeclarations[$node];
             $value        = trim((string) ($declarations[$property] ?? ''));
             if ( '' === $value ) {
-                $value = $this->styleResolver->conditionalDeclaration($node, $property);
+                $value = $this->styleResolver->conditionalStyle()->conditionalDeclaration($node, $property);
             }
             if ( '' === $value ) {
                 $value = $this->styleResolver->unsupportedSelectorDeclaration($node, $property);

@@ -217,7 +217,7 @@ Unsupported or unsafe artifact inputs are reported through diagnostics instead o
 
 ## WordPress Site Plans
 
-`WordPressSitePlan` projects a self-contained `blocks-engine/wordpress-site-plan/v3` materialization contract from a compiler result. Its normalized document metadata and generic reporting summaries let a consumer project reports from a resolved plan plus its own receipt, without reading the compiler envelope or source files. See [WordPress Site Plan v3](docs/wordpress-site-plan.md) for the metadata shape, ordering, supported attributes, and resolver boundary.
+`WordPressSitePlan` projects a self-contained `blocks-engine/wordpress-site-plan/v3` materialization contract from a compiler result. Its normalized document metadata and generic reporting summaries let a consumer project reports from a resolved plan plus its own receipt, without reading the compiler envelope or source files. See [WordPress Site Plan v3](docs/contracts/wordpress-site-plan-v3.md) for the metadata shape, ordering, supported attributes, and resolver boundary.
 
 ## Parity Checks
 

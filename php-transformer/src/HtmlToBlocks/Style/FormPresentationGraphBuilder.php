@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssAnalysisLimits;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
@@ -60,6 +61,15 @@ final class FormPresentationGraphBuilder
         'font' => array( 'font-family', 'font-size', 'font-style', 'font-variant', 'font-weight', 'line-height' ),
         'margin' => array( 'margin-top', 'margin-right', 'margin-bottom', 'margin-left' ),
         'padding' => array( 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' ),
+        'border' => array(
+            'border-width', 'border-style', 'border-color',
+            'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
+            'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
+            'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
+        ),
+        'border-width' => array( 'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width' ),
+        'border-style' => array( 'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style' ),
+        'border-color' => array( 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color' ),
     );
     /**
      * The box a button's caption carrier paints behind the caption: a sliding-door
@@ -97,6 +107,9 @@ final class FormPresentationGraphBuilder
         'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
         'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
         'border-radius', 'background-color',
+        // The frame's padding insets its members, so a padded stepper keeps its box.
+        'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+        'padding-block', 'padding-inline', 'padding-block-start', 'padding-block-end', 'padding-inline-start', 'padding-inline-end',
     );
     private const ROW_ITEM_PROPERTIES = array('flex-grow', 'flex-shrink', 'flex-basis', 'width', 'min-width', 'max-width');
     /** Elements whose default display opens a block box; a member of this kind breaks the shared line. */
@@ -165,8 +178,15 @@ final class FormPresentationGraphBuilder
     /** Custom-property resolution over {@see $matchCache}'s source document. */
     private readonly FormCustomPropertyResolver $customProperties;
 
-    /** @param (Closure(DOMElement, string): string)|null $resolveValue @param (Closure(DOMElement): string)|null $sanitizeInlineSvgMarkup @param (Closure(DOMElement): ?DOMElement)|null $requiredMarker @param list<DOMElement> $scopeElements @param CssSelectorMatchCache|null $selectorMatchCache A cache the caller owns and shares across one compile's passes; by default this builder owns one. */
-    public function __construct(private readonly ?Closure $resolveValue = null, private readonly ?Closure $sanitizeInlineSvgMarkup = null, private readonly ?Closure $requiredMarker = null, private readonly array $scopeElements = array(), ?CssSelectorMatchCache $selectorMatchCache = null, private readonly array $additionalControls = array(), private readonly ?array $controlElements = null)
+    /**
+     * @param (Closure(DOMElement, string): string)|null $resolveValue
+     * @param (Closure(DOMElement): string)|null $sanitizeInlineSvgMarkup
+     * @param (Closure(DOMElement): ?DOMElement)|null $requiredMarker
+     * @param list<DOMElement> $scopeElements
+     * @param CssSelectorMatchCache|null $selectorMatchCache A cache the caller owns and shares across one compile's passes; by default this builder owns one.
+     * @param (Closure(int, DOMElement, array<string, string>, float, float): void)|null $carryLabelStrut
+     */
+    public function __construct(private readonly ?Closure $resolveValue = null, private readonly ?Closure $sanitizeInlineSvgMarkup = null, private readonly ?Closure $requiredMarker = null, private readonly array $scopeElements = array(), ?CssSelectorMatchCache $selectorMatchCache = null, private readonly array $additionalControls = array(), private readonly ?array $controlElements = null, private readonly ?Closure $carryLabelStrut = null)
     {
         $this->matchCache = $selectorMatchCache ?? new CssSelectorMatchCache();
         $this->customProperties = new FormCustomPropertyResolver($this->matchCache);
@@ -614,6 +634,7 @@ final class FormPresentationGraphBuilder
             }
             $row = array( 'index' => $index );
             $roles = array( 'control' => $control, 'label' => FormControlLabel::element($control) );
+            $labelGapFact = null;
             if ( null !== $this->requiredMarker && ($marker = ($this->requiredMarker)($control)) instanceof DOMElement ) {
                 $roles['required_marker'] = $marker;
                 $hasRequiredMarker = true;
@@ -623,6 +644,12 @@ final class FormPresentationGraphBuilder
                     continue;
                 }
                 $matched = $this->matched($element, $analysis['rules']);
+                if ( 'control' === $role && self::isWrappedFieldControl($element) ) {
+                    $matched = self::withoutParentSlotMargins($matched);
+                    if ( $roles['label'] instanceof DOMElement && self::previousElementSibling($element)?->isSameNode($roles['label']) ) {
+                        [$matched, $labelGapFact] = self::withoutLabelSiblingMargins($matched);
+                    }
+                }
                 if ('control' === $role && $element->parentNode instanceof DOMElement
                     && count(array_filter($formControls, static fn (DOMElement $sibling): bool => $sibling->parentNode?->isSameNode($element->parentNode) ?? false)) > 1) {
                     $parent = $this->matched($element->parentNode, $analysis['rules']);
@@ -720,6 +747,12 @@ final class FormPresentationGraphBuilder
                         );
                     }
                 }
+            }
+            if ( null !== $labelGapFact ) {
+                $this->carryLabelSiblingGapOntoLabel($row, $control, $labelGapFact, $customPropertyAnalysis['rules']);
+            }
+            if ( $roles['label'] instanceof DOMElement ) {
+                $this->carryInlineLabelLineBox($row, $roles['label'], $control, $analysis['rules'], $customPropertyAnalysis['rules']);
             }
             $this->carryFieldGroupGapOntoLabel($row, $control, $exclusiveAncestors[$index] ?? array(), $analysis['rules'], $customPropertyAnalysis['rules']);
             $container = $this->controlContainer($index, $exclusiveAncestors[$index] ?? array(), $analysis['rules'], $customPropertyAnalysis['rules']);
@@ -864,7 +897,7 @@ final class FormPresentationGraphBuilder
         }
         $rowLayouts = array();
         foreach ($v3 ? $graph['control_rows'] : array() as $row) {
-            if ('stacked' === ($row['flow'] ?? null) || in_array($row['styles']['display'] ?? '', array('flex', 'inline-flex', 'grid', 'inline-grid'), true)) $rowLayouts[$row['index']] = true;
+            if (in_array($row['flow'] ?? null, array('stacked', 'inline'), true) || in_array($row['styles']['display'] ?? '', array('flex', 'inline-flex', 'grid', 'inline-grid'), true)) $rowLayouts[$row['index']] = true;
         }
         $containerVariants = array();
         foreach ( $graph['variants'] as $variant ) {
@@ -1132,7 +1165,7 @@ final class FormPresentationGraphBuilder
             // A shared ancestor is nearest only when controls occupy distinct children.
             $paths = array_map(static fn (DOMElement $item): string => $item->getNodePath(), $members);
             if (count(array_unique($paths)) < 2) continue;
-            // Candidates arrive innermost first; only the nearest ancestor of a control set can stack it.
+            // Candidates arrive innermost first; only the nearest ancestor records a control set's flow.
             $set = implode(',', array_keys($members));
             $isNearest = !isset($nearest[$set]);
             $nearest[$set] = true;
@@ -1148,12 +1181,12 @@ final class FormPresentationGraphBuilder
                 $layout = $layout || in_array($patch['display'] ?? '', array('flex', 'inline-flex', 'grid', 'inline-grid'), true);
             }
             // A <form>'s own flow is the default field stacking every consumer renders; wrappers make it a fact.
-            $stacked = !$layout && $isNearest && 'form' !== strtolower($element->tagName) && $this->stacksInBlockFlow($element, $members, $rules, $customRules);
-            if (!$layout && !$stacked) continue;
+            $flow = !$layout && $isNearest && 'form' !== strtolower($element->tagName) ? $this->blockFlow($element, $members, $rules, $customRules) : null;
+            if (!$layout && null === $flow) continue;
             if (count($rows) >= self::MAX_CONTROLS) { $this->truncated = true; $this->diagnostics[] = 'control_row_limit'; break; }
             $rowIndex = count($rows);
             $row = array('index' => $rowIndex) + $this->rowRole($element, self::ROW_PROPERTIES, 'control_row', $rowIndex, null, $rules, $customRules, $variants);
-            if ($stacked) $row['flow'] = 'stacked';
+            if (null !== $flow) $row['flow'] = $flow;
             $row['members'] = array();
             foreach ($members as $index => $item) {
                 $row['members'][] = array('index' => $index) + $this->rowRole($item, self::ROW_ITEM_PROPERTIES, 'control_row_item', $rowIndex, $index, $rules, $customRules, $variants);
@@ -1165,19 +1198,21 @@ final class FormPresentationGraphBuilder
 
     /**
      * A block container lays its children out line by line: one block-level
-     * member breaks the shared line, so the controls are stacked.
+     * member breaks the shared line, so the controls are stacked. Otherwise,
+     * inline-level members share a line in a plain block container.
      *
      * @param array<int, DOMElement> $members
      */
-    private function stacksInBlockFlow(DOMElement $element, array $members, array $rules, array $customRules): bool
+    private function blockFlow(DOMElement $element, array $members, array $rules, array $customRules): ?string
     {
         $own = $this->styles(array_intersect_key($this->matched($element, $rules, true)['base'], array('display' => true)), $element, null, $customRules)['display'] ?? null;
-        if (null !== $own && !in_array($own, array('block', 'flow-root', 'list-item'), true)) return false;
+        if (null !== $own && !in_array($own, array('block', 'flow-root', 'list-item'), true)) return null;
         foreach ($members as $item) {
             $display = $this->styles(array_intersect_key($this->matched($item, $rules, true)['base'], array('display' => true)), $item, null, $customRules)['display'] ?? null;
-            if (null === $display ? in_array(strtolower($item->tagName), self::BLOCK_FLOW_TAGS, true) : in_array($display, array('block', 'flex', 'grid', 'flow-root', 'list-item', 'table'), true)) return true;
+            if (null === $display ? in_array(strtolower($item->tagName), self::BLOCK_FLOW_TAGS, true) : in_array($display, array('block', 'flex', 'grid', 'flow-root', 'list-item', 'table'), true)) return 'stacked';
         }
-        return false;
+        // With no block-level member, a plain block container shares an inline line.
+        return null !== $own || in_array(strtolower($element->tagName), self::BLOCK_FLOW_TAGS, true) ? 'inline' : null;
     }
 
     private function rowRole(DOMElement $element, array $properties, string $role, int $rowIndex, ?int $memberIndex, array $rules, array $customRules, array &$variants): array
@@ -1219,9 +1254,9 @@ final class FormPresentationGraphBuilder
         if (!is_array($rows) || !array_is_list($rows) || !$rows || count($rows) > self::MAX_CONTROLS) throw new InvalidArgumentException('Form control rows are invalid.');
         $owners = array();
         foreach ($rows as $row) {
-            $stacked = is_array($row) && array_key_exists('flow', $row);
-            if ($stacked && 'stacked' !== $row['flow']) throw new InvalidArgumentException('Form control row flow is invalid.');
-            self::assertRowFact($row, array_merge(array('index', 'source_selector', 'styles', 'provenance', 'members'), $stacked ? array('flow') : array()), self::ROW_PROPERTIES);
+            $hasFlow = is_array($row) && array_key_exists('flow', $row);
+            if ($hasFlow && !in_array($row['flow'], array('stacked', 'inline'), true)) throw new InvalidArgumentException('Form control row flow is invalid.');
+            self::assertRowFact($row, array_merge(array('index', 'source_selector', 'styles', 'provenance', 'members'), $hasFlow ? array('flow') : array()), self::ROW_PROPERTIES);
             if (isset($owners[$row['index']]) || !is_array($row['members']) || !array_is_list($row['members']) || count($row['members']) < 2 || count($row['members']) > self::MAX_CONTROLS) throw new InvalidArgumentException('Form control row members are invalid.');
             $owners[$row['index']] = array();
             foreach ($row['members'] as $member) {
@@ -1634,6 +1669,285 @@ final class FormPresentationGraphBuilder
             'diagnostics' => $diagnostics,
         );
         return $result;
+    }
+
+    /**
+     * Whether a provider renders this control inside its own field wrapper:
+     * a native input, select or textarea. Buttons become core/button and
+     * hidden-native painters keep their own box, so they are not wrapped.
+     */
+    private static function isWrappedFieldControl(DOMElement $element): bool
+    {
+        $tag = strtolower($element->tagName);
+        if ( 'select' === $tag || 'textarea' === $tag ) {
+            return true;
+        }
+        return 'input' === $tag && ! in_array(strtolower(trim($element->getAttribute('type'))), array( 'submit', 'button', 'reset', 'image', 'hidden' ), true);
+    }
+
+    /**
+     * Drop margins a parent assigns to its child slots (`.stack > *`,
+     * Tailwind v4's `:where(.space-y-4 > :not(:last-child))`).
+     *
+     * Such a margin belongs to whatever box occupies the slot, not to the
+     * control. The materialized container keeps the parent's classes, and a
+     * provider puts its field wrapper in that slot, so the author stylesheet
+     * already spaces the wrapper. Carrying the margin on the control too
+     * added the same spacing a second time inside every field.
+     *
+     * @param array{base: array<string, array<string, mixed>>, conditional: array<string, array<string, array<string, mixed>>>} $matched
+     * @return array{base: array<string, array<string, mixed>>, conditional: array<string, array<string, array<string, mixed>>>}
+     */
+    private static function withoutParentSlotMargins(array $matched): array
+    {
+        $filter = static function (array $facts): array {
+            foreach ( $facts as $property => $fact ) {
+                if ( str_starts_with((string) $property, 'margin') && self::isParentSlotSelector((string) ($fact['selector'] ?? '')) ) {
+                    unset($facts[$property]);
+                }
+            }
+            return $facts;
+        };
+        $matched['base'] = $filter($matched['base']);
+        foreach ( $matched['conditional'] as $encoded => $facts ) {
+            $matched['conditional'][$encoded] = $filter($facts);
+        }
+        return $matched;
+    }
+
+    /**
+     * Whether a complex selector reaches its subject through a child
+     * combinator and the subject compound names no type, class, id or
+     * attribute of its own: it selects a parent's child slot, whatever fills
+     * it. A single top-level `:where()`/`:is()` wrapper is looked through.
+     */
+    private static function isParentSlotSelector(string $selector): bool
+    {
+        $selector = trim($selector);
+        while ( 1 === preg_match('/^:(?:where|is)\((.*)\)$/Dis', $selector, $match) ) {
+            $inner = trim($match[1]);
+            $tokens = CssSelectorTokenizer::tokenize($inner);
+            if ( ! $tokens['supported'] ) {
+                // `:is(a, b)` or unbalanced parentheses: not a single wrapper.
+                return false;
+            }
+            $selector = $inner;
+        }
+        $tokens = CssSelectorTokenizer::tokenize($selector);
+        if ( ! $tokens['supported'] || array() === $tokens['combinators'] || '>' !== $tokens['combinators'][count($tokens['combinators']) - 1] ) {
+            return false;
+        }
+        $subject = $tokens['rightmost_compound'];
+        // Functional pseudo-class arguments (`:not(:last-child)`) do not name
+        // the subject; only its top-level simple selectors do.
+        do {
+            $subject = preg_replace('/\([^()]*\)/', '', (string) $subject, -1, $count);
+        } while ( $count > 0 );
+        $subject = preg_replace('/^\*/', '', (string) $subject);
+        return 1 !== preg_match('/[.#\[]|^[A-Za-z_\\-]|::/', (string) $subject);
+    }
+
+    private static function previousElementSibling(DOMElement $element): ?DOMElement
+    {
+        for ( $node = $element->previousSibling; null !== $node; $node = $node->previousSibling ) {
+            if ( $node instanceof DOMElement ) return $node;
+            if ( '' !== trim($node->textContent) ) return null;
+        }
+        return null;
+    }
+
+    /**
+     * Drop block-axis margins a sibling combinator gives a control that
+     * directly follows its own label (Tailwind v3's
+     * `.space-y-1.5>:not([hidden])~:not([hidden])` on a label/control field
+     * box). That margin spaces the control from its label. The provider
+     * renders label and control inside its own field wrapper, where the source
+     * rule no longer matches, and the importer neutralises a sibling-stacked
+     * margin on the control as an inter-field gap, so it is carried onto the
+     * label instead (see {@see carryLabelSiblingGapOntoLabel()}).
+     *
+     * @param array{base: array<string, array<string, mixed>>, conditional: array<string, array<string, array<string, mixed>>>} $matched
+     * @return array{0: array{base: array<string, array<string, mixed>>, conditional: array<string, array<string, array<string, mixed>>>}, 1: array<string, mixed>|null}
+     */
+    private static function withoutLabelSiblingMargins(array $matched): array
+    {
+        $properties = array( 'margin-top', 'margin-bottom', 'margin-block-start', 'margin-block-end' );
+        $gap = null;
+        foreach ( $properties as $property ) {
+            $fact = $matched['base'][$property] ?? null;
+            if ( ! is_array($fact) || ! self::isSiblingCombinatorSelector((string) ($fact['selector'] ?? '')) ) continue;
+            unset($matched['base'][$property]);
+            if ( in_array($property, array( 'margin-top', 'margin-block-start' ), true) && ( null === $gap || CssCascade::wins($fact, $gap) ) ) $gap = $fact;
+        }
+        if ( null === $gap ) {
+            return array( $matched, null );
+        }
+        foreach ( $matched['conditional'] as $encoded => $facts ) {
+            foreach ( $properties as $property ) {
+                if ( isset($facts[$property]) && self::isSiblingCombinatorSelector((string) ($facts[$property]['selector'] ?? '')) ) unset($matched['conditional'][$encoded][$property]);
+            }
+        }
+        return array( $matched, $gap );
+    }
+
+    /** Whether a selector reaches its subject through a sibling combinator. */
+    private static function isSiblingCombinatorSelector(string $selector): bool
+    {
+        $selector = trim($selector);
+        while ( 1 === preg_match('/^:(?:where|is)\((.*)\)$/Dis', $selector, $match) ) {
+            $selector = trim($match[1]);
+        }
+        $tokens = CssSelectorTokenizer::tokenize($selector);
+        return $tokens['supported'] && array() !== $tokens['combinators'] && in_array($tokens['combinators'][count($tokens['combinators']) - 1], array( '~', '+' ), true);
+    }
+
+    /**
+     * The sibling-stacking margin that spaced the control from its label
+     * becomes the label's margin-block-end, which the provider field keeps
+     * between its caption and its control.
+     *
+     * @param array<string, mixed> $row
+     * @param array<string, mixed> $fact
+     * @param list<array<string, mixed>> $customPropertyRules
+     */
+    private function carryLabelSiblingGapOntoLabel(array &$row, DOMElement $control, array $fact, array $customPropertyRules): void
+    {
+        $styles = is_array($row['label']['styles'] ?? null) ? $row['label']['styles'] : array();
+        if ( isset($styles['margin_block_end']) || isset($styles['margin_bottom']) ) {
+            return;
+        }
+        $gap = $this->styles(array( 'margin-block-end' => $fact ), $control, null, $customPropertyRules, true)['margin_block_end'] ?? null;
+        if ( ! is_string($gap) ) {
+            return;
+        }
+        $styles['margin_block_end'] = $gap;
+        ksort($styles);
+        $provenance = is_array($row['label']['provenance'] ?? null) ? $row['label']['provenance'] : array();
+        $row['label'] = array(
+            'styles' => $styles,
+            'provenance' => array_slice(array_merge($provenance, $this->provenance(array( 'margin-block-end' => $fact ), null)), 0, self::MAX_PROVENANCE),
+        );
+    }
+
+    /**
+     * An inline label alone on its line, above a block-level control in a
+     * block container, is as tall as that container's line box: its parent's
+     * strut, not its own smaller line-height. A provider renders the label as
+     * a block, so recreate the parent strut when the output can carry it.
+     * Padding is a box-height fallback, not a faithful baseline: changing
+     * font size or weight can move the baseline within the line box.
+     *
+     * @param array<string, mixed> $row
+     * @param list<array<string, mixed>> $rules
+     * @param list<array<string, mixed>> $customRules
+     */
+    private function carryInlineLabelLineBox(array &$row, DOMElement $label, DOMElement $control, array $rules, array $customRules): void
+    {
+        $parent = $label->parentNode;
+        if ( ! $parent instanceof DOMElement || ! $control->parentNode?->isSameNode($parent) || ! self::previousElementSibling($control)?->isSameNode($label) ) {
+            return;
+        }
+        // The label must be the parent's only inline content before the control.
+        for ( $node = $parent->firstChild; null !== $node && ! $node->isSameNode($label); $node = $node->nextSibling ) {
+            if ( $node instanceof DOMElement || '' !== trim($node->textContent) ) return;
+        }
+        $display = fn (DOMElement $element): string => CssValueInspector::comparable($this->styles(array_intersect_key($this->layoutFacts($element, $rules, null), array( 'display' => true )), $element, null, $customRules, true)['display'] ?? '');
+        $labelDisplay = $display($label);
+        $parentDisplay = $display($parent);
+        $controlDisplay = $display($control);
+        if ( ! in_array($labelDisplay, array( '', 'inline' ), true)
+            || ! in_array($parentDisplay, array( 'block', 'flow-root', 'list-item' ), true) && ! ( '' === $parentDisplay && in_array(strtolower($parent->tagName), self::BLOCK_FLOW_TAGS, true) )
+            || ! self::isBlockLevelDisplay($controlDisplay) || str_starts_with($controlDisplay, 'inline') ) {
+            return;
+        }
+        $parentLine = $this->lineHeightPixels($parent, $rules, $customRules);
+        $labelLine = $this->lineHeightPixels($label, $rules, $customRules);
+        if ( null === $parentLine || null === $labelLine || $parentLine['px'] <= $labelLine['px'] + 0.5 ) {
+            return;
+        }
+        $styles = is_array($row['label']['styles'] ?? null) ? $row['label']['styles'] : array();
+        $blockPadding = array( 'padding', 'padding_top', 'padding_bottom', 'padding_block', 'padding_block_start', 'padding_block_end' );
+        foreach ( $blockPadding as $key ) {
+            // Inline vertical padding never grew the line box; a provider block
+            // label would apply it, so the two boxes cannot be reconciled here.
+            if ( isset($styles[$key]) && 1 !== preg_match('/^(?:0(?:\.0+)?(?:px|em|rem|%)?\s*)+$/', trim($styles[$key])) ) return;
+        }
+        if ( null !== $this->carryLabelStrut && self::isWrappedFieldControl($control) && null === $label->firstElementChild
+            && in_array($styles['vertical_align'] ?? 'baseline', array( 'baseline', 'initial' ), true)
+            && ! self::hasConditionalLabelPadding($this->matched($label, $rules)['conditional'], $blockPadding) ) {
+            $fontFacts = array();
+            for ( $ancestor = $parent; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode ) {
+                $fontFacts += $this->styles(array_intersect_key($this->layoutFacts($ancestor, $rules, null), array( 'font-family' => true, 'font-style' => true, 'font-weight' => true )), $ancestor, null, $customRules, true);
+            }
+            ($this->carryLabelStrut)($row['index'], $label, $fontFacts, $parentLine['font'], $parentLine['px']);
+        }
+        // Consumers without the accompanying stylesheet still need the box height.
+        $leading = CssLength::format(($parentLine['px'] - $labelLine['px']) / 2);
+        $styles['padding_top'] = $leading;
+        $styles['padding_bottom'] = $leading;
+        ksort($styles);
+        $fact = $parentLine['fact'];
+        $provenance = is_array($row['label']['provenance'] ?? null) ? $row['label']['provenance'] : array();
+        $row['label'] = array(
+            'styles' => $styles,
+            'provenance' => array_slice(array_merge($provenance, $this->provenance(array( 'padding-top' => $fact, 'padding-bottom' => $fact ), null)), 0, self::MAX_PROVENANCE),
+        );
+    }
+
+    /** The stylesheet must not override padding authored at another viewport. */
+    private static function hasConditionalLabelPadding(array $conditional, array $blockPadding): bool
+    {
+        $properties = array_fill_keys(array_map(static fn (string $key): string => str_replace('_', '-', $key), $blockPadding), true);
+        foreach ( $conditional as $facts ) {
+            if ( array_intersect_key($facts, $properties) ) return true;
+        }
+        return false;
+    }
+
+    /**
+     * The used line height of an element in pixels, resolving inherited
+     * unitless factors against each element's own font size. Null when it is
+     * `normal` (font-metric dependent) or cannot be resolved.
+     *
+     * @return array{px: float, font: float, fact: array<string, mixed>}|null
+     */
+    private function lineHeightPixels(DOMElement $element, array $rules, array $customRules): ?array
+    {
+        $chain = array();
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            $chain[] = $node;
+        }
+        $font = 16.0;
+        $root = 16.0;
+        $factor = null;
+        $px = null;
+        $source = null;
+        foreach ( array_reverse($chain) as $index => $node ) {
+            $facts = $this->layoutFacts($node, $rules, null);
+            if ( isset($facts['font']) ) return null;
+            $styles = $this->styles(array_intersect_key($facts, array( 'font-size' => true, 'line-height' => true )), $node, null, $customRules, true);
+            $value = $styles['font_size'] ?? '';
+            $font = str_ends_with($value, '%') ? $font * (float) $value / 100 : (CssLength::FONT_SIZE_KEYWORDS[$value] ?? CssLength::toPx($value, $root, $font) ?? $font);
+            if ( 0 === $index ) {
+                $root = $font;
+            }
+            if ( ! isset($styles['line_height']) ) continue;
+            $line = CssValueInspector::comparable($styles['line_height']);
+            if ( in_array($line, array( 'inherit', 'unset' ), true) ) continue;
+            $source = $facts['line-height'];
+            if ( 1 === preg_match('/^(?:\d+\.?\d*|\.\d+)$/D', $line) ) {
+                [$factor, $px] = array( (float) $line, null );
+            } elseif ( 1 === preg_match('/^(\d+\.?\d*|\.\d+)%$/D', $line, $percent) ) {
+                [$factor, $px] = array( null, $font * (float) $percent[1] / 100 );
+            } elseif ( null !== ($length = CssLength::toPx($line, $root, $font)) ) {
+                [$factor, $px] = array( null, $length );
+            } else {
+                return null;
+            }
+        }
+        if ( null === $source ) return null;
+        $used = null !== $factor ? $factor * $font : $px;
+        return null !== $used && $used > 0 ? array( 'px' => $used, 'font' => $font, 'fact' => $source ) : null;
     }
 
     /** Hits of the per-builder {@see matched()} memo, for regression tests. */

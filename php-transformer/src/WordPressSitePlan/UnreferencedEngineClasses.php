@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\ClassAttributeSelectorProjection;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 
 /**
@@ -39,10 +40,12 @@ final class UnreferencedEngineClasses
     /** Block comment attributes; WordPress escapes `--` and quotes in their JSON. */
     private const BLOCK_COMMENT = '/<!--\s+wp:[a-z0-9\/-]+\s+\{.*?\}\s+\/?-->/s';
 
-    private const COMMENT_CLASS = '/"(className|class)":"([^"]*)"/';
-
-    /** Class attribute predicates that test the whole attribute text. */
-    private const CLASS_PREDICATE = '/\[\s*class\s*([*^$|]?)=\s*(?:"([^"\\\\]*)"|\'([^\'\\\\]*)\'|([A-Za-z0-9_-]+))\s*([iIsS])?\s*\]/';
+    /**
+     * Class attribute predicates that test the whole attribute text, each
+     * with the engine-free guard that may follow it: the guard is part of
+     * the predicate, not one of its own.
+     */
+    private const CLASS_PREDICATE = '/\[\s*class\s*([*^$|]?)=\s*(?:"([^"\\\\]*)"|\'([^\'\\\\]*)\'|([A-Za-z0-9_-]+))\s*([iIsS])?\s*\](?:' . ClassAttributeSelectorProjection::ENGINE_FREE_GUARD . ')?/';
 
     /**
      * Everything the plan delivers beside the markup that may name a class:
@@ -169,13 +172,15 @@ final class UnreferencedEngineClasses
         $references = self::references($plan['assets'] ?? array(), $emitted, $plan['runtime_declarations'] ?? array(), $plan['runtime_records'] ?? array(), $plan['runtime_entity_records'] ?? array(), $plan['theme'] ?? array(), $plan['visual_repair'] ?? array(), array_column($plan['pages'] ?? array(), 'document_metadata'));
         $markups = self::markups(self::units($plan));
         $dropped = self::unreferenced($markups, $references);
+        // Publishing changes names, not the provenance of the class tokens.
+        $published = array_fill_keys(array_values($plan[ClassPublisher::MAP_KEY] ?? array()), true);
         $tokens = 0;
         $engine = 0;
         $unreferenced = 0;
         foreach ($markups as $markup) {
             foreach (self::classLists($markup) as $list) foreach (self::tokens($list['value']) as $token) {
                 ++$tokens;
-                if (1 === preg_match(self::ENGINE_CLASS, $token)) ++$engine;
+                if (isset($published[$token]) || 1 === preg_match(self::ENGINE_CLASS, $token)) ++$engine;
                 if (isset($dropped[$token])) ++$unreferenced;
             }
         }
@@ -247,9 +252,7 @@ final class UnreferencedEngineClasses
     {
         $lists = array();
         if (preg_match_all(self::HTML_CLASS, $markup, $matches)) foreach ($matches[2] as $value) $lists[] = array('context' => 'html', 'value' => html_entity_decode($value, ENT_QUOTES | ENT_HTML5));
-        if (preg_match_all(self::BLOCK_COMMENT, $markup, $comments)) foreach ($comments[0] as $comment) {
-            if (preg_match_all(self::COMMENT_CLASS, $comment, $matches)) foreach ($matches[2] as $value) $lists[] = array('context' => 'comment', 'value' => $value);
-        }
+        foreach (BlockCommentClasses::values($markup) as $value) $lists[] = array('context' => 'comment', 'value' => $value);
         return $lists;
     }
 
@@ -275,28 +278,31 @@ final class UnreferencedEngineClasses
         };
         $markup = preg_replace_callback(self::HTML_CLASS, static fn (array $match): string => $match[1] . $filter($match[2]) . $match[3], $markup) ?? $markup;
         return preg_replace_callback(self::BLOCK_COMMENT, static function (array $comment) use ($filter): string {
-            $rewritten = preg_replace_callback(self::COMMENT_CLASS, static function (array $match) use ($filter): string {
-                $value = $filter($match[2]);
-                return 'className' === $match[1] && '' === $value && '' !== trim($match[2]) ? '"className":null' : '"' . $match[1] . '":"' . $value . '"';
-            }, $comment[0]) ?? $comment[0];
+            $rewritten = BlockCommentClasses::rewrite($comment[0], $filter);
             // An emptied className is no attribute at all.
             return (string) preg_replace(array('/,"className":null(?=[,}])/', '/(?<=\{)"className":null,?/', '/\s\{\}(?=\s+\/?-->)/'), '', $rewritten);
         }, $markup) ?? $markup;
     }
 
-    /** @return list<array{operator:string,value:string,insensitive:bool}> */
-    private static function predicates(string $references): array
+    /**
+     * The class attribute predicates `$text` names. A predicate an
+     * engine-free guard follows lists the prefixes the guard excludes.
+     *
+     * @return list<array{operator:string,value:string,insensitive:bool,excluded:list<string>}>
+     */
+    public static function predicates(string $text): array
     {
-        if (!str_contains($references, 'class') || !preg_match_all(self::CLASS_PREDICATE, $references, $matches, PREG_SET_ORDER)) return array();
+        if (!str_contains($text, 'class') || !preg_match_all(self::CLASS_PREDICATE, $text, $matches, PREG_SET_ORDER)) return array();
         $predicates = array();
         foreach ($matches as $match) {
             $value = ($match[2] ?? '') . ($match[3] ?? '') . ($match[4] ?? '');
-            $predicates[$match[1] . "\0" . $value . "\0" . strtolower($match[5] ?? '')] = array('operator' => $match[1], 'value' => $value, 'insensitive' => 'i' === strtolower($match[5] ?? ''));
+            $excluded = ClassAttributeSelectorProjection::engineFreePrefixes($match[6] ?? '');
+            $predicates[$match[1] . "\0" . $value . "\0" . strtolower($match[5] ?? '') . "\0" . implode(' ', $excluded)] = array('operator' => $match[1], 'value' => $value, 'insensitive' => 'i' === strtolower($match[5] ?? ''), 'excluded' => $excluded);
         }
         return array_values($predicates);
     }
 
-    /** @param list<array{operator:string,value:string,insensitive:bool}> $predicates */
+    /** @param list<array{operator:string,value:string,insensitive:bool,excluded:list<string>}> $predicates */
     private static function sameMatches(array $predicates, string $before, string $after): bool
     {
         foreach ($predicates as $predicate) {
@@ -305,9 +311,15 @@ final class UnreferencedEngineClasses
         return true;
     }
 
-    /** @param array{operator:string,value:string,insensitive:bool} $predicate */
-    private static function matches(array $predicate, string $text): bool
+    /**
+     * Whether a class attribute with text `$text` satisfies the predicate,
+     * its guard included.
+     *
+     * @param array{operator:string,value:string,insensitive:bool,excluded:list<string>} $predicate
+     */
+    public static function matches(array $predicate, string $text): bool
     {
+        foreach ($predicate['excluded'] as $prefix) if (str_contains($text, $prefix)) return false;
         $value = $predicate['value'];
         if ($predicate['insensitive']) {
             $value = strtolower($value);

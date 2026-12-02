@@ -311,14 +311,84 @@ final class SourceElementClassifier
      */
     private const ZERO_ALPHA_COLOR = '/(?:^|[\s,])rgba?\((?:[^,()]+,){3}\s*0(?:\.0+)?%?\s*\)|(?:^|[\s,])rgba?\([^,()\/]+\/\s*0(?:\.0+)?%?\s*\)/';
 
+    /** A gradient image function, with balanced parentheses. */
+    private const GRADIENT = '/(?:-webkit-|-moz-)?(?:repeating-)?(?:linear|radial|conic)-gradient\s*(\((?:[^()]++|(?1))*\))/';
+
+    /** A functional color notation with no nested function. */
+    private const COLOR_FUNCTION = '/(?<![a-z0-9-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)/';
+
+    /**
+     * Words a gradient's arguments use besides color names: direction,
+     * shape, size and position keywords, and color-interpolation methods.
+     */
+    private const GRADIENT_KEYWORDS = array(
+        'to', 'at', 'from', 'in', 'circle', 'ellipse', 'closest-side', 'closest-corner', 'farthest-side', 'farthest-corner',
+        'left', 'right', 'top', 'bottom', 'center', 'transparent',
+        'srgb', 'srgb-linear', 'display-p3', 'a98-rgb', 'prophoto-rgb', 'rec2020', 'lab', 'oklab', 'lch', 'oklch', 'hsl', 'hwb',
+        'xyz', 'xyz-d50', 'xyz-d65', 'shorter', 'longer', 'increasing', 'decreasing', 'hue',
+    );
+
     public function isVisibleEmptyVisualPaint(string $value): bool
     {
         $value = strtolower(trim($value));
-        if ( '' === $value || 'none' === $value || 'transparent' === $value || preg_match('/^0(?:px|%)?(?:\s+0(?:px|%)?)?$/', $value) || preg_match(self::ZERO_ALPHA_COLOR, $value) ) {
+        if ( '' === $value || 'none' === $value || 'transparent' === $value || preg_match('/^0(?:px|%)?(?:\s+0(?:px|%)?)?$/', $value) ) {
+            return false;
+        }
+
+        // A gradient paints when any one of its color stops does: a soft
+        // radial glow fading to `rgba(r,g,b,0)` is visible paint, so the
+        // zero-alpha color test below must not read that fade-out stop as
+        // the value's only color. The value's remaining layers still decide.
+        if ( preg_match_all(self::GRADIENT, $value, $gradients) ) {
+            foreach ( $gradients[0] as $gradient ) {
+                if ( $this->gradientPaintsColor($gradient) ) {
+                    return true;
+                }
+            }
+
+            return $this->isVisibleEmptyVisualPaint(trim((string) preg_replace(self::GRADIENT, '', $value), " ,\t\n\r"));
+        }
+
+        if ( preg_match(self::ZERO_ALPHA_COLOR, $value) ) {
             return false;
         }
 
         return ! preg_match('/^#[0-9a-f]{4}$|^#[0-9a-f]{8}$/i', $value) || ! str_ends_with($value, '0');
+    }
+
+    /**
+     * Whether a gradient has at least one color stop that is not fully
+     * transparent. Unrecognised words are read as named colors, so a
+     * gradient is only treated as invisible when every color it names is.
+     */
+    private function gradientPaintsColor(string $gradient): bool
+    {
+        $open = strpos($gradient, '(');
+        $arguments = false === $open ? '' : substr($gradient, $open + 1, -1);
+        if ( preg_match_all(self::COLOR_FUNCTION, $arguments, $colors) ) {
+            foreach ( $colors[0] as $color ) {
+                if ( ! preg_match(self::ZERO_ALPHA_COLOR, $color) ) {
+                    return true;
+                }
+            }
+        }
+        $arguments = (string) preg_replace(self::COLOR_FUNCTION, ' ', $arguments);
+        if ( preg_match_all('/#([0-9a-f]{3,8})(?![0-9a-z])/', $arguments, $hexes) ) {
+            foreach ( $hexes[1] as $hex ) {
+                $alpha = match ( strlen($hex) ) {
+                    4 => substr($hex, 3),
+                    8 => substr($hex, 6),
+                    default => 'f',
+                };
+                if ( 0 !== (int) hexdec($alpha) ) {
+                    return true;
+                }
+            }
+        }
+        $arguments = (string) preg_replace(array( '/#[0-9a-f]{3,8}(?![0-9a-z])/', '/[-+]?(?:\d*\.)?\d+(?:e[-+]?\d+)?[a-z%]*/' ), ' ', $arguments);
+        preg_match_all('/[a-z][a-z0-9-]*/', $arguments, $words);
+
+        return array() !== array_diff($words[0], self::GRADIENT_KEYWORDS);
     }
 
     public function isVisibleEmptyVisualBorder(string $value): bool
@@ -638,6 +708,11 @@ final class SourceElementClassifier
     {
         $images = $element->getElementsByTagName('img');
         $image = $images->length ? $images->item(0) : null;
+        // The capture recorded which rendition the browser chose at this
+        // copy's viewport, so the sources no longer select anything.
+        if ( $image instanceof DOMElement && '' !== SourceDom::capturedPictureRendition($image) ) {
+            return false;
+        }
         $imageUrls = $image instanceof DOMElement
             ? array_unique(array_merge(
                 '' !== SourceDom::attr($image, 'src') ? array(SourceDom::attr($image, 'src')) : array(),
@@ -1389,8 +1464,9 @@ final class SourceElementClassifier
      * Exactly two interactive controls beside a list of more than two
      * slides, not counting numbered or indexed slide selectors, are a
      * previous/next pair. A pager has one control per slide, so with two
-     * slides the pair is ambiguous. A thumbnail control shows the slide it
-     * selects; a collection with thumbnails keeps the gallery path. The signal is structural: it does not depend
+     * slides the pair is ambiguous. Several pairs, each joined in its own
+     * container, are breakpoint copies of the pair. A thumbnail control
+     * shows the slide it selects; a collection with thumbnails keeps the gallery path. The signal is structural: it does not depend
      * on the controls' wording.
      */
     private function hasSteppingControlPair(DOMElement $root, DOMElement $list, int $slideCount): bool
@@ -1434,8 +1510,66 @@ final class SourceElementClassifier
             }
             $controls[] = $candidate;
         }
+        if ( 2 === count($controls) ) {
+            return true;
+        }
 
-        return 2 === count($controls);
+        return $this->isBreakpointControlPairSet($controls, $slideCount);
+    }
+
+    /**
+     * Responsive sources ship one previous/next pair per breakpoint: a
+     * desktop pair (often each arrow in its own side wrapper) and a mobile
+     * pair. Controls pair up with the control they share the closest
+     * container with. Each pair must join in its own container; controls
+     * that all join in one container are a pager, not copies of a pair.
+     *
+     * @param list<DOMElement> $controls
+     */
+    private function isBreakpointControlPairSet(array $controls, int $slideCount): bool
+    {
+        $count = count($controls);
+        if ( $count < 4 || 0 !== $count % 2 || $count > 6 || $count >= $slideCount ) {
+            return false;
+        }
+        $depth = static function (DOMElement $element): int {
+            $depth = 0;
+            for ( $node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+                ++$depth;
+            }
+            return $depth;
+        };
+        $remaining = $controls;
+        $joins = array();
+        while ( array() !== $remaining ) {
+            $best = null;
+            $bestDepth = -1;
+            $keys = array_keys($remaining);
+            foreach ( $keys as $leftIndex => $left ) {
+                foreach ( array_slice($keys, $leftIndex + 1) as $right ) {
+                    $join = $this->lowestCommonElementAncestor($remaining[$left], $remaining[$right]);
+                    if ( ! $join instanceof DOMElement ) {
+                        return false;
+                    }
+                    $joinDepth = $depth($join);
+                    if ( $joinDepth > $bestDepth ) {
+                        $best = array($left, $right, $join);
+                        $bestDepth = $joinDepth;
+                    }
+                }
+            }
+            if ( null === $best ) {
+                return false;
+            }
+            $joinId = spl_object_id($best[2]);
+            if ( isset($joins[$joinId]) ) {
+                return false;
+            }
+            $joins[$joinId] = true;
+            unset($remaining[$best[0]], $remaining[$best[1]]);
+        }
+
+        return true;
     }
 
     /**

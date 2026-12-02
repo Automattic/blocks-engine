@@ -16,7 +16,6 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ImageUrlResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LinkUrlSanitizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
-use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use DOMElement;
 
@@ -274,6 +273,36 @@ final class AnchorLowering implements ButtonLinkLeftovers
             }
         }
 
+        return $this->linkSizesRatioBox($anchor, $box);
+    }
+
+    /**
+     * Percentage padding (the `padding-bottom:75%` ratio box) resolves against
+     * the containing block's width. A block-level link is that containing
+     * block in the source; once the box becomes the figure around the link,
+     * the link's parent is, and the ratio follows the wrong width. An inline
+     * link never was the containing block, so folding it changes nothing.
+     * Display is read at any viewport: a device copy may only state it in
+     * its own media rule.
+     */
+    private function linkSizesRatioBox(DOMElement $anchor, DOMElement $box): bool
+    {
+        $displays = fn (DOMElement $element): array => array_map(
+            CssValueInspector::comparable(...),
+            $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'display' ))['display'] ?? array()
+        );
+        $parent = $anchor->parentNode;
+        $blockLevel = array() !== array_diff($displays($anchor), array( 'inline', 'contents', 'none' ))
+            || ( $parent instanceof DOMElement && array() !== preg_grep('/(?:^|-)(?:flex|grid)$/', $displays($parent)) );
+        if ( ! $blockLevel ) {
+            return false;
+        }
+        foreach ( $this->styleResolver->conditionalStyle()->authoredPresentationDeclarations($box) as $property => $value ) {
+            if ( str_starts_with($property, 'padding') && str_contains($value, '%') ) {
+                return true;
+            }
+        }
+
         return false;
     }
 
@@ -288,7 +317,12 @@ final class AnchorLowering implements ButtonLinkLeftovers
      */
     private function linkedSizedImageBoxBlock(DOMElement $anchor, DOMElement $image, DOMElement $box, string $href): ?array
     {
-        $imageBlock = $this->imageLowering->convertImage($image, $box);
+        // A ratio box keeps its own box, lowered as it would be without the
+        // link, so its padding and the image it fills both stay authored.
+        $fallbacks = array();
+        $imageBlock = $this->linkSizesRatioBox($anchor, $box)
+            ? $this->tree->element($box, $fallbacks, true)
+            : $this->imageLowering->convertImage($image, $box);
         if ( null === $imageBlock ) {
             return null;
         }
@@ -406,7 +440,8 @@ final class AnchorLowering implements ButtonLinkLeftovers
             }
         }
         foreach ( $anchor->childNodes as $child ) {
-            if ( $child instanceof DOMElement && ! in_array(strtolower($child->tagName), array('div', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'img', 'picture'), true) ) {
+            if ( $child instanceof DOMElement && ! in_array(strtolower($child->tagName), array('div', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'img', 'picture'), true)
+                && ! ($hasHeading && $this->isTextCueSpan($child)) ) {
                 return false;
             }
         }
@@ -423,6 +458,19 @@ final class AnchorLowering implements ButtonLinkLeftovers
         return $hasSummary && ($hasHeading || $hasImage
             || (null !== SourceDom::firstChildElement($anchor, 'div')
                 && null !== SourceDom::firstChildElement($anchor, 'p')));
+    }
+
+    /**
+     * Whether a card child is a text-only phrasing cue (a trailing "→" or
+     * "View" label). It lowers to a non-interactive paragraph beside the
+     * card's heading, which still owns the single destination.
+     */
+    private function isTextCueSpan(DOMElement $child): bool
+    {
+        return 'span' === strtolower($child->tagName)
+            && 0 === $child->childElementCount
+            && ! $child->hasAttribute('role')
+            && '' !== trim($child->textContent);
     }
 
     /**
@@ -457,14 +505,7 @@ final class AnchorLowering implements ButtonLinkLeftovers
      */
     public function convertLinkWrapperGroup(DOMElement $anchor, array &$fallbacks): ?array
     {
-        $interactive = false;
-        foreach ( array('a', 'button', 'input', 'select', 'textarea') as $tag ) {
-            if ( 0 < $anchor->getElementsByTagName($tag)->length ) {
-                $interactive = true;
-                break;
-            }
-        }
-        $eligible = ! $interactive && $this->isStretchedLinkCard($anchor);
+        $eligible = WrapperDecision::linkWrapper($anchor, fn (): bool => $this->isStretchedLinkCard($anchor))->isFold();
         $preserveContainers = ! $eligible;
         $children = $this->tree->children($anchor, $fallbacks, true, $preserveContainers && $this->sourceElementClassifier->isFlowContentAnchor($anchor));
         if ( array() === $children && $this->sourceElementClassifier->isFlowContentAnchor($anchor) ) {
@@ -502,18 +543,15 @@ final class AnchorLowering implements ButtonLinkLeftovers
             }
             return $this->layoutShells->blockForElements(array($anchor), $children, $anchor);
         }
-        $propagated = false;
-        if ( ! $stretched && array() !== $linkAttrs ) {
-            $propagated = $this->linkWrapperPropagator->propagateLinkWrapper($children, $linkAttrs);
-            if ( ! $propagated ) {
-                $this->recordDroppedLinkWrapper($anchor);
+        $propagation = WrapperDecision::linkWrapperPropagation(
+            $stretched,
+            array() !== $linkAttrs,
+            function () use (&$children, $linkAttrs): bool {
+                return $this->linkWrapperPropagator->propagateLinkWrapper($children, $linkAttrs);
             }
-        }
-        // ADR 0005: an anchor whose box the capture proved neutral apart from
-        // its link emits no block once that link has moved onto its content.
-        if ( $propagated && 1 === count($children) && $this->session->isLinkCarrierBox($anchor) ) {
-            $this->session->collapseBoxTreeNodes(array( $anchor->getAttribute(BoxTree::NODE_ATTRIBUTE) ));
-            return $children[0];
+        );
+        if ( 'link_wrapper_dropped' === $propagation?->reason ) {
+            $this->recordDroppedLinkWrapper($anchor);
         }
         // The link now lives on the children, so the group is the anchor's box.
         // An author rule that selects the anchor (a card link laid out as a

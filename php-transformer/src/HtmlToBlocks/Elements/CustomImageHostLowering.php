@@ -76,7 +76,7 @@ final class CustomImageHostLowering implements ElementConverter
             || SourceDom::ancestorElement($host, 'button') instanceof DOMElement
             || $this->runtimeIslands->isRuntimeDomTarget($host)
             || array() !== $this->sourceElementDescription->interactiveAttributes($host)
-            || array() !== $this->session->authorSelectorProjectionState()->semanticMarkersForElement($host)) {
+            || $this->hasHostSemanticMarker($host)) {
             return null;
         }
         // Unknown host data may describe presentation that native media does
@@ -102,7 +102,7 @@ final class CustomImageHostLowering implements ElementConverter
         if (null === $link
             && (! $hasPicture || $this->isNeutralPictureBox($host, $picture, $image))
             && ! $this->hasCropFocusThatCoreImageCannotCarry($image)
-            && $this->hostBoxIsCapturedImageBox($host, $image)) {
+            && $this->imageFillsHost($host, $image)) {
             $this->session->authorSelectorProjectionState()->ensureTagMarker(strtolower($host->tagName));
             $figure = $this->imageLowering->convertImage($image, $host, $hasPicture ? $picture : null);
             if (null !== $figure && 'core/image' === $figure['blockName']) {
@@ -114,7 +114,7 @@ final class CustomImageHostLowering implements ElementConverter
             return null;
         }
         if ($this->hasCropFocusThatCoreImageCannotCarry($image)) {
-            $shape = $this->styleResolver->imageShapeDeclarations($image);
+            $shape = $this->styleResolver->imageBox()->imageShapeDeclarations($image);
             $position = CssValueInspector::carriableDeclarationValue((string) ($shape['object-position']['value'] ?? ''));
             if ('' !== $position) {
                 $carrier = $this->session->layoutGeometryState()->allocateCarrier('custom-host-image-position' . "\n" . $position);
@@ -155,76 +155,49 @@ final class CustomImageHostLowering implements ElementConverter
     }
 
     /**
+     * Author selector semantics that depend on the host itself. A marker placed
+     * only because an ancestor matched an attribute test (a captured device
+     * document's `[data-…] .host`) is a class on the host's own class list,
+     * which the retained host box keeps like any other class.
+     */
+    private function hasHostSemanticMarker(DOMElement $host): bool
+    {
+        $projections = $this->session->authorSelectorProjectionState();
+        return array() !== array_diff(
+            $projections->semanticMarkersForElement($host),
+            $projections->ancestorContextAttributeMarkers(SourceDom::sourceElementIdentity($host))
+        );
+    }
+
+    /**
      * Whether a source-less picture contributes nothing beyond its image: no
      * identity, behavior or presentation, and no selector that reaches the
      * image through it.
      */
     private function isNeutralPictureBox(DOMElement $host, DOMElement $picture, DOMElement $image): bool
     {
-        if (1 !== SourceDom::childElementCount($picture) || '' !== trim(SourceDom::attr($picture, 'id'))) {
-            return false;
-        }
-        foreach ($picture->attributes as $attribute) {
-            $name = strtolower($attribute->name);
-            if (in_array($name, array('class', 'style'), true)) {
-                continue;
-            }
-            if (! str_starts_with($name, 'data-') || DataAttributeReferences::isReferenced($this->session, $picture, $name)) {
-                return false;
-            }
-        }
-        // An offsetless relative picture is only a containing block and a
-        // paint layer. Inside a positioned host, around an in-flow image,
-        // neither changes what renders.
-        $outOfFlow = array('absolute', 'fixed', 'sticky');
-        $hostPosition = $this->positionOf($host);
-        $inertPositioning = '' !== $hostPosition && 'static' !== $hostPosition
-            && ! in_array($this->positionOf($image), $outOfFlow, true);
-        if (! $this->renderNeutral->isRenderNeutralWrapper($picture, true, true, $inertPositioning)) {
-            return false;
-        }
-        // Rules addressed through the picture (`picture > img`) would stop
-        // matching the image once the box is gone.
-        foreach ($this->session->authorStyleRuleCandidates($image) as $candidate) {
-            if (1 === preg_match('/(?<![\w-])picture(?![\w-])/i', (string) $candidate['selector'])) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /**
-     * Whether box-tree evidence observed the host and its image with the same
-     * border box at every captured viewport, so the host contributes no
-     * geometry of its own beyond the box the image already fills.
-     */
-    private function hostBoxIsCapturedImageBox(DOMElement $host, DOMElement $image): bool
-    {
-        $hostObservations = $this->session->boxTreeEvidence($host);
-        $imageObservations = $this->session->boxTreeEvidence($image);
-        if (array() === $hostObservations && array() === $imageObservations) {
-            // An unobserved copy (a device island) has no captured boxes; the
-            // authored cascade must then prove the image fills the host.
-            return $this->imageFillsHost($host, $image);
-        }
-        if (array() === $hostObservations || array_keys($hostObservations) !== array_keys($imageObservations)) {
-            return false;
-        }
-        foreach ($hostObservations as $viewport => $observation) {
-            $hostBox = $observation['border_box'] ?? null;
-            $imageBox = $imageObservations[$viewport]['border_box'] ?? null;
-            if (! is_array($hostBox) || ! is_array($imageBox)) {
-                return false;
-            }
-            foreach (array('x', 'y', 'width', 'height') as $axis) {
-                if (! is_numeric($hostBox[$axis] ?? null) || ! is_numeric($imageBox[$axis] ?? null)
-                    || abs((float) $hostBox[$axis] - (float) $imageBox[$axis]) >= 1.0) {
-                    return false;
+        return WrapperDecision::pictureBox(
+            $picture,
+            fn (string $name): bool => DataAttributeReferences::isReferenced($this->session, $picture, $name),
+            function () use ($host, $picture, $image): bool {
+                // An offsetless relative picture is only a containing block and a
+                // paint layer. Inside a positioned host, around an in-flow image,
+                // neither changes what renders.
+                $outOfFlow = array('absolute', 'fixed', 'sticky');
+                $hostPosition = $this->positionOf($host);
+                $inertPositioning = '' !== $hostPosition && 'static' !== $hostPosition
+                    && ! in_array($this->positionOf($image), $outOfFlow, true);
+                return $this->renderNeutral->isRenderNeutralWrapper($picture, true, true, $inertPositioning);
+            },
+            function () use ($image): bool {
+                foreach ($this->session->authorStyleRuleCandidates($image) as $candidate) {
+                    if (1 === preg_match('/(?<![\w-])picture(?![\w-])/i', (string) $candidate['selector'])) {
+                        return true;
+                    }
                 }
+                return false;
             }
-        }
-
-        return true;
+        )->isCoalesce();
     }
 
     /**
@@ -240,7 +213,7 @@ final class CustomImageHostLowering implements ElementConverter
             || in_array($this->positionOf($image), array('absolute', 'fixed', 'sticky'), true)) {
             return false;
         }
-        $shape = $this->styleResolver->imageShapeDeclarations($image);
+        $shape = $this->styleResolver->imageBox()->imageShapeDeclarations($image);
         foreach (array('width', 'height') as $axis) {
             if ('100%' !== strtolower(trim(CssValueInspector::withoutImportant((string) ($shape[$axis]['value'] ?? ''))))) {
                 return false;
@@ -308,21 +281,13 @@ final class CustomImageHostLowering implements ElementConverter
 
     private function hasOnlyInertImageHostAttributes(DOMElement $host): bool
     {
-        foreach ( $host->attributes as $attribute ) {
-            $name = strtolower($attribute->name);
-            if ( in_array($name, array( 'class', 'style' ), true) ) {
-                continue;
-            }
-            if ( ! str_starts_with($name, 'data-')
-                || $this->runtimeIslands->isRuntimeDomTarget($host)
-                || DataAttributeReferences::isReferenced($this->session, $host, $name) ) {
-                return false;
-            }
-        }
-
-        return ! $this->runtimeIslands->isRuntimeDomTarget($host)
-            && array() === $this->sourceElementDescription->interactiveAttributes($host)
-            && ! (array() !== $this->session->authorSelectorProjectionState()->semanticMarkersForElement($host));
+        return null === WrapperDecision::imageHostIdentity(
+            $host,
+            fn (): bool => $this->runtimeIslands->isRuntimeDomTarget($host),
+            fn (string $name): bool => DataAttributeReferences::isReferenced($this->session, $host, $name),
+            fn (): bool => array() !== $this->sourceElementDescription->interactiveAttributes($host),
+            fn (): bool => array() !== $this->session->authorSelectorProjectionState()->semanticMarkersForElement($host)
+        );
     }
 
     private function hasBlockFigureDisplay(DOMElement $host): bool
@@ -405,7 +370,7 @@ final class CustomImageHostLowering implements ElementConverter
 
     private function hasCropFocusThatCoreImageCannotCarry(DOMElement $image): bool
     {
-        $declarations = $this->styleResolver->imageShapeDeclarations($image);
+        $declarations = $this->styleResolver->imageBox()->imageShapeDeclarations($image);
         $scale = strtolower(CssValueInspector::withoutImportant((string) ($declarations['object-fit']['value'] ?? '')));
         if ( ! in_array($scale, array( 'cover', 'contain' ), true) ) {
             return false;

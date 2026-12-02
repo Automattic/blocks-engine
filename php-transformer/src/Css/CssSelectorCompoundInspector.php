@@ -127,16 +127,23 @@ final class CssSelectorCompoundInspector
 
     /**
      * Live class conditions left after binding a source compound to a marker.
-     * Complex/structural predicates cannot safely move to a generated carrier.
+     * Complex predicates cannot safely move to a generated carrier.
+     *
+     * The marker itself is bound to the elements the whole selector matched
+     * in the source, so a sibling-position predicate on the bound compound
+     * (`:nth-child(2n)`, `:first-child`, ...) is already resolved by it, like
+     * the attribute predicate. It is not repeated as a live condition: the
+     * emitted tree can add or drop siblings, so the source index would no
+     * longer match. Inside `:is()`/`:not()` arms it is still declined.
      *
      * @param array<string, mixed> $compound
      */
     public static function markerClassConditions(array $compound, bool $classOnly = false): ?string
     {
-        if (!empty($compound['has']) || !empty($compound['resting_state_negations'])
-            || !empty($compound['root']) || !empty($compound['first_child']) || !empty($compound['last_child'])
-            || !empty($compound['nth_child']) || !empty($compound['nth_type']) || !empty($compound['last_type'])
-            || ($classOnly && (!empty($compound['type']) || self::hasLiveAttributePredicate($compound) || !empty($compound['empty'])))) {
+        $positional = !empty($compound['first_child']) || !empty($compound['last_child'])
+            || !empty($compound['nth_child']) || !empty($compound['nth_type']) || !empty($compound['last_type']);
+        if (!empty($compound['has']) || !empty($compound['resting_state_negations']) || !empty($compound['root'])
+            || ($classOnly && ($positional || !empty($compound['type']) || self::hasLiveAttributePredicate($compound) || !empty($compound['empty'])))) {
             return null;
         }
         $conditions = CssIdent::compoundClassSelector($compound['classes'] ?? array());

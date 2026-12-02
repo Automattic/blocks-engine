@@ -1053,7 +1053,7 @@ final class AuthorStyleRuleProjector
      */
     private function floatsAtAnyViewport(DOMElement $element): bool
     {
-        foreach ( $this->styleResolver->authorDeclaredValuesAtAnyViewport($element, array( 'float' ))['float'] ?? array() as $float ) {
+        foreach ( $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'float' ))['float'] ?? array() as $float ) {
             if ( ! in_array(CssValueInspector::comparable($float), array( '', 'none' ), true) ) {
                 return true;
             }
@@ -1197,7 +1197,7 @@ final class AuthorStyleRuleProjector
         }
         $pixels = (float) $matches[1];
         if ( 'px' !== strtolower($matches[2]) ) {
-            $rootFontSize = $this->styleResolver->documentRootFontSize($element);
+            $rootFontSize = $this->styleResolver->typography()->documentRootFontSize($element);
             if ( null === $rootFontSize ) {
                 return false;
             }
@@ -1314,7 +1314,7 @@ final class AuthorStyleRuleProjector
         $domains = array( $conditions );
         if ( array() === self::restatableConditions($conditions) ) {
             foreach ( array( 'height', 'aspect-ratio', 'width' ) as $property ) {
-                foreach ( $this->styleResolver->declaredPresentation($element, $property)->conditionStacks() as $stack ) {
+                foreach ( $this->styleResolver->conditionalStyle()->declaredPresentation($element, $property)->conditionStacks() as $stack ) {
                     $domains[] = $stack;
                 }
             }
@@ -1348,7 +1348,7 @@ final class AuthorStyleRuleProjector
     private function presentationValueUnderConditions(DOMElement $element, string $property, array $conditions): string
     {
         $held = self::restatableConditions($conditions);
-        $value = $this->styleResolver->declaredPresentation($element, $property)->resolvedValueWhere(
+        $value = $this->styleResolver->conditionalStyle()->declaredPresentation($element, $property)->resolvedValueWhere(
             static function (array $stack) use ($held): bool {
                 foreach ( self::conditionDomains($stack) as $domain ) {
                     if ( array() === array_diff($domain, $held) ) {

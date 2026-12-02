@@ -93,7 +93,7 @@ final class PatternContext
         }
         $declarations = array();
         foreach ( array('font-family', 'font-size', 'font-weight', 'line-height', 'font-style', 'letter-spacing', 'text-transform') as $property ) {
-            $value = $this->styles->authoredInheritedPropertyWinner($control, $property);
+            $value = $this->styles->typography()->authoredInheritedPropertyWinner($control, $property);
             if ( '' !== $value ) {
                 $declarations[$property] = $value;
             }
@@ -156,7 +156,7 @@ final class PatternContext
     /** The source box is clipped to nothing, as a screen-reader-only label is. */
     public function sourceElementVisuallyClipped(DOMElement $element): bool
     {
-        return $this->styles?->isVisuallyClippedBox($element) ?? false;
+        return $this->styles?->hiddenState()->isVisuallyClippedBox($element) ?? false;
     }
 
     /** @return array<string, mixed> Resolved anchor paint mapped to native color supports. */
@@ -167,7 +167,7 @@ final class PatternContext
         }
         $declarations = $this->styles->resolvedPresentationDeclarations($element);
         if ( '' === trim($declarations['color'] ?? '') ) {
-            $declarations['color'] = $this->styles->authoredInheritedPropertyWinner($element, 'color');
+            $declarations['color'] = $this->styles->typography()->authoredInheritedPropertyWinner($element, 'color');
         }
         $declarations['color'] = trim((string) preg_replace('/\s*!important\s*$/i', '', $declarations['color']));
         $mapped = (new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleAttributeMapper())->map(
@@ -185,7 +185,7 @@ final class PatternContext
 
     public function authoredIconColor(DOMElement $element): string
     {
-        return $this->styles?->authoredInheritedPropertyWinner($element, 'color') ?? '';
+        return $this->styles?->typography()->authoredInheritedPropertyWinner($element, 'color') ?? '';
     }
 
     /** @return array<string, mixed> Materialized metadata for an asset URL (mime_type, path, glyph_color, ...). */

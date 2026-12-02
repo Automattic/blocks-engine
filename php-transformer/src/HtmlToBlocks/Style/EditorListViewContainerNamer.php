@@ -10,7 +10,8 @@ use DOMElement;
 use DOMText;
 
 /**
- * Projects a List View label onto recognised container blocks via metadata.name.
+ * Projects a List View label onto recognised container blocks via metadata.name,
+ * and onto a column cut from a landmark element.
  *
  * Gutenberg displays metadata.name in List View when supports.renaming is true
  * (the default for core/group and core/cover). The attribute is comment-only:
@@ -51,7 +52,8 @@ final class EditorListViewContainerNamer
      */
     public function name(string $blockName, array $attrs, DOMElement $sourceElement): ?string
     {
-        if ( ! in_array($blockName, self::NAMABLE_BLOCKS, true) ) {
+        $column = 'core/column' === $blockName;
+        if ( ! $column && ! in_array($blockName, self::NAMABLE_BLOCKS, true) ) {
             return null;
         }
         if ( is_string($attrs['metadata']['name'] ?? null) && '' !== trim((string) $attrs['metadata']['name']) ) {
@@ -70,6 +72,11 @@ final class EditorListViewContainerNamer
         }
         if ( 'aside' === $tag || 'complementary' === $role ) {
             return 'Aside';
+        }
+        // core/column saves no tag: a pane cut from a landmark (a sidebar
+        // layout's `<main>`) keeps its landmark only through this name.
+        if ( $column ) {
+            return null;
         }
 
         $isSectioningContainer = in_array($tag, array( 'section', 'article', 'li' ), true) || 'core/cover' === $blockName;

@@ -84,17 +84,7 @@ final class NavigationStyleProjector
             $this->session->generatedSupportStylesheetState()->navigationEditorTypographyRules(),
             $this->session->generatedSupportStylesheetState()->navigationEditorItemStyleRules()
         );
-        // Repairs that name only engine markup ship in their own engine-owned
-        // sheet: a route that retires author selectors (box-tree evidence)
-        // must still deliver them, or Gutenberg loses the selectable boxes
-        // and placeholders they restore (issue #5920).
         $engineRules = array();
-        // A box-tree carrier makes core/image's synthetic figure boxless so
-        // the source image keeps its own layout box on the front end. That
-        // figure is the block root Gutenberg focuses to select the image, and
-        // a `display:contents` element cannot take focus: a click on the image
-        // selected the enclosing group, with no Replace control (issue #5920).
-        // Give exactly those figures a block box in the editor only.
         $boxlessFigures = $this->session->layoutGeometryState()->boxlessImageFigureCarriersFor($serializedBlocks);
         if ( array() !== $boxlessFigures ) {
             $engineRules[] = ':root .editor-styles-wrapper figure.wp-block-image:is(' . implode(',', array_map(static fn(string $class): string => '.' . $class, $boxlessFigures)) . '):not([hidden]){display:block}';
@@ -112,13 +102,6 @@ final class NavigationStyleProjector
             $image = 'figure.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . '.wp-block-image';
             $engineRules[] = ':root .editor-styles-wrapper ' . $image . '{visibility:visible!important}'
                 . ':root .editor-styles-wrapper .wp-block-group:has(>' . $image . '){visibility:visible!important}';
-            // Restoring a box changes layout, so limit it to the carriers an
-            // author rule actually removes. Forcing every image carrier to
-            // `display:block` dropped flex centring from icon badges the
-            // source never hides, whenever any unrelated rule hid anything.
-            // Selectors from author sheets stay with the author-coupled
-            // repairs; box-tree evidence restates a hidden source box on its
-            // geometry carrier class, which is engine markup.
             foreach ( self::hiddenImageCarrierBoxRules(
                 array( $this->session->authorStyleAnalysis()->combinedCss(), $projectedAuthorCss, $this->editorAnchorProjectionCss($projectedAuthorCss) ),
                 $image
@@ -239,7 +222,7 @@ final class NavigationStyleProjector
             $rules[] = ':root body{overflow:auto!important;height:auto!important;min-height:100%!important;width:auto!important}';
         }
 
-        foreach ( $this->styleResolver->closedStateRepairCssRules() as $repairRule ) {
+        foreach ( $this->styleResolver->hiddenState()->closedStateRepairCssRules() as $repairRule ) {
             $rules[] = $repairRule;
         }
 
@@ -577,7 +560,7 @@ final class NavigationStyleProjector
                 || str_starts_with($name, 'grid-column'),
             ARRAY_FILTER_USE_KEY
         );
-        return $this->styleResolver->cssDeclarationString($placement);
+        return $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($placement);
     }
 
     /**
@@ -695,7 +678,7 @@ final class NavigationStyleProjector
             foreach ( array( 'top', 'right', 'bottom', 'left' ) as $side ) {
                 $property = 'padding-' . $side;
                 $value = trim((string) ($padding[$side] ?? ''));
-                $safe = $this->styleResolver->safeVisualDeclarations(SourceDeclarations::parse($property . ':' . $value));
+                $safe = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations(SourceDeclarations::parse($property . ':' . $value));
                 if ( '' !== $value
                     && ($safe[$property] ?? null) === $value
                     && ! $this->navigationDeclarationIsImportant($value)
@@ -1190,7 +1173,7 @@ final class NavigationStyleProjector
         $rules = array();
         $order = 0;
         foreach ( $this->session->authorStyleAnalysis()->styleRules() as $authorRule ) {
-            $declarations = $this->styleResolver->safeVisualDeclarations(
+            $declarations = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations(
                 ArrayField::array($authorRule, 'declarations')
             );
             if ( array() === $declarations ) {
@@ -1335,7 +1318,7 @@ final class NavigationStyleProjector
             }
 
             if ( array() === ($candidate['conditions'] ?? array()) && '' === ($candidate['pseudo'] ?? '') ) {
-                $inline = $this->styleResolver->safeVisualDeclarations(SourceDeclarations::inline($anchor));
+                $inline = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations(SourceDeclarations::inline($anchor));
                 if ( array_key_exists($property, $inline) ) {
                     $entry = array(
                         'id' => -1,
@@ -1521,7 +1504,7 @@ final class NavigationStyleProjector
                 return null;
             }
 
-            $itemDeclarations = $this->styleResolver->safeVisualDeclarations(
+            $itemDeclarations = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations(
                 SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($item))
             );
             foreach ( $itemDeclarations as $itemProperty => $_itemValue ) {
@@ -1576,7 +1559,7 @@ final class NavigationStyleProjector
                 return null;
             }
 
-            $wrapperDeclarations = $this->styleResolver->safeVisualDeclarations(
+            $wrapperDeclarations = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations(
                 SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($node))
             );
             foreach ( $wrapperDeclarations as $wrapperProperty => $wrapperValue ) {
@@ -1733,7 +1716,6 @@ final class NavigationStyleProjector
             static fn (string $state): bool => isset($matched[$state])
         ));
     }
-
 
     /**
      * Restore icon-only navigation artwork core/navigation-link cannot save.

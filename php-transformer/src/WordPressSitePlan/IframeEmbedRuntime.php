@@ -29,6 +29,8 @@ final class IframeEmbedRuntime
 
         return str_replace(array('__PATTERN__', '__KEY__', '__FRAMES__'), array(var_export($pattern, true), var_export($key, true), var_export($frames, true)), <<<'PHP'
 $blocks_engine_safe_frame_url = static function ( $url ): bool {
+    // A site route: the frame shows a page the import created.
+    if ( is_string( $url ) && 1 === preg_match( '#^/(?![/\\\\])[^\\\\\x00-\x20]*$#', $url ) ) return true;
     $parts = is_string( $url ) ? wp_parse_url( $url ) : false;
     return is_array( $parts ) && 'https' === strtolower( (string) ( $parts['scheme'] ?? '' ) ) && '' !== (string) ( $parts['host'] ?? '' ) && ! isset( $parts['user'] ) && ! isset( $parts['pass'] );
 };

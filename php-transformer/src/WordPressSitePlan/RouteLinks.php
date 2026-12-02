@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 
 /**
@@ -61,6 +62,7 @@ final class RouteLinks
     /** @internal Exposed for ShellExtraction, which canonicalizes shell-candidate links through the same route table as page content. */
     public function markup(string $content, string $origin): string
     {
+        $content = $this->capturedPanelSnapshots($content, $origin);
         $replace = fn(array $match): string => $match[1] . ($this->reference($match[2], $origin) ?? $match[2]) . $match[3];
         $content = preg_replace_callback('/(\b(?:href|action|data-[a-z0-9_-]*url)\s*=\s*["\'])([^"\']+)(["\'])/i', $replace, $content) ?? $content;
         // Companion block attributes carry editable HTML as a JSON string, so
@@ -92,6 +94,58 @@ final class RouteLinks
         }, $content) ?? $content;
         $content = $this->unresolvedNavigationLinks($content, $origin);
         return null === $this->presetBinding ? $content : $this->presetBinding->bind($content, $origin);
+    }
+
+    /**
+     * Captured dialog panels carry runtime-swapped markup as JSON snapshots
+     * (`{resting:{html}, open:{html}}`, `{html}`). Their anchors name artifact
+     * routes like the page's own anchors, so each `html` fragment resolves
+     * through the same markup mapping; every other snapshot key stays as is.
+     * Snapshots appear as rendered attributes and inside block attributes.
+     */
+    private function capturedPanelSnapshots(string $content, string $origin): string
+    {
+        $names = array(CaptureEvidence::EXISTING_PANEL, CaptureEvidence::DIALOG_PANEL_STATE);
+        if (!str_contains($content, CaptureEvidence::EXISTING_PANEL) && !str_contains($content, CaptureEvidence::DIALOG_PANEL_STATE)) return $content;
+        $snapshot = function (string $json) use ($origin): ?string {
+            $data = json_decode($json, true);
+            if (!is_array($data)) return null;
+            $changed = false;
+            array_walk_recursive($data, function (mixed &$value, int|string $key) use ($origin, &$changed): void {
+                if ('html' !== $key || !is_string($value)) return;
+                $mapped = $this->markup($value, $origin);
+                if ($mapped === $value) return;
+                $value = $mapped;
+                $changed = true;
+            });
+            return $changed ? (json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: null) : null;
+        };
+        $content = preg_replace_callback('~<!--\s*wp:[^\s{]+\s+(\{.*?\})\s*/?-->~s', static function (array $match) use ($names, $snapshot): string {
+            if (!str_contains($match[1], CaptureEvidence::EXISTING_PANEL) && !str_contains($match[1], CaptureEvidence::DIALOG_PANEL_STATE)) return $match[0];
+            $attrs = json_decode($match[1], true);
+            if (!is_array($attrs)) return $match[0];
+            $changed = false;
+            $walk = static function (array $value) use (&$walk, &$changed, $names, $snapshot): array {
+                foreach ($value as $key => $item) {
+                    if (is_array($item)) { $value[$key] = $walk($item); continue; }
+                    // Authored controls keep source attributes as name/value pairs.
+                    $named = in_array($key, $names, true) || ('value' === $key && in_array($value['name'] ?? null, $names, true));
+                    if (!$named || !is_string($item)) continue;
+                    $mapped = $snapshot($item);
+                    if (null === $mapped) continue;
+                    $value[$key] = $mapped;
+                    $changed = true;
+                }
+                return $value;
+            };
+            $attrs = $walk($attrs);
+            return $changed ? str_replace($match[1], BlockAttributes::encode($attrs, JSON_THROW_ON_ERROR), $match[0]) : $match[0];
+        }, $content) ?? $content;
+        $pattern = '/(\s(?:' . implode('|', array_map(static fn(string $name): string => preg_quote($name, '/'), $names)) . ')=")([^"]*)(")/';
+        return preg_replace_callback($pattern, static function (array $match) use ($snapshot): string {
+            $mapped = $snapshot(html_entity_decode($match[2], ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            return null === $mapped ? $match[0] : $match[1] . htmlspecialchars($mapped, ENT_QUOTES | ENT_HTML5, 'UTF-8') . $match[3];
+        }, $content) ?? $content;
     }
 
     /** Browser navigation attributes, excluding SVG resource references. */
@@ -145,16 +199,20 @@ final class RouteLinks
             $linkKeys = in_array(strtolower($match[1]), WordPressSitePlan::ROUTE_URL_BLOCKS, true) ? array('url', 'href', 'action') : array('href', 'action');
             $changed = false;
             $walk = function (array $value) use (&$walk, &$changed, $linkKeys, $origin): array {
-                // A source attribute name/value pair saves as that attribute.
-                if (is_string($value['name'] ?? null) && is_string($value['value'] ?? null) && in_array(strtolower($value['name']), array('href', 'action'), true)) {
-                    $resolved = $this->unresolvedNavigationReference($value['value'], $origin);
-                    if (null !== $resolved) {
-                        $value['value'] = html_entity_decode($resolved, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                        $changed = true;
-                    }
-                    return $value;
-                }
                 foreach ($value as $key => $item) {
+                    // A `sourceAttributes` name/value pair saves as that
+                    // attribute. Elsewhere `name`/`value` are a control's own
+                    // fields: a hidden input named "action" keeps its value.
+                    if ('sourceAttributes' === $key && is_array($item)) {
+                        foreach ($item as $index => $pair) {
+                            if (!is_array($pair) || !is_string($pair['name'] ?? null) || !is_string($pair['value'] ?? null) || !in_array(strtolower($pair['name']), array('href', 'action'), true)) continue;
+                            $resolved = $this->unresolvedNavigationReference($pair['value'], $origin);
+                            if (null === $resolved) continue;
+                            $value[$key][$index]['value'] = html_entity_decode($resolved, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                            $changed = true;
+                        }
+                        continue;
+                    }
                     if (is_array($item)) { $value[$key] = $walk($item); continue; }
                     if (!is_string($key) || !is_string($item) || !in_array(strtolower($key), $linkKeys, true)) continue;
                     $resolved = $this->unresolvedNavigationReference($item, $origin);
