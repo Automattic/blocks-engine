@@ -2090,7 +2090,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $unsafeFixedHeightTopologyChange = ! empty($attrs['unsafeFixedHeightTopologyChange']);
         unset($attrs['unsafeFixedHeightTopologyChange']);
         if ( ! $preserveInlineLayoutLeaf ) {
-            $attrs = $this->richTextStylingHooks->hoistContentWrappingSpans($name, $attrs);
+            $attrs = $this->richTextStylingHooks->hoistContentWrappingSpans($name, $attrs, $sourceElement);
         }
         // A RichText carrier whose only classes are its role and subject
         // classes carries no authored class.
