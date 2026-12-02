@@ -647,7 +647,15 @@ final class ListingQueryLoops
                     continue;
                 }
                 $leaf = $row[$index]['markup'];
-                if ('paragraph' !== PostBlocks::sourceBlockName($leaf) || !preg_match('~<p\\b([^>]*)>([^<]*)</p>~s', $leaf, $match)) {
+                $postIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex((string) ($cards[$cardIndex]['post']['canonical_block_markup'] ?? ''));
+                // A metadata line ("May 2 · 3 min read") keeps its inline
+                // markup when each of its parts repeats a line of the post.
+                if ('paragraph' !== PostBlocks::sourceBlockName($leaf) || !preg_match('~<p\\b([^>]*)>(.*)</p>~s', $leaf, $match)) {
+                    if ($optional) return null;
+                    continue 2;
+                }
+                $metadataLine = str_contains($match[2], '<');
+                if ($metadataLine && !ListingFieldProjection::isPostMetadataLine($leaf, self::leafTexts($postIndex))) {
                     if ($optional) return null;
                     continue 2;
                 }
@@ -656,14 +664,15 @@ final class ListingQueryLoops
                     if ($optional) return null;
                     continue 2;
                 }
-                $postIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex((string) ($cards[$cardIndex]['post']['canonical_block_markup'] ?? ''));
                 $kind = $this->classifyCardBlock($leaf, $cards[$cardIndex]['post'], $cards[$cardIndex]['route'], $postIndex);
                 if (!in_array($kind, array('unbound', 'chrome', 'body'), true)) {
                     if ($optional) return null;
                     continue 2;
                 }
                 // Do not turn an actual article paragraph into listing metadata.
+                // A metadata line may repeat the post's metadata row as a whole.
                 foreach ($postIndex->ranges() as $bodyRange) {
+                    if ($metadataLine && array() !== $postIndex->children($bodyRange)) continue;
                     $body = substr($postIndex->markup, $bodyRange['offset'], $bodyRange['length']);
                     if ('' !== $text && $text === ListingExcerptProjection::text($body)) {
                         if ($optional) return null;
@@ -1019,6 +1028,21 @@ final class ListingQueryLoops
         }
         if (2 > count($placements)) return array();
         return array_fill_keys(array_merge(...array_values($placements)), true);
+    }
+
+    /**
+     * Visible texts of the post's leaf blocks.
+     *
+     * @return array<string,true>
+     */
+    private static function leafTexts(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $postIndex): array
+    {
+        $texts = array();
+        foreach ($postIndex->ranges() as $range) {
+            if (array() === $postIndex->children($range)) $texts[ListingExcerptProjection::text(substr($postIndex->markup, $range['offset'], $range['length']))] = true;
+        }
+        unset($texts['']);
+        return $texts;
     }
 
     /** Visible text identifies a card leaf; a textless leaf is identified by its markup. */

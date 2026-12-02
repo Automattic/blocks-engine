@@ -59,6 +59,34 @@ final class ListingFieldProjection
         return $links > 0;
     }
 
+    /**
+     * A card paragraph made of separate inline parts that each repeat a whole
+     * line of the post (its date, reading time or byline), joined only by
+     * separators. Its whole text never equals a single post line, so an
+     * excerpt or body paragraph does not qualify.
+     *
+     * @param array<string,true> $postTexts Visible texts of the post's leaf blocks.
+     */
+    public static function isPostMetadataLine(string $markup, array $postTexts): bool
+    {
+        if (str_contains($markup, WordPressSitePlan::TOKEN_PREFIX) || preg_match('/<(?:a|img|svg|video|audio|iframe|input|button|select|textarea)\b/i', $markup)) return false;
+        $document = HtmlSerialization::parseDocument('<body>' . $markup . '</body>');
+        $paragraph = $document->getElementsByTagName('p')->item(0);
+        if (null === $paragraph) return false;
+        $parts = 0;
+        foreach ($paragraph->childNodes as $child) {
+            $text = ListingExcerptProjection::text((string) $child->textContent);
+            if (!$child instanceof \DOMElement) {
+                if (!preg_match('/^[\s·|,\/;•—–]*$/u', $text)) return false;
+                continue;
+            }
+            if ('' === $text || preg_match('/^[·|,\/;•—–]+$/u', $text)) continue;
+            if (!isset($postTexts[$text])) return false;
+            ++$parts;
+        }
+        return $parts > 1 && !isset($postTexts[ListingExcerptProjection::text($markup)]);
+    }
+
     /** @param list<string> $paragraphs */
     public static function content(array $paragraphs): string
     {
