@@ -547,6 +547,10 @@ final class ListingQueryLoops
             return null;
         }
         $template = UnreferencedEngineClasses::without($transformed['markup'], self::perCardPlacement($markup, $cards));
+        // An id that some card lacks names the template card's own instance
+        // (a per-card menu button); the loop repeats the template per post.
+        $cardIds = array_map(static fn(array $card): array => self::instanceIds(substr($markup, $card['offset'], $card['length'])), $cards);
+        $template = self::withoutInstanceIds($template, array_diff(self::instanceIds(substr($markup, $first['offset'], $first['length'])), array_intersect(...$cardIds)));
         $gaps = array();
         for ($index = 1; $index < count($cards); ++$index) {
             $gaps[] = substr($markup, $cards[$index - 1]['offset'] + $cards[$index - 1]['length'], $cards[$index]['offset'] - ($cards[$index - 1]['offset'] + $cards[$index - 1]['length']));
@@ -1049,9 +1053,56 @@ final class ListingQueryLoops
     private static function leafIdentity(string $leaf): string
     {
         $text = ListingExcerptProjection::text($leaf);
-        // Capture geometry is positional state, not textless card identity.
-        if ('' === $text) $leaf = preg_replace('/\s*be-inline-geometry-[0-9a-f]+/', '', $leaf) ?? $leaf;
+        // Capture geometry is positional state, and an element id names one
+        // instance (each card's own menu button); neither is card identity.
+        if ('' === $text) {
+            $leaf = preg_replace('/\s*be-inline-geometry-[0-9a-f]+/', '', $leaf) ?? $leaf;
+            $leaf = self::withoutInstanceIds($leaf, self::instanceIds($leaf));
+        }
         return '' !== $text ? $text : "\0" . $leaf;
+    }
+
+    /**
+     * Element ids a block declares: HTML `id` attributes, its block `id` or
+     * `anchor` attribute, and the authored id a capture keeps as a responsive
+     * fragment beside a variant-specific id.
+     *
+     * @return list<string>
+     */
+    private static function instanceIds(string $markup): array
+    {
+        $fragment = preg_quote(\Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence::RESPONSIVE_FRAGMENT, '/');
+        preg_match_all('/\s(?:id|' . $fragment . ')=(?:"|\\\\u0022)([^"\\\\]+)(?:"|\\\\u0022)|"name":"' . $fragment . '","value":"([^"\\\\]+)"/', $markup, $html);
+        preg_match_all('/"(?:id|anchor)":("(?:[^"\\\\]|\\\\.)+")/', $markup, $block);
+        return array_values(array_unique(array_merge(array_filter(array_merge($html[1], $html[2])), array_filter(array_map(static fn(string $json): mixed => json_decode($json), $block[1]), 'is_string'))));
+    }
+
+    /**
+     * Drop the given ids and every attribute that refers to one of them (a
+     * capture fragment, `aria-controls`), in block attributes and in HTML.
+     *
+     * @param array<string> $ids
+     */
+    private static function withoutInstanceIds(string $markup, array $ids): string
+    {
+        if (array() === $ids) return $markup;
+        $quoted = implode('|', array_map(static fn(string $id): string => preg_quote($id, '/'), $ids));
+        $html = static fn(string $value): string => preg_replace('/\s[A-Za-z][\w:.-]*="(?:' . $quoted . ')"/', '', $value) ?? $value;
+        $walk = static function (array $attrs) use (&$walk, $html, $ids): array {
+            $list = array_is_list($attrs);
+            foreach ($attrs as $key => $value) {
+                if (is_string($value) && in_array($value, $ids, true)) unset($attrs[$key]);
+                elseif (is_array($value) && in_array($value['value'] ?? null, $ids, true)) unset($attrs[$key]);
+                elseif (is_array($value)) $attrs[$key] = $walk($value);
+                elseif (is_string($value)) $attrs[$key] = $html($value);
+            }
+            return $list ? array_values($attrs) : $attrs;
+        };
+        $markup = preg_replace_callback('/<!--\s*wp:(\S+)\s+(\{.*?\})\s*(\/?)-->/s', static function (array $match) use ($walk): string {
+            $attrs = json_decode($match[2], true);
+            return is_array($attrs) ? '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($walk($attrs)) . ' ' . $match[3] . '-->' : $match[0];
+        }, $markup) ?? $markup;
+        return implode('', array_map(static fn(string $piece): string => str_starts_with($piece, '<!--') ? $piece : $html($piece), preg_split('/(<!--.*?-->)/s', $markup, -1, PREG_SPLIT_DELIM_CAPTURE) ?: array($markup)));
     }
 
     /** @param array<string,mixed> $attrs */
