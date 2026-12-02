@@ -34,6 +34,15 @@ final class PostChrome
     private array $relatedSectionProjections = array();
 
     /**
+     * Each post's related sections, keyed by its markup and the shared
+     * identities that lead a section. Indexed once per group rather than
+     * once per post and shared heading.
+     *
+     * @var array<string,array{index:\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex,sections:list<array{owner:array{offset:int,length:int},section:array{heading:string,items:list<array{offset:int,length:int}>}}>}>
+     */
+    private array $peerSections = array();
+
+    /**
      * Related-section term scopes by shared heading, then by post source
      * path. Decided once over a whole template's posts, before layout groups
      * split it, so each term's scoped query gives its posts their own group.
@@ -305,6 +314,7 @@ final class PostChrome
             if (count($posts) < 2) continue;
             $shared = $this->sharedIdentities($posts);
             $this->relatedSectionProjections = array();
+            $this->peerSections = array();
             $this->relatedTermScopes = array();
             $groups = array();
             $finalFindings = $this->orderRetained;
@@ -688,6 +698,7 @@ final class PostChrome
         $evidence = $layout ?? (count($posts) < 2 ? $peers : $posts);
         $shared = $this->sharedIdentities($evidence);
         $this->relatedSectionProjections = array();
+        $this->peerSections = array();
         // Only promote a common lead-image slot when every post owns one
         // ahead of its body, and the asset actually varies between posts.
         $documents = array();
@@ -1016,6 +1027,7 @@ final class PostChrome
             }
             return array('heading' => ($this->chromeIdentity)($heading), 'items' => $items);
         };
+        $sharedKey = hash('sha256', implode("\n", array_keys($shared)));
         $sections = array();
         foreach ($index->ranges() as $owner) {
             if ($owner['offset'] < $best['offset'] + $best['length']) continue;
@@ -1024,7 +1036,7 @@ final class PostChrome
         }
         foreach ($sections as $section) {
             if (!array_key_exists($section['heading'], $this->relatedSectionProjections)) {
-                $this->relatedSectionProjections[$section['heading']] = $this->relatedSectionProjection($section['heading'], $sectionItems, $posts, $shared);
+                $this->relatedSectionProjections[$section['heading']] = $this->relatedSectionProjection($section['heading'], $sectionItems, $posts, $shared, $sharedKey);
             }
             $projection = $this->relatedSectionProjections[$section['heading']];
             if (null === $projection) continue;
@@ -1037,12 +1049,13 @@ final class PostChrome
         }
         // A textless counterpart of a proven related section is its empty
         // loading state, not a second article body. Use the same query slot.
+        // Each candidate's class is read once, not once per peer section.
+        $emptyClasses = array();
         foreach ($posts as $peer) {
-            $peerIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($peer['canonical_block_markup']);
-            foreach ($peerIndex->ranges() as $owner) {
-                $section = $sectionItems($peerIndex, $owner, $shared);
-                if (null === $section) continue;
-                if (!array_key_exists($section['heading'], $this->relatedSectionProjections)) $this->relatedSectionProjections[$section['heading']] = $this->relatedSectionProjection($section['heading'], $sectionItems, $posts, $shared);
+            $peerSections = $this->peerSections($peer['canonical_block_markup'], $shared, $sharedKey, $sectionItems);
+            $peerIndex = $peerSections['index'];
+            foreach ($peerSections['sections'] as ['owner' => $owner, 'section' => $section]) {
+                if (!array_key_exists($section['heading'], $this->relatedSectionProjections)) $this->relatedSectionProjections[$section['heading']] = $this->relatedSectionProjection($section['heading'], $sectionItems, $posts, $shared, $sharedKey);
                 $projection = $this->relatedSectionProjections[$section['heading']];
                 if (null === $projection) continue;
                 $slice = substr($peerIndex->markup, $owner['offset'], $owner['length']);
@@ -1052,7 +1065,7 @@ final class PostChrome
                 foreach ($index->ranges() as $candidate) {
                     if ($candidate['offset'] < $best['offset'] + $best['length'] || isset($slots[$candidate['offset']])) continue;
                     $empty = substr($index->markup, $candidate['offset'], $candidate['length']);
-                    $emptyClass = preg_replace('/\s*be-inline-geometry-[\w-]+/', '', PostBlocks::sourceAttributes($empty)['className'] ?? '');
+                    $emptyClass = $emptyClasses[$candidate['offset']] ??= preg_replace('/\s*be-inline-geometry-[\w-]+/', '', PostBlocks::sourceAttributes($empty)['className'] ?? '');
                     if ($class !== $emptyClass || '' !== ListingExcerptProjection::text($empty)) continue;
                     $items = $section['items'];
                     $start = $items[0]['offset'] - $owner['offset'];
@@ -1162,7 +1175,7 @@ final class PostChrome
      * @param array<string,true> $shared
      * @return array{template:string,fields:array<string,array<string,mixed>>,featured_images:array<string,array<string,mixed>>}|null
      */
-    private function relatedSectionProjection(string $heading, callable $sectionItems, array $posts, array $shared): ?array
+    private function relatedSectionProjection(string $heading, callable $sectionItems, array $posts, array $shared, string $sharedKey): ?array
     {
         $cardMarkup = '';
         $seen = array();
@@ -1170,10 +1183,10 @@ final class PostChrome
         $keysByPost = array();
         $keyOffsets = array();
         foreach ($posts as $peer) {
-            $peerIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($peer['canonical_block_markup']);
-            foreach ($peerIndex->ranges() as $owner) {
-                $peerSection = $sectionItems($peerIndex, $owner, $shared);
-                if (null === $peerSection || $heading !== $peerSection['heading']) continue;
+            $peerSections = $this->peerSections($peer['canonical_block_markup'], $shared, $sharedKey, $sectionItems);
+            $peerIndex = $peerSections['index'];
+            foreach ($peerSections['sections'] as ['section' => $peerSection]) {
+                if ($heading !== $peerSection['heading']) continue;
                 foreach ($peerSection['items'] as $child) {
                     $slice = substr($peerIndex->markup, $child['offset'], $child['length']);
                     // Runtime slider classes and geometry vary by position;
@@ -1240,6 +1253,28 @@ final class PostChrome
             }
         }
         return array('template' => $template, 'fields' => $cardFields, 'featured_images' => $featuredImages);
+    }
+
+    /**
+     * A post's related sections in document order, with the index they
+     * address. Pure in the markup and shared identities, so cached per group.
+     *
+     * @param array<string,true> $shared
+     * @return array{index:\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex,sections:list<array{owner:array{offset:int,length:int},section:array{heading:string,items:list<array{offset:int,length:int}>}}>}
+     */
+    private function peerSections(string $markup, array $shared, string $sharedKey, callable $sectionItems): array
+    {
+        $key = hash('sha256', $markup) . ':' . $sharedKey;
+        if (!isset($this->peerSections[$key])) {
+            $index = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup);
+            $sections = array();
+            foreach ($index->ranges() as $owner) {
+                $section = $sectionItems($index, $owner, $shared);
+                if (null !== $section) $sections[] = array('owner' => $owner, 'section' => $section);
+            }
+            $this->peerSections[$key] = array('index' => $index, 'sections' => $sections);
+        }
+        return $this->peerSections[$key];
     }
 
     /**
