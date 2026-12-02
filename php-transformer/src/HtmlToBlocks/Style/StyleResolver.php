@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RouteStateProjector;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
@@ -857,6 +858,10 @@ final class StyleResolver implements ElementPresentationResolver
             \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CommentTextRunBoundaries::keepEmptySeamsIn($clone);
         }
         SourceDom::projectInlineStyles($element, $clone, $this->serializedInlineStyle(...));
+        // A menu link kept as rich text is saved at rest, like a whole menu kept
+        // as markup; the served route restores its current item.
+        $this->session->reusableComponentState()->withRestingNavigationEvidence($element, $clone);
+        RouteStateProjector::withRestingNavigation($clone);
         // RichText parses literal line endings as spaces. Canonicalize collapsed
         // text before saving too, so the initial frontend and editable value
         // agree. Resolve against source ancestry, not the detached clone; pre

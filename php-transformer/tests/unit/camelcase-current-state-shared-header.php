@@ -30,7 +30,7 @@ $header = array_column($plan['template_parts'], null, 'slug')['header'] ?? null;
 if (null === $header) throw new RuntimeException('Every route shares one header part.');
 if (array() !== ($header['placement']['excluded_template_slugs'] ?? array())) throw new RuntimeException('No route keeps its own header: ' . json_encode($header['placement']['excluded_template_slugs']));
 foreach (array_merge(array( $header ), $plan['pages']) as $markup) {
-    if (str_contains((string) ($markup['canonical_block_markup'] ?? ''), 'activePage')) throw new RuntimeException('No markup freezes a route\'s current link: ' . ( $markup['source_path'] ?? 'header' ));
+    if (preg_match('/\sclass="[^"]*\bactivePage\b/', (string) ($markup['canonical_block_markup'] ?? ''))) throw new RuntimeException('No markup freezes a route\'s current link: ' . ( $markup['source_path'] ?? 'header' ));
 }
 
 echo "camelcase-current-state-shared-header: passed\n";
