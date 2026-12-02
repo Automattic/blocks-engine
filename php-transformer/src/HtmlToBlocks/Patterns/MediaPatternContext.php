@@ -90,7 +90,7 @@ final class MediaPatternContext
     }
     /** @return array<string, string> */
     public function presentationDeclarations(DOMElement $element): array { return $this->styleResolver->resolvedPresentationDeclarations($element); }
-    public function documentRootFontSize(DOMElement $element): ?float { return $this->styleResolver->documentRootFontSize($element); }
+    public function documentRootFontSize(DOMElement $element): ?float { return $this->styleResolver->typography()->documentRootFontSize($element); }
     /** @return array{width: ?float, height: ?float} */
     public function imageFixedPixelSize(DOMElement $image): array { return $this->imageDimensions->fixedPixelSize($image); }
 }

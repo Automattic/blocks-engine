@@ -34,6 +34,20 @@ final class QuotePatternContext
         return $mapped['style']['typography'] ?? array();
     }
 
+    /** @return array<string, mixed> Authored margins for the existing text carrier. */
+    public function figureQuotationSpacing(DOMElement $blockquote): array
+    {
+        $declarations = $this->styleResolver->structuralPresentationDeclarations($blockquote);
+        $margins = array_intersect_key($declarations, array_flip(array(
+            'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+        )));
+        $mapped = $this->styleResolver->styleAttributeMapper()->map(
+            $margins,
+            fn (string $value): string => $this->styleResolver->customProperties->resolve($value, $blockquote)
+        );
+        return $mapped['style']['spacing'] ?? array();
+    }
+
     /**
      * The quotation's RichText. Under a clip that author motion carries it
      * across, the text runs the source split with empty comments
@@ -52,7 +66,7 @@ final class QuotePatternContext
     {
         $authored = $this->styleResolver->structuralPresentationDeclarations($caption);
         foreach ( array( 'font-size', 'line-height' ) as $property ) {
-            if ( isset($authored[$property]) && '' !== $this->styleResolver->authoredInheritedPropertyWinner($caption, $property) ) {
+            if ( isset($authored[$property]) && '' !== $this->styleResolver->typography()->authoredInheritedPropertyWinner($caption, $property) ) {
                 return true;
             }
         }
@@ -66,13 +80,16 @@ final class QuotePatternContext
         $declarations = array();
         $authored = $this->styleResolver->structuralPresentationDeclarations($caption);
         foreach (array('font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-transform', 'color') as $property) {
-            $value = isset($authored[$property]) ? $this->styleResolver->authoredInheritedPropertyWinner($caption, $property) : '';
+            $value = isset($authored[$property]) ? $this->styleResolver->typography()->authoredInheritedPropertyWinner($caption, $property) : '';
             if ('' !== $value) {
                 $declarations[$property] = $value;
             }
         }
         $style = $this->styleResolver->cssDeclarationString($declarations);
-        return '' === $style ? $content : '<span style="' . htmlspecialchars($style, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '">' . $content . '</span>';
+        // The caption was a block, not an inline run inside the figure's
+        // inherited line box. Keep its typography on that block so a larger
+        // parent strut cannot increase the quote's height and move later flow.
+        return '' === $style ? $content : '<span style="display:block;' . htmlspecialchars($style, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '">' . $content . '</span>';
     }
 
     public function citationFromElement(DOMElement $element): string

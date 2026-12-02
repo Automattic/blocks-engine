@@ -21,7 +21,8 @@ final class AuthorProjection
     /**
      * Posts that name exactly one author through `rel="author"` links (the
      * HTML link type for a page's author) belong to that author, even when the
-     * source has no author archive. Grouped by the nicename the name derives.
+     * source has no author archive. A source adapter's declared author is the
+     * same proof. Grouped by the nicename the name derives.
      *
      * @return array<string,array{name:string,membership_source_paths:list<string>}>
      */
@@ -31,12 +32,19 @@ final class AuthorProjection
         foreach ($documents as $document) {
             if (!in_array($document['metadata']['post_type'] ?? null, array('post', 'page'), true) || !is_string($document['source_path'] ?? null)) continue;
             $html = (string) ($document['html'] ?? '');
-            if ('' === $html || !preg_match('/\brel\s*=\s*["\'][^"\']*\bauthor\b/i', $html)) continue;
+            $found = array();
+            if (is_string($document['author_name'] ?? null)) {
+                $found[] = $document['author_name'];
+            } elseif ('' !== $html && preg_match('/\brel\s*=\s*["\'][^"\']*\bauthor\b/i', $html)) {
+                $xpath = new \DOMXPath(HtmlSerialization::parseDocument($html));
+                foreach ($xpath->query('//a[@rel]') ?: array() as $link) {
+                    if ($link instanceof \DOMElement && in_array('author', preg_split('/\s+/', strtolower($link->getAttribute('rel'))) ?: array(), true)) $found[] = $link->textContent;
+                }
+            }
             $names = array();
-            $xpath = new \DOMXPath(HtmlSerialization::parseDocument($html));
-            foreach ($xpath->query('//a[@rel]') ?: array() as $link) {
-                if (!$link instanceof \DOMElement || !in_array('author', preg_split('/\s+/', strtolower($link->getAttribute('rel'))) ?: array(), true)) continue;
-                $name = trim(preg_replace('/\s+/u', ' ', str_replace("\xc2\xa0", ' ', $link->textContent)) ?? '');
+            foreach ($found as $name) {
+                // A stray space before punctuation ("Ada , Engineer") is the same name.
+                $name = trim(preg_replace(array('/\s+/u', '/ (?=[,;.])/'), array(' ', ''), str_replace("\xc2\xa0", ' ', $name)) ?? '');
                 if ('' !== $name) $names[$name] = true;
             }
             if (1 !== count($names)) continue;

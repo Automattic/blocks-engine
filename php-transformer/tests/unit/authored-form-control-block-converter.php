@@ -127,6 +127,11 @@ $assert('Decrement' === ($iconBlock['attrs']['ariaLabel'] ?? ''), 'icon-button-r
 $assert(! isset($iconBlock['attrs']['text']) || '' === $iconBlock['attrs']['text'], 'icon-button-does-not-invent-caption');
 $assert(1 === count($iconBlock['attrs']['contentParts'] ?? array()), 'icon-button-retains-svg-content');
 $assert(str_contains((string) ($iconBlock['innerHTML'] ?? ''), '<svg'), 'icon-button-renders-svg');
+// An icon drawn from a page-level sprite carries its symbol: the content parts leave the page behind.
+$spriteButton = $elementFrom('<svg style="display:none"><symbol id="icon-add" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></symbol></svg><button data-styled aria-label="Expand"><svg class="icon"><use xlink:href="#icon-add"></use></svg></button>', 'button');
+$spriteParts = json_encode($converter->button($spriteButton)['attrs']['contentParts'] ?? array());
+$assert(1 === preg_match('/<defs><symbol[^>]*id=\\\\"icon-add\\\\"[^>]*><path d=\\\\"M19 13h-6/', $spriteParts), 'sprite-icon-button-carries-symbol');
+$assert(1 === $spriteButton->ownerDocument->getElementsByTagName('symbol')->length, 'sprite-icon-button-leaves-source-dom-untouched');
 
 if ( $failures ) {
     fwrite(STDERR, implode("\n", $failures) . "\n");

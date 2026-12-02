@@ -8,14 +8,15 @@ use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PublicationDate;
 /**
  * An artifact file's declared content record (`metadata.declared_content`):
  * the source title, slug, publication and modification dates, author, taxonomy
- * terms, and whether the file is a term archive. Invalid fields are dropped;
+ * terms, and whether the file is a term archive (and whether the exporter
+ * generated that archive rather than capturing it). Invalid fields are dropped;
  * a record with no valid field is dropped entirely.
  */
 final class DeclaredContent
 {
     public const PROVENANCE = 'metadata:content_index';
 
-    /** @return array{title?:string,slug?:string,published?:string,updated?:string,author?:string,terms?:list<string>,term_archive?:array{name:string}}|null */
+    /** @return array{title?:string,slug?:string,published?:string,updated?:string,author?:string,terms?:list<string>,term_archive?:array{name:string,generated?:true}}|null */
     public static function sanitize(mixed $value): ?array
     {
         if (!is_array($value)) return null;
@@ -39,7 +40,8 @@ final class DeclaredContent
             if (array() !== $terms) $declared['terms'] = array_map('strval', array_keys($terms));
         }
         $archiveName = is_array($value['term_archive'] ?? null) ? self::name($value['term_archive']['name'] ?? null) : null;
-        if (null !== $archiveName) $declared['term_archive'] = array('name' => $archiveName);
+        // A generated archive is a stand-in listing the source never rendered.
+        if (null !== $archiveName) $declared['term_archive'] = array('name' => $archiveName) + (true === ($value['term_archive']['generated'] ?? null) ? array('generated' => true) : array());
         return array() === $declared ? null : $declared;
     }
 

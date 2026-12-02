@@ -1,0 +1,36 @@
+{
+  "schema": "blocks-engine/php-transformer/parity-fixture/v1",
+  "name": "html-button-hidden-through-custom-property-display",
+  "description": "A control hidden by `display: var(--x)` where the custom property resolves to `none` takes its generated core/buttons wrapper out of layout, exactly like a literal `display: none`. Comparing the unresolved `var(...)` text missed the hidden state, so the wrapper kept the control's 12px top margin and pushed following content down.",
+  "source_reference": {
+    "repo": "php-transformer",
+    "path": "tests/fixtures/parity/html-button-hidden-through-custom-property-display.json",
+    "notes": "Product-neutral reduction of a collapsed 'Show More' toggle whose visibility is driven by a custom property."
+  },
+  "legacy_comparison": {
+    "skip": true,
+    "reason": "This upstream primitive fixture has no downstream legacy comparison."
+  },
+  "operation": "html_transformer.transform",
+  "input": {
+    "content": "<!doctype html><html><head><style>p,h2{margin:0}.about{--v:none}.more{background:transparent;border:0;cursor:pointer;display:var(--v);margin:12px 0 0;padding:0;color:#035772}</style></head><body><div class=\"about\"><h2>About</h2><p>Text</p><button type=\"button\" class=\"more\">Show More</button></div><h2>Next</h2></body></html>"
+  },
+  "expected_fallbacks": [],
+  "expect": [
+    {
+      "path": "status",
+      "assert": "equals",
+      "value": "success"
+    },
+    {
+      "path": "blocks.0.innerBlocks.2.blockName",
+      "assert": "equals",
+      "value": "core/buttons"
+    },
+    {
+      "path": "assets.1.content",
+      "assert": "contains",
+      "value": ".wp-block-button:only-child){display:none!important}"
+    }
+  ]
+}

@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use InvalidArgumentException;
 
@@ -129,12 +130,14 @@ final class ClassPublisher
         $themeCss = null === $themeJson ? array() : self::themeCss($themeJson);
         $bootstrap = is_string($writes['functions.php']['payload']['data'] ?? null) ? $writes['functions.php']['payload']['data'] : '';
 
-        // What names engine classes outside block content.
-        $cssText = implode("\n", array_merge($stylesheets, $themeCss));
-        $cssClasses = self::selectorClasses($cssText);
+        // What names engine classes outside block content. Each stylesheet is
+        // read on its own: an unterminated string or comment ends with its
+        // sheet instead of swallowing the sheets after it.
+        $sheets = array_merge(array_values($stylesheets), $themeCss);
+        $cssClasses = self::selectorClasses($sheets);
         $runtimeText = $bootstrap . "\n" . implode("\n", $scripts);
         $pinned = self::idents((string) json_encode(array($plan['runtime_declarations'], $plan['runtime_records'] ?? array(), $plan['runtime_entity_records'], $plan['theme']['document_roots'] ?? array(), $plan['visual_repair'], array_column($plan['pages'], 'document_metadata'), array_column($plan['template_parts'], 'document_metadata')), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
-        $predicates = self::predicates($cssText . "\n" . $runtimeText);
+        $predicates = self::predicates(implode("\n", $sheets) . "\n" . $runtimeText);
 
         // What block content carries.
         $occurrences = array();
@@ -159,6 +162,7 @@ final class ClassPublisher
             }
             foreach (self::classLists($markup) as $list) foreach (self::tokens($list['value']) as $token) if (1 !== preg_match(self::ENGINE_CLASS, $token)) $taken[$token] = true;
             $outside += self::idents(self::withoutClassLists($markup));
+            $pinned += self::saveOwnedClasses($markup);
         }
         foreach ($cssClasses as $class => $_) {
             if (1 === preg_match(self::ENGINE_CLASS, $class)) $order[$class] ??= count($order);
@@ -171,15 +175,19 @@ final class ClassPublisher
         $drop = self::droppable($markups, array_diff_key($listed, $referenced));
 
         // One name for each class that stays, in first-occurrence order. A
-        // specificity shim matches nothing by construction, whatever names it.
+        // specificity shim matches nothing by construction, whatever names it,
+        // and selectors repeat it in nearly every arm: it takes no word past
+        // the namespace (`<namespace>-c0`), so publishing adds as few bytes
+        // per occurrence as the namespace allows.
         $map = array();
-        foreach (self::selectorShims($cssText) as $shim => $_) {
-            $name = $namespace . '-weight-' . str_replace('-', '', substr($shim, 3));
-            for ($suffix = 2; isset($taken[$name]); ++$suffix) $name = $namespace . '-weight-' . str_replace('-', '', substr($shim, 3)) . '-' . $suffix;
+        foreach (self::selectorShims($sheets) as $shim => $_) {
+            $base = $namespace . '-' . str_replace('-', '', substr($shim, 3));
+            $name = $base;
+            for ($suffix = 2; isset($taken[$name]); ++$suffix) $name = $base . '-' . $suffix;
             $taken[$name] = true;
             $map[$shim] = $name;
         }
-        $folds = self::folds($carriers, array_diff_key($order, $drop, $pinned, $map), $cssText);
+        $folds = self::folds($carriers, array_diff_key($order, $drop, $pinned, $map), $sheets);
         foreach ($order as $token => $_) {
             if (isset($drop[$token]) || isset($pinned[$token]) || isset($map[$token])) continue;
             $leader = $folds[$token] ?? $token;
@@ -375,6 +383,45 @@ final class ClassPublisher
     }
 
     /**
+     * Engine classes a non-core block's save() writes on its own elements
+     * without reading them from a block attribute.
+     *
+     * Core blocks derive their saved classes from attributes this pass
+     * rewrites alongside the HTML. A generated or third-party block's save()
+     * is code the plan does not carry: a class its saved HTML holds that no
+     * `className`/`class` attribute of that block supplies is a literal in
+     * that code. Renaming or dropping it in content alone would make the
+     * stored markup disagree with save(), so it keeps its name.
+     *
+     * @return array<string,true>
+     */
+    private static function saveOwnedClasses(string $markup): array
+    {
+        if (!preg_match_all(self::MARKUP_EVENT, $markup, $events, PREG_SET_ORDER)) return array();
+        $stack = array();
+        $owned = array();
+        foreach ($events as $event) {
+            if ('' !== ($event[2] ?? '')) {
+                if ('/' === $event[1]) {
+                    array_pop($stack);
+                    continue;
+                }
+                if ('/' === ($event[4] ?? '')) continue;
+                $supplied = array();
+                foreach (BlockCommentClasses::values($event[0]) as $value) foreach (self::tokens($value) as $token) $supplied[$token] = true;
+                $stack[] = array('core' => !str_contains($event[2], '/') || str_starts_with($event[2], 'core/'), 'supplied' => $supplied);
+                continue;
+            }
+            $block = end($stack);
+            if (false === $block || $block['core']) continue;
+            foreach (self::tokens(html_entity_decode($event[6], ENT_QUOTES | ENT_HTML5)) as $token) {
+                if (1 === preg_match(self::ENGINE_CLASS, $token) && !isset($block['supplied'][$token])) $owned[$token] = true;
+            }
+        }
+        return $owned;
+    }
+
+    /**
      * @param array{name:string,attributes:array<string,mixed>}|null $block
      * @return list<array{token:string,level:int,semantic:string}>
      */
@@ -507,7 +554,7 @@ final class ClassPublisher
      * @param array<string,int> $eligible
      * @return array<string,string>
      */
-    private static function folds(array $carriers, array $eligible, string $css): array
+    private static function folds(array $carriers, array $eligible, array $sheets): array
     {
         $groups = array();
         foreach ($eligible as $token => $_) {
@@ -517,7 +564,7 @@ final class ClassPublisher
         $index = null;
         foreach ($groups as $tokens) {
             if (count($tokens) < 2) continue;
-            $index ??= self::cascadeIndex($css);
+            $index ??= self::cascadeIndex($sheets);
             $candidate = array_fill_keys($tokens, $tokens[0]);
             if (self::foldPreservesCascade($index, $folds + $candidate)) $folds += $candidate;
         }
@@ -525,28 +572,25 @@ final class ClassPublisher
     }
 
     /**
-     * Every top-level rule selector, read once per publish: its specificity
-     * (null when unknown), class count, and an index from class token to the
-     * selectors naming it.
+     * Every style-rule selector in cascade order, read once per publish with
+     * its class count, plus an index from class token to the selectors naming
+     * it. Specificity is weighed lazily by foldPreservesCascade().
      *
-     * @return array{selectors:list<array{0:string,1:?int,2:int}>,tokens:array<string,list<int>>,weights:array<int,int>,unknown:int}
+     * @param list<string> $sheets
+     * @return array{selectors:list<array{0:string,1:int}>,tokens:array<string,list<int>>,weights:array<int,?int>,histogram?:array<int,int>,unknown?:int}
      */
-    private static function cascadeIndex(string $css): array
+    private static function cascadeIndex(array $sheets): array
     {
-        $index = array('selectors' => array(), 'tokens' => array(), 'weights' => array(), 'unknown' => 0);
+        $index = array('selectors' => array(), 'tokens' => array(), 'weights' => array());
         $prelude = '';
-        foreach (self::cssPieces($css) as $piece) {
+        foreach ($sheets as $sheet) foreach (self::cssPieces($sheet) as $piece) {
             if ('{' === $piece) {
                 if (!str_starts_with(ltrim($prelude), '@')) {
                     foreach (CssValueSplitter::splitTopLevel($prelude, array(',')) as $selector) {
-                        $parsed = CssSelectorMatcher::parse(trim($selector));
-                        $weight = $parsed['supported'] ? CssSelectorMatcher::specificity($parsed) : null;
                         $id = count($index['selectors']);
                         $classes = preg_match_all(self::CLASS_SELECTOR, $selector, $matches);
-                        $index['selectors'][] = array($selector, $weight, (int) $classes);
+                        $index['selectors'][] = array($selector, (int) $classes);
                         foreach (array_unique($matches[1]) as $token) $index['tokens'][$token][] = $id;
-                        if (null === $weight) ++$index['unknown'];
-                        else $index['weights'][$weight] = ($index['weights'][$weight] ?? 0) + 1;
                     }
                 }
                 $prelude = '';
@@ -559,6 +603,24 @@ final class ClassPublisher
         return $index;
     }
 
+    /** Specificity, or null for selector syntax we cannot weigh. */
+    private static function selectorWeight(string $selector): ?int
+    {
+        $parsed = CssSelectorMatcher::parse(trim($selector));
+        return $parsed['supported'] ? CssSelectorMatcher::specificity($parsed) : null;
+    }
+
+    /**
+     * Memoized specificity of one indexed selector.
+     *
+     * @param array{selectors:list<array{0:string,1:int}>,tokens:array<string,list<int>>,weights:array<int,?int>,histogram?:array<int,int>,unknown?:int} $index
+     */
+    private static function indexedWeight(array &$index, int $id): ?int
+    {
+        if (!array_key_exists($id, $index['weights'])) $index['weights'][$id] = self::selectorWeight($index['selectors'][$id][0]);
+        return $index['weights'][$id];
+    }
+
     /**
      * A conservative cascade proof: if any selector loses weight, require its
      * ordering against every other selector to stay unchanged. Comparing even
@@ -566,38 +628,50 @@ final class ClassPublisher
      * about runtime state, shorthand expansion, layers or stylesheet order.
      * Unknown selector syntax vetoes a specificity-changing fold, not publishing.
      *
-     * Only selectors naming a mapped token are renamed and re-read; every
-     * other selector keeps its weight by construction. Pairwise ordering holds
-     * exactly when before-weight -> after-weight is a strictly increasing
-     * function, which one sort over the distinct pairs checks.
+     * A selector naming none of the folded classes keeps its text and weight,
+     * so only those the token index names are renamed and re-read. Pairwise
+     * ordering holds exactly when before-weight -> after-weight is a strictly
+     * increasing function, which one sort over the distinct pairs checks.
      *
-     * @param array{selectors:list<array{0:string,1:?int,2:int}>,tokens:array<string,list<int>>,weights:array<int,int>,unknown:int} $index
+     * @param array{selectors:list<array{0:string,1:int}>,tokens:array<string,list<int>>,weights:array<int,?int>,histogram?:array<int,int>,unknown?:int} $index
      * @param array<string,string> $map
      */
-    private static function foldPreservesCascade(array $index, array $map): bool
+    private static function foldPreservesCascade(array &$index, array $map): bool
     {
         $touched = array();
         foreach ($map as $token => $_) foreach ($index['tokens'][$token] ?? array() as $id) $touched[$id] = true;
-        $weights = $index['weights'];
-        $pairs = array();
+        $renamed = array();
         $changed = false;
-        $unknown = $index['unknown'] > 0;
         foreach ($touched as $id => $_) {
-            [$selector, $before, $classes] = $index['selectors'][$id];
+            [$selector, $classes] = $index['selectors'][$id];
             ++self::$cascadeEvaluations;
             $after = self::renamedPrelude($selector, $map);
-            $afterParsed = CssSelectorMatcher::parse(trim($after));
-            $afterWeight = null !== $before && $afterParsed['supported'] ? CssSelectorMatcher::specificity($afterParsed) : null;
-            if (null === $afterWeight) {
-                $unknown = true;
-            } else {
-                --$weights[$before];
-                $pairs[$before . ':' . $afterWeight] = array($before, $afterWeight);
-            }
+            if ($after === $selector) continue;
+            $before = self::indexedWeight($index, $id);
+            $afterWeight = null === $before ? null : self::selectorWeight($after);
+            $renamed[$id] = array($before, $afterWeight);
             if (preg_match_all(self::CLASS_SELECTOR, $after) < $classes && (null === $afterWeight || $before !== $afterWeight)) $changed = true;
         }
         if (!$changed) return true;
-        if ($unknown) return false;
+        if (!isset($index['histogram'], $index['unknown'])) {
+            $histogram = array();
+            $unknown = 0;
+            foreach ($index['selectors'] as $id => $_) {
+                $weight = self::indexedWeight($index, $id);
+                if (null === $weight) ++$unknown;
+                else $histogram[$weight] = ($histogram[$weight] ?? 0) + 1;
+            }
+            $index['histogram'] = $histogram;
+            $index['unknown'] = $unknown;
+        }
+        if ($index['unknown'] > 0) return false;
+        $weights = $index['histogram'];
+        $pairs = array();
+        foreach ($renamed as [$before, $afterWeight]) {
+            if (null === $before || null === $afterWeight) return false;
+            --$weights[$before];
+            $pairs[$before . ':' . $afterWeight] = array($before, $afterWeight);
+        }
         foreach ($weights as $weight => $count) if ($count > 0) $pairs[$weight . ':' . $weight] = array($weight, $weight);
         usort($pairs, static fn (array $a, array $b): int => array($a[0], $a[1]) <=> array($b[0], $b[1]));
         for ($i = 1, $count = count($pairs); $i < $count; ++$i) {
@@ -623,14 +697,16 @@ final class ClassPublisher
      */
     private static function renamedPrelude(string $prelude, array $map): string
     {
-        $pieces = preg_split('~(/\\*.*?\\*/|"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'|\\[[^\\]]*\\]|[\\s>+\~,()]+)~s', $prelude, -1, PREG_SPLIT_DELIM_CAPTURE) ?: array();
+        // An escape is one opaque unit: `\"` opens no string and `\(` no boundary.
+        $pieces = preg_split('~(\\\\[\\s\\S]|/\\*.*?\\*/|"(?:[^"\\\\]++|\\\\.)*+"|\'(?:[^\'\\\\]++|\\\\.)*+\'|\\[[^\\]]*\\]|[\\s>+\~,()]+)~s', $prelude, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if (false === $pieces) throw new InvalidArgumentException('A selector could not be read to publish its classes.');
         $seen = array();
         $result = '';
         foreach ($pieces as $piece) {
             if (1 === preg_match('/^[\\s>+~,()]/', $piece)) {
                 $seen = array();
                 $result .= $piece;
-            } elseif (str_starts_with($piece, '/*') || in_array($piece[0] ?? '', array('"', "'", '['), true)) {
+            } elseif (str_starts_with($piece, '/*') || in_array($piece[0] ?? '', array('"', "'", '[', '\\'), true)) {
                 $result .= $piece;
             } else {
                 $result .= preg_replace_callback(self::CLASS_SELECTOR, static function (array $match) use ($map, &$seen): string {
@@ -680,31 +756,36 @@ final class ClassPublisher
         return $published . $prelude;
     }
 
-    /** @return array<string,true> Every class a rule prelude in `$css` names. */
-    private static function selectorClasses(string $css): array
+    /**
+     * @param list<string> $sheets
+     * @return array<string,true> Every class a rule prelude in `$sheets` names, outside its strings and comments.
+     */
+    private static function selectorClasses(array $sheets): array
     {
         $classes = array();
         $prelude = '';
-        foreach (self::cssPieces($css) as $piece) {
+        foreach ($sheets as $sheet) foreach (self::cssPieces($sheet) as $piece) {
             if ('{' === $piece) {
-                $stripped = (string) preg_replace('~/\*.*?\*/|"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'~s', '', $prelude);
-                if (preg_match_all(self::CLASS_SELECTOR, $stripped, $matches)) foreach ($matches[1] as $class) $classes[$class] = true;
+                if (preg_match_all(self::CLASS_SELECTOR, $prelude, $matches)) foreach ($matches[1] as $class) $classes[$class] = true;
                 $prelude = '';
             } elseif ('}' === $piece || ';' === $piece) {
                 $prelude = '';
-            } else {
+            } elseif (!self::isOpaquePiece($piece)) {
                 $prelude .= $piece;
             }
         }
         return $classes;
     }
 
-    /** @return array<string,true> Every specificity shim a rule prelude in `$css` names, as a class, type or id. */
-    private static function selectorShims(string $css): array
+    /**
+     * @param list<string> $sheets
+     * @return array<string,true> Every specificity shim a rule prelude in `$sheets` names, as a class, type or id.
+     */
+    private static function selectorShims(array $sheets): array
     {
         $shims = array();
         $prelude = '';
-        foreach (self::cssPieces($css) as $piece) {
+        foreach ($sheets as $sheet) foreach (self::cssPieces($sheet) as $piece) {
             if ('{' === $piece) {
                 if (preg_match_all(self::shimPattern(), $prelude, $matches)) foreach ($matches[0] as $shim) $shims[$shim] = true;
                 $prelude = '';
@@ -722,10 +803,49 @@ final class ClassPublisher
         return '/(?<![A-Za-z0-9_-])' . EngineMarker::specificityPatternBody() . '(?![A-Za-z0-9_-])/';
     }
 
-    /** @return list<string> Text, comments, strings and structural characters, in order. */
+    /**
+     * Text, comments, strings and structural characters, in order; the pieces
+     * concatenate to `$css`. CSS lexes them, so an escape outside a string
+     * (`[data-a=\"b\"]`, `.a\{b`) is text and never opens a string or a
+     * block, and no piece's length is bounded by a regex stack.
+     *
+     * @return list<string>
+     */
     private static function cssPieces(string $css): array
     {
-        return preg_split('~(/\*.*?(?:\*/|$)|"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'|[{};])~s', $css, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY) ?: array();
+        $pieces = array();
+        $state = CssSyntaxScanner::state();
+        $length = strlen($css);
+        $start = 0;
+        for ($offset = 0; $offset < $length;) {
+            $offset = CssSyntaxScanner::inertEnd($css, $offset, $state, '{};');
+            if ($offset >= $length) break;
+            $character = $css[$offset];
+            $inert = '' !== $state['quote'] || $state['comment'];
+            if (!$inert && !$state['url'] && ('{' === $character || '}' === $character || ';' === $character)) {
+                if ($offset > $start) $pieces[] = substr($css, $start, $offset - $start);
+                $pieces[] = $character;
+                $start = ++$offset;
+                continue;
+            }
+            if (!$inert && !$state['url'] && ('"' === $character || "'" === $character || ('/' === $character && '*' === ($css[$offset + 1] ?? '')))) {
+                if ($offset > $start) $pieces[] = substr($css, $start, $offset - $start);
+                $start = $offset;
+            }
+            $offset = CssSyntaxScanner::consume($css, $offset, $state) ?? $offset + 1;
+            if ($inert && '' === $state['quote'] && !$state['comment']) {
+                $pieces[] = substr($css, $start, $offset - $start);
+                $start = $offset;
+            }
+        }
+        if ($start < $length) $pieces[] = substr($css, $start);
+        return $pieces;
+    }
+
+    /** Whether a cssPieces() piece is a string or a comment. */
+    private static function isOpaquePiece(string $piece): bool
+    {
+        return '"' === $piece[0] || "'" === $piece[0] || str_starts_with($piece, '/*');
     }
 
     private static function themeJson(mixed $write): ?object

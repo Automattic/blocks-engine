@@ -24,7 +24,7 @@ final class IntrinsicVisualMediaHeight
             $family = ResponsivePropertyFamily::of($property);
             if ( array() !== $this->sourceStyleResolutionState->conditionalRules()
                 && $this->styleResolver->hasConditionalStyleFamily($element, $family)
-                && ! $this->styleResolver->inlineOwnsResponsiveProperty($property, $family, $inline)
+                && ! $this->styleResolver->inlineStyle()->inlineOwnsResponsiveProperty($property, $family, $inline)
             ) {
                 continue;
             }
@@ -41,7 +41,7 @@ final class IntrinsicVisualMediaHeight
             return $attrs;
         }
 
-        $carrier = $this->styleResolver->inlineGeometryClassName(
+        $carrier = $this->styleResolver->inlineStyle()->inlineGeometryClassName(
             $element,
             array(),
             array_keys($geometry),

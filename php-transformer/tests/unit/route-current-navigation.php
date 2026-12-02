@@ -65,6 +65,21 @@ $aboutPart = (string) $part->invoke(null, $headerOf($about));
 $booksPart = (string) $part->invoke(null, $headerOf($books));
 $assert(! str_contains($aboutPart, 'is-on') && ! str_contains($booksPart, 'is-on'), 'the shared part does not freeze one page\'s selected classes', $aboutPart);
 
+// The resting peer is the most common item. A current item keeps classes
+// another item rests in; a class only the current item drops is route state.
+foreach (array(
+    'own classes beside wider peers' => static fn (string $label, bool $current): string => in_array($label, array( 'Servers', 'Storage' ), true) ? 'wide item' : 'item',
+    'a class the current item drops' => static fn (string $label, bool $current): string => $current ? 'link' : 'link inactive',
+) as $case => $class) {
+    $identities = array();
+    foreach (array( 'index' => '/', 'contact/index' => '/contact/', 'policies/index' => null ) as $path => $served) {
+        $items = '';
+        foreach (array( 'Home' => '/', 'Servers' => '/servers/', 'Storage' => '/storage/', 'Contact' => '/contact/' ) as $label => $href) $items .= '<li class="' . $class($label, $href === $served) . '"><a href="' . $href . '">' . $label . '</a></li>';
+        $identities[] = $identity->invoke(null, $headerOf((string) (( new HtmlTransformer() )->transform('<header><nav><ul>' . $items . '</ul></nav></header><main><p>Body</p></main>', array( 'source' => 'website/' . $path . '.html' ))->toArray()['serialized_blocks'] ?? '')));
+    }
+    $assert(1 === count(array_unique($identities)), 'every route shares one menu identity: ' . $case, implode("\n", array_unique($identities)));
+}
+
 // Exercise the emitted runtime, including the importer seam for non-page
 // documents. The native page route deliberately disagrees with the filter.
 // The source has a submenu, so the submenu item pass is emitted too.
@@ -94,6 +109,7 @@ function get_queried_object_id(): int { return 42; }
 function is_front_page(): bool { return false; }
 function get_post_type(int $id): string { global $navigationPostType; return $navigationPostType; }
 function get_page_uri(int $id): string { return 'unrelated-page'; }
+function get_permalink(int $id): string { global $navigationPermalink; return $navigationPermalink; }
 function apply_filters(string $hook, mixed $value, mixed ...$args): mixed {
     global $navigationServed, $navigationFilterCalls;
     if ('blocks_engine_served_route' !== $hook) return $value;
@@ -112,7 +128,14 @@ foreach (array(
     // Section links on a one-page site target part of the page, not the page.
     array('/', array('/', '/#about', '/#contact'), '/', false),
     array('/about', array('/#about', '/about/#team'), null, false),
-) as [$navigationServed, $urls, $expected, $ancestor]) {
+    // A link to the document's own permalink is current even when the served
+    // route names its source route (an imported product's breadcrumb).
+    array('/accessories/sticker', array('/', '/accessories/', '/product/sticker/'), '/product/sticker/', false),
+    array(null, array('/', '/product/sticker/'), '/product/sticker/', false),
+    // A plain permalink (/?page_id=42) is not the site root.
+    array('/day-1', array('/', '/day-13'), null, false, 'https://example.test/?page_id=42'),
+) as $row) {
+    [$navigationServed, $urls, $expected, $ancestor, $navigationPermalink] = $row + array(4 => 'https://example.test/product/sticker/');
     foreach (array('product', 'page') as $navigationPostType) {
         foreach (array('navigation-link', 'navigation-submenu') as $itemType) {
             $navigationFilterCalls = array();
