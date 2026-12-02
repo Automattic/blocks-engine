@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Css\UnreachableSelectorPruner;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CaptureReplayScripts;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\CssUrlRewriter;
@@ -36,6 +37,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssStylesheetChunk
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedGlyphColor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\MonochromeGlyphColor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ImageUrlResolver;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\DeterministicRowDeduplicator;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
@@ -283,7 +285,7 @@ final class ArtifactCompiler
      */
     private function sourceHasPurchaseAffordance(array $files): bool
     {
-        return $this->sourceHasPurchaseAffordance ??= \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer::sourceHasPurchaseAffordance($files);
+        return $this->sourceHasPurchaseAffordance ??= \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer::sourceHasPurchaseAffordance($files, static fn (string $path): array => self::boxTreeForSource($files, $path));
     }
 
     private function compileArtifact(array $artifact): TransformerResult
@@ -445,6 +447,7 @@ final class ArtifactCompiler
         $runtimeEntityRecords = array();
         $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->cartLinkRuntimeDeclarations($normalized['runtime_declarations'], $allDiagnostics, $entryPath);
         $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->runtimeDeclarationsFromFallbacks($normalized['runtime_declarations'], $allFallbacks, $entryPath, $normalized['files'], fn (): bool => $this->sourceHasPurchaseAffordance($normalized['files']), $runtimeDeclarationDiagnostics, $runtimeEntityRecords);
+        $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->withoutCartLinksInsideCartScopes($normalized['runtime_declarations'], $runtimeEntityRecords, $runtimeDeclarationDiagnostics);
         // Internal fallback markers are consumed above and never part of the
         // published contract. Ambiguous description candidates were used to
         // build the unrepresented-text diagnostic; remove them from findings
@@ -1442,6 +1445,7 @@ final class ArtifactCompiler
             // a rule it left unprojected would bypass the page's projection.
             'project_only_matched_author_rules' => 'artifact-shared-shell' === $sourceScope,
             'layout_geometry_proof'      => $this->layoutGeometryProofForSource($files, $sourcePath),
+            'box_tree'                   => self::boxTreeForSource($files, $sourcePath),
         ));
         $blockCompilationOutput = $result->blockCompilationOutput;
         if (!$blockCompilationOutput instanceof BlockCompilationOutput) {
@@ -1480,6 +1484,43 @@ final class ArtifactCompiler
             'document_root_markers' => $blockCompilationOutput->documentRootMarkers,
             'design_usage' => $blockCompilationOutput->designUsage,
         );
+    }
+
+    /**
+     * The route's box-tree evidence for wrapper folds and the purchase-affordance
+     * visibility check (ADR 0006): the `box-tree/**.json` sidecar whose
+     * `source_path` names this document and whose
+     * `source_hash` is the SHA-256 of the document's original artifact
+     * bytes. That digest is taken once, at intake, before any normalizer or
+     * projector re-serializes the document ({@see BoxTree::INTAKE_HASH_FIELD});
+     * the bytes compiled here may differ, but node ids are attributes and
+     * survive, and an element a projector creates has no id and stays
+     * load-bearing. v2 and v3 sidecars read through {@see BoxTree::read()}.
+     * Missing, stale, ambiguous or malformed evidence yields none, and the
+     * route converts as without it.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @return array<string, mixed>
+     */
+    private static function boxTreeForSource(array $files, string $sourcePath): array
+    {
+        $intakeHash = null;
+        foreach ($files as $file) {
+            if ($sourcePath === ($file['path'] ?? null) && 'html' === ($file['kind'] ?? null)) $intakeHash = $file[BoxTree::INTAKE_HASH_FIELD] ?? null;
+        }
+        if (!is_string($intakeHash) || '' === $intakeHash) return array();
+        $found = array();
+        foreach ($files as $file) {
+            if (!BoxTree::isSidecarPath((string) ($file['path'] ?? '')) || !is_string($file['content'] ?? null)) continue;
+            if (strlen($file['content']) > BoxTree::MAX_BYTES) continue;
+            // Read the binding before decoding the whole tree.
+            if (!str_contains($file['content'], $intakeHash) && !str_contains($file['content'], strtoupper($intakeHash))) continue;
+            $tree = BoxTree::read(json_decode($file['content'], true));
+            if (null === $tree || $sourcePath !== ($tree['source_path'] ?? null)) continue;
+            if (!is_string($tree['source_hash'] ?? null) || !hash_equals($intakeHash, strtolower($tree['source_hash']))) continue;
+            $found[] = $tree;
+        }
+        return 1 === count($found) ? $found[0] : array();
     }
 
     private function layoutGeometryProofForSource(array $files, string $sourcePath): array
@@ -2308,8 +2349,9 @@ final class ArtifactCompiler
             if ('css' === ($file['kind'] ?? '')) $stylesheets[] = $content;
             if ('html' === ($file['kind'] ?? '') && '' !== $content) {
                 // DOM extraction avoids PCRE limits on large inline sheets.
-                $document = new \DOMDocument();
-                @$document->loadHTML($content);
+                // Intake already decoded the document to UTF-8, so a stale
+                // `<meta charset>` must not re-decode it.
+                $document = HtmlSerialization::parseDocument($content);
                 foreach ($document->getElementsByTagName('style') as $style) $stylesheets[] = $style->textContent;
             }
         }
@@ -2325,6 +2367,10 @@ final class ArtifactCompiler
      * Every class and id a document root of the site can carry: the captured
      * roots' own, and any name a script could add at runtime, so route
      * scoping never forks an arm into a root alternative no root matches.
+     * A capture report describes the source as measured (box trees, captured
+     * component markup, geometry): it names every element's classes but adds
+     * none to a root at runtime. Only the scroll-state report (replayed as
+     * class toggles) and the receipt (its document scope classes) may name one.
      *
      * @param array<int, array<string, mixed>> $files
      * @return array<string, true>
@@ -2335,12 +2381,7 @@ final class ArtifactCompiler
         $collect = static function (string $text) use (&$tokens): void {
             if (preg_match_all('/[\w-]+/', $text, $matches)) foreach ($matches[0] as $token) $tokens[$token] = true;
         };
-        foreach ($files as $file) {
-            if ('css' === ($file['kind'] ?? '')) continue;
-            if (is_array($file['metadata'] ?? null) && array() !== $file['metadata']) $collect((string) json_encode($file['metadata']));
-            $text = $file['content'] ?? (is_string($file['content_base64'] ?? null) ? base64_decode($file['content_base64'], true) : null);
-            if (!is_string($text) || '' === $text) continue;
-            if ('html' !== ($file['kind'] ?? '')) { $collect($text); continue; }
+        $collectHtml = static function (string $text) use ($collect): void {
             $root = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentRootContext::metadataFromHtml($text)['root_attributes'];
             $collect((string) ($root['class'] ?? '') . ' ' . (string) ($root['id'] ?? ''));
             // Inline scripts and handlers can add root classes at runtime.
@@ -2352,6 +2393,25 @@ final class ArtifactCompiler
                 $offset = $close;
             }
             if (preg_match_all('/\son[a-z]+\s*=\s*("[^"]*"|\'[^\']*\')/i', $text, $handlers)) foreach ($handlers[1] as $handler) $collect($handler);
+        };
+        foreach ($files as $file) {
+            if ('css' === ($file['kind'] ?? '')) continue;
+            if (ArtifactNormalizer::CAPTURE_REPORT_ROLE === ($file['role'] ?? null) && !in_array($file['path'] ?? null, array('scroll-states.json', 'capture-receipt.json'), true)) continue;
+            $metadata = $file['metadata'] ?? null;
+            if (is_array($metadata) && array() !== $metadata) {
+                // Resolved includes are markup inlined into the document: read
+                // them as markup, so only their scripts and handlers count.
+                $includes = $metadata['compilation']['html_include_sources'] ?? null;
+                if (is_array($includes)) {
+                    unset($metadata['compilation']['html_include_sources']);
+                    foreach ($includes as $include) if (is_string($include)) $collectHtml($include);
+                }
+                $collect((string) json_encode($metadata));
+            }
+            $text = $file['content'] ?? (is_string($file['content_base64'] ?? null) ? base64_decode($file['content_base64'], true) : null);
+            if (!is_string($text) || '' === $text) continue;
+            if ('html' !== ($file['kind'] ?? '')) { $collect($text); continue; }
+            $collectHtml($text);
         }
         return $tokens;
     }
@@ -3210,6 +3270,7 @@ final class ArtifactCompiler
         $metadata = array();
         $capturedGlyphPaths = $this->capturedGlyphAssetPaths($html, $sourcePath, $files);
         $candidates = $this->fileIndex->isIndexed() ? $this->fileIndex->imageFiles() : $files;
+        $boxFillOriginals = $this->capturedBoxFillOriginals($files, $candidates);
         foreach ( $candidates as $file ) {
             if ( ArtifactFileIndex::isMaterializedHtmlDocument($file) ) {
                 continue;
@@ -3236,6 +3297,9 @@ final class ArtifactCompiler
             }
             if ( $glyph['undecodable'] ) {
                 $asset['glyph_color_undecodable'] = true;
+            }
+            if ( isset($boxFillOriginals[$path]) ) {
+                $asset['box_fill_original'] = $boxFillOriginals[$path];
             }
 
             foreach ( $this->assetLookupKeysForSource($path, $sourcePath) as $key ) {
@@ -3339,6 +3403,45 @@ final class ArtifactCompiler
     /**
      * @return array<int, string>
      */
+    /**
+     * Captured box fill renditions whose original the capture also exported:
+     * rendition artifact path => original artifact path. A capture localizes
+     * media references, so the `<original>/v1/fill/w_W,h_H,al_c,...` source URL
+     * survives only in the receipt's asset records.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @param array<int, array<string, mixed>> $images
+     * @return array<string, string>
+     */
+    private function capturedBoxFillOriginals(array $files, array $images): array
+    {
+        $assets = CaptureReceiptReport::read($files)['assets'] ?? null;
+        if ( ! is_array($assets) ) {
+            return array();
+        }
+        $imagePaths = array();
+        foreach ( $images as $image ) {
+            if ( is_string($image['path'] ?? null) && str_starts_with((string) ($image['mime_type'] ?? ''), 'image/') ) {
+                $imagePaths[$image['path']] = true;
+            }
+        }
+        $pathBySource = array();
+        foreach ( $assets as $asset ) {
+            if ( is_array($asset) && is_string($asset['path'] ?? null) && is_string($asset['source_url'] ?? null) && isset($imagePaths[$asset['path']]) ) {
+                $pathBySource[$asset['source_url']] = $asset['path'];
+            }
+        }
+        $originals = array();
+        foreach ( $pathBySource as $source => $path ) {
+            $original = $pathBySource[ImageUrlResolver::boxFillOriginal($source)] ?? null;
+            if ( null !== $original && $original !== $path ) {
+                $originals[$path] = $original;
+            }
+        }
+
+        return $originals;
+    }
+
     private function assetLookupKeysForSource(string $assetPath, string $sourcePath): array
     {
         $keys = array($assetPath, '/' . $assetPath);
@@ -3981,6 +4084,7 @@ final class ArtifactCompiler
                     'value'       => $reference['value'] ?? '',
                     'url'         => $reference['url'] ?? '',
                     'context'     => $reference['context'] ?? '',
+                    'rel'         => $reference['rel'] ?? '',
                 ),
                 static fn (mixed $value): bool => '' !== $value
             );

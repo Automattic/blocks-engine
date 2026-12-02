@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactNormalizer;
 
 $failures = 0;
@@ -102,6 +103,75 @@ $assert("<pre>one\ntwo\nthree\n</pre>\n" === $htmlResult['files'][0]['content'],
 $htmlAgain = $normalizer->normalize(array('files' => $htmlResult['files']));
 $assert($htmlResult['files'] === $htmlAgain['files'], 'Normalized HTML bytes and provenance are idempotent.');
 $assert($htmlResult['source_hash'] === $htmlAgain['source_hash'], 'Normalized HTML source identity is stable.');
+
+// Text artifacts are decoded to UTF-8 once, at intake: valid UTF-8 passes
+// byte-identical, a declared encoding (meta charset, @charset, BOM) is
+// honoured, undeclared non-UTF-8 bytes are Windows-1252, binary is untouched.
+$png = "\x89PNG\r\n\x1A\n\0\0\0\rIHDR\xE9\xFF";
+$cases = array(
+    'latin-1 linked css' => array(
+        'files' => array('index.html' => '<!doctype html><html><head><title>T</title><link rel="stylesheet" href="s.css"></head><body><main><h1>Hi</h1></main></body></html>', 's.css' => "/* caf\xE9 */ h1{color:red;font-family:'Caf\xE9'}"),
+        'intake' => array('s.css' => "/* café */ h1{color:red;font-family:'Café'}"),
+        'output' => "'Café'",
+    ),
+    'latin-1 linked js' => array(
+        'files' => array('index.html' => '<!doctype html><html><head><title>T</title><script src="a.js"></script></head><body><main><h1>Hi</h1><button onclick="go()">x</button></main></body></html>', 'a.js' => "function go(){alert('caf\xE9')}"),
+        'intake' => array('a.js' => "function go(){alert('café')}"),
+        'output' => "alert('café')",
+    ),
+    'undeclared latin-1 html' => array(
+        'files' => array('index.html' => "<!doctype html><html><head><title>T</title></head><body><main><h1>Caf\xE9</h1><p>na\xEFve \x93q\x94</p><script>var s='\xE9';</script></main></body></html>"),
+        'intake' => array('index.html' => "<!doctype html><html><head><title>T</title></head><body><main><h1>Café</h1><p>naïve “q”</p><script>var s='é';</script></main></body></html>"),
+        'output' => 'Café',
+    ),
+    'meta charset html' => array(
+        'files' => array('index.html' => "<!doctype html><html><head><meta charset=\"iso-8859-1\"><title>T</title></head><body><main><h1>Caf\xE9</h1><form action=\"/x\"><input name=\"q\" value=\"\xE9\"></form></main></body></html>"),
+        'intake' => array('index.html' => "<!doctype html><html><head><meta charset=\"iso-8859-1\"><title>T</title></head><body><main><h1>Café</h1><form action=\"/x\"><input name=\"q\" value=\"é\"></form></main></body></html>"),
+        'output' => 'Café',
+    ),
+    'css charset and valid utf-8 passthrough' => array(
+        'files' => array(
+            'index.html' => "\xEF\xBB\xBF<!doctype html><html><head><title>T</title><link rel=\"stylesheet\" href=\"s.css\"></head><body><main><h1>Café</h1></main></body></html>",
+            's.css' => "@charset \"iso-8859-15\";\nh1{font-family:'\xA4'}",
+            'data.json' => "{\"name\":\"Caf\xC3\xA9\"}",
+            'u.js' => "\xFF\xFE" . mb_convert_encoding("var s='Café';", 'UTF-16LE', 'UTF-8'),
+            'logo.png' => array('content_base64' => base64_encode($png), 'mime_type' => 'image/png'),
+        ),
+        'intake' => array(
+            'index.html' => "\xEF\xBB\xBF<!doctype html><html><head><title>T</title><link rel=\"stylesheet\" href=\"s.css\"></head><body><main><h1>Café</h1></main></body></html>",
+            's.css' => "@charset \"iso-8859-15\";\nh1{font-family:'€'}",
+            'data.json' => '{"name":"Café"}',
+            'u.js' => "var s='Café';",
+        ),
+        'base64' => array('logo.png' => base64_encode($png)),
+        'output' => 'Café',
+    ),
+    // Recorded resources stay byte-owned by the capture, even text ones.
+    'svg resource keeps its bytes' => array(
+        'files' => array('index.html' => '<p>x</p>', 'icon.svg' => array('content' => "<svg><title>Caf\xE9</title></svg>", 'mime_type' => 'image/svg+xml')),
+        'intake' => array('icon.svg' => "<svg><title>Caf\xE9</title></svg>"),
+        'output' => null,
+    ),
+);
+
+foreach ($cases as $name => $case) {
+    $normalized = (new ArtifactNormalizer())->normalize(array('entrypoint' => 'index.html', 'files' => $case['files']));
+    $byPath = array_column($normalized['files'], null, 'path');
+    foreach ($case['intake'] as $path => $expected) {
+        if (($byPath[$path]['content'] ?? null) !== $expected) throw new RuntimeException("{$name}: {$path} intake content was " . bin2hex((string) ($byPath[$path]['content'] ?? '')));
+    }
+    foreach ($case['base64'] ?? array() as $path => $expected) {
+        if (($byPath[$path]['content_base64'] ?? null) !== $expected || empty($byPath[$path]['binary'])) throw new RuntimeException("{$name}: binary {$path} changed at intake.");
+    }
+
+    if (null === $case['output']) continue;
+    $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $case['files']))->toArray();
+    if (!in_array($result['status'], array('success', 'success_with_warnings'), true)) {
+        throw new RuntimeException("{$name}: status {$result['status']}: " . json_encode(array_column($result['diagnostics'] ?? array(), 'message', 'code'), JSON_INVALID_UTF8_SUBSTITUTE));
+    }
+    $json = json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    if (!str_contains($json, $case['output'])) throw new RuntimeException("{$name}: output lost {$case['output']}.");
+}
 
 if ( $failures > 0 ) {
     fwrite(STDERR, sprintf('artifact-normalizer-idempotence: %d passed, %d failed%s', $passes, $failures, PHP_EOL));

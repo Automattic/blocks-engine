@@ -89,7 +89,17 @@ final class QuotePattern implements PatternRecognizerInterface
         $citation = $quotes->citationFromElement($element);
         $value = $quotes->quotationContent($element, SourceDom::innerHtmlWithoutTags($element, array( 'cite', 'footer' )));
         if ( ! $this->runtime->hasVisibleText($value) ) {
-            return null;
+            // Hand-made pages indent images with a bare blockquote. Keep the
+            // lowered children; only a blockquote that lowers to nothing is dropped.
+            $fallbacks = array();
+            $innerBlocks = $converter->childrenWithoutTags($element, $fallbacks, array( 'cite', 'footer' ));
+            if ( array() === $innerBlocks ) {
+                return null;
+            }
+            return new PatternRecognitionResult(
+                $this->createBlock->createBlock('core/quote', $context->presentationAttributes($element), $innerBlocks, $element),
+                $fallbacks
+            );
         }
 
         $createBlock = $this->createBlock->createBlock(...);
@@ -194,12 +204,17 @@ final class QuotePattern implements PatternRecognizerInterface
         }
         $quoteChildren = $this->phrasingQuoteChildren($blockquote, $value, $context, $quotes);
         if ( array() !== $quoteChildren ) {
-            // Only transfer text presentation: the consumed blockquote's box
-            // (especially margins) must not become the synthetic paragraph's box.
+            // Preserve authored spacing on the existing carrier, not an extra
+            // RichText element. Keep the synthetic class to neutralize theme
+            // paragraph defaults where the source has no authored margins.
+            $spacing = $quotes->figureQuotationSpacing($blockquote);
             $quoteChildren[0] = $createBlock('core/paragraph', array(
                 'content' => $value,
-                'className' => 'blocks-engine-synthetic-paragraph',
-                'style' => array('typography' => $quotes->figureQuotationTypography($blockquote)),
+                'className' => 'blocks-engine-synthetic-paragraph' . (array() !== $spacing ? ' blocks-engine-source-box-paragraph' : ''),
+                'style' => array_filter(array(
+                    'typography' => $quotes->figureQuotationTypography($blockquote),
+                    'spacing' => $spacing,
+                )),
             ));
         }
         $innerBlocks = array_merge($innerBlocks, $quoteChildren);

@@ -212,7 +212,8 @@ final class EmptyElementFootprint
     /**
      * An empty element that clears floats still sizes its block container.
      * `clear` is outside the source-style allow-list, so it resolves from the
-     * author analysis, which keeps every declaration.
+     * author analysis, which keeps every declaration, the element's inline
+     * style included (#7649).
      */
     private function hasFlowClear(DOMElement $element): bool
     {

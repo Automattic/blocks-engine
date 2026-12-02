@@ -11,7 +11,22 @@ final class CapturedInteractionReport
     /** Keep a bounded cache across projector instances and repeated route work. */
     private static array $cache = array();
 
+    /** Same four-entry bound as decoding; keys retain hashes, not page HTML. */
+    private static array $resolvedCache = array();
+
     public static function read(array $files): ?array
+    {
+        $report = self::decoded($files);
+        if (!self::valid($report)) return $report;
+        $key = CapturedComponentStates::inputKey($report, $files);
+        if (array_key_exists($key, self::$resolvedCache)) return self::$resolvedCache[$key];
+        $report = CapturedComponentStates::shareEvidence($report, $files);
+        self::cleanMarkup($report);
+        if (4 <= count(self::$resolvedCache)) array_shift(self::$resolvedCache);
+        return self::$resolvedCache[$key] = $report;
+    }
+
+    private static function decoded(array $files): ?array
     {
         foreach ($files as $file) {
             if (!is_string($file['path'] ?? null) || 'interaction-states.json' !== basename($file['path'])) continue;
@@ -22,15 +37,7 @@ final class CapturedInteractionReport
                 if (4 <= count(self::$cache)) array_shift(self::$cache);
                 self::$cache[$key] = self::decode($content);
             }
-            $report = CapturedComponentStates::shareEvidence(self::$cache[$key], $files);
-            if (self::valid($report)) {
-                foreach ($report['pages'] as &$page) {
-                    if (!is_array($page) || !is_string($page['sourceUrl'] ?? null) || !is_array($page['components'] ?? null)) continue;
-                    $page['components'] = CapturedStateUrls::rebase($page['components'], $page['sourceUrl']);
-                }
-                unset($page);
-            }
-            return $report;
+            return self::$cache[$key];
         }
         return null;
     }
@@ -42,9 +49,10 @@ final class CapturedInteractionReport
             && is_array($report['pages'] ?? null);
     }
 
+    /** Reader warnings depend only on decode/reference expansion, never on shared HTML evidence. */
     public static function diagnostics(array $files): array
     {
-        return array_merge(CaptureReceiptReport::diagnostics($files), self::read($files)['_reader_diagnostics'] ?? array());
+        return array_merge(CaptureReceiptReport::diagnostics($files), self::decoded($files)['_reader_diagnostics'] ?? array());
     }
 
     /** Merge projector findings, reporting the shared reader warning only once. */
@@ -61,6 +69,37 @@ final class CapturedInteractionReport
             $result[] = $diagnostic;
         }
         return $result;
+    }
+
+    /** Clean all captured HTML shards, including nested semantic evidence and snapshots.
+     * The original sidecar stays untouched; only markup consumed by projectors is cleaned.
+     */
+    private static function cleanMarkup(array &$evidence, ?string $sourceUrl = null): void
+    {
+        $sourceUrl = is_string($evidence['sourceUrl'] ?? null) ? $evidence['sourceUrl'] : $sourceUrl;
+        foreach ($evidence as $key => &$value) {
+            if (is_array($value)) {
+                self::cleanMarkup($value, $sourceUrl);
+            } elseif (is_string($key) && is_string($value) && str_ends_with(strtolower($key), 'html')) {
+                $corroborated = ($evidence[$key . 'Bytes'] ?? null) === strlen($value);
+                if (false !== stripos($value, \Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::NODE_ATTRIBUTE)) {
+                    $document = \Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization::parseFragment('<div>' . $value . '</div>');
+                    $root = $document->documentElement;
+                    if ($root instanceof \DOMElement) {
+                        \Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::removeEvidenceAttributes($root);
+                        $html = '';
+                        foreach ($root->childNodes as $child) $html .= $document->saveHTML($child);
+                        $value = $html;
+                        unset($html, $child);
+                    }
+                    unset($root, $document);
+                }
+                if (null !== $sourceUrl) $value = CapturedStateUrls::html($value, $sourceUrl);
+                // Do not turn invalid capture sizes into valid evidence during cleanup.
+                if ($corroborated) $evidence[$key . 'Bytes'] = strlen($value);
+            }
+        }
+        unset($value);
     }
 
     private static function decode(string $content): ?array

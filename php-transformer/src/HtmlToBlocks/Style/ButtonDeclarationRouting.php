@@ -166,7 +166,7 @@ final class ButtonDeclarationRouting
             }
             foreach ( $controls as $element ) {
                 $resolved = $this->styleResolver->customProperties->resolve($value, $element);
-                $rootFontSize = $this->styleResolver->documentRootFontSize($element) ?? 16.0;
+                $rootFontSize = $this->styleResolver->typography()->documentRootFontSize($element) ?? 16.0;
                 $size = CssLength::toPx($resolved, $rootFontSize);
                 if ( null === $size || ! (new ButtonStyleResolver())->heightNeedsControlBox($this->styleResolver->resolvedSourceStateDeclarations($element), $size, $rootFontSize) ) {
                     return false;

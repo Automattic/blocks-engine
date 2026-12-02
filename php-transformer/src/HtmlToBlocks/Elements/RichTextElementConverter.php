@@ -203,7 +203,7 @@ final class RichTextElementConverter implements ElementConverter
     private function presentationAttributesWithBakedFontSize(DOMElement $element): array
     {
         $attrs    = $this->presentationResolver->presentationAttributes($element);
-        $responsiveClass = $this->presentationResolver->responsiveTypographyClassName($element);
+        $responsiveClass = $this->presentationResolver->typography()->responsiveTypographyClassName($element);
         if ( '' !== $responsiveClass ) {
             unset($attrs['style']['typography']['fontSize']);
             if ( array() === ($attrs['style']['typography'] ?? null) ) {
@@ -216,7 +216,7 @@ final class RichTextElementConverter implements ElementConverter
             return $attrs;
         }
 
-        $fontSize = $this->presentationResolver->bakedTypographyFontSize($element);
+        $fontSize = $this->presentationResolver->typography()->bakedTypographyFontSize($element);
         if ( '' !== $fontSize && ! isset($attrs['style']['typography']['fontSize']) ) {
             $attrs['style']['typography']['fontSize'] = $fontSize;
         }

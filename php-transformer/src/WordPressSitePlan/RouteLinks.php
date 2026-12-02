@@ -199,16 +199,20 @@ final class RouteLinks
             $linkKeys = in_array(strtolower($match[1]), WordPressSitePlan::ROUTE_URL_BLOCKS, true) ? array('url', 'href', 'action') : array('href', 'action');
             $changed = false;
             $walk = function (array $value) use (&$walk, &$changed, $linkKeys, $origin): array {
-                // A source attribute name/value pair saves as that attribute.
-                if (is_string($value['name'] ?? null) && is_string($value['value'] ?? null) && in_array(strtolower($value['name']), array('href', 'action'), true)) {
-                    $resolved = $this->unresolvedNavigationReference($value['value'], $origin);
-                    if (null !== $resolved) {
-                        $value['value'] = html_entity_decode($resolved, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                        $changed = true;
-                    }
-                    return $value;
-                }
                 foreach ($value as $key => $item) {
+                    // A `sourceAttributes` name/value pair saves as that
+                    // attribute. Elsewhere `name`/`value` are a control's own
+                    // fields: a hidden input named "action" keeps its value.
+                    if ('sourceAttributes' === $key && is_array($item)) {
+                        foreach ($item as $index => $pair) {
+                            if (!is_array($pair) || !is_string($pair['name'] ?? null) || !is_string($pair['value'] ?? null) || !in_array(strtolower($pair['name']), array('href', 'action'), true)) continue;
+                            $resolved = $this->unresolvedNavigationReference($pair['value'], $origin);
+                            if (null === $resolved) continue;
+                            $value[$key][$index]['value'] = html_entity_decode($resolved, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                            $changed = true;
+                        }
+                        continue;
+                    }
                     if (is_array($item)) { $value[$key] = $walk($item); continue; }
                     if (!is_string($key) || !is_string($item) || !in_array(strtolower($key), $linkKeys, true)) continue;
                     $resolved = $this->unresolvedNavigationReference($item, $origin);

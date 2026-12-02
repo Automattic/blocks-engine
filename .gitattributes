@@ -1,0 +1,29 @@
+# Keep GitHub tag archives focused on the transformer distributions.
+# Directory rules omit whole trees from archives, not from checkouts.
+/.gitattributes export-ignore
+/.github export-ignore
+/.gitignore export-ignore
+/CONTRIBUTING.md export-ignore
+/docs export-ignore
+/fixtures export-ignore
+/packages export-ignore
+/scripts export-ignore
+/tests export-ignore
+*.tgz export-ignore
+
+/figma-transformer/.gitignore export-ignore
+/figma-transformer/bench export-ignore
+/figma-transformer/composer.lock export-ignore
+/figma-transformer/fixtures export-ignore
+/figma-transformer/homeboy.json export-ignore
+/figma-transformer/rigs export-ignore
+/figma-transformer/scripts export-ignore
+/figma-transformer/tests export-ignore
+
+# Preserve the consumer contracts shipped in the PHP transformer dist.
+/php-transformer/docs/* export-ignore
+/php-transformer/docs/contracts -export-ignore
+/php-transformer/AGENTS.md export-ignore
+/php-transformer/dev export-ignore
+/php-transformer/tests export-ignore
+/php-transformer/tools export-ignore

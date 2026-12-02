@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ImageLowering;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
@@ -1835,9 +1836,10 @@ JS;
     }
 
     /**
-     * Whether the source track and its items fill a sized carousel root through
-     * full percentage heights, so the inserted stage wrappers must keep that
-     * chain instead of collapsing to the slide's natural ratio.
+     * Whether the source track fills a sized carousel root through a full
+     * percentage height that its items either fill or, out of flow, leave as
+     * its only size, so the inserted stage wrappers must keep that chain
+     * instead of collapsing to the slide's natural ratio or to nothing.
      *
      * @param array<string, mixed> $geometryDeclarations
      * @param array<int, DOMElement> $items
@@ -1849,7 +1851,12 @@ JS;
             return false;
         }
         foreach ( $items as $item ) {
-            if ( '100%' !== CssValueInspector::declared($styleResolver->structuralPresentationDeclarations($item), 'height') ) {
+            $declarations = $styleResolver->structuralPresentationDeclarations($item);
+            // An out-of-flow slide adds no height to the track, so the track's
+            // percentage height is its only size, as with a filling slide.
+            if ( '100%' !== CssValueInspector::declared($declarations, 'height')
+                && ! in_array(CssValueInspector::declared($declarations, 'position'), array('absolute', 'fixed'), true)
+            ) {
                 return false;
             }
         }
@@ -3245,17 +3252,14 @@ JS;
             foreach ($ancestor->attributes as $attribute) {
                 $name = strtolower($attribute->name);
                 $value = $attribute->value;
-                if (preg_match('/^(?:id|tabindex|role|(?:data|aria)-[a-zA-Z0-9_-]+)$/D', $name)
-                    && !str_starts_with($name, 'data-wp-')
-                    && !preg_match('/(?:controller|current-context|current-styles|animation-state|controllers-bound)/i', $name)
-                    && strlen($value) <= 512
-                ) {
+                if (WrapperDecision::carouselStageWrapperAttribute($name, $value)) {
                     $attributes[$name] = $value;
                 }
             }
             $sourceGeometry = $styleResolver->sourceGeometryPresentationDeclarations($ancestor);
             $inlineStyle = $this->safeInlineStyle($styleResolver->cssDeclarationString($sourceGeometry) . ';' . SourceDom::attr($ancestor, 'style'));
-            if ('' !== $className || array() !== $attributes || '' !== $inlineStyle) {
+            // Whether the stage ancestor is restated or folded is WrapperDecision's (#7471).
+            if (WrapperDecision::carouselStageWrapper($className, $attributes, $inlineStyle)->isPreserve()) {
                 array_unshift($ancestors, array('className' => $className, 'attributes' => $attributes, 'style' => $inlineStyle));
             }
         }

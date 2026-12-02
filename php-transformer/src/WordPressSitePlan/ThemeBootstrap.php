@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
 
 /**
@@ -280,9 +281,39 @@ PHP;
     }
 
     /** @param array<int,array<string,mixed>> $assets */
-    public static function functionsPhp(array $assets, array $scripts = array(), array $parts = array(), array $tokens = array(), array $templates = array(), array $pages = array(), array $menus = array(), bool $runtimeEmoji = false, array $rootDocuments = array()): string
+    public static function functionsPhp(array $assets, array $scripts = array(), array $parts = array(), array $tokens = array(), array $templates = array(), array $pages = array(), array $menus = array(), bool $runtimeEmoji = false, array $rootDocuments = array(), array $fallbacks = array()): string
     {
-        return self::bootstrap($assets, $scripts, $parts, $tokens, $templates, $pages, $menus, $runtimeEmoji, $rootDocuments)['source'];
+        return self::bootstrap($assets, $scripts, $parts, $tokens, $templates, $pages, $menus, $runtimeEmoji, $rootDocuments, $fallbacks)['source'];
+    }
+
+    /**
+     * The asset tokens the theme resolves at render time, keyed by token, each
+     * mapped to its theme file.
+     *
+     * Pages count too: a consumer may publish a theme template from a page's
+     * canonical markup (a store's product archive keeps its asset tokens),
+     * and only this resolver turns those tokens into theme URLs on render.
+     * So do the readable blocks of the plan's fallbacks: a form provider
+     * renders them in place of the page's form, so a template published from
+     * that page carries their tokens (an inline icon kept as an image asset)
+     * even though no document references them.
+     * Map only the tokens these reference: every entry ships in functions.php
+     * and keeps its theme file reachable.
+     *
+     * @param array<int,array<string,mixed>> $tokens    The plan's reference tokens.
+     * @param array<int,array<string,mixed>> $documents Templates, parts and pages.
+     * @param array<int,mixed>               $fallbacks The plan's `quality.fallbacks`.
+     * @return array<string,string>
+     */
+    public static function templateAssetTokens(array $tokens, array $documents, array $fallbacks = array()): array
+    {
+        $markup = array_map(static fn(array $document): string => (string) ($document['canonical_block_markup'] ?? ''), $documents);
+        foreach ($fallbacks as $fallback) if (is_array($fallback) && is_array($fallback['readable_blocks'] ?? null) && array() !== $fallback['readable_blocks']) $markup[] = (string) json_encode($fallback['readable_blocks'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        $referenced = array();
+        foreach ($markup as $content) if (preg_match_all('/' . preg_quote(WordPressSitePlan::TOKEN_PREFIX, '/') . '([^}]+)\}\}/', $content, $matches)) $referenced += array_fill_keys($matches[1], true);
+        $covered = array();
+        foreach ($tokens as $token) if (isset($referenced[$token['token'] ?? null]) && is_string($token['target_path'] ?? null)) $covered[WordPressSitePlan::TOKEN_PREFIX . $token['token'] . '}}'] = $token['target_path'];
+        return $covered;
     }
 
     /**
@@ -293,7 +324,7 @@ PHP;
      * @param array<int,array<string,mixed>> $assets
      * @return array{source:string,units:list<array{hook:string,feature:string}>}
      */
-    public static function bootstrap(array $assets, array $scripts = array(), array $parts = array(), array $tokens = array(), array $templates = array(), array $pages = array(), array $menus = array(), bool $runtimeEmoji = false, array $rootDocuments = array()): array
+    public static function bootstrap(array $assets, array $scripts = array(), array $parts = array(), array $tokens = array(), array $templates = array(), array $pages = array(), array $menus = array(), bool $runtimeEmoji = false, array $rootDocuments = array(), array $fallbacks = array()): array
     {
         $units = array();
         $served = 0;
@@ -343,6 +374,10 @@ PHP;
         self::serve($lines, $served, $units, 'inline_svg_images');
         if (self::markupContains($documents, 'blocksEngineImageSelection')) {
             $lines[] = self::IMAGE_SELECTION_RENDERER;
+        }
+        // An image map is render state core/image cannot save, like a selection.
+        if (self::markupContains($documents, 'blocksEngineImageMap')) {
+            $lines[] = ImageMapRuntime::source();
         }
         self::serve($lines, $served, $units, 'image_selection');
         $iframeEmbeds = IframeEmbedRuntime::source($documents);
@@ -441,16 +476,8 @@ PHP;
             // device markers, stylesheet-set titles and disabled states.
             $lines[] = "add_filter( 'css_do_concat', static function ( \$do_concat, \$handle ) use ( \$blocks_engine_stylesheet_attributes ) { return isset( \$blocks_engine_stylesheet_attributes[ \$handle ] ) ? false : \$do_concat; }, 10, 2 );";
         }
-        // Pages count too: a consumer may publish a theme template from a page's
-        // canonical markup (a store's product archive keeps its asset tokens),
-        // and only this resolver turns those tokens into theme URLs on render.
-        // Map only the tokens those documents reference: every entry ships in
-        // functions.php and keeps its theme file reachable.
         self::serve($lines, $served, $units, 'stylesheet_attributes');
-        $referenced = array();
-        foreach ($documents as $document) if (preg_match_all('/' . preg_quote(WordPressSitePlan::TOKEN_PREFIX, '/') . '([^}]+)\}\}/', (string) ($document['canonical_block_markup'] ?? ''), $matches)) $referenced += array_fill_keys($matches[1], true);
-        $templateAssetTokens = array();
-        foreach ($tokens as $token) if (isset($referenced[$token['token'] ?? null]) && is_string($token['target_path'] ?? null)) $templateAssetTokens[WordPressSitePlan::TOKEN_PREFIX . $token['token'] . '}}'] = $token['target_path'];
+        $templateAssetTokens = self::templateAssetTokens($tokens, $documents, $fallbacks);
         if (array() !== $templateAssetTokens) {
             $lines[] = '$blocks_engine_template_asset_tokens = ' . var_export($templateAssetTokens, true) . ';';
             $lines[] = '$blocks_engine_template_attachment_ids = array();';
@@ -494,21 +521,22 @@ PHP;
         }
         if (array() !== $editorStyles) {
             // Files and scopes own shared data; replay owns occurrence order,
-            // handles, media and fallback semantics (including repeated links).
+            // scope, template parts, handles, media and fallback semantics
+            // (including repeated links). The replay loop sets each style's
+            // scope and template parts from its entry, so a file row carries
+            // only what every occurrence of that file shares.
             $files = $fileIndices = $scopes = $scopeIndices = $replay = array();
             foreach ($editorStyles as $style) {
                 $path = $style['target_path'];
                 if (!isset($fileIndices[$path])) {
                     $fileIndices[$path] = count($files);
-                    $files[] = array_diff_key($style, array_flip(array('handle', 'scopes', 'template_part_slugs', 'media', 'fallback'))) + array('scopes' => array(), 'template_part_slugs' => array());
+                    $files[] = array_diff_key($style, array_flip(array('handle', 'scopes', 'template_part_slugs', 'media', 'fallback')));
                 }
                 $file = $fileIndices[$path];
                 $scope = $style['scopes'][0];
                 $key = serialize($scope);
                 if (!isset($scopeIndices[$key])) { $scopeIndices[$key] = count($scopes); $scopes[] = $scope; }
                 $scopeIndex = $scopeIndices[$key];
-                $files[$file]['scopes'][$scopeIndex] = $scopeIndex;
-                $files[$file]['template_part_slugs'] = array_values(array_unique(array_merge($files[$file]['template_part_slugs'], $style['template_part_slugs'])));
                 $entry = array($file, $scopeIndex, $style['handle'], $style['media'], !empty($style['fallback']), $style['template_part_slugs']);
                 foreach (array(5 => array(), 4 => false, 3 => '') as $field => $default) {
                     if ($entry[$field] !== $default) break;
@@ -524,8 +552,6 @@ PHP;
                 }
                 $replay[] = $entry;
             }
-            foreach ($files as &$file) $file['scopes'] = array_values($file['scopes']);
-            unset($file);
             $lines[] = BootstrapData::table('blocks_engine_presentation_scopes', $scopes);
             $lines[] = BootstrapData::table('blocks_engine_presentation_styles', $files);
             $lines[] = '$blocks_engine_presentation_replay = ' . BootstrapData::literal($replay) . ';';
@@ -584,6 +610,34 @@ PHP;
             $lines[] = "    return \$match[2];";
             $lines[] = "}, 10, 2 );";
             break;
+        }
+        // Captured pages share page.html with their content-owned layout. A page
+        // authored after the import, carrying no captured identity and no
+        // assigned template, renders through the new-page template instead;
+        // page-<slug> and page-<id> templates still outrank it. A captured page
+        // whose identity was not kept is still known by its captured route.
+        if (in_array(ThemeTemplates::AUTHORED_PAGE, array_column($templates, 'slug'), true)) {
+            $capturedPaths = array();
+            foreach ($pages as $page) if ('page' === ($page['post_type'] ?? 'page') && isset($page['route']['path'])) $capturedPaths[trim((string) $page['route']['path'], '/')] = true;
+            $lines[] = "add_filter( 'page_template_hierarchy', static function ( array \$templates ): array {";
+            $lines[] = "    \$id = get_queried_object_id();";
+            $lines[] = "    if ( ! \$id || '' !== get_page_template_slug( \$id ) || '' !== (string) get_post_meta( \$id, '_blocks_engine_reconciliation_identity', true ) || isset( " . BootstrapData::literal($capturedPaths) . "[ trim( (string) get_page_uri( \$id ), '/' ) ] ) ) return \$templates;";
+            $lines[] = "    \$generic = array_search( 'page.php', \$templates, true );";
+            $lines[] = "    if ( false !== \$generic ) array_splice( \$templates, \$generic, 0, array( '" . ThemeTemplates::AUTHORED_PAGE . ".php' ) );";
+            $lines[] = "    return \$templates;";
+            $lines[] = "} );";
+        }
+        // Without captured posts the theme ships no single.html: a post
+        // without an assigned template renders through the new-page template
+        // where single.html would sit; single-<type> templates still outrank it.
+        if (ThemeTemplates::authoredPageServesPosts($templates)) {
+            $lines[] = "add_filter( 'single_template_hierarchy', static function ( array \$templates ): array {";
+            $lines[] = "    \$id = get_queried_object_id();";
+            $lines[] = "    if ( ! \$id || '' !== get_page_template_slug( \$id ) ) return \$templates;";
+            $lines[] = "    \$generic = array_search( 'single.php', \$templates, true );";
+            $lines[] = "    if ( false !== \$generic ) array_splice( \$templates, \$generic, 0, array( '" . ThemeTemplates::AUTHORED_PAGE . ".php' ) );";
+            $lines[] = "    return \$templates;";
+            $lines[] = "} );";
         }
         self::serve($lines, $served, $units, 'template_frame');
         if (self::markupContains($documentsWithMenus, 'data-blocks-engine-route-state')) {
@@ -649,7 +703,12 @@ PHP;
             $lines[] = "        \$served = is_front_page() ? '/' : ( 0 !== \$document && 'page' === get_post_type( \$document ) ? '/' . trim( (string) get_page_uri( \$document ), '/' ) : null );";
             $lines[] = "        \$served = apply_filters( 'blocks_engine_served_route', \$served, \$document );";
             $lines[] = "        \$routes = array( " . implode(', ', array_map(static fn(string $source, string $route): string => var_export($source, true) . ' => ' . var_export($route, true), array_keys($currentSourceRoutes), $currentSourceRoutes)) . " );";
-            $lines[] = "        \$current = null !== \$served && ( is_array( \$sources ) ? in_array( \$served, array_map( static fn ( \$source ) => is_string( \$source ) ? ( \$routes[ \$source ] ?? null ) : null, \$sources ), true ) : '/' . trim( (string) parse_url( \$url, PHP_URL_PATH ), '/' ) === \$served );";
+            // A link to the served document's own permalink is current, as core
+            // marks a post-type link by ID; the served route may name the source
+            // route instead (an imported product), which the URL no longer carries.
+            // The query counts too: a plain permalink (/?page_id=7) is not '/'.
+            $lines[] = "        \$path = '/' . trim( (string) parse_url( \$url, PHP_URL_PATH ), '/' );";
+            $lines[] = "        \$current = is_array( \$sources ) ? null !== \$served && in_array( \$served, array_map( static fn ( \$source ) => is_string( \$source ) ? ( \$routes[ \$source ] ?? null ) : null, \$sources ), true ) : ( null !== \$served && \$path === \$served ) || ( 0 !== \$document && \$path === '/' . trim( (string) parse_url( \$permalink = (string) get_permalink( \$document ), PHP_URL_PATH ), '/' ) && (string) parse_url( \$url, PHP_URL_QUERY ) === (string) parse_url( \$permalink, PHP_URL_QUERY ) );";
             $lines[] = "    }";
             if ('navigation-submenu' === $navigationBlock) {
                 // A section parent is current while its submenu displays the
@@ -919,6 +978,9 @@ PHP;
         foreach ($assets as $index => $asset) if (!empty($asset['stylesheet_instances'])) $firstManaged = min($firstManaged, $index);
         $partTargets = array();
         foreach ($assets as $asset) foreach ($asset['stylesheet_parts'] ?? array() as $path) $partTargets[$path] = true;
+        // A route's copy of a shared sheet loads only in that sheet's place.
+        $partTargets += RouteStylesheetDeliveries::deliveryTargets($assets);
+        $byTarget = array_column($assets, null, 'target_path');
         foreach ($assets as $index => $asset) {
             // Empty CSS still owns ordered occurrences and route selection;
             // dropping it can incorrectly activate the global fallback.
@@ -931,7 +993,11 @@ PHP;
                 if (!isset($documentsBySource[$source])) continue;
                 if (!array_filter($asset['scopes'], static fn(array $scope): bool => 'global' === $scope['kind'] || ($scope['source_path'] ?? null) === $source)) continue;
                 $scope = PageStylesheets::documentScope($documentsBySource[$source]);
-                $instances[$source][] = array('asset' => $asset, 'scope' => $scope, 'route' => $source, 'condition' => self::bootstrapScopeCondition($scope, true), 'media' => $occurrence['media'], 'handle' => 'blocks-engine-instance-' . substr(hash('sha256', $asset['target_path'] . "\0" . $source . "\0" . $occurrence['order']), 0, 16), 'order' => $occurrence['order'], 'resource_order' => $index) + PageStylesheets::deviceAttributes($occurrence);
+                // The handle stays the shared sheet's occurrence; the bytes are
+                // that route's copy without other routes' gated arms.
+                $delivered = $byTarget[$asset[RouteStylesheetDeliveries::FIELD][$source] ?? ''] ?? null;
+                $instanceAsset = null === $delivered ? $asset : array_replace($asset, array_intersect_key($delivered, array_flip(array('source_path', 'target_path', 'token', 'reconciliation_identity', 'content', 'content_hash', 'size_bytes'))));
+                $instances[$source][] = array('asset' => $instanceAsset, 'scope' => $scope, 'route' => $source, 'condition' => self::bootstrapScopeCondition($scope, true), 'media' => $occurrence['media'], 'handle' => 'blocks-engine-instance-' . substr(hash('sha256', $asset['target_path'] . "\0" . $source . "\0" . $occurrence['order']), 0, 16), 'order' => $occurrence['order'], 'resource_order' => $index) + PageStylesheets::deviceAttributes($occurrence);
             }
             // A global resource without document instances already loads on
             // every view, so lending it as a frame fallback would load it twice.
@@ -962,7 +1028,6 @@ PHP;
             array_push($ordered, ...$rows);
         }
         $expanded = array();
-        $byTarget = array_column($assets, null, 'target_path');
         foreach (array_merge($ordered, $after) as $row) {
             if (!isset($row['asset']['stylesheet_parts'])) { $expanded[] = $row; continue; }
             foreach ($row['asset']['stylesheet_parts'] as $position => $path) {
@@ -1078,7 +1143,8 @@ PHP;
             $imported = false;
             foreach (ArrayField::array($asset, 'references') as $reference) {
                 if (!is_array($reference)) continue;
-                if ('link' === ($reference['element'] ?? null)) $linked = true;
+                // A preload hint fetches the sheet early but does not apply it.
+                if ('link' === ($reference['element'] ?? null) && StyleTagScanner::isStylesheetRel((string) ($reference['rel'] ?? ''))) $linked = true;
                 $importer = (string) ($reference['source_path'] ?? '');
                 if ('css-import' === ($reference['context'] ?? null) && isset($stylesheets[$importer]) && $importer !== $asset['source_path'] && self::importResolvesTo((string) ($reference['url'] ?? ''), $importer, (string) $asset['source_path'])) $imported = true;
             }

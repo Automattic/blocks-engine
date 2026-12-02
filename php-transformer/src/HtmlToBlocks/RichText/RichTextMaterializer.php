@@ -130,7 +130,7 @@ final class RichTextMaterializer implements RichTextMaterialization
     public function content(DOMElement $element, array $excludedTags = array(), bool $includeElement = false): string
     {
         $serialized = $this->styleResolver->richTextSerializationSource($element);
-        $content = $includeElement ? SourceDom::outerHtml($serialized) : (array() === $excludedTags ? SourceDom::innerHtml($serialized) : SourceDom::innerHtmlWithoutTags($serialized, $excludedTags));
+        $content = $includeElement ? SourceDom::outerHtml($serialized) : (array() === $excludedTags ? $this->innerHtml($element, $serialized) : SourceDom::innerHtmlWithoutTags($serialized, $excludedTags));
         // `<wbr>` is a void presentation hint, not editable RichText markup.
         // Browsers can serialize malformed source as a closing `</wbr>` too;
         // remove both forms so it cannot become structural HTML in a block.
@@ -239,6 +239,19 @@ final class RichTextMaterializer implements RichTextMaterialization
         }
 
         return SourceDom::innerHtml($body);
+    }
+
+    /**
+     * Inner markup for an element lowered to its own RichText value.
+     *
+     * Edge spaces are dropped as insignificant, except under a cascade that
+     * preserves spaces: there they are painted, as in a `white-space: pre`
+     * separator such as "  |  ".
+     */
+    public function innerHtml(DOMElement $element, ?DOMElement $serialized = null): string
+    {
+        $serialized ??= $element;
+        return $this->preservesInlineSpaces($element) ? SourceDom::innerHtmlPreservingWhitespace($serialized) : SourceDom::innerHtml($serialized);
     }
 
     /** A space-only run is not empty when its inherited source cascade preserves spaces. */
@@ -395,7 +408,7 @@ final class RichTextMaterializer implements RichTextMaterialization
         if ( isset($declarations['border-color']) && ! isset($declarations['border']) && ! isset($declarations['border-style']) ) {
             $declarations = array( 'border-style' => 'none' ) + $declarations;
         }
-        $declarations += $this->styleResolver->consumedInlineCustomProperties($element, $declarations);
+        $declarations += $this->styleResolver->inlineStyle()->consumedInlineCustomProperties($element, $declarations);
         if ( ! SourceDom::hasAncestorTag($element, array( 'header' )) ) {
             unset($declarations['place-items']);
             // An empty decorative inline is itself the painted box, not a
@@ -419,6 +432,54 @@ final class RichTextMaterializer implements RichTextMaterialization
         }
 
         return $declarations;
+    }
+
+    /**
+     * Source markup kept verbatim as RichText (an image caption, an inline
+     * layout carrier) whose text-bearing elements also carry their resolved
+     * text colour inline, as paragraph RichText does. A retained author class
+     * that paints text would otherwise silently override the colour control
+     * of the block holding it. Only colour moves: box, layout and other
+     * typography stay owned by the retained classes. A colour that changes
+     * with breakpoints or interaction states stays with its class rules: an
+     * inline resting value would freeze it. Format tags (`<b>`, `<em>`) are
+     * kept by name only, so RichText would drop a style they carried. A link
+     * is the core/link format, which keeps no style either: its colour stays
+     * with its class rule, as in paragraph RichText.
+     */
+    public function markupWithOwnedTextColors(DOMElement $element, bool $includeElement): string
+    {
+        $copy = $element->cloneNode(true);
+        if ( ! $copy instanceof DOMElement ) {
+            return $includeElement ? SourceDom::outerHtml($element) : SourceDom::innerHtml($element);
+        }
+        $sources = iterator_to_array($element->getElementsByTagName('*'));
+        $targets = iterator_to_array($copy->getElementsByTagName('*'));
+        if ( $includeElement ) {
+            array_unshift($sources, $element);
+            array_unshift($targets, $copy);
+        }
+        foreach ( $sources as $index => $source ) {
+            $target = $targets[$index] ?? null;
+            if ( ! $source instanceof DOMElement || ! $target instanceof DOMElement || '' === trim($source->textContent ?? '')
+                || in_array(strtolower($source->tagName), array( 'svg', 'a' ), true) || isset(self::FORMAT_TAG_DEFAULTS[strtolower($source->tagName)]) || SourceDom::hasAncestorTag($source, array( 'svg' ))
+                || isset(SourceDeclarations::inline($source)['color']) || $this->styleResolver->hasStateStyleFamily($source, 'color') ) {
+                continue;
+            }
+            $color = $this->inlineVisualDeclarations($source)['color'] ?? null;
+            if ( ! is_string($color) ) {
+                continue;
+            }
+            $color = $this->styleResolver->stripResponsiveClassOwnedDeclarations($source, array( 'color' => $color ), true)['color'] ?? null;
+            if ( ! is_string($color) || in_array(strtolower(trim($color)), array( 'inherit', 'unset', 'initial', 'currentcolor' ), true) ) {
+                continue;
+            }
+            $declarations = SourceDeclarations::inline($target);
+            $declarations['color'] = $color;
+            $target->setAttribute('style', $this->styleResolver->cssDeclarationString($declarations));
+        }
+
+        return $includeElement ? SourceDom::outerHtml($copy) : SourceDom::innerHtml($copy);
     }
 
     public function contentWithoutDecorativeSvg(DOMElement $element): string
