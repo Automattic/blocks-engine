@@ -415,12 +415,7 @@ final class PostChrome
                     $pages[$index]['metadata']['post_meta']['_wp_page_template'] = $target;
                 }
                 if ($target === $slug) continue;
-                foreach ($parts as &$part) {
-                    foreach (array('template_slugs', 'excluded_template_slugs') as $field) {
-                        if (in_array($slug, $part['placement'][$field] ?? array(), true)) $part['placement'][$field][] = $target;
-                    }
-                    if (isset($part['placement']['template_wrappers'][$slug])) $part['placement']['template_wrappers'][$target] = $part['placement']['template_wrappers'][$slug];
-                }
+                foreach ($parts as &$part) $part = TemplateSlugs::withDerivedTemplate($part, $slug, $target);
                 unset($part);
             }
         }
@@ -443,13 +438,14 @@ final class PostChrome
                     $bySlug[$target]['reconciliation_identity'] = WordPressSitePlan::identity('template', 'wordpress-site-plan/' . $bySlug[$target]['target_path'], $bySlug[$target]['target_path']);
                 }
                 foreach ($parts as &$part) {
+                    if (isset($bySlug[$fallback])) $part = TemplateSlugs::withDerivedTemplate($part, $hierarchy, $fallback);
                     foreach (array('template_slugs', 'excluded_template_slugs') as $field) {
                         if (isset($part['placement'][$field])) $part['placement'][$field] = array_values(array_unique(array_map(static fn(string $value): string => $remap[$value] ?? $value, $part['placement'][$field])));
                     }
                     if (in_array($part['placement']['kind'] ?? '', array('entry_shell', 'shared_shell'), true)) {
                         $field = str_contains($bySlug[$hierarchy]['canonical_block_markup'], '"slug":"' . $part['slug'] . '"') ? 'template_slugs' : 'excluded_template_slugs';
                         $other = 'template_slugs' === $field ? 'excluded_template_slugs' : 'template_slugs';
-                        $part['placement'][$field][] = $hierarchy;
+                        if (!in_array($hierarchy, $part['placement'][$field] ?? array(), true)) $part['placement'][$field][] = $hierarchy;
                         $part['placement'][$other] = array_values(array_diff($part['placement'][$other] ?? array(), array($hierarchy)));
                     }
                     $wrappers = $part['placement']['template_wrappers'] ?? array();
