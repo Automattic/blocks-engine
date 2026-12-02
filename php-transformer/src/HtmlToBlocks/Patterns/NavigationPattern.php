@@ -3689,6 +3689,12 @@ final class NavigationPattern implements PatternRecognizerInterface
             $anchorAttrs = array();
             $anchorStyle = $navigationContext->serializedInlineStyle($anchor, $item);
             $itemAttrs['metadata']['blocksEngineNavigationAnchor'] = array('style' => $anchorStyle, 'className' => $anchorClassName);
+            // Paint that marked the link current on its own route rests in
+            // the shared markup; the served route's current item wears it again.
+            $routeState = json_decode($anchor->getAttribute('data-blocks-engine-route-state'), true);
+            if (array_key_exists('style', $routeState['current'] ?? array())) {
+                $itemAttrs['metadata']['blocksEngineNavigationAnchor']['currentStyle'] = SourceDeclarations::attributeText((string) $routeState['current']['style']);
+            }
             if ($anchorStyle !== $navigationContext->serializedInlineStyle($anchor)) {
                 $typography = $navigationContext->resolvedStyleAttributes($anchor)['typography'] ?? array();
                 if (array() !== $typography) $itemAttrs['style']['typography'] = $typography;

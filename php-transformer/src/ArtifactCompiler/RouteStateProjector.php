@@ -149,8 +149,8 @@ final class RouteStateProjector
      * Compare the same single-link item across captures. Only a demonstrated
      * current/resting pair can own a binding; unrelated label differences remain
      * authored content. Retained labels bind attributes; ordinary navigation
-     * labels bind descendant inline paint, leaving anchor projection unchanged.
-     * The binding travels with labelMarkup or navigation-link label HTML.
+     * labels bind inline paint on the link and its descendants. A plain header
+     * run only rests, since its links have no navigation render hook.
      */
     private static function bindRetainedLabels(array $files, string $entryPath): array
     {
@@ -159,7 +159,7 @@ final class RouteStateProjector
         $menus = array();
         $root = PageRoute::entryRoot(array(array('entrypoint' => true, 'source_path' => $entryPath)));
         foreach ($files as $index => $file) {
-            if ('html' !== ($file['kind'] ?? null) || !is_string($file['content'] ?? null) || !preg_match('/<nav\b|\brole=["\']?navigation\b/i', $file['content'])) continue;
+            if ('html' !== ($file['kind'] ?? null) || !is_string($file['content'] ?? null) || !preg_match('/<nav\b|<header\b|\brole=["\']?(?:navigation|banner)\b/i', $file['content'])) continue;
             $document = HtmlSerialization::parseFragment($file['content']);
             $documents[$index] = $document;
             $xpath = new DOMXPath($document);
@@ -179,7 +179,8 @@ final class RouteStateProjector
                 $ordinals[$region] = ($ordinals[$region] ?? -1) + 1;
                 $menuKeys[$landmark] = $region . ':' . $ordinals[$region] . ':' . strtolower($landmark->tagName);
             }
-            foreach ($xpath->query('//*[self::nav or @role="navigation"]//a[@href]') ?: array() as $link) {
+            // A header's run of links is a menu too, even outside a navigation landmark.
+            foreach ($xpath->query('//*[self::nav or @role="navigation" or self::header or @role="banner"]//a[@href]') ?: array() as $link) {
                 if (!$link instanceof DOMElement) continue;
                 $label = $link;
                 while ($label->parentNode instanceof DOMElement && !self::isNavigationLandmark($label->parentNode) && 'label' !== strtolower($label->tagName) && 1 === $label->parentNode->getElementsByTagName('a')->length) $label = $label->parentNode;
@@ -203,6 +204,13 @@ final class RouteStateProjector
                 $target = $absolute ? $href : ArtifactPath::resolveRelativePath(ltrim($href, '/'), str_starts_with($href, '/') ? $entryPath : (string) ($file['path'] ?? ''));
                 $navigation = $link->parentNode;
                 while ($navigation instanceof DOMElement && !self::isNavigationLandmark($navigation)) $navigation = $navigation->parentNode;
+                $landmark = $navigation instanceof DOMElement;
+                if (!$landmark) {
+                    // Outside a landmark, the menu is the run holding the item:
+                    // three or more single-link items, apart from a brand link.
+                    $navigation = $label->parentNode;
+                    if (!$navigation instanceof DOMElement || $navigation->getElementsByTagName('a')->length < 3) continue;
+                }
                 $menu = (string) ($menuKeys[$navigation] ?? $navigation->getNodePath());
                 // A dialog's role="navigation" menu keeps its own markup rather
                 // than lowering as navigation links (a <nav> still lowers as
@@ -215,24 +223,25 @@ final class RouteStateProjector
                 $menus[$menu][$index]['self'] = ($menus[$menu][$index]['self'] ?? 0) + (int) $self;
                 $menus[$menu][$index]['explicit'] = ($menus[$menu][$index]['explicit'] ?? false) || $current;
                 $key = $menu . ':' . $target . ':' . implode('/', $shape) . ':' . trim($label->textContent);
-                $groups[$key][] = array('index' => $index, 'nodes' => $nodes, 'current' => $current, 'self' => $self, 'menu' => $menu, 'retained' => $dialog || 'label' === strtolower($label->tagName));
+                $groups[$key][] = array('index' => $index, 'nodes' => $nodes, 'current' => $current, 'self' => $self, 'menu' => $menu, 'retained' => $dialog || 'label' === strtolower($label->tagName), 'landmark' => $landmark);
             }
         }
         $changed = array();
         foreach ($groups as $rows) {
             // Explicit state owns the menu. Href inference is only a candidate:
             // every capture must have at most one self-targeting peer, and the
-            // same item's descendant paint must demonstrate a stable pair.
+            // same item's inline paint must demonstrate a stable pair.
             $menuRows = $menus[$rows[0]['menu']];
-            if (!array_filter($menuRows, static fn(array $menu): bool => $menu['explicit'] || $menu['self'] > 1)
-                && self::hasSelfTargetPaintPair($rows)) {
+            $inferredCurrent = !array_filter($menuRows, static fn(array $menu): bool => $menu['explicit'] || $menu['self'] > 1)
+                && self::hasSelfTargetPaintPair($rows);
+            if ($inferredCurrent) {
                 foreach ($rows as &$row) $row['current'] = $row['self'];
                 unset($row);
             }
             $resting = array_values(array_filter($rows, static fn(array $row): bool => !$row['current']));
             $selected = array_values(array_filter($rows, static fn(array $row): bool => $row['current']));
             if (array() === $resting || array() === $selected) continue;
-            foreach ($rows[0]['nodes'] as $position => $unused) {
+            foreach ($rows[0]['nodes'] as $position => $sourceNode) {
                 $names = array();
                 foreach ($rows as $row) foreach ($row['nodes'][$position]->attributes as $attr) $names[$attr->name] = true;
                 $binding = array('rest' => array(), 'current' => array());
@@ -240,23 +249,25 @@ final class RouteStateProjector
                 foreach (array_keys($names) as $name) {
                     if (!in_array($name, array('class', 'style', 'aria-current'), true) && !str_starts_with($name, 'data-')) continue;
                     if (str_starts_with($name, 'data-blocks-engine-')) continue;
-                    if (!$rows[0]['retained'] && 'style' !== $name) {
+                    if (!$rows[0]['retained'] && $rows[0]['landmark'] && 'style' !== $name) {
                         $restingState = self::restingState($rows, $position, $name);
                         if (null !== $restingState) {
                             $restingItem['rest'] += $restingState['rest'];
                             $restingItem['current'] += $restingState['current'];
                         }
                     }
-                    // Ordinary links already project anchor classes and colours.
-                    // Only descendant inline paint needs this cross-route binding.
-                    if (!$rows[0]['retained'] && ('style' !== $name || 'a' === strtolower($rows[0]['nodes'][$position]->tagName))) continue;
+                    // Explicitly marked navigation anchors already project
+                    // their paint as scoped current-item CSS. Only bind the
+                    // anchor itself when its paint was the current-state cue.
+                    if (!$rows[0]['retained'] && ('style' !== $name
+                        || (!$inferredCurrent && 'a' === strtolower($sourceNode->tagName)))) continue;
                     $values = static function (array $peers) use ($position, $name): array {
                         return array_values(array_unique(array_map(static fn(array $row): ?string => $row['nodes'][$position]->hasAttribute($name) ? $row['nodes'][$position]->getAttribute($name) : null, $peers), SORT_REGULAR));
                     };
                     if ('style' === $name) {
                         $styles = array_map(static fn(array $row): array => self::inlineDeclarations($row['nodes'][$position]->getAttribute('style')), $rows);
                         $properties = array_unique(array_merge(...array_map('array_keys', $styles)));
-                        $routeProperties = array();
+                        $routeProperties = array(); $restingPaint = array();
                         foreach ($properties as $property) {
                             $restValues = array(); $activeValues = array();
                             foreach ($rows as $i => $row) {
@@ -271,6 +282,7 @@ final class RouteStateProjector
                             if ((1 === count($restValues) && 1 === count($activeValues) && $restValues !== $activeValues)
                                 || ('z-index' === $property && count(array_unique(array_column($styles, $property))) > 1)) {
                                 $routeProperties[] = $property;
+                                if ('z-index' !== $property && 1 === count($restValues) && null !== $restValues[0]) $restingPaint[$property] = $restValues[0];
                             }
                         }
                         if (array() === $routeProperties) continue;
@@ -285,7 +297,11 @@ final class RouteStateProjector
                         if (1 !== count(array_unique(array_map('serialize', $bases)))) continue;
                         $canonical = $bases[0];
                         $serialize = static fn(array $declarations): ?string => array() === $declarations ? null : implode(';', array_map(static fn(string $key, string $value): string => $key . ':' . $value, array_keys($declarations), $declarations));
-                        $binding['rest']['style'] = $serialize($canonical);
+                        // Shared markup wears the resting paint, so it reads
+                        // right before the served route replays its own.
+                        $restingStyle = $canonical + $restingPaint;
+                        ksort($restingStyle, SORT_STRING);
+                        $binding['rest']['style'] = $serialize($restingStyle);
                         $binding['current']['style'] = $serialize($styles[array_search(true, array_column($rows, 'current'), true)]);
                         foreach ($rows as $i => $row) {
                             $path = (string) ($files[$row['index']]['path'] ?? '');
@@ -331,8 +347,11 @@ final class RouteStateProjector
                     foreach ($binding['rest'] as $name => $value) {
                         if (null === $value) $node->removeAttribute($name); else $node->setAttribute($name, $value);
                     }
-                    $node->setAttribute('data-blocks-engine-route-state', (string) json_encode($binding, JSON_UNESCAPED_SLASHES));
                     $changed[$row['index']] = true;
+                    // A link run outside navigation lowers to plain links,
+                    // which have no current-item hook: it only rests.
+                    if (!$row['landmark']) continue;
+                    $node->setAttribute('data-blocks-engine-route-state', (string) json_encode($binding, JSON_UNESCAPED_SLASHES));
                 }
             }
         }
@@ -358,7 +377,8 @@ final class RouteStateProjector
         $resting = array_filter($rows, static fn(array $row): bool => !$row['self']);
         if (array() === $selected || array() === $resting) return false;
         foreach ($rows[0]['nodes'] as $position => $node) {
-            if (0 === $position || 'a' === strtolower($node->tagName)) continue;
+            // A wrapper around the link is not its paint; the link itself is.
+            if (0 === $position && 'a' !== strtolower($node->tagName)) continue;
             $styles = array_map(static fn(array $row): array => self::inlineDeclarations($row['nodes'][$position]->getAttribute('style')), $rows);
             foreach (array_unique(array_merge(...array_map('array_keys', $styles))) as $property) {
                 if ('z-index' === $property) continue;

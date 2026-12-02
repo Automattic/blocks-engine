@@ -75,7 +75,9 @@ $blocks_engine_navigation_anchor = static function ( string $content, array $blo
             if ( '' !== $class ) $processor->add_class( $class );
         }
         $existing = $processor->get_attribute( 'style' );
-        if ( is_string( $presentation['style'] ?? null ) && '' !== $presentation['style'] ) $processor->set_attribute( 'style', ( is_string( $existing ) ? $existing . ';' : '' ) . safecss_filter_attr( $presentation['style'] ) );
+        // The current-item filter has marked the served route's link by now.
+        $style = 'page' === $processor->get_attribute( 'aria-current' ) && is_string( $presentation['currentStyle'] ?? null ) ? $presentation['currentStyle'] : ( $presentation['style'] ?? null );
+        if ( is_string( $style ) && '' !== $style ) $processor->set_attribute( 'style', ( is_string( $existing ) ? $existing . ';' : '' ) . safecss_filter_attr( $style ) );
     }
     $content = $processor->get_updated_html();
     if ( is_string( $presentation['svg'] ?? null ) && '' !== $presentation['svg'] ) {
