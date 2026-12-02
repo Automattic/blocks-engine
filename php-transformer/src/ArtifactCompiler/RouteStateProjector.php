@@ -163,12 +163,21 @@ final class RouteStateProjector
             $document = HtmlSerialization::parseFragment($file['content']);
             $documents[$index] = $document;
             $xpath = new DOMXPath($document);
-            // A menu is keyed by its place among the document's navigation
-            // landmarks, not its absolute path: a route that wraps the same
-            // header (a sticky or pinned layer) still holds the same menu.
+            // A menu is keyed by its place among the navigation landmarks of
+            // its own capture document and chrome region, not its absolute
+            // path: a route that wraps the same header (a sticky or pinned
+            // layer) still holds the same menu, and a route's own body
+            // navigation does not shift a later document's header menu.
             $menuKeys = new \SplObjectStorage();
-            foreach ($xpath->query('//*[self::nav or @role="navigation"]') ?: array() as $ordinal => $landmark) {
-                if ($landmark instanceof DOMElement) $menuKeys[$landmark] = $ordinal . ':' . strtolower($landmark->tagName);
+            $ordinals = array();
+            foreach ($xpath->query('//*[self::nav or @role="navigation"]') ?: array() as $landmark) {
+                if (!$landmark instanceof DOMElement) continue;
+                $scope = $xpath->query('ancestor::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '][1]', $landmark)?->item(0);
+                $scope = $scope instanceof DOMElement ? (int) $xpath->evaluate('count(preceding::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '])', $scope) : -1;
+                $chrome = $xpath->query('ancestor::*[self::header or self::footer or @role="banner" or @role="contentinfo"][not(ancestor::main or ancestor::article)][1]', $landmark)?->item(0);
+                $region = $scope . ':' . (!$chrome instanceof DOMElement ? 'body' : ('footer' === strtolower($chrome->tagName) || 'contentinfo' === SourceDom::role($chrome) ? 'footer' : 'header'));
+                $ordinals[$region] = ($ordinals[$region] ?? -1) + 1;
+                $menuKeys[$landmark] = $region . ':' . $ordinals[$region] . ':' . strtolower($landmark->tagName);
             }
             foreach ($xpath->query('//*[self::nav or @role="navigation"]//a[@href]') ?: array() as $link) {
                 if (!$link instanceof DOMElement) continue;
