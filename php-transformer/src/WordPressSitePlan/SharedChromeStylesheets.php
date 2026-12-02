@@ -1624,8 +1624,13 @@ final class SharedChromeStylesheets
         // authored payload resource. Route instances still own their conditions.
         $chromeAssets = self::perMediaChromeAssets($assets);
         $projected = array();
-        $emittedShared = array();
+        $emittedShared = array(); // Contracts in projection order, keyed by row index.
         $emittedSources = array();
+        // Current targets map to a shared row index or a reserved route source.
+        $targets = array();
+        foreach ($assets as $asset) {
+            if (isset($asset['target_path'])) $targets[strtolower((string) $asset['target_path'])] = (string) $asset['source_path'];
+        }
         // A per-media copy exists only to lift chrome under its condition; the
         // authored payload it came from is still one asset with one target.
         $keptInline = array();
@@ -1677,31 +1682,58 @@ final class SharedChromeStylesheets
             unset($sharedAsset['_inline_media_projection']);
             // Media/target contracts and relative URL resolution must agree:
             // otherwise the slices cannot share a resource or reference origin.
-            // Consolidate compatible chrome slices at the planning boundary,
-            // before tokens and enqueue instances are consumed. Keep their
-            // existing cascade order; only earlier identical rules are redundant.
-            if (self::consolidatedIntoEmitted($projected, $emittedShared, $asset, $shared, $contract, (string) $sharedAsset['reference_origin'], $references)) continue;
-            // Per-media copies of one inline stylesheet lift under different
-            // contracts, so they stay separate assets and need separate sources.
-            // Number repeats like target collisions; keep the .shared-chrome end.
-            $sharedSource = (string) $sharedAsset['source_path'];
-            $emittedSources[$sharedSource] = ($emittedSources[$sharedSource] ?? 0) + 1;
-            if (1 < $emittedSources[$sharedSource]) {
-                $sharedAsset['source_path'] = substr($sharedSource, 0, -strlen('.shared-chrome')) . '-' . $emittedSources[$sharedSource] . '.shared-chrome';
-                $sharedAsset['reconciliation_identity'] = WordPressSitePlan::identity('asset', $sharedAsset['source_path'], $sharedAsset['target_path']);
+            // An occupied target is resolved as a collision, not by folding
+            // the slice into an unrelated shared asset. Otherwise consolidate
+            // compatible slices where their cascade order allows it.
+            $target = (string) $sharedAsset['target_path'];
+            $index = isset($targets[strtolower($target)]) ? null : self::consolidationIndex($projected, $emittedShared, $sharedAsset, $contract, $references);
+            if (null !== $index) {
+                $existing = $projected[$index];
+                unset($targets[strtolower((string) $existing['target_path'])]);
+                $shared = (new CssStylesheetTransformer())->concatenateWithoutRedundantRules(array($existing['content'], $shared));
+                $existing['_stylesheet_projection_origins'][] = $sharedAsset['_stylesheet_projection_origins'][0];
+                $sharedAsset = CompiledAssets::withRewrittenTextContent($existing, $shared);
+                $target = 'assets/css/shared-chrome-' . substr(hash('sha256', $contract . "\0" . $shared), 0, 16) . '.css';
             }
-            $sharedKey = strtolower((string) $sharedAsset['path']);
-            if (isset($emittedShared[$sharedKey])) {
-                $collidingTarget = (string) $sharedAsset['target_path'];
-                $sharedAsset['path'] = $sharedAsset['target_path'] = substr($collidingTarget, 0, -strlen('.css')) . '-' . (count($emittedShared[$sharedKey]) + 1) . '.css';
-                $sharedAsset['token'] = 'asset-' . substr(hash('sha256', $sharedAsset['target_path']), 0, 16);
-                $sharedAsset['reconciliation_identity'] = WordPressSitePlan::identity('asset', $sharedAsset['source_path'], $sharedAsset['target_path']);
-                $collisions[] = array('source_path' => (string) $sharedAsset['source_path'], 'colliding_source_path' => (string) $projected[$emittedShared[$sharedKey][0]['index']]['source_path'], 'target_path' => $collidingTarget, 'resolved_target_path' => (string) $sharedAsset['target_path']);
+
+            // A consolidated target can collide too. Probe each suffix and
+            // keep all enqueue origins when an existing resource can be reused.
+            $candidate = $target;
+            $prior = $targets[strtolower($target)] ?? null;
+            for ($suffix = 2; isset($targets[strtolower($candidate)]); ++$suffix) {
+                $occupied = $targets[strtolower($candidate)];
+                if (is_int($occupied) && $emittedShared[$occupied] === $contract && $projected[$occupied]['content'] === $shared
+                    && self::sharedChromeOriginsAgree($shared, (string) $projected[$occupied]['reference_origin'], (string) $sharedAsset['reference_origin'], $references)) {
+                    array_push($projected[$occupied]['_stylesheet_projection_origins'], ...$sharedAsset['_stylesheet_projection_origins']);
+                    if (null !== $index) unset($projected[$index], $emittedShared[$index]);
+                    continue 2;
+                }
+                $candidate = substr($target, 0, -strlen('.css')) . '-' . $suffix . '.css';
             }
-            $emittedShared[$sharedKey][] = array('origin' => (string) $sharedAsset['reference_origin'], 'contract' => $contract, 'index' => count($projected));
-            $projected[] = $sharedAsset;
+            if (null === $index) {
+                // Per-media copies under different contracts also need separate source identities.
+                $sharedSource = (string) $sharedAsset['source_path'];
+                $emittedSources[$sharedSource] = ($emittedSources[$sharedSource] ?? 0) + 1;
+                if (1 < $emittedSources[$sharedSource]) {
+                    $sharedAsset['source_path'] = substr($sharedSource, 0, -strlen('.shared-chrome')) . '-' . $emittedSources[$sharedSource] . '.shared-chrome';
+                }
+            }
+            if (null !== $prior) {
+                $collisions[] = array('source_path' => (string) $sharedAsset['source_path'], 'colliding_source_path' => is_int($prior) ? (string) $projected[$prior]['source_path'] : $prior, 'target_path' => $target, 'resolved_target_path' => $candidate);
+            }
+            $sharedAsset['path'] = $sharedAsset['target_path'] = $candidate;
+            $sharedAsset['token'] = 'asset-' . substr(hash('sha256', $candidate), 0, 16);
+            $sharedAsset['reconciliation_identity'] = WordPressSitePlan::identity('asset', $sharedAsset['source_path'], $candidate);
+            if (null === $index) {
+                $projected[] = $sharedAsset;
+                $index = array_key_last($projected);
+            } else {
+                $projected[$index] = $sharedAsset;
+            }
+            $emittedShared[$index] = $contract;
+            $targets[strtolower($candidate)] = $index;
         }
-        return $projected;
+        return array_values($projected);
     }
 
     /**
@@ -2194,8 +2226,6 @@ final class SharedChromeStylesheets
         }
         $sharedAsset = CompiledAssets::withRewrittenTextContent($sharedAsset, $shared);
         $sharedAsset['scopes'] = array(array('kind' => 'global'));
-        $sharedAsset['token'] = 'asset-' . substr(hash('sha256', $sharedAsset['target_path']), 0, 16);
-        $sharedAsset['reconciliation_identity'] = WordPressSitePlan::identity('asset', $sharedAsset['source_path'], $sharedAsset['target_path']);
         // Global chrome is not an occurrence of the stylesheet it was lifted
         // from; PageStylesheets::place() gives it a slot on every
         // route, next to whichever contributing stylesheet that route applies.
@@ -2205,33 +2235,24 @@ final class SharedChromeStylesheets
     }
 
     /**
-     * Folds $shared into an already emitted shared-chrome asset with the same
-     * contract and reference origin, keeping cascade order.
+     * Finds an emitted shared-chrome asset that can absorb the new slice
+     * without changing its cascade order or reference origin.
      *
      * @param array<int,array<string,mixed>> $projected
-     * @param array<string,list<array{origin:string,contract:string,index:int}>> $emittedShared
-     * @param array<string,mixed> $asset
+     * @param array<int,string> $emittedShared
+     * @param array<string,mixed> $sharedAsset
      */
-    private static function consolidatedIntoEmitted(array &$projected, array $emittedShared, array $asset, string $shared, string $contract, string $referenceOrigin, ?AssetReferenceCanonicalizer $references): bool
+    private static function consolidationIndex(array $projected, array $emittedShared, array $sharedAsset, string $contract, ?AssetReferenceCanonicalizer $references): ?int
     {
-        foreach ($emittedShared as $emissions) {
-            foreach ($emissions as $emitted) {
-                $index = $emitted['index'];
-                $existing = $projected[$index];
-                if ($emitted['contract'] !== $contract
-                    || !self::sharedChromeOriginsAgree($shared, $emitted['origin'], $referenceOrigin, $references)
-                    || self::consolidationSpansRouteRules($projected, $existing, $shared, self::stylesheetProjectionOrigin($asset))) continue;
-                $combined = (new CssStylesheetTransformer())->concatenateWithoutRedundantRules(array($existing['content'], $shared));
-                $existing = CompiledAssets::withRewrittenTextContent($existing, $combined);
-                $existing['path'] = $existing['target_path'] = 'assets/css/shared-chrome-' . substr(hash('sha256', $contract . "\0" . $combined), 0, 16) . '.css';
-                $existing['token'] = 'asset-' . substr(hash('sha256', $existing['target_path']), 0, 16);
-                $existing['reconciliation_identity'] = WordPressSitePlan::identity('asset', $existing['source_path'], $existing['target_path']);
-                $existing['_stylesheet_projection_origins'][] = self::stylesheetProjectionOrigin($asset);
-                $projected[$index] = $existing;
-                return true;
-            }
+        $shared = (string) $sharedAsset['content'];
+        foreach ($emittedShared as $index => $emittedContract) {
+            $existing = $projected[$index];
+            if ($emittedContract !== $contract
+                || !self::sharedChromeOriginsAgree($shared, (string) $existing['reference_origin'], (string) $sharedAsset['reference_origin'], $references)
+                || self::consolidationSpansRouteRules($projected, $existing, $shared, $sharedAsset['_stylesheet_projection_origins'][0])) continue;
+            return $index;
         }
-        return false;
+        return null;
     }
 
     /**
