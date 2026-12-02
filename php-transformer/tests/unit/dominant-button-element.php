@@ -14,10 +14,10 @@ $compile = static function (array $input): array {
 };
 $plan = $compile($fixture);
 $theme = array();
-$markup = '';
+$publishedMarkup = static fn(array $plan): string => implode('', array_column(array_merge($plan['pages'], $plan['template_parts'], $plan['templates']), 'canonical_block_markup'));
+$markup = $publishedMarkup($plan);
 foreach ($plan['writes'] as $write) {
     if ('theme.json' === $write['target_path']) $theme = json_decode($write['payload']['data'], true, 512, JSON_THROW_ON_ERROR);
-    else $markup .= $write['payload']['data'];
 }
 $button = $theme['styles']['elements']['button'] ?? array();
 $assert('9px' === ($button['border']['radius'] ?? null), 'dominant button radius');
@@ -72,12 +72,10 @@ foreach ($compile($reversed)['writes'] as $write) {
 $input = $fixture;
 foreach ($input['files'] as &$html) $html = str_replace('</body>', '<button class="close" aria-label="Close" style="font-size:1.2rem;border-radius:50%">✕</button></body>', $html);
 unset($html);
-$variationMarkup = '';
-$registered = false;
-foreach ($compile($input)['writes'] as $write) {
-    if ('functions.php' === $write['target_path']) $registered = str_contains($write['payload']['data'], 'register_block_style( $block,');
+$variationPlan = $compile($input);
+$variationMarkup = $publishedMarkup($variationPlan);
+foreach ($variationPlan['writes'] as $write) {
     if ('theme.json' === $write['target_path']) $variationTheme = json_decode($write['payload']['data'], true, 512, JSON_THROW_ON_ERROR);
-    else $variationMarkup .= $write['payload']['data'];
 }
 $assert(!isset($variationTheme['styles']['elements']['button']['spacing']['padding']), 'icon control prevents element look');
 $variations = $variationTheme['styles']['blocks']['core/button']['variations'] ?? array();

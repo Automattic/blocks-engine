@@ -166,6 +166,38 @@ $assert(
     $cssOf($fixedOverlay)
 );
 
+// -- A canvas builder's fixed full-screen layer scrolls the page inside an
+// absolute box that fills it. The editor keeps the layer in flow, so the fill
+// has to join the flow there too, or the layer collapses to its min-height and
+// the page scrolls inside a short clipped box.
+$canvasFill = '/:root \.editor-styles-wrapper \.be-inline-geometry-[a-f0-9-]+\{position:relative !important;inset:auto !important;height:auto !important;overflow:visible !important\}/';
+$fixedCanvas = $transform(
+    '<div class="canvas" style="position:fixed;top:0;right:0;bottom:0;left:0;width:100%;height:100%;overflow:hidden">'
+    . '<div class="canvas-scroller" style="position:absolute;top:0;right:0;bottom:0;left:0;width:100%;height:100%;overflow:auto">'
+    . '<div class="canvas-page" style="position:relative;width:960px;height:1200px;margin:50px auto 0"><p>Awards</p></div>'
+    . '</div></div>'
+);
+$assert(
+    str_contains($carrierRules($fixedCanvas), 'position:absolute') && str_contains($carrierRules($fixedCanvas), 'overflow:auto'),
+    'the fill of a fixed canvas keeps its source scroll box on the frontend',
+    $carrierRules($fixedCanvas)
+);
+$assert(
+    1 === preg_match($canvasFill, $cssOf($fixedCanvas)),
+    'the fill of a fixed canvas is laid out in editor flow so the page is not clipped to a scroll box',
+    $cssOf($fixedCanvas)
+);
+$relativeFill = $transform(
+    '<div class="frame" style="position:relative;height:300px">'
+    . '<div class="cover" style="position:absolute;top:0;right:0;bottom:0;left:0;overflow:auto"><p>Awards</p></div>'
+    . '</div>'
+);
+$assert(
+    0 === preg_match($canvasFill, $cssOf($relativeFill)),
+    'an absolute fill of an in-flow box keeps its editor positioning',
+    $cssOf($relativeFill)
+);
+
 // -- `position:relative` needs no containing block of its own.
 $relativeOnly = $transform('<div class="shift" style="position:relative;margin:5px"><p>Copy</p></div>');
 $assert(

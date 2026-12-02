@@ -19,7 +19,7 @@ final class DocumentScripts
     /** Inline scripts are published only when the script-loading plan enqueues them. */
     public static function unreferencedInline(array $plan): array
     {
-        $loading = self::loading($plan['pages'], $plan['template_parts'], $plan['assets'], $plan['reference_tokens'], $plan['operations'], $plan['runtime_declarations']);
+        $loading = self::loading($plan['pages'], $plan['template_parts'], $plan['assets'], $plan['reference_tokens'], $plan['operations'], $plan['runtime_declarations'], $plan['theme']['document_roots'] ?? array());
         $targets = array_fill_keys(array_filter(array_column($loading['scripts'], 'local_target'), 'is_string'), true);
         $unreferenced = array();
         foreach ($plan['assets'] as $asset) {
@@ -93,8 +93,13 @@ final class DocumentScripts
         return $assets;
     }
 
-    /** @param array<int,array<string,mixed>> $pages @param array<int,array<string,mixed>> $parts @param array<int,array<string,mixed>> $assets @param array<int,array<string,string>> $tokens @param array<int,array<string,mixed>> $operations @return array{scripts:array<int,array<string,mixed>>,diagnostics:array<int,array<string,mixed>>} */
-    public static function loading(array $pages, array $parts, array $assets, array $tokens, array $operations, array $runtimeDeclarations): array
+    /**
+     * Root documents are captured documents no page carries, such as native
+     * archives: their scripts load on the archive route, as their stylesheets do.
+     *
+     * @param array<int,array<string,mixed>> $pages @param array<int,array<string,mixed>> $parts @param array<int,array<string,mixed>> $assets @param array<int,array<string,string>> $tokens @param array<int,array<string,mixed>> $operations @param array<int,array<string,mixed>> $rootDocuments @return array{scripts:array<int,array<string,mixed>>,diagnostics:array<int,array<string,mixed>>}
+     */
+    public static function loading(array $pages, array $parts, array $assets, array $tokens, array $operations, array $runtimeDeclarations, array $rootDocuments = array()): array
     {
         $targets = array(); foreach ($tokens as $token) $targets[$token['token']] = $token['target_path'];
         $contents = array(); foreach ($assets as $asset) if (is_string($asset['content'] ?? null)) $contents[$asset['target_path']] = $asset['content'];
@@ -103,7 +108,7 @@ final class DocumentScripts
         $superseded = array();
         foreach ( $runtimeDeclarations as $declaration ) foreach ( $declaration['payload']['entities'] ?? array() as $entity ) foreach ( $entity['superseded_scripts'] ?? array() as $script ) if ( is_array($script) && is_string($script['source_path'] ?? null) && is_string($script['selector'] ?? null) && is_string($script['body_hash'] ?? null) && is_string($script['target_selector'] ?? null) ) $superseded[$script['source_path'] . "\n" . $script['selector'] . "\n" . $script['body_hash'] . "\n" . $script['target_selector']] = true;
         $scripts = array(); $diagnostics = array(); $instances = array();
-        foreach (array_merge($pages, $parts) as $document) foreach ($document['document_metadata']['scripts'] ?? array() as $script) {
+        foreach (array_merge($pages, $parts, $rootDocuments) as $document) foreach ($document['document_metadata']['scripts'] ?? array() as $script) {
             $source = $document['source_path'] . '#' . ($script['order'] ?? '');
             $unsupported = static function (string $code, string $message) use (&$diagnostics, $source): void { $diagnostics[] = array('code' => $code, 'severity' => 'warning', 'message' => $message, 'source_path' => $source); };
             if (!is_array($script)) { $unsupported('wordpress_site_plan_script_invalid', 'Document script metadata is invalid.'); continue; }
@@ -130,7 +135,9 @@ final class DocumentScripts
             }
             if (null !== $localTarget && !CaptureEvidence::isRecognizedRuntime($contents[$localTarget] ?? '') && self::hasDynamicReferences($contents[$localTarget] ?? '')) { $unsupported('wordpress_site_plan_script_dynamic_references', 'A local script contains dynamic imports, script injection, or runtime URL construction that cannot be proven from the canonical write.'); continue; }
             $attributes = array('placement' => $script['placement'], 'local_target' => $localTarget, 'suffix' => $suffix, 'url' => $url, 'async' => $script['async'], 'defer' => $script['defer'], 'module' => $script['module'], 'nomodule' => $script['nomodule'], 'type' => $script['type'] ?? ($script['module'] ? 'module' : null), 'integrity' => $script['integrity'] ?? null, 'crossorigin' => $script['crossorigin'] ?? null, 'referrerpolicy' => $script['referrerpolicy'] ?? null, 'fetchpriority' => $script['fetchpriority'] ?? null);
-            $scope = isset($document['placement']) ? array('kind' => 'global', 'order' => $script['order']) : array('kind' => 'post' === ($document['post_type'] ?? null) ? 'post' : 'page', 'source_path' => $document['source_path'], 'route_path' => trim($document['route']['path'], '/'), 'reconciliation_identity' => $document['reconciliation_identity'], 'front_page' => isset($frontPages[$document['reconciliation_identity']]), 'order' => $script['order']);
+            if (isset($document['placement'])) $scope = array('kind' => 'global', 'order' => $script['order']);
+            elseif (!isset($document['post_type'])) $scope = array('kind' => 'archive', 'source_path' => $document['source_path'], 'route_path' => trim($document['route']['path'], '/'), 'order' => $script['order']);
+            else $scope = array('kind' => 'post' === $document['post_type'] ? 'post' : 'page', 'source_path' => $document['source_path'], 'route_path' => trim($document['route']['path'], '/'), 'reconciliation_identity' => $document['reconciliation_identity'], 'front_page' => isset($frontPages[$document['reconciliation_identity']]), 'order' => $script['order']);
             $scopeKey = ($scope['kind'] ?? '') . ':' . ($scope['source_path'] ?? 'global');
             $signature = hash('sha256', serialize($attributes)); $instance = $instances[$scopeKey][$signature] ?? 0; $instances[$scopeKey][$signature] = $instance + 1;
             $identity = $signature . ':' . $instance;

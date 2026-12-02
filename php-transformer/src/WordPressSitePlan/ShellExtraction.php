@@ -1695,9 +1695,11 @@ final class ShellExtraction
                 if (!is_array($open) || empty($open['candidate'])) continue;
                 $length = $offset + strlen($token['token']) - $open['offset']; $candidateMarkup = substr($markup, $open['offset'], $length);
                 // A section/div named footer is the route's footer only when no
-                // block follows it in its top-level document block.
-                if (!empty($open['named_footer']) && 1 === preg_match('/<!--\s*wp:/', substr($markup, $offset + strlen($token['token']), $open['document_end'] - $offset - strlen($token['token'])))) continue;
-                $rows[] = array('document_edge' => $open['document_edge'], 'main_ancestors' => $open['main_ancestors'], 'document_scope' => $open['document_scope'], 'area' => $area, 'markup' => $candidateMarkup, 'identity_markup' => ChromeIdentity::markup($candidateMarkup), 'source_path' => $sourcePath, 'source_hash' => hash('sha256', $candidateMarkup), 'offset' => $open['offset'], 'length' => $length, 'document_level' => empty($stack), 'wrapper_contract_shell' => !empty($open['wrapper_contract_shell']), 'ancestor_context' => self::ancestorContext($stack) + array('preceded' => !empty($open['preceded'])) + (array() !== ($open['backdrop_ids'] ?? array()) ? array('backdrop_ids' => $open['backdrop_ids']) : array()) + array('static_start_ids' => $open['static_start_ids'] ?? array()));
+                // block follows it in its top-level document block, or only its
+                // own responsive copy does (checked once every row is known).
+                $tailStart = $offset + strlen($token['token']);
+                $followed = !empty($open['named_footer']) && 1 === preg_match('/<!--\s*wp:/', substr($markup, $tailStart, $open['document_end'] - $tailStart));
+                $rows[] = ($followed ? array('followed_tail' => array($tailStart, $open['document_end'])) : array()) + array('document_edge' => $open['document_edge'], 'main_ancestors' => $open['main_ancestors'], 'document_scope' => $open['document_scope'], 'area' => $area, 'markup' => $candidateMarkup, 'identity_markup' => ChromeIdentity::markup($candidateMarkup), 'source_path' => $sourcePath, 'source_hash' => hash('sha256', $candidateMarkup), 'offset' => $open['offset'], 'length' => $length, 'document_level' => empty($stack), 'wrapper_contract_shell' => !empty($open['wrapper_contract_shell']), 'ancestor_context' => self::ancestorContext($stack) + array('preceded' => !empty($open['preceded'])) + (array() !== ($open['backdrop_ids'] ?? array()) ? array('backdrop_ids' => $open['backdrop_ids']) : array()) + array('static_start_ids' => $open['static_start_ids'] ?? array()));
                 continue;
             }
             $name = $token['name']; $attributes = $token['attributes']; $attrs = '' === $attributes ? array() : json_decode($attributes, true);
@@ -1794,6 +1796,7 @@ final class ShellExtraction
             if (!$selfClosing) $stack[] = array('document_edge' => $edgeLandmark && (array() !== $mainAncestors || $disallowedAncestor), 'offset' => $offset, 'inner_offset' => $offset + strlen($token['token']), 'tag_name' => $tagName, 'candidate' => $candidate, 'named_footer' => $candidate && $namedFooter, 'document_end' => $stack[0]['document_end'] ?? $documentEnds[$offset] ?? strlen($markup), 'main_ancestors' => $edgeLandmark ? array() : $mainAncestors, 'capture_document' => str_contains($attributes, CaptureEvidence::DOCUMENT_SCOPE), 'document_scope' => $documentScope, 'wrapper_contract_shell' => $candidate && $hasShellWrapperContract && 'footer' === $area && 'footer' === $footerClass, 'preceded' => $preceded, 'backdrop_ids' => $backdropIds, 'static_start_ids' => $candidate ? self::precedingStaticStartIds($index, $stack, $offset) : array(), 'anchor' => $anchor, 'class_name' => $className, 'variant_scope_classes' => $variantScopeClasses, 'variant_scope_shells' => $variantScopeShells);
         }
         $rows = array_values(array_filter($rows, static fn(array $row): bool => array() === array_diff($row['main_ancestors'], $shellMains[$row['document_scope']] ?? array())));
+        $rows = array_values(array_filter($rows, static fn(array $row): bool => !isset($row['followed_tail']) || self::endsWithOwnCopies($index, $row, $rows)));
         usort($rows, static fn(array $left, array $right): int => $left['offset'] <=> $right['offset']);
         // Block-tree ranges are either nested or disjoint. A same-area landmark
         // inside another belongs to that outer shell, not to a responsive variant.
@@ -1807,7 +1810,7 @@ final class ShellExtraction
             $outerEnd = $end;
         }
         $rows = $includeCaptureEdges ? $this->captureScopeEdges($index, $disjoint, $area) : $disjoint;
-        foreach ($rows as $variant => &$row) { unset($row['main_ancestors'], $row['document_scope']); $row['variant'] = $variant; } unset($row);
+        foreach ($rows as $variant => &$row) { unset($row['main_ancestors'], $row['document_scope'], $row['followed_tail']); $row['variant'] = $variant; } unset($row);
         return $rows;
     }
 
@@ -2172,7 +2175,7 @@ final class ShellExtraction
             $partMarkup = is_array($absorbed) ? self::landmarkPartMarkup($absorbed['markup'], $area) : ($inlineShell ? $first['template_part_markup'] : self::detachedPartMarkup($first, array_map(static fn(int $index): mixed => $candidates[$index][0] ?? null, array_keys($withoutShells))));
             // An entry shell renders on every route, but its in-page sections exist only on the entry page.
             if ($singlePage && !$inlineShell) $partMarkup = $this->links->qualifyShellFragments($partMarkup, $pages[array_key_first($applicable)]['source_path']);
-            $ancestorContext = is_array($absorbed) ? ($absorbed['ancestor_context'] ?? null) : self::populationAncestorContext($first['ancestor_context'] ?? null, array_map(static fn(int $index): mixed => $candidates[$index][0]['ancestor_context'] ?? null, array_keys($withoutShells)));
+            $ancestorContext = is_array($absorbed) ? ($absorbed['ancestor_context'] ?? null) : self::populationAncestorContext($first['ancestor_context'] ?? null, self::routeAncestorContexts($pages, array_keys($withoutShells), static fn(int $index): mixed => $candidates[$index][0]['ancestor_context'] ?? null));
             $container = isset($first['legacy_container_opening']) ? array('opening' => $first['legacy_container_opening'], 'closing' => $first['legacy_container_closing']) : null;
             $parts[] = array('source_path' => $sourcePath . '#' . $area, 'slug' => $partSlug, 'title' => ucfirst($area), 'post_type' => 'wp_template_part', 'parent_source_path' => '', 'entrypoint' => false, 'area' => $area, 'tag_name' => 'div', 'placement' => array_filter(array('kind' => $placement, 'source_path' => $sourcePath, 'source_paths' => $inlineShell ? array_values(array_map(static fn(int $index): string => $pages[$index]['source_path'], $cluster['indexes'])) : null, 'template_slugs' => $templateSlugs, 'excluded_template_slugs' => $excludedTemplateSlugs, 'container' => $inlineShell ? null : $container, 'template_wrappers' => !$singlePage && !$inlineShell ? $templateWrappers : array()), static fn(mixed $value): bool => array() !== $value && null !== $value), 'canonical_block_markup' => $partMarkup, 'metadata' => array(), 'document_metadata' => array('source_context' => array('source_path' => $sourcePath . '#' . $area, 'kind' => 'template_part'), 'title' => ucfirst($area), 'title_declaration' => array('order' => 0, 'placement' => 'head'), 'meta' => array(), 'links' => array(), 'scripts' => array()), 'provenance' => $this->shellProvenance($area, 'extracted', is_array($absorbed) ? 'responsive_variant_partition' : (!empty($first['route_edge']) ? 'route_edge' : 'canonical'), array_intersect_key($candidates, array_flip($cluster['indexes'])), $identity), 'reconciliation_identity' => WordPressSitePlan::identity('template-part', $sourcePath . '#' . $area, 'parts/' . $partSlug . '.html'), 'content_hash' => WordPressSitePlan::contentHash($partMarkup)) + (is_array($ancestorContext) ? array('ancestor_context' => $ancestorContext) : array());
             // A template-bound area stays template-bound for every population
@@ -2261,7 +2264,7 @@ final class ShellExtraction
             $sourcePath = 'wordpress-site-plan/shared/' . $partSlug;
             $title = self::routeVariantTitle($area, $pages[$cluster['indexes'][0]], count($parts) + 2);
             $partMarkup = self::detachedPartMarkup($first, array_map(static fn(int $index): mixed => $candidates[$index][0] ?? null, array_keys($withoutShells)));
-            $parts[] = array('source_path' => $sourcePath . '#' . $area, 'slug' => $partSlug, 'title' => $title, 'post_type' => 'wp_template_part', 'parent_source_path' => '', 'entrypoint' => false, 'area' => $area, 'tag_name' => 'div', 'placement' => array_filter(array('kind' => 'shared_shell', 'source_path' => $sourcePath, 'template_slugs' => array_keys($templateSlugs), 'excluded_template_slugs' => array_keys($otherOverrides), 'template_wrappers' => $wrappers), static fn(mixed $value): bool => array() !== $value), 'canonical_block_markup' => $partMarkup, 'metadata' => array(), 'document_metadata' => array('source_context' => array('source_path' => $sourcePath . '#' . $area, 'kind' => 'template_part'), 'title' => $title, 'title_declaration' => array('order' => 0, 'placement' => 'head'), 'meta' => array(), 'links' => array(), 'scripts' => array()), 'provenance' => $this->shellProvenance($area, 'extracted', 'route_population', array_intersect_key($candidates, $withoutShells), $clusterIdentity), 'reconciliation_identity' => WordPressSitePlan::identity('template-part', $sourcePath . '#' . $area, 'parts/' . $partSlug . '.html'), 'content_hash' => WordPressSitePlan::contentHash($partMarkup)) + (is_array($first['ancestor_context'] ?? null) ? array('ancestor_context' => self::populationAncestorContext($first['ancestor_context'], array_map(static fn(int $index): mixed => $candidates[$index][0]['ancestor_context'] ?? null, array_keys($withoutShells)))) : array());
+            $parts[] = array('source_path' => $sourcePath . '#' . $area, 'slug' => $partSlug, 'title' => $title, 'post_type' => 'wp_template_part', 'parent_source_path' => '', 'entrypoint' => false, 'area' => $area, 'tag_name' => 'div', 'placement' => array_filter(array('kind' => 'shared_shell', 'source_path' => $sourcePath, 'template_slugs' => array_keys($templateSlugs), 'excluded_template_slugs' => array_keys($otherOverrides), 'template_wrappers' => $wrappers), static fn(mixed $value): bool => array() !== $value), 'canonical_block_markup' => $partMarkup, 'metadata' => array(), 'document_metadata' => array('source_context' => array('source_path' => $sourcePath . '#' . $area, 'kind' => 'template_part'), 'title' => $title, 'title_declaration' => array('order' => 0, 'placement' => 'head'), 'meta' => array(), 'links' => array(), 'scripts' => array()), 'provenance' => $this->shellProvenance($area, 'extracted', 'route_population', array_intersect_key($candidates, $withoutShells), $clusterIdentity), 'reconciliation_identity' => WordPressSitePlan::identity('template-part', $sourcePath . '#' . $area, 'parts/' . $partSlug . '.html'), 'content_hash' => WordPressSitePlan::contentHash($partMarkup)) + (is_array($first['ancestor_context'] ?? null) ? array('ancestor_context' => self::populationAncestorContext($first['ancestor_context'], self::routeAncestorContexts($pages, array_keys($withoutShells), static fn(int $index): mixed => $candidates[$index][0]['ancestor_context'] ?? null))) : array());
             $beforeShells = array();
             foreach ($withoutShells as $index => $withoutShell) {
                 $beforeShells[$pages[$index]['source_path']] = $pages[$index]['canonical_block_markup'];
@@ -2304,20 +2307,42 @@ final class ShellExtraction
      * The part keeps every adopting route's ancestor hooks, so those rules
      * follow it to the template instead of only the representative route's.
      *
+     * An ancestor class only some adopting routes carry is route state
+     * (`#frame.landing`): `route_classes` lists the routes carrying each, so
+     * a rule re-anchored onto the part stays on those routes.
+     *
      * @param array<string,mixed>|null $context
-     * @param list<mixed> $routeContexts Each adopting route's ancestor context.
+     * @param array<string,mixed> $routeContexts Each adopting route's ancestor context, by page source path.
      * @return array<string,mixed>|null
      */
     private static function populationAncestorContext(?array $context, array $routeContexts): ?array
     {
         if (!is_array($context)) return $context;
-        foreach ($routeContexts as $routeContext) {
+        $classRoutes = array();
+        $routes = 0;
+        foreach ($routeContexts as $route => $routeContext) {
             if (!is_array($routeContext)) continue;
+            ++$routes;
             foreach (array('classes', 'ids') as $kind) {
                 $context[$kind] = array_values(array_unique(array_merge((array) ($context[$kind] ?? array()), array_map('strval', (array) ($routeContext[$kind] ?? array())))));
             }
+            foreach ((array) ($routeContext['classes'] ?? array()) as $class) $classRoutes[(string) $class][(string) $route] = true;
         }
+        $routeClasses = array_map('array_keys', array_filter($classRoutes, static fn(array $carriers): bool => count($carriers) < $routes));
+        if (array() !== $routeClasses) $context['route_classes'] = $routeClasses;
         return $context;
+    }
+
+    /**
+     * @param array<int,array<string,mixed>> $pages
+     * @param list<int> $indexes
+     * @return array<string,mixed> Each route's ancestor context, by page source path.
+     */
+    private static function routeAncestorContexts(array $pages, array $indexes, callable $context): array
+    {
+        $contexts = array();
+        foreach ($indexes as $index) $contexts[(string) $pages[$index]['source_path']] = $context($index);
+        return $contexts;
     }
 
     private function populationRepresentative(array $pages, array $candidates, array $indexes, string $area): ?array
@@ -4415,7 +4440,7 @@ final class ShellExtraction
         $primaryClass = null;
         foreach ($variantClasses as $class) if (0 === self::responsiveVariantRank($class)) { $primaryClass = $class; break; }
         $primaryClass ??= $variantClasses[0];
-        $context = (array) self::populationAncestorContext($context, array_map(static fn(int $index): mixed => $byPage[$index][$primaryClass][0]['ancestor_context'] ?? null, array_keys($kept)));
+        $context = (array) self::populationAncestorContext($context, self::routeAncestorContexts($pages, array_keys($kept), static fn(int $index): mixed => $byPage[$index][$primaryClass][0]['ancestor_context'] ?? null));
         if (array() !== $backdropIds) $context['backdrop_ids'] = array_map('strval', array_keys($backdropIds));
         if (array() !== $staticStartIds) $context['static_start_ids'] = array_map('strval', array_keys($staticStartIds));
         return array('pages' => $cleaned, 'markup' => implode("\n", $pieces), 'identities' => $identities, 'ancestor_context' => $context);
@@ -4762,6 +4787,34 @@ final class ShellExtraction
         return 'group' === $name || str_ends_with($name, '/scroll-state');
     }
 
+    /**
+     * A named footer followed only by its responsive copies still ends the
+     * page: a desktop copy and a mobile copy of one footer, each in its own
+     * visibility wrapper. Every block after it must sit inside a later
+     * candidate with the same identity, or be a wrapper around one.
+     *
+     * @param array<string,mixed> $row
+     * @param list<array<string,mixed>> $rows
+     */
+    private static function endsWithOwnCopies(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $row, array $rows): bool
+    {
+        [$from, $to] = $row['followed_tail'];
+        $copies = array_filter($rows, static fn(array $copy): bool => $copy['document_scope'] === $row['document_scope'] && $copy['offset'] >= $from && $copy['offset'] < $to && $copy['identity_markup'] === $row['identity_markup']);
+        if (array() === $copies) return false;
+        $ends = array();
+        foreach ($index->ranges() as $range) $ends[$range['offset']] = $range['offset'] + $range['length'];
+        foreach ($index->tokens() as $token) {
+            if ($token['closing'] || $token['offset'] < $from || $token['offset'] >= $to) continue;
+            foreach ($copies as $copy) {
+                $copyEnd = $copy['offset'] + $copy['length'];
+                if ($token['offset'] >= $copy['offset'] && $token['offset'] < $copyEnd) continue 2;
+                if ($token['offset'] < $copy['offset'] && ($ends[$token['offset']] ?? 0) >= $copyEnd) continue 2;
+            }
+            return false;
+        }
+        return true;
+    }
+
     /** An element named footer by one of its classes or by its id. */
     private static function footerAreaFromName(string $className, string $anchor): ?string
     {
@@ -4769,7 +4822,7 @@ final class ShellExtraction
         // of the authored landmark name (block JSON has already been decoded).
         $anchor = preg_replace('/' . preg_quote(CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX, '/') . '[a-z][a-z0-9_-]*$/', '', $anchor) ?? $anchor;
         foreach (preg_split('/\s+/', trim($className . ' ' . $anchor)) ?: array() as $class) {
-            if (in_array(strtolower($class), array('footer', 'site-footer', 'widget-footer', 'colophon', 'site-info'), true)) return 'footer';
+            if (in_array(strtolower($class), array('footer', 'site-footer', 'page-footer', 'widget-footer', 'colophon', 'site-info'), true)) return 'footer';
         }
         return null;
     }
@@ -4788,9 +4841,13 @@ final class ShellExtraction
     private static function withWordmarkRouteState(array $pages, array $assets): array
     {
         $properties = array('color', 'text-decoration', 'text-decoration-line', 'font-size', 'font-family', 'font-style', 'font-weight', 'letter-spacing', 'line-height', 'text-transform');
+        // A truncated analysis leaves the pages as they are, so neither stops
+        // short of the rule limit nor walks the stylesheets past it: every
+        // scanned selector is retained, so scanning one more than the limit
+        // is exactly when the rule limit would truncate.
         $analysis = (new \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer())->analyze(
             array_values(array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))),
-            '', array('*'), 4000000, 50000, 100000, 16
+            '', array('*'), 4000000, 50000, 100000, 16, null, 50000
         );
         if ($analysis['truncated']) return $pages;
         $entry = null;
@@ -4804,7 +4861,7 @@ final class ShellExtraction
         $subjectIndex = \Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::build($analysis['rules']);
         $visibility = (new \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer())->analyze(
             array_values(array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))),
-            '', array('display'), 4000000, 50000, 100000, 16
+            '', array('display'), 4000000, 50000, 100000, 16, null, 50000
         );
         if ($visibility['truncated']) return $pages;
         $visibilityIndex = \Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::build($visibility['rules']);

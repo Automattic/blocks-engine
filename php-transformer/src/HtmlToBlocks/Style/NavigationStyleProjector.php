@@ -5,6 +5,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
@@ -2262,20 +2264,43 @@ final class NavigationStyleProjector
     public function sourceMobileNavigationOverlayBackground(): string
     {
         $background = '';
+        $capturePrefix = preg_quote(CaptureEvidence::ATTRIBUTE_PREFIX, '/');
+        $captureScope = '/\[\s*' . $capturePrefix . '[^\]]*\]|\.' . $capturePrefix . '[a-z0-9_-]+/i';
         foreach ( array_merge($this->session->sourceStyleResolutionState()->staticRules(), $this->session->sourceStyleResolutionState()->conditionalRules()) as $rule ) {
-            $selector = strtolower((string) ($rule['selector'] ?? ''));
+            // The capture scopes each device document's rules with its own
+            // attribute or class (`[...-device-document="mobile"]`). That
+            // scope names the phone document, not a menu panel, so it must
+            // not satisfy the panel vocabulary below.
+            $selector = strtolower((string) preg_replace($captureScope, '', (string) ($rule['selector'] ?? '')));
             if ( ! str_contains($selector, 'nav') || ! preg_match('/(?:^|[^a-z0-9])(?:mobile|drawer|offcanvas|overlay|menu-panel|nav-panel)(?:[^a-z0-9]|$)/', $selector) ) {
                 continue;
             }
 
             $declarations = ArrayField::array($rule, 'declarations');
             $candidate = trim((string) ($declarations['background-color'] ?? $declarations['background'] ?? ''));
-            if ( '' !== $candidate && ! in_array(strtolower($candidate), array( 'none', 'transparent', 'inherit', 'initial', 'unset' ), true) ) {
+            if ( '' !== $candidate && ! in_array(strtolower($candidate), array( 'none', 'transparent', 'inherit', 'initial', 'unset' ), true)
+                && self::backgroundNamesPaint($candidate) ) {
                 $background = $candidate;
             }
         }
 
         return $background;
+    }
+
+    /**
+     * Whether a background value paints something. A reset such as
+     * `background:0 0` only names a position, so it leaves the panel
+     * transparent and is no overlay paint.
+     */
+    private static function backgroundNamesPaint(string $value): bool
+    {
+        foreach ( CssValueSplitter::splitTopLevelWhitespace(CssValueInspector::withoutImportant($value)) as $token ) {
+            if ( null !== CssColor::parse($token) || preg_match('/var\(|^(?:(?:repeating-)?(?:linear|radial|conic)-gradient|url|image-set)\(/i', $token) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

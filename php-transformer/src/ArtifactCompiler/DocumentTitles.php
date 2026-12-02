@@ -241,6 +241,8 @@ final class DocumentTitles
                 }
             }
             $titleHtml = str_replace("\u{00A0}", ' ', html_entity_decode(strip_tags($titleHtml), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            // Zero-width spaces and other format characters render nothing.
+            $titleHtml = preg_replace('/\p{Cf}+/u', '', $titleHtml) ?? $titleHtml;
 
             return trim(preg_replace('/\s+/', ' ', $titleHtml) ?? '');
         };
@@ -256,6 +258,11 @@ final class DocumentTitles
             // Read headings in content order, not heading-level priority, and
             // never let a shell heading displace the route's inbound label.
             // Without a <main> landmark, read the body minus page chrome.
+            // A site link to this route with the same label corroborates the title.
+            $documentTitle = null !== $titleDeclaration ? $normalize($titleDeclaration['content']) : '';
+            if ( '' !== $documentTitle && in_array(mb_strtolower($documentTitle), array_map('mb_strtolower', $this->inboundPageLabels($files, $path)), true) ) {
+                return $documentTitle;
+            }
             $html = $visibleHtml;
             if ( preg_match('/<main\b[^>]*>(.*?)<\/main\s*>/is', $html, $mainMatch) ) {
                 $main = $mainMatch[1];
@@ -347,6 +354,15 @@ final class DocumentTitles
             }
         }
 
+        // A bare title ("About") that the site's own links use as a label is
+        // the page's name, ahead of a marketing heading.
+        if ( null !== $titleDeclaration ) {
+            $documentTitle = $normalize($titleDeclaration['content']);
+            if ( '' !== $documentTitle && 1 !== preg_match(self::DOCUMENT_TITLE_SEPARATOR, $documentTitle) && isset($this->siteLinkLabels($files)[mb_strtolower($documentTitle)]) ) {
+                return $documentTitle;
+            }
+        }
+
         $contentHeading = '';
         if ( preg_match_all('/<h1\b[^>]*>(.*?)<\/h1>/is', $visibleHtml, $matches) ) {
             foreach ( $matches[1] as $headingHtml ) {
@@ -409,7 +425,7 @@ final class DocumentTitles
         $xpath = new \DOMXPath($dom);
         $entryBody = 'contains(concat(" ", normalize-space(@class), " "), " entry-content ") or contains(concat(" ", normalize-space(@class), " "), " wp-block-post-content ")';
         $chrome = 'self::aside or @id="comments" or contains(@class, "comments") or @role="complementary" or @role="contentinfo" or self::form'
-            . ' or (self::footer and not(ancestor::main or ancestor::article or ancestor::section))';
+            . ' or ((self::footer or contains(concat(" ", normalize-space(@class), " "), " footer ")) and not(ancestor::main or ancestor::article or ancestor::section))';
         // Most pages have no entry-body marker. Testing the preceding axis
         // for every heading otherwise walks the same document prefix hundreds
         // of times even though no preceding element can satisfy it.
@@ -483,6 +499,16 @@ final class DocumentTitles
     /** @param array<int, array<string, mixed>> $files */
     private function inboundPageLabel(array $files, string $path): string
     {
+        return $this->inboundPageLabels($files, $path, true)[0] ?? '';
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $files
+     * @return list<string>
+     */
+    private function inboundPageLabels(array $files, string $path, bool $first = false): array
+    {
+        $labels = array();
         $routeKey = static fn (string $value): string => rtrim(preg_replace('#(?:^|/)index\.html?$#i', '/', $value) ?? $value, '/');
         foreach ( $files as $file ) {
             $sourcePath = (string) ($file['path'] ?? '');
@@ -499,13 +525,61 @@ final class DocumentTitles
                 if ( $routeKey($target) !== $routeKey($path) ) {
                     continue;
                 }
-                $label = trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($anchor[2]), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? '');
+                $label = self::anchorLabel($anchor[2]);
                 if ( '' !== $label ) {
-                    return $label;
+                    $labels[] = $label;
+                    if ( $first ) {
+                        return $labels;
+                    }
                 }
             }
         }
-        return '';
+        return $labels;
+    }
+
+    /** @var array<string, array<string, true>> Internal link labels by site hash. */
+    private array $siteLinkLabels = array();
+
+    /**
+     * Lower-cased labels of the site's own links (navigation, footer menus),
+     * read once per site.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @return array<string, true>
+     */
+    private function siteLinkLabels(array $files): array
+    {
+        $key = hash('xxh128', implode("\0", array_map(static fn (array $file): string => (string) ($file['path'] ?? '') . ':' . strlen((string) ($file['content'] ?? '')), $files)));
+        if ( isset($this->siteLinkLabels[$key]) ) {
+            return $this->siteLinkLabels[$key];
+        }
+        $labels = array();
+        foreach ( $files as $file ) {
+            if ( 'html' !== ($file['kind'] ?? '') ) {
+                continue;
+            }
+            preg_match_all('/(<a\b[^>]*>)(.*?)<\/a\s*>/is', (string) ($file['content'] ?? ''), $anchors, PREG_SET_ORDER);
+            foreach ( $anchors as $anchor ) {
+                $href = html_entity_decode(HtmlTagScanner::attribute($anchor[1], 'href'), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+                if ( '' === $href || preg_match('#^(?:[a-z][a-z0-9+.-]*:|//|\#)#i', $href) ) {
+                    continue;
+                }
+                $label = self::anchorLabel($anchor[2]);
+                if ( '' !== $label ) {
+                    $labels[mb_strtolower($label)] = true;
+                }
+            }
+        }
+        if ( count($this->siteLinkLabels) >= 16 ) {
+            $this->siteLinkLabels = array();
+        }
+        return $this->siteLinkLabels[$key] = $labels;
+    }
+
+    private static function anchorLabel(string $anchorHtml): string
+    {
+        $text = html_entity_decode(strip_tags($anchorHtml), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        return trim(preg_replace('/\s+/u', ' ', preg_replace('/\p{Cf}+/u', '', $text) ?? $text) ?? '');
     }
 
     private function headingIsHyperlinkChrome(string $headingHtml): bool

@@ -54,8 +54,7 @@ final class ClassPublisher
 
     private const ENGINE_CLASS = '/^(?:blocks-engine-|be-)[A-Za-z0-9_-]+$/D';
 
-    /** An engine identifier read whole; `\b` in an emitted regex still bounds it. */
-    private const ENGINE_IDENT = '/(?:(?<![A-Za-z0-9_-])|(?<=\\\\b))(?:blocks-engine-|be-)[A-Za-z0-9_-]+/';
+    private const ENGINE_IDENT = EngineMarker::EMITTED_IDENT;
 
     private const HTML_CLASS = '/(\sclass=")([^"]*)(")/';
 

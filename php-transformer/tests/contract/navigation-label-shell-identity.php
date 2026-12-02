@@ -143,6 +143,50 @@ foreach (array('label', 'url') as $difference) {
     $assert(str_contains($pages['different/index.html']['canonical_block_markup'], '<header'), 'Changed ' . $difference . ' keeps its own header.');
 }
 
+// A header menu can mark the current page only with paint on the link itself
+// (#7637), in a <nav> or in a plain run of menu items inside <header>. Both
+// lower to core/navigation backed by a saved menu. The shared header rests
+// every link; native navigation wears the current paint again.
+$restPaint = 'color:#fff;text-align:center;border:2px solid #223';
+$currentPaint = "color:#223;background-color:#fff;border:2px\tsolid\t#fff";
+$paintedNavigationLinks = array();
+foreach (array('nav', 'div') as $runTag) {
+    $paintFiles = array();
+    foreach (array('index.html' => 'Home', 'about/index.html' => 'About', 'contact/index.html' => 'Contact') as $path => $title) {
+        $links = '';
+        foreach (array('index.html' => 'Home', 'about/index.html' => 'About', 'contact/index.html' => 'Contact') as $target => $label) {
+            $links .= '<div class="item"><a href="/' . $target . '" class="link" style="' . ($target === $path ? $currentPaint : $restPaint) . '"><span>' . $label . '</span></a></div>';
+        }
+        $paintFiles[] = array('path' => $path, 'kind' => 'html', 'content' => '<!doctype html><html><head><title>' . $title . '</title><style>.bar{display:flex;background:#223}.run{display:flex;gap:16px}</style></head><body><header class="bar"><a href="/index.html" class="brand">Acme</a><' . $runTag . ' class="menu"><div class="run">' . $links . '</div></' . $runTag . '></header><main><h1>' . $title . '</h1><p>Body of ' . $title . '.</p></main></body></html>');
+    }
+    $paintPlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $paintFiles))->toWordPressSitePlanView()['wordpress_site_plan'];
+    $paintHeaders = array_values(array_filter($paintPlan['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)));
+    $assert(1 === count($paintHeaders), "A {$runTag} run marked current only by link paint shares one header part.");
+    foreach ($paintPlan['pages'] as $page) $assert(!str_contains($page['canonical_block_markup'], '<header'), "A {$runTag} run marked current only by link paint leaves no header in page content.");
+    $assert(1 === preg_match('/<!-- wp:navigation (\{.*?\}) \/-->/s', $paintHeaders[0]['canonical_block_markup'], $paintNavigation), "The {$runTag} run lowers to core/navigation.");
+    $assert(str_starts_with((string) (json_decode($paintNavigation[1], true)['ref'] ?? ''), '{{wordpress-site-plan:navigation:'), "The {$runTag} run's navigation reads a saved menu.");
+    $assert(1 === count($paintPlan['menus']), "The {$runTag} run saves one menu.");
+    preg_match_all('/<!-- wp:navigation-link (\{.*?\}) \/-->/s', $paintPlan['menus'][0]['block_markup'], $paintLinks);
+    $assert(3 === count($paintLinks[1]), "The painted {$runTag} run lowers to three navigation links.");
+    foreach ($paintLinks[1] as $json) {
+        $attrs = json_decode($json, true);
+        $anchorPresentation = $attrs['metadata']['blocksEngineNavigationAnchor'] ?? array();
+        $assert(!str_contains((string) ($anchorPresentation['style'] ?? ''), 'background-color'), 'Each shared navigation link rests.');
+        $assert(str_replace("\t", ' ', $currentPaint) === ($anchorPresentation['currentStyle'] ?? null), 'Each navigation link carries the paint its current route wears, with valid border spacing.');
+        $paintedNavigationLinks[] = $attrs;
+    }
+}
+
+// Three single-link items in a header are not a menu when one is a logo and
+// the others are call-to-action buttons: they keep their own blocks.
+$ctaFiles = array();
+foreach (array('index.html' => 'Home', 'about/index.html' => 'About', 'contact/index.html' => 'Contact') as $path => $title) {
+    $ctaFiles[] = array('path' => $path, 'kind' => 'html', 'content' => '<!doctype html><html><head><title>' . $title . '</title><style>.bar{display:flex;background:#223}.cta{padding:8px 16px;background:#fc0;border-radius:4px}</style></head><body><header><div class="bar"><div class="logo"><a href="/index.html"><img src="/logo.png" alt="Acme logo"></a></div><div class="action"><a href="/contact/index.html" class="cta">Book a call</a></div><div class="action"><a href="/about/index.html" class="cta">Learn more</a></div></div></header><main><h1>' . $title . '</h1><p>Body of ' . $title . '.</p></main></body></html>');
+}
+$ctaPlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $ctaFiles))->toWordPressSitePlanView()['wordpress_site_plan'];
+foreach (array_merge($ctaPlan['template_parts'], $ctaPlan['pages']) as $entry) $assert(!str_contains((string) $entry['canonical_block_markup'], 'wp:navigation'), 'A logo and two call-to-action links do not become navigation.');
+$assert(array() === $ctaPlan['menus'], 'A logo and two call-to-action links save no menu.');
+
 class WP_HTML_Tag_Processor
 {
     private DOMDocument $document;
@@ -155,10 +199,16 @@ class WP_HTML_Tag_Processor
         libxml_clear_errors(); libxml_use_internal_errors($previous);
         $this->nodes = iterator_to_array((new DOMXPath($this->document))->query('//body//*'));
     }
-    public function next_tag(?string $tag = null): bool {
-        while (isset($this->nodes[++$this->position])) if (null === $tag || strtolower($tag) === strtolower($this->nodes[$this->position]->tagName)) return true;
+    public function next_tag(array $query = array()): bool {
+        while (isset($this->nodes[++$this->position])) {
+            $node = $this->nodes[$this->position];
+            if (isset($query['tag_name']) && strcasecmp($query['tag_name'], $node->tagName) !== 0) continue;
+            if (isset($query['class_name']) && !in_array($query['class_name'], explode(' ', $node->getAttribute('class')), true)) continue;
+            return true;
+        }
         return false;
     }
+    public function add_class(string $class): void { $this->set_attribute('class', trim($this->get_attribute('class') . ' ' . $class)); }
     public function get_tag(): string { return strtoupper($this->nodes[$this->position]->tagName); }
     public function get_attribute(string $name): ?string { $node = $this->nodes[$this->position]; return $node->hasAttribute($name) ? $node->getAttribute($name) : null; }
     public function set_attribute(string $name, string $value): void { $this->nodes[$this->position]->setAttribute($name, $value); }
@@ -174,7 +224,19 @@ function get_queried_object_id(): int { return 1; }
 function is_front_page(): bool { return '/' === $GLOBALS['served']; }
 function get_post_type(int $id): string { return 'page'; }
 function get_page_uri(int $id): string { return trim($GLOBALS['served'], '/'); }
+function safecss_filter_attr(string $css): string { return str_replace(array("\t", "\n", "\r"), '', $css); }
 eval(NavigationAnchorRuntime::retainedLabelSource());
+eval(NavigationAnchorRuntime::source());
+
+foreach ($paintedNavigationLinks as $attrs) {
+    foreach (array(false, true) as $current) {
+        $html = '<a class="wp-block-navigation-item__content"' . ($current ? ' aria-current="page"' : '') . '>Link</a>';
+        foreach ($filters['render_block_core/navigation-link'] as $filter) $html = $filter($html, array('attrs' => $attrs));
+        $assert(str_contains($html, $current ? 'border:2px solid #fff' : 'border:2px solid #223'), 'The navigation anchor runtime selects the right border without collapsing token gaps.');
+        $assert($current === str_contains($html, 'background-color:#fff'), 'Only the current navigation anchor gets the active background.');
+        $assert(!$current || !str_contains($html, 'text-align:center'), 'Current paint replaces, rather than merges with, the resting paint.');
+    }
+}
 
 $assert(3 === count($plan['pages']), 'All three route bodies are retained.');
 foreach (array('/' => 'Home', '/services' => 'Services', '/blog' => 'Blog') as $route => $expected) {
@@ -206,3 +268,4 @@ foreach (array('/' => 'Home', '/services' => 'Services', '/blog' => 'Blog') as $
         $assert(str_contains($html, 'position:relative;z-index:' . $zIndex . '"'), 'Every item restores its route-specific stacking order, including resting items.');
     }
 }
+

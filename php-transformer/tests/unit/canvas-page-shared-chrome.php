@@ -23,7 +23,11 @@ foreach (array('distinct routes' => $files, 'entry published twice' => $files + 
     foreach (array('Welcome to our programs', 'Get in touch', 'Regional volunteer award', 'Write to us') as $copy) $assert(!str_contains($header, $copy), "$label: header part must not hold page copy: $copy");
     $assert(str_contains($parts['footer'][0]['canonical_block_markup'], '© 2026 Example Org'), "$label: footer part holds the footer band");
     foreach ($plan['templates'] as $template) {
-        foreach (array('header', 'footer') as $area) $assert(str_contains($template['canonical_block_markup'], '"slug":"' . $parts[$area][0]['slug'] . '"'), "$label: template {$template['slug']} must place the $area part");
+        $markup = $template['canonical_block_markup'];
+        foreach (array('header', 'footer') as $area) $assert(str_contains($markup, '"slug":"' . $parts[$area][0]['slug'] . '"'), "$label: template {$template['slug']} must place the $area part");
+        if ('front-page' === $template['slug'] || str_starts_with($template['slug'], 'page')) {
+            $assert(1 === preg_match('~<div id="canvas-inner"[^>]*>\s*<!-- wp:template-part [^>]*"area":"header"[^>]*-->\s*<!-- wp:post-content\b[^>]*-->\s*</div><!-- /wp:group -->\s*</div><!-- /wp:group -->\s*<!-- wp:template-part [^>]*"area":"footer"~', $markup), "$label: template {$template['slug']} keeps the header and post content inside the canvas and the footer outside");
+        }
     }
     foreach ($plan['pages'] as $page) {
         $markup = $page['canonical_block_markup'];
