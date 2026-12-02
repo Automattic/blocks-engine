@@ -552,6 +552,14 @@ final class RichTextStylingHookNormalizer
                     unset($wrapperDeclarations['font-size']);
                 }
                 if ( isset($wrapperDeclarations['font-size']) ) {
+                    // The host's own font still sets a strut in the source
+                    // line box. When the size on the host would change that
+                    // line box (and where the text sits in it), the size stays
+                    // on the inline content instead.
+                    if ( $sourceElement instanceof DOMElement && '' === SourceDom::attr($wrapper, 'class') && ! isset($wrapperDeclarations['line-height'])
+                        && $this->styleResolver->typography()->contentSizeChangesLineBox($sourceElement, array( ...$hoistedFontSizes, $size )) ) {
+                        break;
+                    }
                     $hoistedFontSizes[] = $size;
                 }
                 $hoistedDeclarations = array_merge($hoistedDeclarations, $wrapperDeclarations);
@@ -584,16 +592,6 @@ final class RichTextStylingHookNormalizer
                 // cascade too, even when the host carries a reset such as 100%.
                 if ( isset($mapped['typography']['fontSize']) ) {
                     $attrs['style']['typography']['fontSize'] = $mapped['typography']['fontSize'];
-                }
-                // The host's own font still sets the source line box, so a
-                // line height that would follow the moved size keeps its
-                // source height instead.
-                if ( $sourceElement instanceof DOMElement && array() !== $hoistedFontSizes && '' === $hoistedClasses
-                    && ! isset($hoistedDeclarations['line-height']) && ! isset($attrs['style']['typography']['lineHeight']) ) {
-                    $lineHeight = $this->styleResolver->typography()->preservedLineBoxHeight($sourceElement, $hoistedFontSizes);
-                    if ( null !== $lineHeight ) {
-                        $attrs['style']['typography']['lineHeight'] = $lineHeight;
-                    }
                 }
             }
         }

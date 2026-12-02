@@ -39,24 +39,29 @@ foreach (array('', 'p,h5,span{font-size:100%}') as $reset) {
     }
 }
 
-// The host's own font still sets the source line box (the strut), so a line
-// height that would follow the moved size keeps the source line box height.
+// The host's own font still sets the source line box (the strut) and the
+// text sits on its baseline. When moving the span's size onto the host would
+// change that line box, the size stays on the inline content and the host
+// keeps its own size and line height.
 $lineBoxes = array(
-    'unitless strut' => array('<style>.t h2{font-size:60px;line-height:1}</style><div class="t"><h2><span style="color:#0bc"><span style="font-size:28px">Awards</span></span></h2></div>', 'h2', '60px'),
-    'em on host' => array('<style>p{font-size:15px;line-height:1.6em}</style><p><span style="font-size:18px">Text</span></p>', 'p', '24px'),
-    'larger span' => array('<style>p{font-size:15px;line-height:1.5}</style><p><span style="font-size:18px">Text</span></p>', 'p', null),
-    'absolute host' => array('<style>p{font-size:15px;line-height:24px}</style><p><span style="font-size:18px">Text</span></p>', 'p', null),
-    'span line height' => array('<style>h2{font-size:60px;line-height:1}</style><h2><span style="font-size:28px;line-height:1.2">Awards</span></h2>', 'h2', null),
+    'unitless strut' => array('<style>.t h2{font-size:60px;line-height:1}</style><div class="t"><h2><span style="color:#0bc"><span style="font-size:28px">Awards</span></span></h2></div>', 'h2', true),
+    'em on host' => array('<style>p{font-size:15px;line-height:1.6em}</style><p><span style="font-size:18px">Text</span></p>', 'p', true),
+    'larger span' => array('<style>p{font-size:15px;line-height:1.5}</style><p><span style="font-size:18px">Text</span></p>', 'p', false),
+    'absolute host' => array('<style>p{font-size:15px;line-height:24px}</style><p><span style="font-size:18px">Text</span></p>', 'p', false),
+    'span line height' => array('<style>h2{font-size:60px;line-height:1}</style><h2><span style="font-size:28px;line-height:1.2">Awards</span></h2>', 'h2', false),
 );
-foreach ($lineBoxes as $name => [$html, $tag, $expected]) {
+foreach ($lineBoxes as $name => [$html, $tag, $keptInline]) {
     $markup = (string) (new HtmlTransformer())->transform($html)->toArray()['serialized_blocks'];
     $document = new DOMDocument();
     @$document->loadHTML('<html><body>' . $markup . '</body></html>');
     $host = $document->getElementsByTagName($tag)->item(0);
     $style = $host instanceof DOMElement ? $host->getAttribute('style') : '';
-    $lineHeight = 1 === preg_match('/line-height:([^;]+)/', $style, $match) ? $match[1] : null;
-    if ('span line height' === $name ? '1.2' !== $lineHeight : $expected !== $lineHeight) {
-        throw new RuntimeException($name . ': unexpected line height: ' . $markup);
+    $inline = $host instanceof DOMElement && 1 === preg_match('/<\w+[^>]*style="[^"]*font-size:\d+px/', $document->saveHTML($host) ?: '') && ! str_contains($style, 'font-size');
+    if ($keptInline !== $inline || ($keptInline && str_contains($style, 'line-height'))) {
+        throw new RuntimeException($name . ': unexpected font size placement: ' . $markup);
+    }
+    if ('unitless strut' === $name && ! str_contains($style, 'color:#0bc')) {
+        throw new RuntimeException($name . ': outer span color not hoisted: ' . $markup);
     }
 }
 

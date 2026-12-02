@@ -590,21 +590,21 @@ final class TypographyResolver implements TypographyPresentation
     }
 
     /**
-     * The line height, in px, a text host must keep when the font size of its
-     * sole content span moves onto the host.
+     * Whether moving the font size of a text host's sole content span onto
+     * the host would change the host's line box.
      *
      * In the source the host's own font and line height still set a minimum
      * line box (the strut), even when all of its text sits in a span with a
-     * different size. Once the span's size is on the host, a line height
-     * that follows the host's font size (a unitless factor, or an em/% length
-     * declared on the host) scales with the span's size instead, so the
-     * block's lines shrink or grow. This returns the source line box height
-     * when it differs from what the block would get, or null when nothing
-     * changes or the values are not statically resolvable.
+     * different size, and the text sits on that strut's baseline. Once the
+     * span's size is on the host, a line height that follows the host's font
+     * size (a unitless factor, or an em/% length declared on the host) scales
+     * with the span's size instead, so the block's lines shrink or grow and
+     * the text moves within them. False when nothing changes or the values
+     * are not statically resolvable.
      *
      * @param list<string> $contentFontSizes the font sizes of the peeled spans, outermost first
      */
-    public function preservedLineBoxHeight(DOMElement $host, array $contentFontSizes): ?string
+    public function contentSizeChangesLineBox(DOMElement $host, array $contentFontSizes): bool
     {
         $chain = array();
         for ( $node = $host; $node instanceof DOMElement; $node = $node->parentNode instanceof DOMElement ? $node->parentNode : null ) {
@@ -621,11 +621,11 @@ final class TypographyResolver implements TypographyPresentation
             if ( '' !== $size && 'html' !== strtolower($node->tagName) ) {
                 $font = self::fontSizePx($size, $root, $font);
                 if ( null === $font ) {
-                    return null;
+                    return false;
                 }
             } elseif ( '' === $size && $node === $host && 1 === preg_match('/^h[1-6]$/i', $node->tagName) ) {
                 // A heading's size is a user-agent default this cascade does not see.
-                return null;
+                return false;
             }
             $value = $this->resolvedTypographyDeclaration($declarations, 'line-height', $node);
             if ( '' === $value ) {
@@ -640,7 +640,7 @@ final class TypographyResolver implements TypographyPresentation
         foreach ( $contentFontSizes as $size ) {
             $content = self::fontSizePx($size, $root, $content);
             if ( null === $content ) {
-                return null;
+                return false;
             }
         }
         if ( null !== $factor ) {
@@ -652,10 +652,10 @@ final class TypographyResolver implements TypographyPresentation
             $source = $line;
             $moved  = $line / $font * $content;
         } else {
-            return null;
+            return false;
         }
 
-        return $source > 0 && abs($source - $moved) >= 0.5 ? CssLength::format($source) : null;
+        return $source > 0 && abs($source - $moved) >= 0.5;
     }
 
     /**
