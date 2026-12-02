@@ -120,6 +120,23 @@ $budget->runPage(static function () use (&$oversizedBuilds): void {
     }
 });
 if (2 !== $oversizedBuilds) throw new RuntimeException('Oversized syntax results escaped the retention budget.');
+// A full memo keeps memoizing what is read next: route copies of a stylesheet
+// re-read the selectors just read, not the ones that filled the budget.
+$full = new CssRuleTreeCache();
+$laterBuilds = 0;
+$full->runPage(static function () use (&$laterBuilds): void {
+    for ($i = 0; $i < CssRuleTreeCache::MAX_MEMO_ENTRIES; ++$i) CssRuleTreeCache::memo('budget', (string) $i, static fn (): int => 0);
+    for ($i = 0; $i < 3; ++$i) {
+        CssRuleTreeCache::memo('budget', 'later', static function () use (&$laterBuilds): int {
+            ++$laterBuilds;
+            return 0;
+        });
+    }
+});
+if (1 !== $laterBuilds) throw new RuntimeException('A full syntax memo stopped memoizing later sources.');
+$retained = 0;
+foreach ((new ReflectionObject($full))->getProperty('strings')->getValue($full) as $entries) $retained += count($entries);
+if ($retained > CssRuleTreeCache::MAX_MEMO_ENTRIES) throw new RuntimeException('A full syntax memo outgrew its entry budget.');
 $properties = (new ReflectionObject($memo))->getProperty('strings')->getValue($memo);
 foreach ($properties as $entries) {
     foreach ($entries as $value) {

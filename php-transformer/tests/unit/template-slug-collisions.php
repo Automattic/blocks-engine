@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\TemplateSlugs;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeTemplates;
 
 // Pages whose terminal slugs collide take a readable route-qualified template.
 // When that readable name is the shared key itself, a short route hash makes
@@ -25,6 +26,34 @@ foreach ($pages as $row) {
     $template = $expected[$row['source_path']];
     if (($row['route_template'] ?? null) !== $template || ($row['metadata']['post_meta']['_wp_page_template'] ?? null) !== $template) {
         throw new RuntimeException('Unexpected template for ' . $row['source_path'] . ': ' . var_export($row['route_template'] ?? null, true));
+    }
+}
+
+// An article design copies the single template's markup. Its route slug must
+// not opt it into the blog page's footer unless single already binds it.
+$derived = 'single-post-article-28437348af8d';
+$footer = '<!-- wp:template-part {"slug":"footer-blog","area":"footer"} /-->';
+foreach (array(false, true) as $baseBindsFooter) {
+    $part = array('slug' => 'footer-blog', 'area' => 'footer', 'placement' => array(
+        'kind' => 'shared_shell',
+        'template_slugs' => $baseBindsFooter ? array('page-blog', 'single') : array('page-blog'),
+    ));
+    $part = TemplateSlugs::withDerivedTemplate($part, 'single', $derived);
+    $article = '<!-- wp:post-content /-->' . ($baseBindsFooter ? $footer : '');
+    $plan = array(
+        'templates' => array(
+            array('slug' => 'page-blog', 'canonical_block_markup' => $footer),
+            array('slug' => 'single', 'canonical_block_markup' => $article),
+            array('slug' => $derived, 'canonical_block_markup' => $article),
+        ),
+        'pages' => array(),
+        'taxonomy_entities' => array(),
+        'author_entities' => array(),
+    );
+    ThemeTemplates::assertPartBound($part, $plan, array($derived => true));
+    $field = $baseBindsFooter ? 'template_slugs' : 'excluded_template_slugs';
+    if (!in_array($derived, $part['placement'][$field] ?? array(), true)) {
+        throw new RuntimeException('The derived article must inherit the base template footer placement in ' . $field . '.');
     }
 }
 echo "template-slug-collisions: passed\n";

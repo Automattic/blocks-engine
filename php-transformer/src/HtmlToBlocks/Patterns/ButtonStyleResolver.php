@@ -190,7 +190,7 @@ final class ButtonStyleResolver
     public static function sharesAnchorContainer(\DOMElement $element, \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver $resolver): bool
     {
         return $element->parentNode instanceof \DOMElement
-            && self::stacksBlockAnchors($element->parentNode, static fn (\DOMElement $node): array => SourceDeclarations::parse($resolver->controlSurfaceResolvedStyle($node)));
+            && self::stacksBlockAnchors($element->parentNode, static fn (\DOMElement $node): array => SourceDeclarations::parse($resolver->conditionalStyle()->controlSurfaceResolvedStyle($node)));
     }
 
     /**

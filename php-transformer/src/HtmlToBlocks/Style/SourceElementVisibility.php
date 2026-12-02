@@ -34,7 +34,7 @@ final class SourceElementVisibility
             }
             $reachable = true;
             for ( $node = $trigger; $node instanceof DOMElement && 'body' !== strtolower($node->tagName); $node = $node->parentNode ) {
-                $display = $this->styleResolver->declaredPresentation($node, 'display');
+                $display = $this->styleResolver->conditionalStyle()->declaredPresentation($node, 'display');
                 $base = CssValueInspector::comparable($display->base());
                 $shownSomewhere = array() !== array_filter($display->conditional(), static fn (string $value): bool => 'none' !== CssValueInspector::comparable($value));
                 if ( $node->hasAttribute('hidden') || ( 'none' === $base && ! $shownSomewhere ) ) {
@@ -77,7 +77,7 @@ final class SourceElementVisibility
      * Whether the element, or any ancestor, is hidden AT THE REFERENCE
      * VIEWPORT once its whole authored cascade is resolved — inline style,
      * static rules, AND rules scoped to a media or feature query that applies
-     * at that viewport — via {@see \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver::controlSurfaceResolvedStyle()}.
+     * at that viewport — via {@see \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ConditionalStyleResolver::controlSurfaceResolvedStyle()}.
      *
      * `startsHidden()` is the narrow, cheap signal a dozen
      * unrelated call sites need: the element's own UNCONDITIONAL declarations
@@ -112,7 +112,7 @@ final class SourceElementVisibility
             if ( SourceDom::isDocumentVariantRoot($candidate) ) {
                 return false;
             }
-            $declarations = SourceDeclarations::parse($this->styleResolver->controlSurfaceResolvedStyle($candidate));
+            $declarations = SourceDeclarations::parse($this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($candidate));
             $display = CssValueInspector::declared($declarations, 'display');
             if ( 'none' === $display ) {
                 return true;

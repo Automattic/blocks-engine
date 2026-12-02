@@ -55,7 +55,14 @@ final class CssRuleTreeCache
         foreach (is_array($result) ? $result : array($result) as $key => $value) {
             $bytes += (is_string($key) ? strlen($key) : 0) + (is_string($value) ? strlen($value) : 0);
         }
-        if ($bytes <= self::MAX_MEMO_ENTRY_BYTES && $cache->memoEntries < self::MAX_MEMO_ENTRIES && $cache->memoScalars + $scalars <= self::MAX_MEMO_SCALARS && $cache->memoBytes + $bytes <= self::MAX_MEMO_BYTES) {
+        if ($bytes <= self::MAX_MEMO_ENTRY_BYTES && $scalars <= self::MAX_MEMO_SCALARS) {
+            // A full memo starts over rather than freezing on its first
+            // entries: later passes re-read the sources they just read (each
+            // route's copy of a stylesheet), not the ones that filled it.
+            if ($cache->memoEntries >= self::MAX_MEMO_ENTRIES || $cache->memoScalars + $scalars > self::MAX_MEMO_SCALARS || $cache->memoBytes + $bytes > self::MAX_MEMO_BYTES) {
+                $cache->strings = array();
+                $cache->memoEntries = $cache->memoScalars = $cache->memoBytes = 0;
+            }
             $cache->strings[$variant][$source] = $result;
             ++$cache->memoEntries;
             $cache->memoScalars += $scalars;

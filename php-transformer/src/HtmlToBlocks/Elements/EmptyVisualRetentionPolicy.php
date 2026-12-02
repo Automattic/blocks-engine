@@ -94,7 +94,7 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
         }
         foreach ( array( 'opacity', 'visibility', 'background', 'border', 'outline', 'box-shadow', 'filter', 'layout' ) as $family ) {
             if ( $this->styleResolver->hasStateStyleFamily($element, $family)
-                || $this->styleResolver->hasConditionalStyleFamily($element, $family)
+                || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, $family)
             ) {
                 return false;
             }
@@ -120,9 +120,9 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
             || ! $this->sourceVisibility->startsHidden($element)
             || $this->emptyElementFootprint->occupiesInFlowSpace($element)
             || $this->runtimeIslands->isRuntimeDomTarget($element)
-            || $this->styleResolver->hasConditionalStyleFamily($element, 'layout')
-            || $this->styleResolver->hasConditionalStyleFamily($element, 'visibility')
-            || $this->styleResolver->hasConditionalStyleFamily($element, 'opacity')
+            || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, 'layout')
+            || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, 'visibility')
+            || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($element, 'opacity')
         ) {
             return false;
         }
@@ -278,7 +278,7 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
      */
     public function responsiveStylesheetOwnsWrapperBox(DOMElement $element): bool
     {
-        return array() !== $this->styleResolver->responsiveStylesheetOwnedBoxDeclarations($element)
+        return array() !== $this->styleResolver->conditionalStyle()->responsiveStylesheetOwnedBoxDeclarations($element)
             && ! $this->styledClassBoundaries->hasStyledSourceClassBoundary($element);
     }
 

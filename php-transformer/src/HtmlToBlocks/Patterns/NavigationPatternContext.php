@@ -157,7 +157,7 @@ final class NavigationPatternContext
     {
         if (!$list instanceof DOMElement) return '';
         $columns = $this->declaresColumns($list);
-        if (!$columns && !array_filter(\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState::NAVIGATION_LIST_BOX_PROPERTIES, fn(string $property): bool => !$this->styleResolver->declaredPresentation($list, $property)->isEmpty())) {
+        if (!$columns && !array_filter(\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState::NAVIGATION_LIST_BOX_PROPERTIES, fn(string $property): bool => !$this->styleResolver->conditionalStyle()->declaredPresentation($list, $property)->isEmpty())) {
             return '';
         }
 
@@ -192,7 +192,7 @@ final class NavigationPatternContext
             $separator = $children[1];
             $glyph = $separator->textContent ?? '';
             if ('true' !== strtolower($separator->getAttribute('aria-hidden')) || $separator->getElementsByTagName('*')->length > 0 || '' === trim($glyph)) return;
-            $style = $this->styleResolver->safeVisualDeclarations($this->styleResolver->resolvedPresentationDeclarations($separator));
+            $style = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($this->styleResolver->resolvedPresentationDeclarations($separator));
             $current = array($glyph, $style);
             if (null !== $signature && $signature !== $current) return;
             $signature = $current;
@@ -203,7 +203,7 @@ final class NavigationPatternContext
         // CSS string escaping also handles whitespace and control characters;
         // never interpolate source text as raw CSS syntax.
         $content = '"' . preg_replace_callback('/["\\\\\x00-\x1f\x7f]/', static fn(array $m): string => '\\' . dechex(ord($m[0])) . ' ', $signature[0]) . '"';
-        $this->projectSourceToNativeTarget($separators[0], $target, 'content:' . $content . ';' . $this->styleResolver->cssDeclarationString($signature[1]));
+        $this->projectSourceToNativeTarget($separators[0], $target, 'content:' . $content . ';' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($signature[1]));
         foreach ($separators as $separator) {
             $this->recordInnerSubject($separator, $target);
         }
@@ -295,7 +295,7 @@ final class NavigationPatternContext
             $properties += $this->styleResolver->inlineStyle()->consumedInlineCustomProperties($node);
         }
         $properties = array_intersect_key($this->styleResolver->cascade->customProperties($element), $properties);
-        return $this->styleResolver->cssDeclarationString($properties) . (array() === $properties ? '' : ';') . $style;
+        return $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($properties) . (array() === $properties ? '' : ';') . $style;
     }
 
     public function ownsLabelTypography(DOMElement $element): bool
@@ -475,7 +475,7 @@ final class NavigationPatternContext
         $style = $atRest ? $this->restingStyle(...) : $this->resolvedStyle(...);
         // A side with media variants stays with the author rule: core renders
         // the source class on the item, where those variants still win.
-        $declarations = $this->styleResolver->classOwnedResponsiveDeclarations($anchor, SourceDeclarations::parse($style($anchor)));
+        $declarations = $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($anchor, SourceDeclarations::parse($style($anchor)));
         $content = array();
         $paddingSides = array();
         $background = trim((string) ($declarations['background-color'] ?? ''));
@@ -526,7 +526,7 @@ final class NavigationPatternContext
             $excluded = false;
             for ( $node = $svg; $node instanceof DOMElement; $node = $node->parentNode ) {
                 if ( $node->isSameNode($item) ) break;
-                if ( $node->isSameNode($anchor) || $node->isSameNode($submenu) || $this->styleResolver->isVisuallyHiddenAtRest($node) ) { $excluded = true; break; }
+                if ( $node->isSameNode($anchor) || $node->isSameNode($submenu) || $this->styleResolver->hiddenState()->isVisuallyHiddenAtRest($node) ) { $excluded = true; break; }
             }
             if ( ! $excluded ) $candidates[] = $svg;
         }
@@ -692,12 +692,12 @@ final class NavigationPatternContext
     {
         $zero = false;
         foreach ( array( 'height', 'max-height' ) as $property ) {
-            $zero = $zero || CssValueInspector::isZeroLength($this->styleResolver->declaredPresentation($submenu, $property)->base());
+            $zero = $zero || CssValueInspector::isZeroLength($this->styleResolver->conditionalStyle()->declaredPresentation($submenu, $property)->base());
         }
         if ( ! $zero ) return false;
         // Overflow is structural, outside the visual rule store; read the author's own declarations.
         $clips = false;
-        foreach ( $this->styleResolver->authorDeclaredValuesAtAnyViewport($submenu, array( 'overflow', 'overflow-y' )) as $values ) {
+        foreach ( $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($submenu, array( 'overflow', 'overflow-y' )) as $values ) {
             foreach ( $values as $value ) {
                 $clips = $clips || 1 === preg_match('/^(?:hidden|clip)\b/', CssValueInspector::comparable($value));
             }
@@ -780,7 +780,7 @@ final class NavigationPatternContext
     /** Whether the source paints nothing for this control at rest (a focus-only affordance). */
     public function isVisuallyHiddenControl(DOMElement $control): bool
     {
-        return $this->styleResolver->isVisuallyHiddenAtRest($control);
+        return $this->styleResolver->hiddenState()->isVisuallyHiddenAtRest($control);
     }
 
     /** Whether a toggle under this source element paints its own indicator. */
@@ -810,7 +810,7 @@ final class NavigationPatternContext
         $own = SourceDeclarations::parse($this->resolvedStyle($control));
         $resets = array();
         foreach ( array( 'text-transform' => 'none', 'letter-spacing' => 'normal', 'word-spacing' => 'normal', 'text-indent' => '0', 'text-shadow' => 'none' ) as $property => $initial ) {
-            if ( ! isset($own[$property]) && '' === $this->styleResolver->conditionalDeclaration($control, $property) ) $resets[] = $property . ':' . $initial;
+            if ( ! isset($own[$property]) && '' === $this->styleResolver->conditionalStyle()->conditionalDeclaration($control, $property) ) $resets[] = $property . ':' . $initial;
         }
         return implode(';', $resets);
     }
@@ -1518,11 +1518,11 @@ final class NavigationPatternContext
                     $value = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, $property, true, $conditions);
                     if ('' !== $value) $typography[$property] = $value;
                 }
-                $typography = $this->styleResolver->safeVisualDeclarations($typography);
+                $typography = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($typography);
                 if (array() !== $typography) {
                     $this->session->generatedSupportStylesheetState()->registerNavigationEditorTypography(
                         $this->navigationSubjectMarker($anchor, 'anchor'),
-                        $this->styleResolver->cssDeclarationString($typography),
+                        $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($typography),
                         $conditions
                     );
                 }
@@ -1614,22 +1614,41 @@ final class NavigationPatternContext
     {
         if (!$this->svgMaterializer instanceof SvgMaterializer) return array();
         $children = array_values(array_filter(iterator_to_array($anchor->childNodes), static fn($node): bool => $node instanceof DOMElement));
-        if (1 !== count($children) || 'svg' !== strtolower($children[0]->tagName)) return array();
-        $svg = $children[0];
+        if (1 !== count($children)) return array();
+        $root = $children[0];
+        $svg = $root;
+        while (in_array(strtolower($svg->tagName), array('div', 'span'), true) && '' === trim($svg->textContent ?? '')) {
+            $nested = array_values(array_filter(iterator_to_array($svg->childNodes), static fn($node): bool => $node instanceof DOMElement));
+            if (1 !== count($nested)) return array();
+            $svg = $nested[0];
+        }
+        if ('svg' !== strtolower($svg->tagName)) return array();
         $leading = '';
         $trailing = '';
         $seen = false;
         foreach ($anchor->childNodes as $node) {
-            if ($node->isSameNode($svg)) $seen = true;
+            if ($node->isSameNode($root)) $seen = true;
             elseif ($node instanceof \DOMText) $seen ? $trailing .= $node->textContent : $leading .= $node->textContent;
         }
         // Text before the icon would reorder around it at render time.
         if ('' !== trim($leading)) return array();
         $labelVisible = '' !== trim($trailing);
-        if (!SvgMaterializer::isPassiveSvgMarkup($svg) || !SourceDom::svgHasDrawableContent($svg)) return array();
+        // Sprite uses are passive references, not embedded documents. Validate
+        // their URL separately, then apply the normal SVG admission policy to
+        // a clone with local references (without changing source evidence).
+        $passive = $svg->cloneNode(true);
+        foreach ($passive->getElementsByTagName('use') as $use) {
+            foreach (array('href', 'xlink:href') as $attribute) {
+                if (!$use->hasAttribute($attribute)) continue;
+                $reference = trim($use->getAttribute($attribute));
+                if (!str_starts_with($reference, '#') && !preg_match('~^(?:(?:https?:)?//[^/\s<>]+)?/[^\s<>]*\.svg#[^\s<>]+$~iD', $reference)) return array();
+                $use->setAttribute($attribute, '#icon');
+            }
+        }
+        if (!SvgMaterializer::isPassiveSvgMarkup($passive) || !SourceDom::svgHasDrawableContent($passive)) return array();
         $nodes = array($svg);
         foreach ($svg->getElementsByTagName('*') as $node) {
-            if (!in_array(strtolower($node->tagName), array('g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon'), true)) return array();
+            if (!in_array(strtolower($node->tagName), array('g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'use'), true)) return array();
             $nodes[] = $node;
         }
         $subjects = array();
@@ -1640,6 +1659,9 @@ final class NavigationPatternContext
         }
         $markup = $this->svgMaterializer->inlineSvgMarkup($svg);
         if ('' === $markup || !SourceDom::isSafeSvgContent($markup)) return array();
+        if (!$root->isSameNode($svg)) {
+            $markup = str_replace(SourceDom::outerHtml($svg), $markup, SourceDom::safeFallbackHtml($root));
+        }
         foreach ($subjects as [$path, $marker]) $this->pendingNavigationSubjects[$path] = array('marker' => $marker, 'target' => '.wp-block-navigation .wp-block-navigation-item .' . $marker);
         return $labelVisible ? array('svg' => $markup, 'labelVisible' => true) : array('svg' => $markup);
     }
@@ -1713,13 +1735,13 @@ final class NavigationPatternContext
      */
     public function declaredValuesAtAnyViewport(DOMElement $element, ?array $properties): array
     {
-        return $this->styleResolver->authorDeclaredValuesAtAnyViewport($element, $properties);
+        return $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, $properties);
     }
 
     /** Whether the author cascade hides the element at every viewport its display rules distinguish. */
     public function isDisplayNoneAtEveryViewport(DOMElement $element): bool
     {
-        return $this->styleResolver->isDisplayNoneAtEveryViewport($element);
+        return $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport($element);
     }
 
     /** Whether the element is, or contains, the toggle recognized for this navigation. */
@@ -1731,7 +1753,7 @@ final class NavigationPatternContext
 
     public function resolvedDisplay(DOMElement $element): string
     {
-        return $this->styleResolver->resolvedConditionalDisplay($element);
+        return $this->styleResolver->conditionalStyle()->resolvedConditionalDisplay($element);
     }
 
     /**
@@ -1742,7 +1764,7 @@ final class NavigationPatternContext
      */
     public function cascadeDisplay(DOMElement $element, bool $includeUaDefault = false): string
     {
-        $display = CssValueInspector::declared(SourceDeclarations::parse($this->styleResolver->controlSurfaceResolvedStyle($element)), 'display');
+        $display = CssValueInspector::declared(SourceDeclarations::parse($this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($element)), 'display');
         if ( '' === $display ) {
             return $includeUaDefault ? $this->styleResolver->defaultTagDisplay($element) : '';
         }
@@ -1759,8 +1781,8 @@ final class NavigationPatternContext
     /** Compare the authored display contracts, including breakpoints outside the reference viewport. */
     public function hasDistinctDisplayBoxes(DOMElement $landmark, DOMElement $list): bool
     {
-        $landmarkDisplay = $this->styleResolver->declaredPresentation($landmark, 'display');
-        $listDisplay = $this->styleResolver->declaredPresentation($list, 'display');
+        $landmarkDisplay = $this->styleResolver->conditionalStyle()->declaredPresentation($landmark, 'display');
+        $listDisplay = $this->styleResolver->conditionalStyle()->declaredPresentation($list, 'display');
         // An unstyled block landmark can still fold a block-level flex/grid
         // list. An inline list changes that outer formatting contract.
         $usesDefaults = $landmarkDisplay->isEmpty() || $listDisplay->isEmpty();
@@ -1797,7 +1819,7 @@ final class NavigationPatternContext
      */
     public function isHiddenAtReferenceViewport(DOMElement $element): bool
     {
-        $declarations = SourceDeclarations::parse($this->styleResolver->controlSurfaceResolvedStyle($element));
+        $declarations = SourceDeclarations::parse($this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($element));
         $display = CssValueInspector::declared($declarations, 'display');
         if ( 'none' === $display ) {
             return true;
@@ -1862,7 +1884,7 @@ final class NavigationPatternContext
             $width = $expanded['breakpoint'];
             $source = $expanded['source'];
             $properties = array('background', 'background-color', 'color', 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'font-family', 'font-size', 'font-weight', 'line-height', 'text-align', 'text-decoration', 'border', 'border-radius');
-            $declarations = fn (array $values): string => $this->styleResolver->cssDeclarationString($values);
+            $declarations = fn (array $values): string => $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($values);
             $css = $host . '{display:flex!important;flex-direction:column!important;align-items:stretch!important;'
                 . $declarations($this->styleResolver->authorViewport->atViewport($source, $properties, $width)) . '}'
                 . $host . ' .wp-block-navigation__container{display:flex!important;flex-direction:column!important;align-items:stretch!important;width:100%}'
@@ -2000,7 +2022,7 @@ final class NavigationPatternContext
         }
 
         $responsiveBoxes = array();
-        foreach ($this->styleResolver->inheritedBoxMediaConditions($svg) as $conditions) {
+        foreach ($this->styleResolver->conditionalStyle()->inheritedBoxMediaConditions($svg) as $conditions) {
             $responsiveBox = $this->navigationLinkIconBox($svg, $conditions);
             if ('' !== $responsiveBox && $responsiveBox !== $box) {
                 $responsiveBoxes[] = array('conditions' => $conditions, 'box' => $responsiveBox);
@@ -2119,7 +2141,7 @@ final class NavigationPatternContext
         $base = $justify($this->styleResolver->typography()->authoredInheritedPropertyWinner($list, 'text-align', true));
         $packings = array();
         $changes = false;
-        foreach ( $this->styleResolver->inheritedBoxMediaConditions($list) as $stack ) {
+        foreach ( $this->styleResolver->conditionalStyle()->inheritedBoxMediaConditions($list) as $stack ) {
             $origin = $this->styleResolver->typography()->conditionedInheritedPropertyOrigin($list, 'text-align', $stack);
             if ( '' === $origin['value'] ) continue;
             $packing = $justify($origin['value']);
@@ -2143,7 +2165,7 @@ final class NavigationPatternContext
     /** Core's vertical layout must still follow authored breakpoint changes. */
     public function projectNavigationDirection(DOMElement $element, string $marker): void
     {
-        $direction = $this->styleResolver->declaredPresentation($element, 'flex-direction');
+        $direction = $this->styleResolver->conditionalStyle()->declaredPresentation($element, 'flex-direction');
         if (!$direction->isConditional()) return;
         $target = ':root .wp-block-navigation.' . $marker . ' .wp-block-navigation__container';
         foreach ($direction->conditional() as $queries => $value) {
@@ -2169,8 +2191,8 @@ final class NavigationPatternContext
             || ! in_array($this->resolvedDisplay($navigation), array( 'flex', 'inline-flex' ), true) ) {
             return;
         }
-        $direction = $this->styleResolver->declaredPresentation($navigation, 'flex-direction');
-        $alignment = $this->styleResolver->declaredPresentation($navigation, 'align-items');
+        $direction = $this->styleResolver->conditionalStyle()->declaredPresentation($navigation, 'flex-direction');
+        $alignment = $this->styleResolver->conditionalStyle()->declaredPresentation($navigation, 'align-items');
         $isDefault = static fn (string $value, array $defaults): bool => in_array(strtolower(CssValueInspector::withoutImportant($value)), $defaults, true);
         if ( $direction->isConditional() || ! $isDefault($direction->base(), array( '', 'row', 'row-reverse' ))
             || $alignment->isConditional() || ! $isDefault($alignment->base(), array( '', 'normal', 'stretch' )) ) {
@@ -2218,7 +2240,7 @@ final class NavigationPatternContext
     {
         $presentation = fn (DOMElement $node): array => null === $conditions
             ? $this->styleResolver->resolvedPresentationDeclarations($node)
-            : $this->styleResolver->conditionedBoxPresentation($node, $conditions);
+            : $this->styleResolver->conditionalStyle()->conditionedBoxPresentation($node, $conditions);
         $declarations = $presentation($svg);
         $dimensions = array();
         foreach ( array( 'width', 'height' ) as $property ) {
@@ -2368,9 +2390,9 @@ final class NavigationPatternContext
                     $declarations[ $property ] = $this->navigationProjectionValue($values[0]);
                 }
             }
-            $declarations = $this->styleResolver->safeVisualDeclarations($declarations);
+            $declarations = $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($declarations);
             if ( array() !== $declarations ) {
-                $variants[] = array( 'conditions' => $conditions, 'declarations' => $this->styleResolver->cssDeclarationString($declarations) );
+                $variants[] = array( 'conditions' => $conditions, 'declarations' => $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations) );
             }
         }
 
@@ -2586,7 +2608,7 @@ final class NavigationPatternContext
                 $familyOf[ $property ] = $family;
             }
         }
-        $declared = $this->styleResolver->authorDeclaredValuesAtAnyViewport($element, array_keys($familyOf));
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array_keys($familyOf));
         $families = array();
         foreach ( $declared as $property => $values ) {
             foreach ( $values as $value ) {
@@ -2650,7 +2672,7 @@ final class NavigationPatternContext
             $declarations = $resolvedDeclarations[$node];
             $value        = trim((string) ($declarations[$property] ?? ''));
             if ( '' === $value ) {
-                $value = $this->styleResolver->conditionalDeclaration($node, $property);
+                $value = $this->styleResolver->conditionalStyle()->conditionalDeclaration($node, $property);
             }
             if ( '' === $value ) {
                 $value = $this->styleResolver->unsupportedSelectorDeclaration($node, $property);

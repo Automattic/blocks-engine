@@ -4,6 +4,8 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPress;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use DOMElement;
 
 final class BlockValidityValidator
 {
@@ -128,6 +130,10 @@ final class BlockValidityValidator
             $this->validateLinkLikeBlock($block, $path, $findings, 'text', 'url', 'button');
         }
 
+        if ( 'core/table' === $blockName && null !== $innerHTML ) {
+            $this->validateTableCells($innerHTML, $path, $findings);
+        }
+
         foreach ( $innerBlocks as $index => $innerBlock ) {
             if ( is_array($innerBlock) ) {
                 $this->validateBlock($innerBlock, $path . '.innerBlocks.' . $index, $findings, $checkedBlockTypes);
@@ -183,6 +189,29 @@ final class BlockValidityValidator
                 $blockName,
                 'Serialized link text contains block-level markup that WordPress static link blocks do not save as valid inline RichText.'
             );
+        }
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $findings
+     */
+    private function validateTableCells(string $html, string $path, array &$findings): void
+    {
+        $document = HtmlSerialization::parseFragment($html);
+        foreach ( array( 'td', 'th' ) as $tagName ) {
+            foreach ( $document->getElementsByTagName($tagName) as $cell ) {
+                if ( $cell instanceof DOMElement && ! RichTextRoundTrip::keepsContent($cell) ) {
+                    $this->addFinding(
+                        $findings,
+                        'table_cell_rich_text_loss',
+                        'warning',
+                        $path,
+                        'core/table',
+                        'Table cell holds markup that RichText drops on save (such as a bare <hr>), so the saved cell differs from the stored markup; wp.blocks.validateBlock flags the table invalid unless a deprecated save matches, and none does for a spanned cell.'
+                    );
+                    return;
+                }
+            }
         }
     }
 

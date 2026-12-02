@@ -42,23 +42,23 @@ $state->installStylesheetAnalysis(array(), (new StylesheetAnalysisComposer($reso
 $cache = $state->selectorMatchCache;
 $counters = static fn (): array => array($cache->candidateRuleChecks, $cache->candidateRuleHits, $cache->matchHits, $cache->matchMisses);
 foreach ( $dom->getElementsByTagName('p') as $element ) {
-    $first = $resolver->declaredPresentation($element, 'display');
+    $first = $resolver->conditionalStyle()->declaredPresentation($element, 'display');
     $before = $counters();
     foreach ( array('color', 'font-size', 'margin-top', 'display') as $property ) {
-        $resolver->declaredPresentation($element, $property);
+        $resolver->conditionalStyle()->declaredPresentation($element, $property);
     }
     $resolver->cascade->collapsedViewportDeclarations($element, array('display', 'font-size'));
     if ( $before !== $counters() ) {
         throw new RuntimeException('Repeated cascade reads repeated selector candidate work: ' . json_encode(array($before, $counters())));
     }
-    if ( $first != $resolver->declaredPresentation($element, 'display') ) {
+    if ( $first != $resolver->conditionalStyle()->declaredPresentation($element, 'display') ) {
         throw new RuntimeException('Reused cascade changed presentation');
     }
 }
 $element = $dom->getElementsByTagName('p')->item(0);
 $element->setAttribute('class', 'other');
 $state->invalidateSelectorMatches();
-$changed = $resolver->declaredPresentation($element, 'display');
+$changed = $resolver->conditionalStyle()->declaredPresentation($element, 'display');
 if ( $first == $changed ) {
     throw new RuntimeException('Cascade memo survived selector invalidation');
 }

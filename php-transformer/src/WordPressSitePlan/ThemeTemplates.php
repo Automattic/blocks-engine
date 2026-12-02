@@ -269,7 +269,7 @@ final class ThemeTemplates
          $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin): string {
              $before = ''; $after = '';
              $container = null;
-             foreach ($bound as $part) if (in_array($templateSlug, $part['placement']['template_slugs'] ?? array(), true) || TemplateSlugs::partAppliesToOverride($part, $templateSlug)
+             foreach ($bound as $part) if (TemplateSlugs::partBindsTemplate($part, $templateSlug)
                  || ('archive' === $templateSlug && 'header' === $part['area'] && in_array('index', $part['placement']['template_slugs'] ?? array(), true) && !in_array($part['slug'], $frames['archive']['shells'] ?? array(), true))) {
                  // A lifecycle may bind chrome only after its captured content
                  // relinquishes that area, including responsive document copies.
@@ -445,8 +445,13 @@ final class ThemeTemplates
      */
     public static function assertPartBound(array $part, array $plan, array $overrideTemplateSlugs): void
     {
-        $boundTemplates = in_array($part['placement']['kind'] ?? null, array('entry_shell', 'shared_shell'), true) ? $part['placement']['template_slugs'] : array();
-        if (in_array($part['placement']['kind'] ?? null, array('entry_shell', 'shared_shell'), true)) foreach (array_keys($overrideTemplateSlugs) as $slug) if (TemplateSlugs::partAppliesToOverride($part, $slug)) $boundTemplates[] = $slug;
+        $boundTemplates = array();
+        if (in_array($part['placement']['kind'] ?? null, array('entry_shell', 'shared_shell'), true)) {
+            $boundTemplates = $part['placement']['template_slugs'] ?? array();
+            foreach (array_keys($overrideTemplateSlugs) as $slug) {
+                if (TemplateSlugs::partBindsTemplate($part, $slug)) $boundTemplates[] = $slug;
+            }
+        }
         if (in_array('archive', $part['placement']['template_slugs'] ?? array(), true)) foreach (array_merge($plan['taxonomy_entities'], $plan['author_entities']) as $entity) {
             if (!isset($entity['archive'])) continue;
             $boundTemplates[] = TemplateSlugs::forArchive($entity);

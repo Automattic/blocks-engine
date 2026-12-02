@@ -19,17 +19,17 @@ final class ColumnsPatternContext
      */
     public function structuralStyle(DOMElement $element): string
     {
-        return $this->styleResolver->cssDeclarationString($this->styleResolver->structuralPresentationDeclarations($element));
+        return $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($this->styleResolver->structuralPresentationDeclarations($element));
     }
 
     public function isSingleRowAtMobile(DOMElement $element): bool
     {
-        return $this->styleResolver->isSingleFlexRowAtMobile($element);
+        return $this->styleResolver->conditionalStyle()->isSingleFlexRowAtMobile($element);
     }
 
     public function referenceViewportStyle(DOMElement $element): string
     {
-        return $this->styleResolver->controlSurfaceResolvedStyle($element);
+        return $this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($element);
     }
 
     /**

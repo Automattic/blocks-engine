@@ -1129,7 +1129,7 @@ JS;
             if (preg_match('/^[a-z-]+$/D', $display)) {
                 $declarations = SourceDeclarations::parse($item->getAttribute('style'));
                 $declarations['display'] = $display;
-                $item->setAttribute('style', $styleResolver->cssDeclarationString($declarations));
+                $item->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
             }
         }
         foreach ( $items as $sourceItem ) {
@@ -1258,7 +1258,7 @@ JS;
                 SourceDom::boundedClassTokens((string) $sourceScope['stageClassName']),
                 $positionedStage ? array('blocks-engine-authored-carousel--positioned-stage') : array(),
                 $overlayControls ? array('blocks-engine-authored-carousel--overlay-controls') : array(),
-                $status instanceof DOMElement ? SourceDom::boundedClassTokens($styleResolver->liveRegionVisibilityClassName($status)) : array()
+                $status instanceof DOMElement ? SourceDom::boundedClassTokens($styleResolver->hiddenState()->liveRegionVisibilityClassName($status)) : array()
             ))),
             'sourceControlClasses' => $sourceScope['controlClassName'],
             'sourceControlAttributes' => $sourceScope['controlAttributes'],
@@ -1836,9 +1836,10 @@ JS;
     }
 
     /**
-     * Whether the source track and its items fill a sized carousel root through
-     * full percentage heights, so the inserted stage wrappers must keep that
-     * chain instead of collapsing to the slide's natural ratio.
+     * Whether the source track fills a sized carousel root through a full
+     * percentage height that its items either fill or, out of flow, leave as
+     * its only size, so the inserted stage wrappers must keep that chain
+     * instead of collapsing to the slide's natural ratio or to nothing.
      *
      * @param array<string, mixed> $geometryDeclarations
      * @param array<int, DOMElement> $items
@@ -1850,7 +1851,12 @@ JS;
             return false;
         }
         foreach ( $items as $item ) {
-            if ( '100%' !== CssValueInspector::declared($styleResolver->structuralPresentationDeclarations($item), 'height') ) {
+            $declarations = $styleResolver->structuralPresentationDeclarations($item);
+            // An out-of-flow slide adds no height to the track, so the track's
+            // percentage height is its only size, as with a filling slide.
+            if ( '100%' !== CssValueInspector::declared($declarations, 'height')
+                && ! in_array(CssValueInspector::declared($declarations, 'position'), array('absolute', 'fixed'), true)
+            ) {
                 return false;
             }
         }
@@ -1910,7 +1916,7 @@ JS;
     private function thumbnailVisibility(array $thumbnailGeometry, array $pagerItems, DOMElement $element, StyleResolver $styleResolver, HtmlTransformerSession $session): array
     {
         for ( $node = $this->commonAncestor($pagerItems); $node instanceof DOMElement && ! $node->isSameNode($element); $node = $node->parentNode ) {
-            $breakpoint = $styleResolver->displayHiddenBelow($node);
+            $breakpoint = $styleResolver->conditionalStyle()->displayHiddenBelow($node);
             if ( null !== $breakpoint ) {
                 $thumbnailGeometry['thumbnailsHiddenBelow'] = max($thumbnailGeometry['thumbnailsHiddenBelow'] ?? 0, $breakpoint);
             }
@@ -2885,7 +2891,7 @@ JS;
         $resolved = $styleResolver->structuralPresentationDeclarations($control);
         $result = array();
         foreach (array('width' => 'width', 'height' => 'height', 'padding' => 'padding', 'border' => 'border', 'border-radius' => 'border-radius', 'background' => 'background', 'background-color' => 'background-color', 'color' => 'color', 'font' => 'font') as $property => $key) {
-            if ($styleResolver->hasConditionalStyleFamily($control, ResponsivePropertyFamily::of($property))) {
+            if ($styleResolver->conditionalStyle()->hasConditionalStyleFamily($control, ResponsivePropertyFamily::of($property))) {
                 continue;
             }
             $value = trim((string) ($resolved[$property] ?? ''));
@@ -2905,7 +2911,7 @@ JS;
      */
     private function sourceControlOrientation(DOMElement $control, StyleResolver $styleResolver): array
     {
-        $transforms = $styleResolver->authoredControlPresentation($control, array('transform', 'translate', 'rotate', 'scale'));
+        $transforms = $styleResolver->conditionalStyle()->authoredControlPresentation($control, array('transform', 'translate', 'rotate', 'scale'));
         foreach ($transforms as $declarations) {
             foreach (array('translate', 'rotate', 'scale') as $property) {
                 if (isset($declarations[$property]) && 'none' !== trim($declarations[$property])) {
@@ -3251,7 +3257,7 @@ JS;
                 }
             }
             $sourceGeometry = $styleResolver->sourceGeometryPresentationDeclarations($ancestor);
-            $inlineStyle = $this->safeInlineStyle($styleResolver->cssDeclarationString($sourceGeometry) . ';' . SourceDom::attr($ancestor, 'style'));
+            $inlineStyle = $this->safeInlineStyle($styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($sourceGeometry) . ';' . SourceDom::attr($ancestor, 'style'));
             // Whether the stage ancestor is restated or folded is WrapperDecision's (#7471).
             if (WrapperDecision::carouselStageWrapper($className, $attributes, $inlineStyle)->isPreserve()) {
                 array_unshift($ancestors, array('className' => $className, 'attributes' => $attributes, 'style' => $inlineStyle));
@@ -3322,13 +3328,13 @@ JS;
      */
     private function ownsAuthoredSlideBox(DOMElement $item, StyleResolver $styleResolver): bool
     {
-        return '' !== trim($item->textContent ?? '') && array() !== $styleResolver->authorDeclaredValuesAtAnyViewport($item, array('width', 'max-width', 'flex-basis'));
+        return '' !== trim($item->textContent ?? '') && array() !== $styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($item, array('width', 'max-width', 'flex-basis'));
     }
 
     /** Preserve authored responsive image holders below the runtime slide. */
     private function imageSlideContainers(array $imageBlock, DOMElement $image, DOMElement $item, StyleResolver $styleResolver, SourceBlockCreator $createBlock): array
     {
-        $positions = $styleResolver->authorDeclaredValuesAtAnyViewport($image, array('position'))['position'] ?? array();
+        $positions = $styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($image, array('position'))['position'] ?? array();
         $outOfFlow = in_array('absolute', array_map(static fn (string $value): string => strtolower(trim(CssValueInspector::withoutImportant($value))), $positions), true);
         $containers = array();
         for ( $node = $image->parentNode; $node instanceof DOMElement && $node !== $item; $node = $node->parentNode ) {
@@ -3353,7 +3359,7 @@ JS;
             // A responsive crop holder owns the image even when all of its
             // geometry is conditional. Recognize it at any viewport; the
             // preserved source classes keep those conditions stylesheet-owned.
-            $geometry = $styleResolver->authorDeclaredValuesAtAnyViewport($container, array('width', 'max-width', 'height', 'min-height', 'aspect-ratio', 'padding', 'padding-top', 'padding-bottom', 'position'));
+            $geometry = $styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($container, array('width', 'max-width', 'height', 'min-height', 'aspect-ratio', 'padding', 'padding-top', 'padding-bottom', 'position'));
             if ( array() === $geometry ) {
                 continue;
             }
@@ -3425,7 +3431,7 @@ JS;
             }
             $declarations = array_intersect_key($styleResolver->sourceGeometryPresentationDeclarations($element), $missing);
             if (array() !== $declarations) {
-                $element->setAttribute('style', $styleResolver->cssDeclarationString($declarations) . ';' . (string) $oldStyle);
+                $element->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations) . ';' . (string) $oldStyle);
             }
         }
         return $snapshot;

@@ -27,10 +27,11 @@ final class SourceClassIdentity
         return in_array($class, self::CURRENT_STATE_CLASSES, true);
     }
 
-    /** Whether a class or id names a current state by one of its tokens (`is-current`, `menu-item--selected`). */
+    /** Whether a class or id names a current state by one of its words (`is-current`, `menu-item--selected`, `activePage`). */
     public static function containsCurrentStateToken(string $value): bool
     {
-        return array() !== array_intersect(preg_split('/[^a-z0-9]+/', strtolower($value)) ?: array(), self::CURRENT_STATE_CLASSES);
+        $words = strtolower((string) preg_replace('/([a-z0-9])([A-Z])/', '$1-$2', $value));
+        return array() !== array_intersect(preg_split('/[^a-z0-9]+/', $words) ?: array(), self::CURRENT_STATE_CLASSES);
     }
 
     /** Classes a site builder adds to disclose an item, such as the served one. */

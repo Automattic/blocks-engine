@@ -1,0 +1,41 @@
+{
+  "schema": "blocks-engine/php-transformer/parity-fixture/v1",
+  "name": "html-image-placement-margin-reset-shared-subjects",
+  "description": "A reset rule that zeroes margins on images and paragraphs alike (`p,img{margin:0}`) keeps the paragraph margins at zero inside a CSS-owned flow group. Image placement moves the rule's margins onto the native image leaf and restates them on the rule's other subjects; those subjects need the same class tier every authored margin gets, otherwise Core's flow margin revert outranks the author's zero and restores the paragraph's 1em browser margins.",
+  "source_reference": {
+    "repo": "php-transformer",
+    "path": "tests/fixtures/parity/html-image-placement-margin-reset-shared-subjects.json",
+    "notes": "Product-neutral reduction of a site-builder reset sheet (a long element list including img and p) on an event page whose date and location lines gained 1em gaps once they lowered to native paragraphs."
+  },
+  "legacy_comparison": {
+    "skip": true,
+    "reason": "This upstream primitive fixture has no downstream legacy comparison."
+  },
+  "operation": "html_transformer.transform",
+  "input": {
+    "content": "<!doctype html><html><head><style>p,img{margin:0}.when{display:flex;flex-direction:column;gap:4px}</style></head><body><section><img src=\"a.jpg\" alt=\"A\" width=\"200\" height=\"100\"><div class=\"when\"><p class=\"date\">24 June 2025</p><p class=\"place\">Zoom</p></div></section></body></html>"
+  },
+  "expected_fallbacks": [],
+  "expect": [
+    {
+      "path": "status",
+      "assert": "equals",
+      "value": "success"
+    },
+    {
+      "path": "blocks.0.innerBlocks.1.attrs.className",
+      "assert": "contains",
+      "value": "blocks-engine-css-owned-flow"
+    },
+    {
+      "path": "assets.1.content",
+      "assert": "contains",
+      "value": ":where(.blocks-engine-source-p-2dd0f2ccde1c-0):not(be-t-0):not(.be-c-0):not(:where(.blocks-engine-synthetic-image-figure)),img:not(.be-c-0):not(:where(.blocks-engine-synthetic-image-figure)){margin:0}"
+    },
+    {
+      "path": "assets.1.content",
+      "assert": "not_contains",
+      "value": ":where(.blocks-engine-source-p-2dd0f2ccde1c-0):not(be-t-0):not(:where(.blocks-engine-synthetic-image-figure))"
+    }
+  ]
+}
