@@ -9,7 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 // their content centered against it shifts off-screen in narrow viewports.
 $compile = static function (string $frameRule, string $bodyClass = ''): string {
     $document = static function (string $title) use ($frameRule, $bodyClass): string {
-        $inner = '<div class="frame"><header class="site-top"><p class="brand">Studio</p></header><main><h1>' . $title . '</h1><p>Route content</p></main><footer class="site-footer"><p>Copyright Studio</p></footer></div>';
+        $inner = '<div class="outer-frame"><div class="middle-frame"><div class="frame"><header class="site-top"><p class="brand">Studio</p></header><main><h1>' . $title . '</h1><p>Route content</p></main><footer class="site-footer"><p>Copyright Studio</p></footer></div></div></div>';
         return '<!doctype html><html><head><style>' . $frameRule . '.brand{margin-left:calc((100% - 980px) / 2)}@media (max-width:600px){.data-blocks-engine-capture-desktop-document{display:none}}@media (min-width:601px){.data-blocks-engine-capture-mobile-document{display:none}}</style></head><body' . ('' === $bodyClass ? '' : ' class="' . $bodyClass . '"') . '><div class="data-blocks-engine-capture-desktop-document" data-blocks-engine-capture-document-scope="">' . $inner . '</div><div class="data-blocks-engine-capture-mobile-document" data-blocks-engine-capture-document-scope="">' . str_replace('Studio</p>', 'Mobile Studio</p>', $inner) . '</div></body></html>';
     };
     $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $document('Home'), 'about/index.html' => $document('About'))))->toArray()['source_reports']['wordpress_site_plan'];
@@ -21,6 +21,11 @@ $compile = static function (string $frameRule, string $bodyClass = ''): string {
 $root = '.wp-site-blocks:has(>.wp-block-post-content .frame){min-width:980px}';
 foreach (array(
     'unconditional' => array('.frame{min-width:980px}', $root),
+    // The first arm reaches the innermost frame; the second reaches the outer
+    // two in document order, even though its alternatives list them in reverse.
+    'selector-list order' => array('.frame, :is(.middle-frame,.outer-frame), .frame{min-width:980px}', $root
+        . '.wp-site-blocks:has(>.wp-block-post-content .outer-frame){min-width:980px}'
+        . '.wp-site-blocks:has(>.wp-block-post-content .middle-frame){min-width:980px}'),
     'media-scoped' => array('@media (min-width:601px){.frame{min-width:980px}}', '@media (min-width:601px){' . $root),
     'no minimum' => array('.frame{min-width:0}', null),
     // The source body context excludes the minimum (a fixed-width frame only

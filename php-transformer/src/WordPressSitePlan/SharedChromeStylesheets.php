@@ -684,17 +684,27 @@ final class SharedChromeStylesheets
         $elements = self::detachedAncestorElements($parts, $pages);
         if (array() === $elements) return '';
         $result = array();
+        $index = null;
+        $hooksBySelector = array();
+        $transformer = new CssStylesheetTransformer();
         foreach ($assets as $asset) {
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
-            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $selector, string $body, array $context) use ($elements, &$result): void {
+            $transformer->visitStyleRules($asset['content'], static function (string $selector, string $body, array $context) use ($elements, &$index, &$hooksBySelector, &$result): void {
                 $minimum = CssRuleAnalyzer::declarations($body, array('min-width'))[0]['value'] ?? null;
                 if (!is_string($minimum) || 1 === preg_match('/^\s*(?:0[a-z%]*|auto|none|initial|unset|inherit|revert(?:-layer)?)\s*(?:!important\s*)?$/i', $minimum)) return;
+                $index ??= self::ancestorSubjectIndex($elements);
+                $minimum = trim((string) preg_replace('/\s*!important\s*$/i', '', $minimum));
                 $rules = array();
+                // Keep the first occurrence of each hook in arm order, then in element order.
                 foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array($selector) as $candidate) {
-                    $parsed = CssSelectorMatcher::parse(trim($candidate));
-                    foreach ($elements as [$element, $hook]) {
-                        if (!CssSelectorMatcher::matches($element, $parsed, true)['matches']) continue;
-                        $rules[$hook] = '.wp-site-blocks:has(>.wp-block-post-content ' . $hook . '){min-width:' . trim((string) preg_replace('/\s*!important\s*$/i', '', $minimum)) . '}';
+                    $candidate = trim($candidate);
+                    if (!isset($hooksBySelector[$candidate])) {
+                        $hooks = array();
+                        foreach (self::ancestorsMatchingSelector($elements, $index, $candidate) as [, $hook]) $hooks[$hook] = true;
+                        $hooksBySelector[$candidate] = array_keys($hooks);
+                    }
+                    foreach ($hooksBySelector[$candidate] as $hook) {
+                        $rules[$hook] = '.wp-site-blocks:has(>.wp-block-post-content ' . $hook . '){min-width:' . $minimum . '}';
                     }
                 }
                 $result[self::ruleInContext(implode('', $rules), $context)] = true;
@@ -820,9 +830,11 @@ final class SharedChromeStylesheets
             });
         }
         // Without a scroll container there is no frame: no height is read.
-        $scrolls = self::matchedAncestors($elements, array_keys($scrollSelectors));
+        if (array() === $scrollSelectors) return '';
+        $index = self::ancestorSubjectIndex($elements);
+        $scrolls = self::matchedAncestors($elements, $index, array_keys($scrollSelectors));
         if (array() === $scrolls) return '';
-        $heights = self::matchedAncestors($elements, array_keys($heightSelectors));
+        $heights = self::matchedAncestors($elements, $index, array_keys($heightSelectors));
         // The resets must reach the frames and nothing else: a hook shared
         // with ordinary content (a core block class, an author utility) would
         // collapse every box sized by its height. Each frame is named by its
@@ -861,20 +873,11 @@ final class SharedChromeStylesheets
     }
 
     /**
-     * The elements any of the selectors matches, keyed by object id, each
-     * first recorded by the earliest selector that matches it, as matching
-     * every element against each selector in turn records them. A selector
-     * is matched only against elements carrying its subject's id, class, tag
-     * or attribute ({@see CssSubjectIndex::buckets()}); no other element can
-     * match it.
-     *
      * @param array<int,array{0:\DOMElement,1:string}> $elements
-     * @param list<int|string> $selectors
-     * @return array<int,\DOMElement>
+     * @return array<string,array<int|string,array<int,int>>>
      */
-    private static function matchedAncestors(array $elements, array $selectors): array
+    private static function ancestorSubjectIndex(array $elements): array
     {
-        if (array() === $selectors) return array();
         $index = array('ids' => array(), 'classes' => array(), 'tags' => array(), 'attributes' => array());
         foreach ($elements as $position => [$element]) {
             $id = $element->hasAttribute('id') ? $element->getAttribute('id') : null;
@@ -888,21 +891,49 @@ final class SharedChromeStylesheets
             $index['tags'][strtolower($element->tagName)][$position] = $position;
             foreach ($element->attributes ?? array() as $attribute) $index['attributes'][strtolower($attribute->nodeName)][$position] = $position;
         }
+        return $index;
+    }
+
+    /**
+     * Match in element order, checking only rows that could carry the subject.
+     * Selectors without a subject key still check every row.
+     *
+     * @param array<int,array{0:\DOMElement,1:string}> $elements
+     * @param array<string,array<int|string,array<int,int>>> $index
+     * @return iterable<array{0:\DOMElement,1:string}>
+     */
+    private static function ancestorsMatchingSelector(array $elements, array $index, string $selector): iterable
+    {
+        $parsed = CssSelectorMatcher::parse($selector);
+        $candidates = array();
+        foreach (CssSubjectIndex::buckets($parsed, true) as [$bucket, $key]) {
+            if ('universal' === $bucket) {
+                $candidates = array_keys($elements);
+                break;
+            }
+            $candidates += $index[$bucket][$key] ?? array();
+        }
+        sort($candidates);
+        foreach ($candidates as $position) {
+            if (CssSelectorMatcher::matches($elements[$position][0], $parsed, true)['matches']) yield $elements[$position];
+        }
+    }
+
+    /**
+     * The elements any of the selectors matches, keyed by object id in
+     * first-match order (selector order, then element order).
+     *
+     * @param array<int,array{0:\DOMElement,1:string}> $elements
+     * @param array<string,array<int|string,array<int,int>>> $index
+     * @param list<int|string> $selectors
+     * @return array<int,\DOMElement>
+     */
+    private static function matchedAncestors(array $elements, array $index, array $selectors): array
+    {
         $matched = array();
         foreach ($selectors as $selector) {
-            $parsed = CssSelectorMatcher::parse((string) $selector);
-            $candidates = array();
-            foreach (CssSubjectIndex::buckets($parsed, true) as [$bucket, $key]) {
-                if ('universal' === $bucket) {
-                    $candidates = array_keys($elements);
-                    break;
-                }
-                $candidates += $index[$bucket][$key] ?? array();
-            }
-            sort($candidates);
-            foreach ($candidates as $position) {
-                $element = $elements[$position][0];
-                if (CssSelectorMatcher::matches($element, $parsed, true)['matches']) $matched[spl_object_id($element)] ??= $element;
+            foreach (self::ancestorsMatchingSelector($elements, $index, (string) $selector) as [$element]) {
+                $matched[spl_object_id($element)] ??= $element;
             }
         }
         return $matched;
