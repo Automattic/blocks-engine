@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+// Common card shapes become a native query loop; a byline every card repeats
+// stays literal card text (alignment cost: listing-card-alignment-bound.php).
+
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;

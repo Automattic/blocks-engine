@@ -555,19 +555,28 @@ final class ListingQueryLoops
                     $attrs['className'] = trim(str_replace('blocks-engine-empty-visual-group', 'blocks-engine-synthetic-paragraph blocks-engine-source-box-paragraph', $attrs['className']));
                     $leaf = '<!-- wp:paragraph ' . BlockAttributes::encode($attrs) . ' --><p class="' . htmlspecialchars($attrs['className'], ENT_QUOTES, 'UTF-8') . '"></p><!-- /wp:paragraph -->';
                 }
-                $row[$range['offset']] = array('markup' => $leaf, 'offset' => $card['offset'] + $range['offset'], 'children' => array_column($children, 'offset'));
+                // Name and skippable-label test are per node, not per alignment visit.
+                $name = PostBlocks::sourceBlockName($leaf);
+                $short = array() === $children && 'paragraph' === $name && preg_match('~<p\\b[^>]*>[^<]*</p>~s', $leaf) && mb_strlen(ListingExcerptProjection::text($leaf)) <= 160;
+                $row[$range['offset']] = array('markup' => $leaf, 'offset' => $card['offset'] + $range['offset'], 'children' => array_column($children, 'offset'), 'name' => $name, 'short' => $short);
             }
             $trees[] = $row;
         }
         // Align siblings, never a flat leaf sequence: an omitted label must
         // occupy the same position under the same corresponding parent.
-        $align = function (array $expected, array $actual, array $template, array $tree) use (&$align): ?array {
+        // Both offset lists are always suffixes of one children list (or the
+        // root), so first offset plus count identifies each. Memoized per
+        // tree: skipping short labels otherwise branches exponentially.
+        $memo = array();
+        $align = function (array $expected, array $actual, array $template, array $tree) use (&$align, &$memo): ?array {
             if (array() === $expected) return array() === $actual ? array() : null;
+            $key = $expected[0] . ':' . count($expected) . '|' . ($actual[0] ?? '') . ':' . count($actual);
+            if (array_key_exists($key, $memo)) return $memo[$key];
             $node = $template[$expected[0]];
             $matches = array();
             if (array() !== $actual) {
                 $other = $tree[$actual[0]];
-                if (PostBlocks::sourceBlockName($node['markup']) === PostBlocks::sourceBlockName($other['markup']) && (array() === $node['children']) === (array() === $other['children'])) {
+                if ($node['name'] === $other['name'] && (array() === $node['children']) === (array() === $other['children'])) {
                     $children = $align($node['children'], $other['children'], $template, $tree);
                     $rest = $align(array_slice($expected, 1), array_slice($actual, 1), $template, $tree);
                     if (null !== $children && null !== $rest) {
@@ -575,14 +584,15 @@ final class ListingQueryLoops
                     }
                 }
             }
-            if (array() === $node['children'] && 'paragraph' === PostBlocks::sourceBlockName($node['markup']) && preg_match('~<p\\b[^>]*>[^<]*</p>~s', $node['markup']) && mb_strlen(ListingExcerptProjection::text($node['markup'])) <= 160) {
+            if ($node['short']) {
                 $rest = $align(array_slice($expected, 1), $actual, $template, $tree);
                 if (null !== $rest) $matches[] = array_merge(array(null), $rest);
             }
             // Ambiguous omissions are not evidence of a corresponding slot.
-            return 1 === count($matches) ? $matches[0] : null;
+            return $memo[$key] = 1 === count($matches) ? $matches[0] : null;
         };
         foreach ($trees as $tree) {
+            $memo = array();
             $row = $align(array(array_key_first($trees[0])), array(array_key_first($tree)), $trees[0], $tree);
             if (null === $row) return null;
             $rows[] = $row;
