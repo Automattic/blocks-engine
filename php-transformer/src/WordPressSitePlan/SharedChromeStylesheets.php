@@ -799,10 +799,13 @@ final class SharedChromeStylesheets
         // clipped document, not frames inside post-content.
         $elements = array_filter(self::detachedAncestorElements($parts, $pages), static fn(array $row): bool => !in_array($row[0]->tagName, array('html', 'body'), true));
         if (array() === $elements) return '';
-        $scrolls = $heights = array();
+        // Route stylesheet projections repeat the same selectors, and a
+        // percentage height is common: collect each distinct selector once,
+        // in first-seen order, which is the order its elements are recorded in.
+        $scrollSelectors = $heightSelectors = array();
         foreach ($assets as $asset) {
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
-            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $selector, string $body) use ($elements, &$scrolls, &$heights): void {
+            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $selector, string $body) use (&$scrollSelectors, &$heightSelectors): void {
                 $scroll = false;
                 foreach (CssRuleAnalyzer::declarations($body, array('overflow', 'overflow-y')) as $declaration) {
                     $values = preg_split('/\s+/', trim((string) preg_replace('/\s*!important\s*$/i', '', $declaration['value']))) ?: array();
@@ -811,16 +814,15 @@ final class SharedChromeStylesheets
                 $height = 1 === preg_match('/\d(?:[dsl]?vh|%)/i', CssRuleAnalyzer::declarations($body, array('height'))[0]['value'] ?? '');
                 if (!$scroll && !$height) return;
                 foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array($selector) as $candidate) {
-                    $parsed = CssSelectorMatcher::parse(trim($candidate));
-                    foreach ($elements as [$element]) {
-                        if (!CssSelectorMatcher::matches($element, $parsed, true)['matches']) continue;
-                        if ($scroll) $scrolls[spl_object_id($element)] = $element;
-                        if ($height) $heights[spl_object_id($element)] = $element;
-                    }
+                    if ($scroll) $scrollSelectors[trim($candidate)] = true;
+                    if ($height) $heightSelectors[trim($candidate)] = true;
                 }
             });
         }
+        // Without a scroll container there is no frame: no height is read.
+        $scrolls = self::matchedAncestors($elements, array_keys($scrollSelectors));
         if (array() === $scrolls) return '';
+        $heights = self::matchedAncestors($elements, array_keys($heightSelectors));
         // The resets must reach the frames and nothing else: a hook shared
         // with ordinary content (a core block class, an author utility) would
         // collapse every box sized by its height. Each frame is named by its
@@ -856,6 +858,54 @@ final class SharedChromeStylesheets
         $editorFrames = implode(',', array_map(static fn(string $hook): string => '.editor-styles-wrapper ' . $hook, $hooks));
         return ':root:has(' . $frames . '),:root:has(' . $frames . ') body{height:auto;overflow-y:visible}'
             . $frames . ',' . $editorFrames . '{height:auto!important;overflow-y:visible!important}';
+    }
+
+    /**
+     * The elements any of the selectors matches, keyed by object id, each
+     * first recorded by the earliest selector that matches it, as matching
+     * every element against each selector in turn records them. A selector
+     * is matched only against elements carrying its subject's id, class, tag
+     * or attribute ({@see CssSubjectIndex::buckets()}); no other element can
+     * match it.
+     *
+     * @param array<int,array{0:\DOMElement,1:string}> $elements
+     * @param list<int|string> $selectors
+     * @return array<int,\DOMElement>
+     */
+    private static function matchedAncestors(array $elements, array $selectors): array
+    {
+        if (array() === $selectors) return array();
+        $index = array('ids' => array(), 'classes' => array(), 'tags' => array(), 'attributes' => array());
+        foreach ($elements as $position => [$element]) {
+            $id = $element->hasAttribute('id') ? $element->getAttribute('id') : null;
+            if (null !== $id) $index['ids'][$id][$position] = $position;
+            foreach (preg_split('/[\x09\x0A\x0C\x0D\x20]+/', trim($element->getAttribute('class'))) ?: array() as $class) {
+                $index['classes'][$class][$position] = $position;
+                // An element carrying an id's editor anchor class matches that id.
+                $anchoredId = EngineMarker::editorAnchorId($class);
+                if (null !== $anchoredId && $anchoredId !== $id) $index['ids'][$anchoredId][$position] = $position;
+            }
+            $index['tags'][strtolower($element->tagName)][$position] = $position;
+            foreach ($element->attributes ?? array() as $attribute) $index['attributes'][strtolower($attribute->nodeName)][$position] = $position;
+        }
+        $matched = array();
+        foreach ($selectors as $selector) {
+            $parsed = CssSelectorMatcher::parse((string) $selector);
+            $candidates = array();
+            foreach (CssSubjectIndex::buckets($parsed, true) as [$bucket, $key]) {
+                if ('universal' === $bucket) {
+                    $candidates = array_keys($elements);
+                    break;
+                }
+                $candidates += $index[$bucket][$key] ?? array();
+            }
+            sort($candidates);
+            foreach ($candidates as $position) {
+                $element = $elements[$position][0];
+                if (CssSelectorMatcher::matches($element, $parsed, true)['matches']) $matched[spl_object_id($element)] ??= $element;
+            }
+        }
+        return $matched;
     }
 
     /**
