@@ -455,7 +455,8 @@ final class RouteStateProjector
      * on others is route state. When its own link does not name exactly the
      * captures that mark it (a URL-less dropdown toggle, a section parent that
      * stays current on its child pages), the served URL cannot re-derive it, so
-     * every capture's copy of the item records the captures that marked it.
+     * every capture's copy of the item records the captures that marked it:
+     * none, for an item a marking navigation never marks.
      * An item is the same item across captures at the same position in the
      * same-ordered navigation, with the same label. A navigation is a `<nav>`,
      * a `role="navigation"` landmark, or a WAI-ARIA `menu`/`menubar` list
@@ -473,8 +474,14 @@ final class RouteStateProjector
             $document = HtmlSerialization::parseFragment($file['content']);
             $documents[$index] = $document;
             $xpath = new DOMXPath($document);
-            foreach ($xpath->query('//*[' . self::NAVIGATION_ROOT . '][not(ancestor::*[' . self::NAVIGATION_ROOT . '])]') ?: array() as $position => $navigation) {
+            $positions = array();
+            foreach ($xpath->query('//*[' . self::NAVIGATION_ROOT . '][not(ancestor::*[' . self::NAVIGATION_ROOT . '])]') ?: array() as $navigation) {
                 if (!$navigation instanceof DOMElement) continue;
+                // Navigations count within their captured document: a page's own
+                // navigations in one document do not shift the next one's chrome.
+                $scope = $xpath->query('ancestor::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '][1]', $navigation)?->item(0);
+                $scope = $scope instanceof DOMElement ? (int) $xpath->evaluate('count(preceding::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '])', $scope) : -1;
+                $position = $scope . ':' . ($positions[$scope] = ($positions[$scope] ?? -1) + 1);
                 $root = (string) $navigation->getNodePath();
                 foreach ($xpath->query('.//li | .//a[not(ancestor::li)]', $navigation) ?: array() as $item) {
                     if (!$item instanceof DOMElement) continue;
@@ -499,12 +506,17 @@ final class RouteStateProjector
                     }
                     if (null === $link) continue;
                     $key = $position . substr((string) $item->getNodePath(), strlen($root)) . ':' . trim((string) preg_replace('/\s+/', ' ', $link->textContent));
-                    $items[$key][$index] = array('node' => $item, 'current' => $current, 'href' => trim($link->getAttribute('href')), 'classes' => $link->getAttribute('class'), 'section' => $item !== $link && null !== $xpath->query('.//ul | .//ol | .//*[@role="menu"]', $item)?->item(0));
+                    $items[$key][$index] = array('navigation' => $position, 'node' => $item, 'current' => $current, 'href' => trim($link->getAttribute('href')), 'classes' => $link->getAttribute('class'), 'section' => $item !== $link && null !== $xpath->query('.//ul | .//ol | .//*[@role="menu"]', $item)?->item(0));
                     if ($boxed) $items[$key][$index]['current'] = false;
                 }
             }
         }
         $route = static fn(string $path): string => trim((string) preg_replace('~(?:^|/)index(?:\.html?)?$|\.html?$~i', '', ArtifactPath::stripQueryAndFragment($path)), '/');
+        // A navigation that marks its served item in some capture marks it in
+        // every capture: an item it never marks is never current, even on the
+        // route its own link names (a store's Home on the front page).
+        $marking = array();
+        foreach ($items as $rows) foreach ($rows as $row) if ($row['current']) $marking[$row['navigation']] = true;
         $changed = array();
         foreach ($items as $rows) {
             // A URL-less submenu parent whose own link reads differently by
@@ -518,16 +530,17 @@ final class RouteStateProjector
                 }
             }
             $current = array_keys(array_filter($rows, static fn(array $row): bool => $row['current']));
-            if (array() === $current || count($current) === count($rows)) continue;
-            $named = array();
+            if (count($current) === count($rows) || (array() === $current && !isset($marking[$first['navigation']]))) continue;
+            $named = array(); $targeted = false;
             foreach ($rows as $index => $row) {
                 $path = (string) ($files[$index]['path'] ?? '');
                 $href = $row['href'];
                 if ('' === $href || ArtifactPath::namesSection($href) || str_starts_with($href, '//') || preg_match('~^[a-z][a-z0-9+.-]*:~i', $href)) continue;
                 $target = str_starts_with($href, '/') ? ltrim($href, '/') : ArtifactPath::resolveRelativePath($href, $path);
                 if ($route($target) === $route($path)) $named[] = $index;
+                $targeted = $targeted || $route($target) === $route($path) || ArtifactPath::targetsDocument($href, $path);
             }
-            if ($named === $current) continue;
+            if (array() === $current ? !$targeted : $named === $current) continue;
             $sources = (string) json_encode(array_values(array_map(static fn(int $index): string => (string) ($files[$index]['path'] ?? ''), $current)), JSON_UNESCAPED_SLASHES);
             foreach ($rows as $index => $row) {
                 $row['node']->setAttribute(self::CURRENT_SOURCES_ATTRIBUTE, $sources);
