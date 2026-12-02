@@ -684,12 +684,19 @@ final class InlineGeometry
             $rules[] = ':where(figure.' . $className . '){margin:0}';
             $rules[] = '.' . $className . '>video{display:block;width:100%;height:100%;object-fit:inherit;object-position:inherit}';
         }
-        if ( 'fixed' === CssValueInspector::comparable(
+        $position = CssValueInspector::comparable(
             (string) (($this->structuralPresentationDeclarations)($element)['position'] ?? '')
-        ) ) {
+        );
+        if ( 'fixed' === $position ) {
             // Preserve the source box on the frontend. In the editor, keep it
             // in the canvas flow so viewport chrome cannot cover editable blocks.
             $rules[] = ':root .editor-styles-wrapper ' . $importantCompound . '{position:relative !important;inset:auto !important;z-index:auto !important}';
+        } elseif ( 'absolute' === $position && $this->fillsFixedParent($element, $geometry) ) {
+            // A box that fills a fixed viewport layer is that layer's scroll
+            // area. The editor keeps the layer in flow, where an out-of-flow
+            // fill adds no height: the layer collapses and clips the page into
+            // a short scroll box. Lay the fill out in flow there as well.
+            $rules[] = ':root .editor-styles-wrapper ' . $importantCompound . '{position:relative !important;inset:auto !important;height:auto !important;overflow:visible !important}';
         }
         $float = strtolower(CssValueInspector::declared($geometry, 'float'));
         if ( in_array($float, array( 'left', 'right' ), true) ) {
@@ -1238,6 +1245,26 @@ final class InlineGeometry
         }
 
         return $declarations;
+    }
+
+    /**
+     * Whether an absolute box spans the full height of a fixed parent.
+     *
+     * @param array<string, string> $geometry
+     */
+    private function fillsFixedParent(DOMElement $element, array $geometry): bool
+    {
+        $parent = $element->parentNode;
+        if ( ! $parent instanceof DOMElement || 'fixed' !== CssValueInspector::comparable(
+            (string) (($this->structuralPresentationDeclarations)($parent)['position'] ?? '')
+        ) ) {
+            return false;
+        }
+        $zero = static fn (string $value): bool => 1 === preg_match('/^0(?:\.0+)?(?:px|%|r?em|v[hw])?$/', $value);
+
+        return '100%' === CssValueInspector::declared($geometry, 'height')
+            || $zero(CssValueInspector::declared($geometry, 'inset'))
+            || ( $zero(CssValueInspector::declared($geometry, 'top')) && $zero(CssValueInspector::declared($geometry, 'bottom')) );
     }
 
     private function hasProvablePositionedAncestor(DOMElement $element): bool
