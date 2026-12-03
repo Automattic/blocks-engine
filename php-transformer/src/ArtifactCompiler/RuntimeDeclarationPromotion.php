@@ -222,7 +222,7 @@ final class RuntimeDeclarationPromotion
             $slug = $row['slug'];
             if (isset($products[$slug])) {
                 $product = $products[$slug];
-                foreach (array('name', 'regular_price', 'sale_price', 'currency', 'description', 'sku', 'image', 'images', 'tags', 'variants', 'stock_status', 'category', 'categories', 'category_paths', 'brands') as $field) {
+                foreach (array('name', 'regular_price', 'sale_price', 'currency', 'description', 'sku', 'source_id', 'image', 'images', 'tags', 'variants', 'stock_status', 'category', 'categories', 'category_paths', 'brands') as $field) {
                     if (array_key_exists($field, $row)) $product[$field] = $row[$field];
                 }
                 $merged[] = $product;

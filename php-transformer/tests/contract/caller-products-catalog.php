@@ -12,7 +12,7 @@ $assert = static function (bool $condition, string $message): void {
 };
 $catalog = array();
 foreach (array('a', 'b', 'c') as $slug) {
-    $catalog[] = array('slug' => $slug, 'name' => 'Catalog ' . strtoupper($slug), 'regular_price' => '99.00', 'sale_price' => '89.00', 'sku' => 'CAT-' . $slug, 'image' => 'https://example.test/catalog.jpg', 'description' => 'Catalog description', 'images' => array(array('src' => 'https://example.test/catalog.jpg', 'alt' => 'Catalog')), 'tags' => array('catalog'), 'category' => 'Catalog category', 'categories' => array('Catalog category', 'Sale'), 'brands' => array('Acme'), 'category_paths' => array(array('Shop', 'Drives', 'SAS'), array('Shop', 'Sale')), 'stock_status' => 'outofstock', 'variants' => array());
+    $catalog[] = array('slug' => $slug, 'name' => 'Catalog ' . strtoupper($slug), 'regular_price' => '99.00', 'sale_price' => '89.00', 'sku' => 'CAT-' . $slug, 'source_id' => (string) (100 + ord($slug)), 'image' => 'https://example.test/catalog.jpg', 'description' => 'Catalog description', 'images' => array(array('src' => 'https://example.test/catalog.jpg', 'alt' => 'Catalog')), 'tags' => array('catalog'), 'category' => 'Catalog category', 'categories' => array('Catalog category', 'Sale'), 'brands' => array('Acme'), 'category_paths' => array(array('Shop', 'Drives', 'SAS'), array('Shop', 'Sale')), 'stock_status' => 'outofstock', 'variants' => array());
 }
 $catalog[0]['currency'] = 'PEN';
 $catalog[2]['description'] = '<p>See <a href="https://example.test/products/a.html">A</a> and our <a href="https://example.test/policies/#returns">policies</a>.</p>';
