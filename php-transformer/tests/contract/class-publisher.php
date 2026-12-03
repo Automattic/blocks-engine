@@ -291,6 +291,17 @@ foreach (array('pages', 'template_parts') as $group) foreach ($guardInternal[$gr
     }
 }
 
+// Theme slugs can be as long as a page title. Keep the prefix paid in each
+// selector bounded without losing the theme namespace or changing the guard.
+$longNamespace = 'acme-seasonal-recipes-and-kitchen-stories';
+$longPublished = $compile($guardArtifact + array('class_namespace' => $longNamespace));
+$longArms = $authoredArms($stylesheets($longPublished));
+$assert(2 === count($longArms) && 1 === count($longArms[0][2]), 'The long namespace still publishes a single guard prefix.');
+$shortPrefix = $longArms[0][2][0];
+$assert(str_starts_with($shortPrefix, 'acme-') && strlen($shortPrefix) <= 17, 'Long theme slugs must not be repeated verbatim in selectors: ' . $shortPrefix);
+$assert($stylesheets($guardPublished) === str_replace($shortPrefix, 'acme-', $stylesheets($longPublished)), 'Only the namespace changes in delivered CSS, including attribute guards.');
+$assert($content($guardPublished) === str_replace($shortPrefix, 'acme-', $content($longPublished)), 'The shortened names agree with the markup and saved block attributes.');
+
 // Publishing reads which classes the shipped CSS names as CSS lexes it. An
 // escaped quote outside a string (`[data-state=\{\"open\"\}]`) opens no
 // string, so the quote-free rules after it are still selectors. Read as a
