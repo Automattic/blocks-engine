@@ -1999,6 +1999,19 @@ $classSizedInlineSvgArtwork = ( new HtmlTransformer() )->transform(
 $classSizedInlineSvgCss = implode("\n", array_map(static fn (array $asset): string => 'css' === ($asset['kind'] ?? '') ? (string) ($asset['content'] ?? '') : '', $classSizedInlineSvgArtwork['assets'] ?? array()));
 $assert(str_contains($classSizedInlineSvgCss, '>img{display:inline;vertical-align:baseline;width:100%;height:auto}'), 'inline SVG core/image applies class-owned responsive width to the image element and frees the axis the box does not size');
 
+$spacerCases = array(
+    'height only' => array( '<div style="height:24px"></div>', 'core/spacer', 'height', '24px' ),
+    'painted box' => array( '<style>.painted-gap{background:#123456}</style><div class="painted-gap" style="height:24px"></div>', 'core/group', null, null ),
+    'box with content' => array( '<div style="height:24px"><span>Visible content</span></div>', 'core/paragraph', 'content', '<span>Visible content</span>' ),
+);
+foreach ( $spacerCases as $label => [$html, $name, $attribute, $value] ) {
+    $spacerBlocks = ( new HtmlTransformer() )->transform($html)->toArray()['blocks'];
+    $assert(array( $name ) === array_column($spacerBlocks, 'blockName'), "Structural spacer ($label): expected $name");
+    if ( null !== $attribute ) {
+        $assert($value === ($spacerBlocks[0]['attrs'][$attribute] ?? null), "Structural spacer ($label): preserves $attribute");
+    }
+}
+
 $emptyVisualCluster = ( new HtmlTransformer() )->transform(
     '<style>.titlebar-dots{display:flex;gap:5px}.titlebar-dots span{width:10px;height:10px;border-radius:50%}.titlebar-dots span:nth-child(1){background:#ff5f57}.titlebar-dots span:nth-child(2){background:#ffbd2e}.titlebar-dots span:nth-child(3){background:#28ca41}</style><div class="titlebar-dots"><span></span><span></span><span></span></div>'
 )->toArray();
