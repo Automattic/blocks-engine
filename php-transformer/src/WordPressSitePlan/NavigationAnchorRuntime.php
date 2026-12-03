@@ -12,7 +12,7 @@ final class NavigationAnchorRuntime
      * block's attributes, is tested against every internal hook mapped to it.
      */
     public const PUBLISHED_CLASS_MATCHERS = array(
-        "preg_match( '/^blocks-engine-navigation-box-[a-f0-9]{12}-\\d+\$/D', \$box['marker'] ?? '' )" => "__PUBLISHED___matches_engine_class( '/^blocks-engine-navigation-box-[a-f0-9]{12}-\\d+\$/D', \$box['marker'] ?? '' )",
+        "preg_match( '/^blocks-engine-navigation-box-[a-f0-9]{12}-\\d+\$/D', \$box['marker'] )" => "__PUBLISHED___matches_engine_class( '/^blocks-engine-navigation-box-[a-f0-9]{12}-\\d+\$/D', \$box['marker'] )",
     );
 
     /**
@@ -74,12 +74,15 @@ PHP;
 $blocks_engine_navigation_anchor = static function ( string $content, array $block ): string {
     $presentation = $block['attrs']['metadata']['blocksEngineNavigationAnchor'] ?? null;
     if ( ! is_array( $presentation ) ) return $content;
+    $original = $content;
     $processor = new WP_HTML_Tag_Processor( $content );
     // Both linked submenus and URL-less label buttons carry Core's content class.
     // Stop at the parent's content, before any nested navigation item.
     if ( $processor->next_tag( array( 'class_name' => 'wp-block-navigation-item__content' ) ) ) {
         if ( is_string( $presentation['id'] ?? null ) && preg_match( '/^[A-Za-z][A-Za-z0-9_.:-]*$/D', $presentation['id'] ) ) $processor->set_attribute( 'id', $presentation['id'] );
-        foreach ( preg_split( '/\s+/', trim( is_string( $presentation['className'] ?? null ) ? $presentation['className'] : '' ) ) ?: array() as $class ) {
+        $classes = preg_split( '/\s+/', trim( is_string( $presentation['className'] ?? null ) ? $presentation['className'] : '' ) );
+        if ( false === $classes ) return $original;
+        foreach ( $classes as $class ) {
             if ( '' !== $class ) $processor->add_class( $class );
         }
         $existing = $processor->get_attribute( 'style' );
@@ -93,12 +96,14 @@ $blocks_engine_navigation_anchor = static function ( string $content, array $blo
         $svg = wp_kses( $presentation['svg'], array_fill_keys( array( 'svg', 'div', 'span', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'use' ), $attributes ) );
         if ( str_contains( $svg, '<svg' ) ) {
             $svg = preg_replace( '/<svg\b/', '<svg aria-hidden="true" focusable="false"', $svg, 1 );
+            if ( null === $svg ) return $original;
             // An icon-only anchor's label is its hidden accessible name; an
             // icon beside visible text keeps that text painted after it.
             $visible = true === ( $presentation['labelVisible'] ?? null );
             $content = preg_replace_callback( '/(<span\b[^>]*\bclass="[^"]*\bwp-block-navigation-item__label\b[^"]*"[^>]*>)(.*?)(<\/span>)/s', static function ( array $match ) use ( $svg, $visible ): string {
                 return $svg . ( $visible ? $match[1] : '<span class="wp-block-navigation-item__label" style="font-size:0;line-height:0">' ) . $match[2] . $match[3];
-            }, $content, 1 ) ?? $content;
+            }, $content, 1 );
+            if ( null === $content ) return $original;
         }
     }
     if ( is_string( $presentation['itemStyle'] ?? null ) && '' !== $presentation['itemStyle'] ) {
@@ -111,7 +116,7 @@ $blocks_engine_navigation_anchor = static function ( string $content, array $blo
     }
     $open = ''; $close = '';
     foreach ( is_array( $presentation['boxes'] ?? null ) ? $presentation['boxes'] : array() as $box ) {
-        if ( ! is_array( $box ) || ! in_array( $box['tag'] ?? null, array( 'div', 'span' ), true ) || ! preg_match( '/^blocks-engine-navigation-box-[a-f0-9]{12}-\d+$/D', $box['marker'] ?? '' ) ) return $content;
+        if ( ! is_array( $box ) || ! in_array( $box['tag'] ?? null, array( 'div', 'span' ), true ) || ! is_string( $box['marker'] ?? null ) || ! preg_match( '/^blocks-engine-navigation-box-[a-f0-9]{12}-\d+$/D', $box['marker'] ) ) return $original;
         $style = is_string( $box['style'] ?? null ) ? safecss_filter_attr( $box['style'] ) : '';
         $classes = $box['marker'] . ( is_string( $box['className'] ?? null ) ? ' ' . $box['className'] : '' );
         $open .= '<' . $box['tag'] . ' class="' . esc_attr( $classes ) . '"' . ( '' === $style ? '' : ' style="' . esc_attr( $style ) . '"' ) . '>';
@@ -121,12 +126,14 @@ $blocks_engine_navigation_anchor = static function ( string $content, array $blo
     $before = ''; $after = '';
     foreach ( is_array( $presentation['siblings'] ?? null ) ? $presentation['siblings'] : array() as $sibling ) {
         if ( ! is_array( $sibling ) || ! in_array( $sibling['tag'] ?? null, array( 'div', 'span' ), true ) ) continue;
-        $html = '<' . $sibling['tag'] . ' class="' . esc_attr( $sibling['className'] ?? '' ) . '" style="' . esc_attr( safecss_filter_attr( $sibling['style'] ?? '' ) ) . '"></' . $sibling['tag'] . '>';
-        if ( ! empty( $sibling['after'] ) ) $after .= $html; else $before .= $html;
+        $class = is_string( $sibling['className'] ?? null ) ? $sibling['className'] : '';
+        $style = is_string( $sibling['style'] ?? null ) ? safecss_filter_attr( $sibling['style'] ) : '';
+        $html = '<' . $sibling['tag'] . ' class="' . esc_attr( $class ) . '" style="' . esc_attr( $style ) . '"></' . $sibling['tag'] . '>';
+        if ( true === ( $sibling['after'] ?? null ) ) $after .= $html; else $before .= $html;
     }
     $open = $before . $open;
     $close .= $after;
-    return preg_replace_callback( '/(<(a|button)\b[^>]*\bclass="[^"]*\bwp-block-navigation-item__content\b[^"]*"[^>]*>.*?<\/\2>)/s', static fn ( array $match ): string => $open . $match[1] . $close, $content, 1 ) ?? $content;
+    return preg_replace_callback( '/(<(a|button)\b[^>]*\bclass="[^"]*\bwp-block-navigation-item__content\b[^"]*"[^>]*>.*?<\/\2>)/s', static fn ( array $match ): string => $open . $match[1] . $close, $content, 1 ) ?? $original;
 };
 add_filter( 'render_block_core/navigation-link', $blocks_engine_navigation_anchor, 10, 2 );
 add_filter( 'render_block_core/navigation-submenu', $blocks_engine_navigation_anchor, 10, 2 );

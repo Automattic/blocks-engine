@@ -130,7 +130,8 @@
       "php tests/integration/design-system-palette.php",
       "php tests/integration/social-anchor-colors.php",
       "php tests/integration/social-links-source-margins.php",
-      "php tests/integration/empty-button-accessible-label.php"
+      "php tests/integration/empty-button-accessible-label.php",
+      "php tests/integration/render-metadata-types.php"
     ],
     "test:packaging": [
       "php tests/packaging/dist-shape.php",
