@@ -9,10 +9,17 @@ body{color:#222;background:#fff;font-family:Arial,sans-serif}
 .banner p{color:#77716a;font-family:Georgia,serif}.gallery .caption .caption-heading{font-family:Georgia,serif;font-weight:700}.serif{font-family:Georgia,serif}.variant p{color:#77716a}
 .banner h2{color:#77716a;font-family:Georgia,serif}.variant p:hover{color:red}.responsive p{color:#77716a}
 @media(max-width:600px){.responsive p{color:red}}
+#content :where(.rich-copy,.dynamic-copy,.state-copy){--copy-color:var(--copy-ink);color:var(--copy-color);font-size:var(--copy-size)}
+#content{--copy-ink:#694f23;--copy-size:16px}
+#content .state-copy:hover{--copy-ink:red}
+@media(max-width:600px){#content{--copy-size:14px}#content .dynamic-copy{--copy-ink:red}}
 </style></head><body><main><div class="banner"><p>Context paint</p><h2>Heading paint</h2></div>
 <div class="variant"><p>State paint</p></div>
 <div class="gallery"><div class="caption"><div class="caption-heading">Classed paint</div></div></div>
-<div class="responsive"><p>Responsive paint</p></div><p class="serif">Serif</p></main></body></html>';
+<div class="responsive"><p>Responsive paint</p></div><p class="serif">Serif</p>
+<section id="content"><div class="rich-copy"><p>Inherited copy</p><p>More copy</p></div>
+<div class="dynamic-copy"><p>Dynamic copy</p><p>More dynamic copy</p></div>
+<div class="state-copy"><p>State copy</p><p>More state copy</p></div></section></main></body></html>';
 $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
 $plan = $result['source_reports']['wordpress_site_plan'];
 $markup = implode("\n", array_column(array_merge($plan['pages'], $plan['template_parts']), 'canonical_block_markup'));
@@ -33,4 +40,23 @@ if (str_contains($match[1], 'font-family')) throw new RuntimeException('Context 
 if (!preg_match('/<h2\b([^>]*)>Heading paint<\/h2>/', $markup, $match)) throw new RuntimeException('Context heading stays native.');
 if (!str_contains($match[1], 'has-text-color')) throw new RuntimeException('Classless context heading colour must be owned by native block colour support.');
 if (str_contains($match[1], 'font-family')) throw new RuntimeException('Context heading font must follow the Global Styles heading element.');
+// The source paint belongs to the intermediate group, not to each of its
+// paragraphs. Ancestor controls can distinguish that explicit color boundary.
+$palette = array();
+foreach ($plan['writes'] as $write) {
+    if ('theme.json' !== $write['target_path']) continue;
+    $theme = json_decode($write['payload']['data'], true, 512, JSON_THROW_ON_ERROR);
+    $palette = array_column($theme['settings']['color']['palette'] ?? array(), 'color', 'slug');
+}
+foreach (array('rich-copy' => true, 'dynamic-copy' => false, 'state-copy' => false) as $class => $ownsColor) {
+    if (!preg_match('/<!-- wp:group (\{[^<]*\}) --><div\b(?=[^>]*\b' . $class . '\b)([^>]*)>/', $markup, $match)) throw new RuntimeException('Copy group stays native.');
+    $attrs = json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
+    if ($ownsColor !== (isset($attrs['textColor']) || isset($attrs['style']['color']['text']))) throw new RuntimeException('Only static context color belongs to the copy group: ' . $class);
+    if ($ownsColor !== str_contains($match[2], 'has-text-color')) throw new RuntimeException('The saved group must expose its native color ownership.');
+    if ($ownsColor) {
+        $value = $palette[$attrs['textColor'] ?? ''] ?? $attrs['style']['color']['text'] ?? '';
+        if ('#694f23' !== strtolower($value)) throw new RuntimeException('Native ownership must preserve the original color.');
+    }
+}
+if (!preg_match('/<p\b([^>]*)>Inherited copy<\/p>/', $markup, $match) || str_contains($match[1], 'has-text-color')) throw new RuntimeException('The paragraph must still inherit its color from the group.');
 echo "Context text preset ownership passed.\n";
