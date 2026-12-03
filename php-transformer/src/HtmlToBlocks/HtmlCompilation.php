@@ -666,7 +666,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $formControlMetadataBuilder,
             $this->session,
             $formFallbackContext,
-            $blockBindings
+            $blockBindings,
+            $this->sourceVisibility
         );
         $this->fallbackBindings = new Diagnostics\FallbackBindingFinalizer($this, $this->session, $this->commerceReporter);
         $this->blockMaterializer = new BlockMaterializer($this->blockFactory, $this->runtimeIslands);
