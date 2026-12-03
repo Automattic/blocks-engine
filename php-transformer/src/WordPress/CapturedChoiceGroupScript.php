@@ -3,13 +3,16 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPress;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CapturedPresentationAttributes;
+
 /** Captured selection behavior shared by core Groups and companion blocks. */
 final class CapturedChoiceGroupScript
 {
     public static function viewScript(): string
     {
-        return <<<'JS'
+        return str_replace('__ATTRIBUTE_PATTERN__', CapturedPresentationAttributes::CHOICE_PATTERN, <<<'JS'
 ( function() {
+    var attribute = /__ATTRIBUTE_PATTERN__/;
     function config( element ) {
         try { return JSON.parse( element.getAttribute( 'data-blocks-engine-choice-config' ) || '{}' ); } catch ( error ) { return null; }
     }
@@ -26,11 +29,13 @@ final class CapturedChoiceGroupScript
                     var children = Array.prototype.filter.call( node.children || [], function() { return true; } );
                     node = children[ childIndex ] || null;
                 } );
-                if ( ! node ) return;
-                Object.keys( nodeBinding.attributes || {} ).forEach( function( name ) {
-                    var value = nodeBinding.attributes[ name ];
+                var attributes = nodeBinding.attributes;
+                if ( ! node || ! attributes || typeof attributes !== 'object' || Array.isArray( attributes ) ) return;
+                Object.keys( attributes ).forEach( function( name ) {
+                    var value = attributes[ name ];
+                    if ( ! attribute.test( name ) || ( value !== null && typeof value !== 'string' ) ) return;
                     if ( value === null ) node.removeAttribute( name );
-                    else node.setAttribute( name, String( value ) );
+                    else node.setAttribute( name, value );
                 } );
             } );
         } );
@@ -104,6 +109,6 @@ final class CapturedChoiceGroupScript
     function mountAll() { document.querySelectorAll( '[data-blocks-engine-choice-group="true"]' ).forEach( mount ); }
     if ( 'loading' === document.readyState ) document.addEventListener( 'DOMContentLoaded', mountAll ); else mountAll();
 } )();
-JS;
+JS);
     }
 }

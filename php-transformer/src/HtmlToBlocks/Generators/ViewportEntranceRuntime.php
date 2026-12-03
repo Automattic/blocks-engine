@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CapturedPresentationAttributes;
 
 /** Provider-neutral replay of capture entrance evidence; never runs in the editor. */
 final class ViewportEntranceRuntime
@@ -21,8 +22,10 @@ final class ViewportEntranceRuntime
      */
     public static function script(string $viewportQueries = '{}'): string
     {
-        return str_replace(array('__ENTRANCE__', '__DEVICE_DOCUMENT__', '__ENTRANCE_LOSS__', '__SELECTED_DOCUMENT__', '__VIEWPORT_QUERIES__'), array(CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::DEVICE_DOCUMENT, CaptureEvidence::VIEWPORT_ENTRANCE . '-loss', CaptureEvidence::SELECTED_DOCUMENT, $viewportQueries), <<<'JS'
+        return str_replace(array('__ENTRANCE__', '__DEVICE_DOCUMENT__', '__ENTRANCE_LOSS__', '__SELECTED_DOCUMENT__', '__ATTRIBUTE_PATTERN__', '__VIEWPORT_QUERIES__'), array(CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::DEVICE_DOCUMENT, CaptureEvidence::VIEWPORT_ENTRANCE . '-loss', CaptureEvidence::SELECTED_DOCUMENT, CapturedPresentationAttributes::PATTERN, $viewportQueries), <<<'JS'
 function replayViewportEntrances() {
+    const attribute = /__ATTRIBUTE_PATTERN__/;
+    const isPoseValue = value => value === null || typeof value === 'string';
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
     const viewportQueries = __VIEWPORT_QUERIES__;
     const selected = document.documentElement.getAttribute('__SELECTED_DOCUMENT__');
@@ -39,13 +42,13 @@ function replayViewportEntrances() {
     for (const element of document.querySelectorAll('[__ENTRANCE__]')) {
         let state;
         try { state = JSON.parse(element.getAttribute('__ENTRANCE__'));
-            if (!state || !state.attributes || !Array.isArray(state.threshold)) continue;
+            if (!state || !state.attributes || typeof state.attributes !== 'object' || Array.isArray(state.attributes) || !Array.isArray(state.threshold)) continue;
         } catch (_) { continue; }
         if (element.closest('[__DEVICE_DOCUMENT__]') && !element.getClientRects().length)
             continue;
         // Class and style poses replay only what differs between the poses, so
         // classes and declarations the compiler emitted stay on the element.
-        const tokens = (value) => new Set(String(value ?? '').split(/\s+/).filter(Boolean));
+        const tokens = (value) => new Set((value ?? '').split(/\s+/).filter(Boolean));
         const declarations = (value) => {
             const probe = document.createElement('div').style;
             probe.cssText = value ?? '';
@@ -53,6 +56,8 @@ function replayViewportEntrances() {
         };
         const apply = (pose) => {
             for (const [name, values] of Object.entries(state.attributes)) {
+                if (!attribute.test(name) || !values || typeof values !== 'object' || Array.isArray(values)
+                    || !isPoseValue(values.before) || !isPoseValue(values.after)) continue;
                 const value = values[pose], other = values[pose === 'before' ? 'after' : 'before'];
                 if (name === 'class') {
                     const keep = tokens(value), drop = tokens(other);

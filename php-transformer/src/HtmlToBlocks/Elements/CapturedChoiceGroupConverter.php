@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CapturedPresentationAttributes;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredControlState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NativeControlState;
@@ -187,13 +188,13 @@ final class CapturedChoiceGroupConverter implements ElementConverter
                         continue;
                     }
                     foreach ((array) ($nodeBinding['attributes'] ?? array()) as $name => $value) {
-                        if (! is_string($name) || 1 !== preg_match('/^[a-z][a-z0-9_:-]*$/i', $name)) {
+                        if (! is_string($name) || ! CapturedPresentationAttributes::allowsChoice($name, $value)) {
                             continue;
                         }
                         if (null === $value) {
                             $node->removeAttribute($name);
                         } else {
-                            $node->setAttribute($name, (string) $value);
+                            $node->setAttribute($name, $value);
                         }
                     }
                 }
