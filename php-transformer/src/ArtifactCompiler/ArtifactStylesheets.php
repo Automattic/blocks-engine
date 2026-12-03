@@ -965,23 +965,27 @@ final class ArtifactStylesheets
      * per-document support assets, so scan their final runtime selectors here.
      *
      * @param array<int, array<string, mixed>> $files
+     * @param array<string, string> $pageMarkup
      * @return array<string, mixed>|null
      */
-    public function projectedViewportChromeAsset(array $files): ?array
+    public function projectedViewportChromeAsset(array $files, array $pageMarkup): ?array
     {
         $css = array();
+        $stylesheets = array();
         $accommodation = new AdminBarAccommodation();
         $stickyContainment = new TemplatePartStickyContainment();
         foreach ($files as $file) {
             if ('css' !== ($file['kind'] ?? '') || !is_string($file['content'] ?? null)) {
                 continue;
             }
+            $stylesheets[] = $file['content'];
             foreach (array($accommodation->supportCss($file['content']), $stickyContainment->supportCss($file['content'])) as $supportCss) {
                 if ('' !== $supportCss) {
                     $css[] = $supportCss;
                 }
             }
         }
+        $css[] = $accommodation->splitUtilityCss($stylesheets, $pageMarkup);
         $content = trim(implode("\n", $css));
         if ('' === $content) {
             return null;

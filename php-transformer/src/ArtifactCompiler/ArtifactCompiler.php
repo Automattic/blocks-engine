@@ -361,7 +361,7 @@ final class ArtifactCompiler
         if (null !== $rootInlineAsset) $generatedAssets[] = $rootInlineAsset;
         $presentationalHintAsset = $this->stylesheets->documentPresentationalHintAsset($normalized['files']);
         if (null !== $presentationalHintAsset) $generatedAssets[] = $presentationalHintAsset;
-        $projectedAdminBarAsset = $this->stylesheets->projectedViewportChromeAsset($normalized['files']);
+        $projectedAdminBarAsset = $this->stylesheets->projectedViewportChromeAsset($normalized['files'], $pageMarkup);
         if (null !== $projectedAdminBarAsset) {
             $generatedAssets[] = $projectedAdminBarAsset;
         }

@@ -16,7 +16,8 @@ $assert = static function (bool $condition, string $message) use (&$failures, &$
     fwrite(STDERR, "FAIL: {$message}\n");
 };
 
-$offset = static fn (string $selector, string $top = '0px'): string => 'body.admin-bar ' . $selector . '{top:calc((' . $top . ') + var(--wp-admin--admin-bar--height, 32px))!important}';
+$offset = static fn (string $selector, string $top = '0px'): string => 'body.admin-bar ' . $selector . '{top:calc((' . $top . ') + var(--wp-admin--admin-bar--height, 32px))!important}'
+    . "\n" . '@media screen and (max-width: 600px){body.admin-bar ' . $selector . '{top:' . ('0px' === $top ? '0' : $top) . '!important}}';
 
 // Author CSS => exact admin-bar support CSS.
 $cases = array(
