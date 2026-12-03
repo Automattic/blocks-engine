@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
+use Automattic\BlocksEngine\PhpTransformer\Support\EditorScript;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use DOMElement;
@@ -136,11 +137,8 @@ final class CanvasBlockGenerator
     if ( document.readyState === 'loading' ) document.addEventListener( 'DOMContentLoaded', mountAll ); else mountAll();
 } )();
 JS;
-        return array('index.js' => str_replace(
-            array('__BLOCK_NAME__', '__BLOCK_ATTRIBUTES__'),
-            array($blockName, json_encode($this->blockJson(strstr($blockName, '/', true) ?: '')['attributes'], JSON_THROW_ON_ERROR)),
-            $script
-        ), 'view_js' => $view);
+        $attributes = $this->blockJson(strstr($blockName, '/', true) ?: '')['attributes'];
+        return array('index.js' => EditorScript::bind($script, $blockName, $attributes, attributeJsonFlags: 0), 'view_js' => $view);
     }
 
     /** @return array<string, mixed> */

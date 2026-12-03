@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
+use Automattic\BlocksEngine\PhpTransformer\Support\EditorScript;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\CapturedChoiceGroupScript;
 
 /** Defines the editable companion block for captured choice transitions. */
@@ -38,7 +39,7 @@ final class CapturedChoiceGroupBlockGenerator
                 'supports' => array('html' => false, 'customClassName' => false, 'anchor' => true),
             ),
             'assets' => array(
-                'index.js' => str_replace(array('__BLOCK_NAME__', '__ATTRIBUTES__'), array($blockName, json_encode($attributes, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)), $editor),
+                'index.js' => EditorScript::bind($editor, $blockName, $attributes),
             ),
             'view_js' => AuthoredControlState::viewScript() . "\n" . CapturedChoiceGroupScript::viewScript(),
             'script_dependencies' => array('index.js' => array('wp-blocks', 'wp-block-editor', 'wp-element')),

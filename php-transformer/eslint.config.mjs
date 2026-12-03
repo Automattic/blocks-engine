@@ -22,7 +22,6 @@ export default [
             sourceType: 'script',
             globals: {
                 wp: 'readonly',
-                __ATTRIBUTES__: 'readonly',
                 __BLOCK_ATTRIBUTES__: 'readonly',
                 __BOOLEAN_ATTRIBUTES__: 'readonly',
                 __CONTROL_HELPERS__: 'readonly',
@@ -31,7 +30,6 @@ export default [
                 __INDICATOR_POLICY__: 'readonly',
                 __INNER_BLOCKS_CARRIER_CLASS__: 'readonly',
                 __LABEL_TAGS__: 'readonly',
-                __NAME__: 'readonly',
                 __ROLE__: 'readonly',
                 __ROOT_GEOMETRY_PROPERTIES__: 'readonly',
                 __SLIDESHOW_CONTROLS_STYLE__: 'readonly',

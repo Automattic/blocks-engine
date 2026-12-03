@@ -43,7 +43,7 @@
         } ) );
     }
     blocks.registerBlockType( '__BLOCK_NAME__', {
-        attributes: __ATTRIBUTES__, supports: { html: false }, edit: edit,
+        attributes: __BLOCK_ATTRIBUTES__, supports: { html: false }, edit: edit,
         save: function( props ) { return createElement( element.RawHTML, null, markup( props.attributes ) ); }
     } );
 } )( window.wp.blocks, window.wp.blockEditor, window.wp.element );

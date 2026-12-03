@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
+use Automattic\BlocksEngine\PhpTransformer\Support\EditorScript;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute;
@@ -34,11 +35,11 @@ final class AuthoredLabelBlockGenerator
                 'attributes' => $attributes,
                 'supports' => array('html' => false),
             ),
-            'assets' => array('index.js' => str_replace(
-                array('__BLOCK_NAME__', '__ATTRIBUTES__', '__HOST_ATTRIBUTES__', '__STATIC_POLICY__', '__BOOLEAN_ATTRIBUTES__'),
-                array($namespace . '/' . self::LOCAL_NAME, json_encode($attributes, JSON_THROW_ON_ERROR), json_encode(self::HOST_ATTRIBUTES, JSON_THROW_ON_ERROR), json_encode(SourceAttribute::staticPolicy(), JSON_THROW_ON_ERROR), json_encode(LayoutShellBlockGenerator::BOOLEAN_ATTRIBUTES, JSON_THROW_ON_ERROR)),
-                $script
-            )),
+            'assets' => array('index.js' => EditorScript::bind($script, $namespace . '/' . self::LOCAL_NAME, $attributes, array(
+                '__HOST_ATTRIBUTES__' => json_encode(self::HOST_ATTRIBUTES, JSON_THROW_ON_ERROR),
+                '__STATIC_POLICY__' => json_encode(SourceAttribute::staticPolicy(), JSON_THROW_ON_ERROR),
+                '__BOOLEAN_ATTRIBUTES__' => json_encode(LayoutShellBlockGenerator::BOOLEAN_ATTRIBUTES, JSON_THROW_ON_ERROR),
+            ), attributeJsonFlags: 0)),
             'script_dependencies' => array('index.js' => array('wp-blocks', 'wp-block-editor', 'wp-element')),
         );
     }

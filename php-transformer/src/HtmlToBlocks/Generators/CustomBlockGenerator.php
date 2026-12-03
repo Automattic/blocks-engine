@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
+use Automattic\BlocksEngine\PhpTransformer\Support\EditorScript;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ConversionOutcome;
@@ -108,7 +109,7 @@ final class CustomBlockGenerator implements ElementConverter
     {
         $script = EditorAsset::load('custom/index.js');
 
-        return array( 'index.js' => str_replace('__BLOCK_NAME__', $blockName, RawHtmlEditorRoot::script($script)) );
+        return array( 'index.js' => EditorScript::bind(RawHtmlEditorRoot::script($script), $blockName) );
     }
 
     /**

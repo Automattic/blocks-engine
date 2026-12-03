@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
+use Automattic\BlocksEngine\PhpTransformer\Support\EditorScript;
 
 /** Builds the bounded companion block for captured static layout markup. */
 final class ResponsiveLayoutBlockGenerator
@@ -36,7 +37,7 @@ final class ResponsiveLayoutBlockGenerator
     {
         $script = EditorAsset::load('responsive-layout/index.js');
 
-        return array( 'index.js' => str_replace('__BLOCK_NAME__', $blockName, RawHtmlEditorRoot::script($script)) );
+        return array( 'index.js' => EditorScript::bind(RawHtmlEditorRoot::script($script), $blockName) );
     }
 
 }

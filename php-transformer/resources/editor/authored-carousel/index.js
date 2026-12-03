@@ -71,7 +71,7 @@
         return createElement( 'div', { className: 'blocks-engine-authored-carousel-editor__source-scope ' + classes, style: { display: 'contents' } }, child );
     }
     blocks.registerBlockType( '__BLOCK_NAME__', {
-        attributes: __ATTRIBUTES__,
+        attributes: __BLOCK_ATTRIBUTES__,
         supports: { html: false, customClassName: false },
         edit: function( props ) {
             var set = function( key ) { return function( value ) { var update = {}; update[ key ] = value; props.setAttributes( update ); }; };
