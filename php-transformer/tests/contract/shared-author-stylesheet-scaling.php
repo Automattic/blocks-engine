@@ -12,6 +12,8 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactFileIndex;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactStylesheets;
 use Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticCssCascade;
 use Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticStyleParityRunner;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
@@ -860,9 +862,9 @@ $shippedGrowth = strlen($compact($grouped['stylesheet'])) - strlen($compact($gro
 $groupBudget = max(8192, 3 * strlen($groupRule));
 $assert($grouped['route_bytes'] === $shippedGrowth && $shippedGrowth < $groupBudget && strlen($grouped['stylesheet']) - strlen($groupRule) > $groupBudget, 'budget counts shipped common scope once, not per expanded arm');
 $groupDiagnostics = array();
-$method = new ReflectionMethod(ArtifactCompiler::class, 'applyAuthorStylesheetProjections');
+$stylesheets = new ArtifactStylesheets(new ArtifactFileIndex());
 $groupFiles = array(array('path' => 'group.css', 'kind' => 'css', 'content' => $groupRule));
-$groupOutput = $method->invokeArgs(new ArtifactCompiler(), array($groupFiles, array(array('path' => 'group.css', 'content' => $groupRule, 'owner' => 'kept'), array('path' => 'group.css', 'content' => '', 'owner' => 'dropped')), array(array('path' => 'group.css', 'content' => $groupRule)), '', array(), &$groupDiagnostics));
+$groupOutput = $stylesheets->applyAuthorStylesheetProjections($groupFiles, array(array('path' => 'group.css', 'content' => $groupRule, 'owner' => 'kept'), array('path' => 'group.css', 'content' => '', 'owner' => 'dropped')), array(array('path' => 'group.css', 'content' => $groupRule)), '', array(), $groupDiagnostics);
 $assert(!$groupDiagnostics && !str_contains(implode('', array_column($groupOutput, 'path')), '.page-'), 'compiler accepts grouped shipped scope below budget');
 
 // Exercise the compiler budget with explicit projections: all routes carry
@@ -896,9 +898,9 @@ foreach ($copyPages as $sheets) {
 }
 $assert($copyRoute['route_bytes'] > max(8192, 3 * $largestCopy) && $copyRoute['route_bytes'] <= intdiv($totalCopies, 10), 'total-copy budget accepts overhead rejected by the old largest-copy bound', json_encode(array($copyRoute['route_bytes'], $largestCopy, $totalCopies)));
 $copyFiles[] = array('path' => 'base.css', 'kind' => 'css', 'content' => $copyBase);
-$method = new ReflectionMethod(ArtifactCompiler::class, 'applyAuthorStylesheetProjections');
+$stylesheets = new ArtifactStylesheets(new ArtifactFileIndex());
 $copyDiagnostics = array();
-$copyOutput = $method->invokeArgs(new ArtifactCompiler(), array($copyFiles, $copyProjections, array(array('path' => 'base.css', 'content' => $copyBase)), '', $copyMarkup, &$copyDiagnostics));
+$copyOutput = $stylesheets->applyAuthorStylesheetProjections($copyFiles, $copyProjections, array(array('path' => 'base.css', 'content' => $copyBase)), '', $copyMarkup, $copyDiagnostics);
 $assert(!str_contains(implode('', array_column($copyOutput, 'path')), '.page-') && !$copyDiagnostics, 'compiler applies total-copy budget without fallback', json_encode($copyDiagnostics));
 
 if ( 0 < $failures ) {

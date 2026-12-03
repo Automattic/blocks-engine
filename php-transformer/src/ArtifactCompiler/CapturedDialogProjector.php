@@ -9,7 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\CapturedDialogBlockGenerator;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationDiscovery;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedNavigationPanels;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
@@ -497,7 +497,7 @@ final class CapturedDialogProjector
             }
             // A navigation button with its dropdown panel of links stays in place:
             // it becomes a navigation submenu, not a dialog opened from a button.
-            if (array() === array_filter($triggers, fn (DOMElement $trigger): bool => ! NavigationPattern::ownsCapturedSubmenuTrigger($trigger))) {
+            if (array() === array_filter($triggers, fn (DOMElement $trigger): bool => ! NavigationDiscovery::ownsCapturedSubmenuTrigger($trigger))) {
                 $handledNavigationDropdown = true;
                 foreach ($triggers as $trigger) {
                     $this->consumeMatchedCloseHelper($document, array($trigger), $trigger->parentNode);
@@ -826,7 +826,7 @@ final class CapturedDialogProjector
             $groups = array();
             foreach ($xpath->query('.//*[@' . CaptureEvidence::DIALOG_TRIGGER . ']', $scope) ?: array() as $trigger) {
                 if (! $trigger instanceof DOMElement || $this->insideProjectedDialog($trigger)) continue;
-                if (NavigationPattern::ownsCapturedSubmenuTrigger($trigger)) continue;
+                if (NavigationDiscovery::ownsCapturedSubmenuTrigger($trigger)) continue;
                 $key = trim($trigger->getAttribute(CaptureEvidence::DIALOG_TRIGGER));
                 if (1 === preg_match('/^[A-Za-z0-9_-]{1,64}$/', $key) && $key === trim($trigger->getAttribute('aria-controls'))) {
                     $groups[$key][] = $trigger;
@@ -1092,7 +1092,7 @@ final class CapturedDialogProjector
             $xpath = new DOMXPath($document);
             $changed = false;
             foreach ($document->getElementsByTagName('*') as $trigger) {
-                if (!NavigationPattern::ownsCapturedSubmenuTrigger($trigger)) continue;
+                if (!NavigationDiscovery::ownsCapturedSubmenuTrigger($trigger)) continue;
                 $key = $trigger->getAttribute(CaptureEvidence::DIALOG_TRIGGER);
                 foreach ($this->documentScopes($document) as $scope) {
                     if (!SourceDom::elementContains($scope, $trigger)) continue;
@@ -1136,7 +1136,7 @@ final class CapturedDialogProjector
             $xpath = new DOMXPath($document);
             $changed = false;
             foreach ($xpath->query('//*[@' . CaptureEvidence::DIALOG_TRIGGER . ']') ?: array() as $trigger) {
-                if (!$trigger instanceof DOMElement || SourceDom::isBoundCapturedDialogTrigger($trigger) || NavigationPattern::ownsCapturedSubmenuTrigger($trigger) || SourceDom::hasAncestorTag($trigger, array('nav'))) continue;
+                if (!$trigger instanceof DOMElement || SourceDom::isBoundCapturedDialogTrigger($trigger) || NavigationDiscovery::ownsCapturedSubmenuTrigger($trigger) || SourceDom::hasAncestorTag($trigger, array('nav'))) continue;
                 $key = trim($trigger->getAttribute(CaptureEvidence::DIALOG_TRIGGER));
                 $panels = $xpath->query('//*[@' . CaptureEvidence::DIALOG_PANEL . '=' . $this->xpathLiteral($key) . ']');
                 // In-place scoped wiring can still be owned by the retained
@@ -1269,7 +1269,7 @@ final class CapturedDialogProjector
     private function hasNavigationOwnedDialogTrigger(DOMDocument $document): bool
     {
         foreach ($document->getElementsByTagName('*') as $node) {
-            if ($node instanceof DOMElement && '' !== trim($node->getAttribute(CaptureEvidence::DIALOG_TRIGGER)) && NavigationPattern::ownsCapturedSubmenuTrigger($node)) return true;
+            if ($node instanceof DOMElement && '' !== trim($node->getAttribute(CaptureEvidence::DIALOG_TRIGGER)) && NavigationDiscovery::ownsCapturedSubmenuTrigger($node)) return true;
         }
         return false;
     }
@@ -1278,7 +1278,7 @@ final class CapturedDialogProjector
     {
         foreach (iterator_to_array($document->getElementsByTagName('*')) as $node) {
             $parent = $node->parentNode;
-            if ($node instanceof DOMElement && $parent instanceof DOMElement && NavigationPattern::ownsCapturedSubmenuTrigger($node)) {
+            if ($node instanceof DOMElement && $parent instanceof DOMElement && NavigationDiscovery::ownsCapturedSubmenuTrigger($node)) {
                 $this->consumeMatchedCloseHelper($document, array($node), $parent);
             }
         }
@@ -1484,7 +1484,7 @@ final class CapturedDialogProjector
         foreach ($document->getElementsByTagName('*') as $node) {
             if (!$node instanceof DOMElement || '' === trim($node->getAttribute(CaptureEvidence::DIALOG_TRIGGER))) continue;
             // A navigation dropdown trigger becomes a submenu, so it needs no dialog binding.
-            if (NavigationPattern::ownsCapturedSubmenuTrigger($node)) continue;
+            if (NavigationDiscovery::ownsCapturedSubmenuTrigger($node)) continue;
             $id = trim($node->getAttribute('id'));
             if ('' === $id || !isset($bound[$id])) return false;
         }

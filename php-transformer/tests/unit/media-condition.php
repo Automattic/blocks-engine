@@ -3,7 +3,8 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
-use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactFileIndex;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactStylesheets;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ResponsiveDocumentVariants;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 
@@ -31,7 +32,7 @@ $assert = static function (bool $ok, string $message) use (&$failures): void {
         fwrite(STDERR, "FAIL: $message\n");
     }
 };
-$method = new ReflectionMethod(ArtifactCompiler::class, 'compatibilityStylesheetContent');
+$method = new ReflectionMethod(ArtifactStylesheets::class, 'compatibilityStylesheetContent');
 foreach ($cases as [$left, $right, $expected]) {
     $label = "$left intersect $right";
     $assert(MediaCondition::combine($left, $right) === $expected, $label);
@@ -42,7 +43,7 @@ foreach ($cases as [$left, $right, $expected]) {
         array('path' => 'leaf.css', 'kind' => 'css', 'content' => 'p{color:blue}'),
     );
     $args = array('@import "child.css" ' . $right . ';', 'parent.css', $files, array(), false, &$imports, $left);
-    $method->invokeArgs(new ArtifactCompiler(), $args);
+    $method->invokeArgs(new ArtifactStylesheets(new ArtifactFileIndex()), $args);
     foreach ($imports as $import) {
         $assert($import['media'] === ($expected ?? $right), "import media: $label");
         if (null === $expected) $assert(str_contains($import['content'], '@media ' . $left . '{'), "nested import: $label");

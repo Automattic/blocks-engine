@@ -635,8 +635,10 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->patternContext = $this->createPatternContext();
         $navigationContext = $this->patternContext->navigationContext();
         if ( null !== $navigationContext ) {
+            $modelBuilder = new Patterns\NavigationModelBuilder();
+            $discovery = $navigationPattern->discovery;
             $this->session->navigationProjectionState()->installModelBuilder(
-                static fn (DOMElement $root): Patterns\NavigationModel => $navigationPattern->buildModel($root, $navigationContext)
+                static fn (DOMElement $root): Patterns\NavigationModel => $modelBuilder->buildModel($root, $navigationContext, $discovery)
             );
         }
         $this->interactionFallbackReporter = new InteractionFallbackReporter(
@@ -955,7 +957,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             new Elements\NavigationElementConverter($this, $this->session, $this->sourceElementClassifier, $this->authorLayoutOwnership, $this->richTextMaterializer, $this->runtime, $this->sourceBlockAttributeProjector, $this->styleResolver, $this),
             $flowContainerConverter,
             new Elements\AuthoredCarouselElementConverter($authoredCarouselGenerator, $this->runtimeIslands, $this->styleResolver, $this, $this),
-            new Elements\NavigationHostConverter($this, $this->layoutShells, new Patterns\NavigationPattern($this, $this->navigationToggleRecognizer)),
+            new Elements\NavigationHostConverter($this, $this->layoutShells, $navigationPattern->discovery),
 
             $this->generatedComponents,
             new Elements\StandaloneFormControlConverter($readableFormControlBlockConverter, $this->formRuntimeIslandRecorder),

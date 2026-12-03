@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorListCompactor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSpecificityShimCompactor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
@@ -172,6 +173,9 @@ final class RouteStylesheetDeliveries
                     $content = self::withoutArmsRequiringApart($content, $apart, $spelled ?? array());
                     $content = self::withoutArms($content, $excluded);
                     $content = self::withoutSatisfiedRootGuards(self::withoutDecidedRootGates(self::withoutArmsExcludingRoot($content, $present), $present, $absent), $rootTokens);
+                    // Extra selector compaction belongs to the route copy, not
+                    // to shared assets such as the navigation compatibility sheet.
+                    $content = CssSpecificityShimCompactor::stylesheet($content, mixedArms: true);
                     // Written-out gates can leave two route variants of one
                     // source rule spelling the same arm: ship it once.
                     $content = (new CssStylesheetTransformer())->withoutRestatedArms(CssSelectorListCompactor::withoutSubsumedArmsInStylesheet($content));

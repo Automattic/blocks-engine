@@ -4,7 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationDiscovery;
 use DOMDocument;
 use DOMElement;
 use DOMNode;
@@ -281,7 +281,7 @@ final class CapturedMenuDialogFold
             if ( ! $child instanceof DOMElement ) {
                 continue;
             }
-            $parts = NavigationPattern::buttonDropdownItemParts($child);
+            $parts = NavigationDiscovery::buttonDropdownItemParts($child);
             if ( null === $parts ) {
                 continue;
             }

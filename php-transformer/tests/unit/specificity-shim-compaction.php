@@ -53,7 +53,6 @@ foreach (array(
     '.a[title="x:not(.be-c-0):not(.be-c-0)"]' => '.a[title="x:not(.be-c-0):not(.be-c-0)"]',
     '.a:not .b, .c:where(.d)' => '.a:not .b, .c:where(.d)',
     'a:is, b:where(.x)' => 'a:is, b:where(.x)',
-    '.utility\\,name,:where(.carrier):not(.be-c-0)' => '.utility\\,name,.carrier',
 ) as $before => $expected) {
     $after = CssSpecificityShimCompactor::selectorList($before);
     $assert($expected === $after, $before . ' compacts to ' . $after);
@@ -61,5 +60,9 @@ foreach (array(
         $assert(CssSelectorMatcher::specificityCounts(CssSelectorMatcher::parse((string) $from)) === CssSelectorMatcher::specificityCounts(CssSelectorMatcher::parse((string) $to)), $from . ' keeps its weight as ' . $to);
     }
 }
+
+$mixed = '.utility\\,name,:where(.carrier):not(.be-c-0)';
+$assert($mixed === CssSpecificityShimCompactor::selectorList($mixed), 'Keep mixed selector lists unchanged in shared CSS');
+$assert('.utility\\,name,.carrier' === CssSpecificityShimCompactor::selectorList($mixed, mixedArms: true), 'Compact readable neighbors in a route copy without changing the escaped arm');
 
 echo "specificity-shim-compaction: ok\n";

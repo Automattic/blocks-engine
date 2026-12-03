@@ -41,14 +41,15 @@ final class CssSpecificityShimCompactor
     private const ELEMENT_PSEUDOS = array('before', 'after', 'first-line', 'first-letter');
     private const IDENT = '(?:-?[A-Za-z_]|--)[\w-]*';
 
-    public static function stylesheet(string $css): string
+    public static function stylesheet(string $css, bool $mixedArms = false): string
     {
         if (1 !== preg_match('/:not\([.#]?' . EngineMarker::specificityPatternBody() . '\)|:where\(/', $css)) return $css;
-        return (new CssStylesheetTransformer())->transform($css, static fn (string $prelude): string => self::selectorList($prelude));
+        return (new CssStylesheetTransformer())->transform($css, static fn (string $prelude): string => self::selectorList($prelude, false, $mixedArms));
     }
 
-    public static function selectorList(string $prelude, bool $weightless = false): string
+    public static function selectorList(string $prelude, bool $weightless = false, bool $mixedArms = false): string
     {
+        if (!$mixedArms && self::hasOpaqueSyntax($prelude)) return $prelude;
         $arms = CssStylesheetTransformer::splitSelectorList($prelude);
         if (null === $arms) return $prelude;
         $compacted = array();
@@ -56,7 +57,7 @@ final class CssSpecificityShimCompactor
             // An escaped utility or a nested selector does not prevent other
             // arms of the same rule from shedding their specificity padding.
             // The list scanner already accounts for escaped commas and comments.
-            if (!str_contains($arm, '/*') && !str_contains($arm, '\\') && !str_contains($arm, '&')) {
+            if (!self::hasOpaqueSyntax($arm)) {
                 $arm = self::complex($arm, $weightless) ?? $arm;
             }
             // Two arms the rewrite spells alike are one arm.
@@ -64,6 +65,11 @@ final class CssSpecificityShimCompactor
         }
         $result = implode(',', $compacted);
         return strlen($result) < strlen($prelude) ? $result : $prelude;
+    }
+
+    private static function hasOpaqueSyntax(string $selector): bool
+    {
+        return str_contains($selector, '/*') || str_contains($selector, '\\') || str_contains($selector, '&');
     }
 
     /** One complex selector, or null when it is not read whole. */

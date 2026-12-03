@@ -5,7 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationItemExtractor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -127,7 +127,7 @@ final class NativeGetFormControlConverter implements ElementConverter
     private function hasNonPhrasingContent(DOMElement $button): bool
     {
         foreach ( $button->getElementsByTagName('*') as $descendant ) {
-            if ( preg_match('/^(?:svg|' . NavigationPattern::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $descendant->tagName) ) {
+            if ( preg_match('/^(?:svg|' . NavigationItemExtractor::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $descendant->tagName) ) {
                 return true;
             }
         }

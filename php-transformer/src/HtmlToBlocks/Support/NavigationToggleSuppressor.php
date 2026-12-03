@@ -6,7 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationDiscovery;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
@@ -1078,7 +1078,7 @@ final class NavigationToggleSuppressor
     public function collectSupersededCapturedSubmenuSelectors(DOMElement $root): void
     {
         foreach ($root->getElementsByTagName('*') as $element) {
-            if (!$element instanceof DOMElement || !NavigationPattern::ownsCapturedSubmenuTrigger($element)) continue;
+            if (!$element instanceof DOMElement || !NavigationDiscovery::ownsCapturedSubmenuTrigger($element)) continue;
             foreach (array($element->getAttribute('id'), $element->getAttribute('aria-controls'), $element->getAttribute(CaptureEvidence::DIALOG_TRIGGER)) as $id) {
                 $id = ltrim(trim($id), '#');
                 if ('' !== $id && 1 === preg_match('/^[A-Za-z][A-Za-z0-9_.:-]*$/', $id)) $this->session->runtimeSelectorState()->supersede('#' . $id);
