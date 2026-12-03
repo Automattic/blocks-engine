@@ -371,7 +371,7 @@ final class StaticHtmlAssets
      * @param array<int, array<string, mixed>> $diagnostics
      * @return array<int, array<string, mixed>>
      */
-    public function normalizeAssets(mixed $assets, array &$diagnostics): array
+    public function normalizeAssets(mixed $assets, array &$diagnostics, array $roots = array()): array
     {
         $assetRegistry = $this->context->emissionSession->assetRegistry();
         $assetRegistry->reset();
@@ -380,6 +380,22 @@ final class StaticHtmlAssets
             return array();
         }
 
+        $needed = array();
+        if ( null !== $this->archiveAssetContentResolver ) {
+            $stack = $roots;
+            while ( array() !== $stack ) {
+                $node = array_pop($stack);
+                if ( ! is_array($node) ) {
+                    continue;
+                }
+                foreach ( $assetRegistry->nodeReferences($node) as $reference ) {
+                    $needed[$reference] = true;
+                }
+                foreach ( $node['children'] ?? array() as $child ) {
+                    $stack[] = $child;
+                }
+            }
+        }
         $files = array();
         foreach ( $assets as $key => $asset ) {
             if ( ! is_array($asset) ) {
@@ -394,10 +410,13 @@ final class StaticHtmlAssets
             $content = $decodedAsset['content'];
             $mimeType = $decodedAsset['mime_type'];
 
-            if ( null === $content && null !== $this->archiveAssetContentResolver ) {
+            $aliases = $assetRegistry->aliases($asset, $id);
+            $referenced = array_intersect_key(array_flip($aliases), $needed) !== array();
+            if ( null === $content && null !== $this->archiveAssetContentResolver && $referenced ) {
                 $hydratedAsset = ($this->archiveAssetContentResolver)($asset);
                 if ( is_array($hydratedAsset) ) {
                     $asset = array_merge($asset, $hydratedAsset);
+                    $aliases = $assetRegistry->aliases($asset, $id);
                     $content = $asset['content'] ?? $asset['data'] ?? null;
                     $mimeType = (string) ($asset['mime_type'] ?? $asset['mimeType'] ?? $mimeType);
                     $decodedAsset = $this->decodeInlineAssetContent($asset, $content, $mimeType);
@@ -416,8 +435,11 @@ final class StaticHtmlAssets
                     );
                 }
 
+                if ( $referenced && true === ($asset['content_omitted'] ?? false) ) {
+                    $diagnostics[] = array('severity' => 'warning', 'code' => 'archive_asset_content_omitted', 'message' => 'Referenced archive asset content was omitted.', 'asset_id' => $id);
+                }
                 $reason = true === ($asset['content_omitted'] ?? false) ? 'archive_asset_content_omitted' : 'asset_content_unavailable';
-                $assetRegistry->markUnavailable($assetRegistry->aliases($asset, $id), $reason);
+                $assetRegistry->markUnavailable($aliases, $reason);
                 continue;
             }
 
@@ -431,7 +453,7 @@ final class StaticHtmlAssets
             );
 
             $files[] = $file;
-            $assetRegistry->register($assetRegistry->aliases($asset, $id), $file);
+            $assetRegistry->register($aliases, $file);
         }
 
         usort(

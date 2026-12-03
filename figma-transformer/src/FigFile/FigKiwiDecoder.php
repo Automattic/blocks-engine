@@ -46,7 +46,8 @@ final class FigKiwiDecoder
         try {
             $reader = new FigKiwiByteReader($payload);
             $definitions = array();
-            $definitionCount = $reader->readVarUint();
+            $definitionCount = $reader->readCount(3, 10000);
+            $remainingFields = 50000;
 
             for ( $i = 0; $i < $definitionCount; $i++ ) {
                 $kindIndex = null;
@@ -57,7 +58,8 @@ final class FigKiwiDecoder
                 );
                 $kindIndex = $reader->readByte();
                 $definition['kind'] = self::KINDS[$kindIndex] ?? 'UNKNOWN';
-                $fieldCount = $reader->readVarUint();
+                $fieldCount = $reader->readCount(4, min(10000, $remainingFields));
+                $remainingFields -= $fieldCount;
 
                 for ( $j = 0; $j < $fieldCount; $j++ ) {
                     $definition['fields'][] = array(
@@ -599,9 +601,10 @@ final class FigKiwiDecoder
      */
     private function decodeDefinition(FigKiwiByteReader $reader, array $definition, array $definitions): array
     {
+        $scope = $reader->enterDefinition($definition);
         $result = array();
         if ( 'MESSAGE' === ($definition['kind'] ?? null) ) {
-            $fieldsByValue = $this->schemaFields->fieldsByValue($definition);
+            $fieldsByValue = $definition['_fields_by_value'];
 
             while ( true ) {
                 $fieldValue = $reader->readVarUint();
@@ -611,6 +614,7 @@ final class FigKiwiDecoder
                 if ( ! isset($fieldsByValue[$fieldValue]) ) {
                     throw new \RuntimeException('Attempted to parse invalid message field ' . $fieldValue . '.');
                 }
+                $reader->charge(1);
                 $this->decodeField($reader, $fieldsByValue[$fieldValue], $definitions, $result);
             }
         }
@@ -629,12 +633,13 @@ final class FigKiwiDecoder
      */
     private function decodeDefinitionSelective(FigKiwiByteReader $reader, array $definition, array $definitions, array $fieldPolicy, ?array &$gate = null): array
     {
+        $scope = $reader->enterDefinition($definition);
         $result = array();
         $typeName = (string) ($definition['name'] ?? '');
         $allowed = $this->allowedFields($typeName, $fieldPolicy);
 
         if ( 'MESSAGE' === ($definition['kind'] ?? null) ) {
-            $fieldsByValue = $this->schemaFields->fieldsByValue($definition);
+            $fieldsByValue = $definition['_fields_by_value'];
 
             while ( true ) {
                 $fieldValue = $reader->readVarUint();
@@ -645,6 +650,7 @@ final class FigKiwiDecoder
                     throw new \RuntimeException('Attempted to parse invalid message field ' . $fieldValue . '.');
                 }
 
+                $reader->charge(1);
                 $field = $fieldsByValue[$fieldValue];
                 $fieldName = $this->schemaFields->fieldName($field);
                 if ( isset($allowed[$fieldName]) ) {
@@ -674,6 +680,9 @@ final class FigKiwiDecoder
     private function allowedFields(string $typeName, array $fieldPolicy): array
     {
         $fieldNames = $fieldPolicy[$typeName] ?? array();
+        if ( array() === $fieldNames ) {
+            return array();
+        }
         $cacheKey = $typeName . '|' . implode(',', $fieldNames);
         if ( isset($this->allowedFieldCache[$cacheKey]) ) {
             return $this->allowedFieldCache[$cacheKey];
@@ -697,9 +706,8 @@ final class FigKiwiDecoder
             if ( 'byte' === $type ) {
                 $value = $reader->readByteArray();
             } else {
-                $length = $reader->readVarUint();
                 $value = array();
-                for ( $i = 0; $i < $length; $i++ ) {
+                foreach ( $reader->arrayItems() as $_ ) {
                     $item = $this->decodeValueSelective($reader, $type, $definitions, $fieldPolicy, $gate);
                     if ( $this->shouldRetainDecodedArrayItem($parentType, $fieldName, $type, $item, $gate) ) {
                         $value[] = $item;
@@ -746,13 +754,7 @@ final class FigKiwiDecoder
         }
 
         if ( 'ENUM' === ($definition['kind'] ?? null) ) {
-            $value = $reader->readVarUint();
-            foreach ( $definition['fields'] ?? array() as $field ) {
-                if ( is_array($field) && (int) ($field['value'] ?? -1) === $value ) {
-                    return (string) ($field['name'] ?? $value);
-                }
-            }
-            return $value;
+            return $this->schemaFields->readEnum($reader, $definition);
         }
 
         return $this->decodeDefinitionSelective($reader, $definition, $definitions, $fieldPolicy, $gate);
@@ -817,8 +819,7 @@ final class FigKiwiDecoder
                 return;
             }
 
-            $length = $reader->readVarUint();
-            for ( $i = 0; $i < $length; $i++ ) {
+            foreach ( $reader->arrayItems() as $_ ) {
                 $this->skipValue($reader, $type, $definitions);
             }
             return;
@@ -859,8 +860,9 @@ final class FigKiwiDecoder
             return;
         }
 
+        $scope = $reader->enterDefinition($definition);
         if ( 'MESSAGE' === ($definition['kind'] ?? null) ) {
-            $fieldsByValue = $this->schemaFields->fieldsByValue($definition);
+            $fieldsByValue = $definition['_fields_by_value'];
 
             while ( true ) {
                 $fieldValue = $reader->readVarUint();
@@ -870,6 +872,7 @@ final class FigKiwiDecoder
                 if ( ! isset($fieldsByValue[$fieldValue]) ) {
                     throw new \RuntimeException('Attempted to skip invalid message field ' . $fieldValue . '.');
                 }
+                $reader->charge(1);
                 $this->skipField($reader, $fieldsByValue[$fieldValue], $definitions);
             }
         }
@@ -912,6 +915,7 @@ final class FigKiwiDecoder
      */
     private function inventoryDefinitionSelective(FigKiwiByteReader $reader, array $definition, array $definitions, array $fieldPolicy, array &$inventory, array $context): array
     {
+        $scope = $reader->enterDefinition($definition);
         $result = array();
         $typeName = (string) ($definition['name'] ?? '');
         $collectResult = in_array($typeName, array('Paint', 'ColorStop'), true);
@@ -919,7 +923,7 @@ final class FigKiwiDecoder
         $context['parent_type'] = $typeName;
 
         if ( 'MESSAGE' === ($definition['kind'] ?? null) ) {
-            $fieldsByValue = $this->schemaFields->fieldsByValue($definition);
+            $fieldsByValue = $definition['_fields_by_value'];
 
             while ( true ) {
                 $fieldValue = $reader->readVarUint();
@@ -930,6 +934,7 @@ final class FigKiwiDecoder
                     throw new \RuntimeException('Attempted to inventory invalid message field ' . $fieldValue . '.');
                 }
 
+                $reader->charge(1);
                 $field = $fieldsByValue[$fieldValue];
                 $fieldName = $this->schemaFields->fieldName($field);
                 if ( isset($allowed[$fieldName]) ) {
@@ -977,9 +982,8 @@ final class FigKiwiDecoder
             if ( 'byte' === $type ) {
                 $value = $reader->readByteArray();
             } else {
-                $length = $reader->readVarUint();
                 $value = array();
-                for ( $i = 0; $i < $length; $i++ ) {
+                foreach ( $reader->arrayItems() as $_ ) {
                     $elementContext = $context;
                     $elementContext['path'] = $fieldPath . '[]';
                     $value[] = $this->inventoryDecodeValueSelective($reader, $type, $definitions, $fieldPolicy, $inventory, $elementContext);
@@ -1038,13 +1042,7 @@ final class FigKiwiDecoder
         }
 
         if ( 'ENUM' === ($definition['kind'] ?? null) ) {
-            $value = $reader->readVarUint();
-            foreach ( $definition['fields'] ?? array() as $field ) {
-                if ( is_array($field) && (int) ($field['value'] ?? -1) === $value ) {
-                    return (string) ($field['name'] ?? $value);
-                }
-            }
-            return $value;
+            return $this->schemaFields->readEnum($reader, $definition);
         }
 
         if ( 'STRUCT' === ($definition['kind'] ?? null) && ! in_array($type, array('Paint', 'ColorStop'), true) ) {
@@ -1084,11 +1082,10 @@ final class FigKiwiDecoder
         $path = $this->schemaFields->fieldPath((string) ($context['path'] ?? $parentType), $fieldName);
         $role = $this->decodePolicy->classifySkippedFieldRole($fieldName, $type, $parentType);
         $key = $this->schemaFields->inventoryKey($parentType, $path, $fieldName, $type);
-        $typeDefinition = in_array($type, array('NodeChange'), true)
-            ? array('name' => $type, 'kind' => 'MESSAGE', 'fields_omitted' => 'large_recursive_definition')
-            : $this->schemaFields->typeDefinition($type, $definitions);
-
         if ( ! isset($inventory[$bucket][$key]) ) {
+            $typeDefinition = 'NodeChange' === $type
+                ? array('name' => $type, 'kind' => 'MESSAGE', 'fields_omitted' => 'large_recursive_definition')
+                : $this->schemaFields->typeDefinition($type, $definitions);
             $inventory[$bucket][$key] = array(
                 'path'              => $path,
                 'field'             => $fieldName,
@@ -1148,9 +1145,8 @@ final class FigKiwiDecoder
                 return $reader->readByteArray();
             }
 
-            $length = $reader->readVarUint();
             $value = array();
-            for ( $i = 0; $i < $length; $i++ ) {
+            foreach ( $reader->arrayItems() as $_ ) {
                 $value[] = $this->decodeValue($reader, $type, $definitions);
             }
             return $value;
@@ -1323,9 +1319,8 @@ final class FigKiwiDecoder
             if ( 'byte' === $type ) {
                 $value = $reader->readByteArray();
             } else {
-                $length = $reader->readVarUint();
                 $value = array();
-                for ( $i = 0; $i < $length; $i++ ) {
+                foreach ( $reader->arrayItems() as $_ ) {
                     $value[] = $this->decodeValue($reader, $type, $definitions);
                 }
             }
@@ -1367,13 +1362,7 @@ final class FigKiwiDecoder
         }
 
         if ( 'ENUM' === ($definition['kind'] ?? null) ) {
-            $value = $reader->readVarUint();
-            foreach ( $definition['fields'] ?? array() as $field ) {
-                if ( is_array($field) && (int) ($field['value'] ?? -1) === $value ) {
-                    return (string) ($field['name'] ?? $value);
-                }
-            }
-            return $value;
+            return $this->schemaFields->readEnum($reader, $definition);
         }
 
         return $this->decodeDefinition($reader, $definition, $definitions);
@@ -1391,9 +1380,73 @@ final class FigKiwiDecoder
 final class FigKiwiByteReader
 {
     private int $offset = 0;
+    private int $depth = 0;
+    private int $work = 0;
+    private readonly int $workLimit;
+    private array $active = array();
+
+    public function charge(int $count): void
+    {
+        $this->work += $count;
+        if ( $this->work > $this->workLimit ) {
+            throw new \RuntimeException('Kiwi decode work limit exceeded.');
+        }
+    }
+
+    public function enterDefinition(array $definition): object
+    {
+        $key = $this->offset . ':' . ($definition['name'] ?? '');
+        if ( isset($this->active[$key]) ) {
+            throw new \RuntimeException('Kiwi type cycle without input progress.');
+        }
+        if ( $this->depth >= 64 ) {
+            throw new \RuntimeException('Kiwi nesting depth limit exceeded.');
+        }
+        $this->charge(1 + ('MESSAGE' === ($definition['kind'] ?? null) ? 0 : count($definition['fields'] ?? array())));
+        $this->active[$key] = true;
+        ++$this->depth;
+
+        // Restore the shared reader's recursion scope on return or exception.
+        return new class(function () use ($key): void {
+            unset($this->active[$key]);
+            --$this->depth;
+        }) {
+            public function __construct(private readonly \Closure $leave) {}
+
+            public function __destruct()
+            {
+                ($this->leave)();
+            }
+        };
+    }
+
+    public function readCount(int $minimumWidth, int $maximum): int
+    {
+        $count = $this->readVarUint();
+        if ( $count > $maximum || $count > intdiv(strlen($this->data) - $this->offset, $minimumWidth) ) {
+            throw new \RuntimeException('Kiwi count exceeds the remaining bytes or decode limit.');
+        }
+        return $count;
+    }
+
+    public function arrayItems(): \Generator
+    {
+        $count = $this->readCount(1, 1000000);
+        $this->charge($count);
+        for ( $i = 0; $i < $count; ++$i ) {
+            $start = $this->offset;
+            yield $i;
+            if ( $start === $this->offset ) {
+                throw new \RuntimeException('Kiwi array element has zero encoded width.');
+            }
+        }
+    }
 
     public function __construct(private readonly string $data)
     {
+        // Allow fixed schema overhead, but keep small inputs from expanding
+        // into large trees of fields that consume no bytes.
+        $this->workLimit = min(2000000, 4096 + 32 * min(strlen($data), 62500));
     }
 
     public function readByte(): int
@@ -1407,10 +1460,7 @@ final class FigKiwiByteReader
 
     public function readByteArray(): string
     {
-        $length = $this->readVarUint();
-        if ( $this->offset + $length > strlen($this->data) ) {
-            throw new \RuntimeException('Read array out of bounds.');
-        }
+        $length = $this->readCount(1, PHP_INT_MAX);
         $value = substr($this->data, $this->offset, $length);
         $this->offset += $length;
         return $value;
@@ -1431,6 +1481,9 @@ final class FigKiwiByteReader
             $shift += 7;
         } while ( ($byte & 0x80) && $shift < 35 );
 
+        if ( $value > 0xffffffff || ($byte & 0x80) ) {
+            throw new \RuntimeException('Invalid Kiwi unsigned integer.');
+        }
         return $value;
     }
 

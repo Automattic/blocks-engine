@@ -20,7 +20,9 @@ final class FigKiwiParser
     private const WIRE_RECORD_LIMIT = 64;
     private const DEFAULT_MAX_KIWI_MESSAGE_DECODE_BYTES = 16777216;
     private const DEFAULT_MAX_KIWI_SELECTIVE_MESSAGE_DECODE_BYTES = 33554432;
-    private const DEFAULT_MAX_ZSTD_INFLATED_BYTES = 67108864;
+    private const DEFAULT_MAX_INFLATED_BYTES = 67108864;
+    private const MAX_CHUNKS = 32;
+    private const MAX_TOTAL_INFLATED_BYTES = 134217728;
 
     public function __construct(
         private readonly ZstdCapability $zstdCapability = new ZstdCapability(),
@@ -62,8 +64,13 @@ final class FigKiwiParser
         $offset = 12;
         $index = 0;
         $totalBytes = strlen($raw);
+        $inflationRemaining = self::MAX_TOTAL_INFLATED_BYTES;
 
         while ( $offset < $totalBytes ) {
+            if ( $index >= self::MAX_CHUNKS ) {
+                $diagnostics[] = $this->diagnostic('figma_transformer_kiwi_chunk_count_limit', 'fig-kiwi chunk table exceeds the supported chunk count.', array('max_chunks' => self::MAX_CHUNKS));
+                break;
+            }
             if ( $offset + 4 > $totalBytes ) {
                 $diagnostics[] = $this->diagnostic('figma_transformer_kiwi_truncated_chunk_table', 'fig-kiwi chunk table ends with an incomplete chunk length.', array('offset' => $offset));
                 break;
@@ -86,30 +93,26 @@ final class FigKiwiParser
                 break;
             }
 
+            if ( $inflationRemaining <= 0 ) {
+                $diagnostics[] = $this->diagnostic('figma_transformer_kiwi_canvas_inflate_limit', 'Canvas reached its aggregate inflation limit.');
+                break;
+            }
             $payload = substr($raw, $dataOffset, $compressedBytes);
             $chunk = array(
                 'index'            => $index,
                 'offset'           => $offset,
                 'data_offset'      => $dataOffset,
                 'compressed_bytes' => $compressedBytes,
-                'compression'      => $this->detectCompression($payload),
+                'compression'      => 'unknown',
             );
 
-            if ( 'zlib' === $chunk['compression'] ) {
-                $inflated = @gzinflate($payload);
-                if ( false === $inflated ) {
-                    $diagnostics[] = $this->diagnostic('figma_transformer_kiwi_zlib_inflate_failed', 'zlib-compressed fig-kiwi chunk could not be inflated.', array('chunk_index' => $index));
-                } else {
-                    $chunk['inflated_bytes'] = strlen($inflated);
-                    $chunk['inflated_preview_hex'] = bin2hex(substr($inflated, 0, 32));
-                    $chunk['payload'] = $this->classifyPayload($inflated, $kiwiSchema, $diagnostics, $options);
-                }
-            } elseif ( 'zstd' === $chunk['compression'] ) {
+            if ( str_starts_with($payload, self::ZSTD_MAGIC) ) {
+                $chunk['compression'] = 'zstd';
                 $zstdResult = $this->zstdCapability->uncompress(
                     $payload,
                     'FigKiwiParser',
                     $index,
-                    array('max_decoded_bytes' => $this->optionBytes($options, 'max_zstd_inflated_bytes', self::DEFAULT_MAX_ZSTD_INFLATED_BYTES))
+                    array('max_decoded_bytes' => min($inflationRemaining, $this->optionBytes($options, 'max_zstd_inflated_bytes', self::DEFAULT_MAX_INFLATED_BYTES)))
                 );
                 $diagnostics = array_merge($diagnostics, $zstdResult['diagnostics']);
                 if ( null !== $zstdResult['data'] ) {
@@ -117,11 +120,27 @@ final class FigKiwiParser
                     $chunk['inflated_preview_hex'] = bin2hex(substr($zstdResult['data'], 0, 32));
                     $chunk['payload'] = $this->classifyPayload($zstdResult['data'], $kiwiSchema, $diagnostics, $options);
                 }
+                unset($zstdResult);
             } else {
-                $chunk['payload'] = $this->classifyPayload($payload, $kiwiSchema, $diagnostics, $options);
-                $diagnostics[] = $this->diagnostic('figma_transformer_kiwi_unknown_compression', 'fig-kiwi chunk compression could not be identified.', array('chunk_index' => $index));
+                $limit = min($inflationRemaining, $this->optionBytes($options, 'max_zlib_inflated_bytes', self::DEFAULT_MAX_INFLATED_BYTES));
+                $limitExceeded = false;
+                $inflated = $this->inflateDeflate($payload, $limit, $limitExceeded);
+                if ( $limitExceeded ) {
+                    $chunk['compression'] = 'zlib';
+                    $diagnostics[] = $this->diagnostic('figma_transformer_kiwi_zlib_inflate_limit', 'Deflate chunk exceeds the safe inflation limit.', array('chunk_index' => $index, 'max_decoded_bytes' => $limit));
+                } elseif ( false !== $inflated ) {
+                    $chunk['compression'] = 'zlib';
+                    $chunk['inflated_bytes'] = strlen($inflated);
+                    $chunk['inflated_preview_hex'] = bin2hex(substr($inflated, 0, 32));
+                    $chunk['payload'] = $this->classifyPayload($inflated, $kiwiSchema, $diagnostics, $options);
+                } else {
+                    $chunk['payload'] = $this->classifyPayload($payload, $kiwiSchema, $diagnostics, $options);
+                    $diagnostics[] = $this->diagnostic('figma_transformer_kiwi_unknown_compression', 'fig-kiwi chunk compression could not be identified.', array('chunk_index' => $index));
+                }
+                unset($inflated);
             }
 
+            $inflationRemaining -= $chunk['inflated_bytes'] ?? 0;
             $chunks[] = $chunk;
             $offset = $nextOffset;
             $index++;
@@ -147,23 +166,29 @@ final class FigKiwiParser
     private function optionBytes(array $options, string $key, int $default): int
     {
         if ( isset($options[$key]) && is_numeric($options[$key]) ) {
-            return max(0, (int) $options[$key]);
+            return (int) $options[$key] > 0 ? (int) $options[$key] : $default;
         }
 
         return $default;
     }
 
-    private function detectCompression(string $payload): string
+    private function inflateDeflate(string $payload, int $limit, bool &$limitExceeded): string|false
     {
-        if ( str_starts_with($payload, self::ZSTD_MAGIC) ) {
-            return 'zstd';
+        // Raw DEFLATE has no magic bytes. Probe and decode in the same bounded call.
+        set_error_handler(static function (int $severity, string $message) use (&$limitExceeded): bool {
+            $limitExceeded = str_contains($message, 'insufficient memory');
+            return true;
+        }, E_WARNING);
+        try {
+            $inflated = gzinflate($payload, $limit);
+            if ( false !== $inflated && strlen($inflated) > $limit ) {
+                $limitExceeded = true;
+                return false;
+            }
+            return $inflated;
+        } finally {
+            restore_error_handler();
         }
-
-        if ( false !== @gzinflate($payload) ) {
-            return 'zlib';
-        }
-
-        return 'unknown';
     }
 
     /**

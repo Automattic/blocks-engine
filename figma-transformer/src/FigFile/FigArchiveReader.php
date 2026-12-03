@@ -25,6 +25,18 @@ final class FigArchiveReader
      */
     public function read(string $path, array $options = array()): array
     {
+        return $this->readArchive($path, $options);
+    }
+
+    /** Read the archive and optionally return a transform-scoped asset resolver. */
+    public function readForTransform(string $path, array $options, ?\Closure &$resolver): array
+    {
+        $resolver = null;
+        return $this->readArchive($path, $options, true, $resolver);
+    }
+
+    private function readArchive(string $path, array $options, bool $lazy = false, ?\Closure &$resolver = null, int $depth = 0): array
+    {
         if ( ! is_readable($path) ) {
             return $this->errorResult($path, 'figma_transformer_unreadable_file', 'Figma file is not readable.');
         }
@@ -55,6 +67,10 @@ final class FigArchiveReader
         $figEntry = $this->findNestedFigEntry($entries);
 
         if ( null !== $figEntry ) {
+            if ( $depth >= 1 ) {
+                $zip->close();
+                return $this->errorResult($path, 'figma_transformer_nested_fig_depth_limit', 'Only one nested .fig wrapper is supported.');
+            }
             $nestedStat = $zip->statName($figEntry);
             $nestedBytes = is_array($nestedStat) ? (int) ($nestedStat['size'] ?? 0) : 0;
             $maxNestedFigBytes = $this->optionBytes($options, 'max_nested_fig_bytes', self::DEFAULT_MAX_NESTED_FIG_BYTES);
@@ -82,33 +98,37 @@ final class FigArchiveReader
                 );
             }
 
-            $stream = $zip->getFromName($figEntry);
+            $tmp = $this->extractNested($zip, $figEntry, $maxNestedFigBytes);
             $zip->close();
-
-            if ( false === $stream ) {
-                return $this->errorResult($path, 'figma_transformer_nested_fig_unreadable', 'Nested .fig file could not be read.');
+            if ( null === $tmp ) {
+                return $this->errorResult($path, 'figma_transformer_nested_fig_unreadable', 'Nested .fig file could not be read within the safe read limit.');
             }
 
-            $tmp = tempnam(sys_get_temp_dir(), 'blocks-engine-figma-');
-            if ( false === $tmp ) {
-                return $this->errorResult($path, 'figma_transformer_tempfile_failed', 'Temporary file could not be created for nested .fig inspection.');
+            $result = $this->readArchive(stream_get_meta_data($tmp)['uri'], $options, $lazy, $resolver, $depth + 1);
+            if ( null !== $resolver ) {
+                $inner = $resolver;
+                // Retain the temporary stream for the lifetime of the resolver.
+                $resolver = static function (array $asset) use ($inner, $tmp): ?array {
+                    return $inner($asset);
+                };
             }
-
-            file_put_contents($tmp, $stream);
-            $result = $this->read($tmp, $options);
-            @unlink($tmp);
             $result['input'] = $input + array('nested_fig' => $figEntry);
             return $result;
         }
 
-        $meta = $this->readMeta($zip);
-        $assetResult = $this->assetManifest($zip, $options);
+        $metaDiagnostics = array();
+        $meta = $this->readMeta($zip, $metaDiagnostics);
+        $assetResult = $this->assetManifest($zip, $options, $lazy);
         $assets = $assetResult['assets'];
         $canvasResult = $this->readCanvas($zip, $options);
         $canvas = $canvasResult['canvas'];
-        $zip->close();
+        if ( $lazy && ! empty($assets) && false !== ($options['include_asset_content'] ?? true) ) {
+            $resolver = $this->assetResolver($zip, $options);
+        } else {
+            $zip->close();
+        }
 
-        $diagnostics = array_merge($assetResult['diagnostics'], $canvasResult['diagnostics']);
+        $diagnostics = array_merge($metaDiagnostics, $assetResult['diagnostics'], $canvasResult['diagnostics']);
         if ( null === $canvas ) {
             $diagnostics[] = $this->diagnostic('figma_transformer_missing_canvas', 'Archive does not contain canvas.fig.', 'FigArchiveReader');
         }
@@ -144,61 +164,79 @@ final class FigArchiveReader
             return null;
         }
 
-        $entries = $this->entries($zip);
-        $figEntry = $this->findNestedFigEntry($entries);
+        $figEntry = $this->findNestedFigEntry($this->entries($zip));
         if ( null !== $figEntry ) {
-            $stream = $zip->getFromName($figEntry);
+            $tmp = $this->extractNested($zip, $figEntry, $this->optionBytes($options, 'max_nested_fig_bytes', self::DEFAULT_MAX_NESTED_FIG_BYTES));
             $zip->close();
-            if ( false === $stream ) {
+            if ( null === $tmp || true !== $zip->open(stream_get_meta_data($tmp)['uri']) || null !== $this->findNestedFigEntry($this->entries($zip)) ) {
                 return null;
             }
-
-            $tmp = tempnam(sys_get_temp_dir(), 'blocks-engine-figma-asset-');
-            if ( false === $tmp ) {
-                return null;
-            }
-
-            file_put_contents($tmp, $stream);
-            $hydrated = $this->hydrateAssetContent($tmp, $asset, $options);
-            @unlink($tmp);
-            return $hydrated;
         }
+        $resolve = $this->assetResolver($zip, $options);
+        $hydrated = $resolve($asset);
+        return null === $hydrated ? null : array_merge($asset, $hydrated);
+    }
 
-        $assetPath = $this->assetArchivePath($asset);
-        if ( null === $assetPath ) {
-            $zip->close();
+    private function extractNested(ZipArchive $zip, string $entry, int $limit): mixed
+    {
+        $stream = $zip->getStream($entry);
+        if ( false === $stream ) {
             return null;
         }
+        $tmp = tmpfile(); // PHP removes the file when the stream closes, including at shutdown.
+        try {
+            if ( false === $tmp || false === ($bytes = stream_copy_to_stream($stream, $tmp, $limit + 1)) || $bytes > $limit ) {
+                return null;
+            }
+            return $tmp;
+        } finally {
+            fclose($stream);
+        }
+    }
 
+    private function assetResolver(ZipArchive $zip, array $options): \Closure
+    {
+        $remaining = $this->optionBytes($options, 'max_archive_asset_content_bytes', self::DEFAULT_MAX_ARCHIVE_ASSET_CONTENT_BYTES);
+        $cache = array();
+        return function (array $asset) use ($zip, $options, &$remaining, &$cache): ?array {
+            $path = $this->assetArchivePath($asset);
+            if ( null === $path ) {
+                return null;
+            }
+            if ( ! array_key_exists($path, $cache) ) {
+                $cache[$path] = $this->readAsset($zip, $path, $options, $remaining);
+            }
+            return $cache[$path];
+        };
+    }
+
+    private function readAsset(ZipArchive $zip, string $assetPath, array $options, int &$remaining): ?array
+    {
         $stat = $zip->statName($assetPath);
         if ( ! is_array($stat) ) {
-            $zip->close();
             return null;
         }
 
         $bytes = (int) ($stat['size'] ?? 0);
-        $maxAssetBytes = $this->optionBytes($options, 'max_archive_asset_hydration_bytes', self::DEFAULT_MAX_ARCHIVE_ASSET_CONTENT_BYTES);
-        if ( $maxAssetBytes > 0 && $bytes > $maxAssetBytes ) {
-            $zip->close();
-            return array_merge($asset, array('content_omitted' => true));
+        $limit = min($remaining, $this->optionBytes($options, 'max_archive_asset_hydration_bytes', self::DEFAULT_MAX_ARCHIVE_ASSET_CONTENT_BYTES));
+        if ( $bytes > $limit || ! $this->hasMemoryHeadroomForAsset($bytes) ) {
+            return array('content_omitted' => true);
         }
 
-        if ( ! $this->hasMemoryHeadroomForAsset($bytes) ) {
-            $zip->close();
-            return array_merge($asset, array('content_omitted' => true));
-        }
-
-        $content = $zip->getFromName($assetPath);
-        $zip->close();
+        $content = $zip->getFromName($assetPath, max(1, min($bytes, $limit) + 1));
         if ( false === $content ) {
             return null;
         }
 
-        return array_merge($asset, array(
+        if ( strlen($content) > $limit ) {
+            return array('content_omitted' => true);
+        }
+        $remaining -= strlen($content);
+        return array(
             'path'      => $assetPath,
             'content'   => $content,
             'mime_type' => $this->mimeTypeForPath($assetPath, $content),
-        ));
+        );
     }
 
     /**
@@ -234,10 +272,18 @@ final class FigArchiveReader
     /**
      * @return array<string, mixed>
      */
-    private function readMeta(ZipArchive $zip): array
+    private function readMeta(ZipArchive $zip, array &$diagnostics): array
     {
-        $raw = $zip->getFromName('meta.json');
-        if ( false === $raw ) {
+        $stat = $zip->statName('meta.json');
+        if ( ! is_array($stat) ) {
+            return array();
+        }
+        if ( $stat['size'] > 1048576 ) {
+            $diagnostics[] = $this->diagnostic('figma_transformer_archive_meta_size_limit', 'Archive metadata exceeds the safe read limit.', 'FigArchiveReader');
+            return array();
+        }
+        $raw = $zip->getFromName('meta.json', $stat['size'] + 1);
+        if ( false === $raw || strlen($raw) > 1048576 ) {
             return array();
         }
 
@@ -248,7 +294,7 @@ final class FigArchiveReader
     /**
      * @return array{assets: array<int, array<string, mixed>>, diagnostics: array<int, array<string, mixed>>, metrics: array<string, mixed>}
      */
-    private function assetManifest(ZipArchive $zip, array $options = array()): array
+    private function assetManifest(ZipArchive $zip, array $options, bool $lazy): array
     {
         $assets = array();
         $diagnostics = array();
@@ -280,7 +326,7 @@ final class FigArchiveReader
             }
 
             $stat = $zip->statIndex($index);
-            $content = $includeContent ? $zip->getFromIndex($index) : $zip->getFromIndex($index, 64);
+            $content = $includeContent && ! $lazy ? $zip->getFromIndex($index) : $zip->getFromIndex($index, 64);
             $hash = basename($name);
             $contentString = false === $content ? '' : $content;
             $asset = array(
@@ -292,7 +338,7 @@ final class FigArchiveReader
                 'mime_type' => $this->mimeTypeForPath($name, $contentString),
             );
 
-            if ( $includeContent ) {
+            if ( $includeContent && ! $lazy ) {
                 $asset['content'] = $contentString;
             } else {
                 $asset['content_omitted'] = true;
@@ -305,7 +351,7 @@ final class FigArchiveReader
             'assets'      => $assets,
             'diagnostics' => $diagnostics,
             'metrics'     => $assetStats + array(
-                'asset_content_included' => $includeContent,
+                'asset_content_included' => $includeContent && ! $lazy,
                 'max_archive_asset_content_bytes' => $maxAssetContentBytes,
             ),
         );
@@ -402,9 +448,9 @@ final class FigArchiveReader
     private function readCanvas(ZipArchive $zip, array $options = array()): array
     {
         $stat = $zip->statName('canvas.fig');
+        $maxCanvasBytes = $this->optionBytes($options, 'max_canvas_bytes', self::DEFAULT_MAX_CANVAS_BYTES);
         if ( is_array($stat) ) {
             $canvasBytes = (int) ($stat['size'] ?? 0);
-            $maxCanvasBytes = $this->optionBytes($options, 'max_canvas_bytes', self::DEFAULT_MAX_CANVAS_BYTES);
             if ( $maxCanvasBytes > 0 && $canvasBytes > $maxCanvasBytes ) {
                 return array(
                     'canvas'      => array(
@@ -427,7 +473,7 @@ final class FigArchiveReader
             }
         }
 
-        $raw = $zip->getFromName('canvas.fig');
+        $raw = is_array($stat) ? $zip->getFromName('canvas.fig', max(1, $canvasBytes)) : false;
         if ( false === $raw ) {
             return array(
                 'canvas'      => null,
@@ -509,7 +555,7 @@ final class FigArchiveReader
     private function optionBytes(array $options, string $key, int $default): int
     {
         if ( isset($options[$key]) && is_numeric($options[$key]) ) {
-            return max(0, (int) $options[$key]);
+            return (int) $options[$key] > 0 ? min(PHP_INT_MAX - 1, (int) $options[$key]) : $default;
         }
 
         return $default;
