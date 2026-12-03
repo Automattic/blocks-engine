@@ -74,7 +74,7 @@ final class NavigationPatternContext
     public function labelPresentationMarkers(DOMElement $element): array
     {
         $projections = $this->session->authorSelectorProjectionState();
-        if (1 === preg_match('/^(?:' . NavigationPattern::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $element->tagName)
+        if (1 === preg_match('/^(?:' . NavigationItemExtractor::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $element->tagName)
             // Icon/label composites already project their box onto the item.
             && 0 === $element->getElementsByTagName('svg')->length
             && !$this->ownsLabelTypography($element) && $this->hasNavigationSubjectPresentation($element)) {
@@ -82,7 +82,7 @@ final class NavigationPatternContext
             $projections->ensureSemanticMarker($path);
         }
         $markers = $this->sourcePresentationMarkers($element);
-        if (1 === preg_match('/^(?:' . NavigationPattern::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $element->tagName)
+        if (1 === preg_match('/^(?:' . NavigationItemExtractor::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $element->tagName)
             && array() !== $projections->semanticMarkersForPath($element->getNodePath() ?? '')) {
             // Retagging changes the UA display from block to inline. Restore
             // only that default, below author CSS (including responsive display).
@@ -307,7 +307,7 @@ final class NavigationPatternContext
 
     public function ownsLabelTypography(DOMElement $element): bool
     {
-        if ( 1 !== preg_match('/^(?:' . NavigationPattern::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $element->tagName) ) {
+        if ( 1 !== preg_match('/^(?:' . NavigationItemExtractor::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $element->tagName) ) {
             return false;
         }
         // Resolve text leaves fully. A composite icon/label surface already has
@@ -1307,7 +1307,7 @@ final class NavigationPatternContext
         if (in_array($style['position'] ?? '', array('absolute', 'fixed'), true)) {
             return in_array($style['left'] ?? '', array('0', '0px'), true) && in_array($style['right'] ?? '', array('0', '0px'), true);
         }
-        $display = $style['display'] ?? (1 === preg_match('/^(?:' . NavigationPattern::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $node->tagName) ? 'block' : 'inline');
+        $display = $style['display'] ?? (1 === preg_match('/^(?:' . NavigationItemExtractor::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $node->tagName) ? 'block' : 'inline');
         return in_array($display, array('block', 'flex', 'grid', 'flow-root'), true);
     }
 
@@ -1343,7 +1343,7 @@ final class NavigationPatternContext
         foreach ($anchor->childNodes as $child) {
             if (!$child instanceof DOMElement) continue;
             $style = $this->styleResolver->authorViewport->reference($child, array('height', 'display', 'position'));
-            $display = $style['display'] ?? (1 === preg_match('/^(?:' . NavigationPattern::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $child->tagName) ? 'block' : 'inline');
+            $display = $style['display'] ?? (1 === preg_match('/^(?:' . NavigationItemExtractor::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $child->tagName) ? 'block' : 'inline');
             if (in_array($display, array('block', 'flex', 'grid', 'flow-root'), true)
                 && !in_array($style['position'] ?? 'static', array('absolute', 'fixed'), true)
                 && 1 === preg_match('/^\d+(?:\.\d+)?%$/D', trim((string) ($style['height'] ?? '')))) return true;

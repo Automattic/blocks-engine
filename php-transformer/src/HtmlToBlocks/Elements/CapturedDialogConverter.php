@@ -8,7 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\CapturedDialogBlockGenerator;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationDiscovery;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
@@ -84,7 +84,7 @@ final class CapturedDialogConverter implements ElementConverter
             if ( ! $trigger instanceof DOMElement ) continue;
             if ( 'dialog' === strtolower(trim(SourceDom::attr($trigger, 'aria-haspopup')))
                 && SourceDom::controlsSourceNavigation($trigger)
-                && ! NavigationPattern::ownsCapturedSubmenuTrigger($trigger)
+                && ! NavigationDiscovery::ownsCapturedSubmenuTrigger($trigger)
                 && $this->session->navigationProjectionState()->hasTargetForControl($trigger)
             ) return true;
         }
