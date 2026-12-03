@@ -29,7 +29,7 @@ final class BreadcrumbTrailRecognizer
      */
     public function breadcrumbTrail(DOMElement $element, callable $createBlock, ?NavigationPatternContext $navigationContext): ?PatternRecognitionResult
     {
-        if ( null === $navigationContext || $navigationContext->isRuntimeDomTarget($element) ) {
+        if ( null === $navigationContext || ($navigationContext->runtimeIslands()?->isRuntimeDomTarget($element) ?? false) ) {
             return null;
         }
         $list = $this->breadcrumbTrailList($element);
@@ -163,7 +163,7 @@ final class BreadcrumbTrailRecognizer
         // The trail is recognized only when its items walk one ancestor
         // chain that ends at the current document; anything else stays on
         // the ordinary menu path.
-        $document = $navigationContext->sourcePath();
+        $document = $navigationContext->session()->sourcePath();
         $routes = array();
         foreach ( $links as $link ) {
             $route = self::trailRoute((string) $link['href'], $document);
@@ -207,7 +207,8 @@ final class BreadcrumbTrailRecognizer
         if ( '' !== $separator && '/' !== $separator ) {
             $attributes['separator'] = $separator;
         }
-        if ( '/' !== self::trailRoute((string) $links[0]['href'], $navigationContext->sourcePath()) ) {
+        $document = $navigationContext->session()->sourcePath();
+        if ( '/' !== self::trailRoute((string) $links[0]['href'], $document) ) {
             $attributes['showHomeItem'] = false;
         }
         $style = $this->trailStyleAttributes($list, $links[0]['anchor'], $navigationContext);
@@ -220,7 +221,7 @@ final class BreadcrumbTrailRecognizer
         $trail = array();
         foreach ( $links as $link ) {
             $trail[] = array(
-                'route' => self::trailRoute((string) $link['href'], $navigationContext->sourcePath()),
+                'route' => self::trailRoute((string) $link['href'], $document),
                 'label' => trim(preg_replace('/\s+/', ' ', $link['anchor']->textContent ?? '') ?? ''),
             );
         }
@@ -228,7 +229,7 @@ final class BreadcrumbTrailRecognizer
 
         // Core renders the source classes on its wrapper and a bare <ol>
         // inside; rules written for the source list address that <ol>.
-        $navigationContext->recordInnerSubject($list, '.wp-block-breadcrumbs ol');
+        $navigationContext->session()->authorSelectorProjectionState()->installInnerSubject($list->getNodePath() ?? '', '.wp-block-breadcrumbs ol');
 
         return $createBlock('core/breadcrumbs', $attributes, array(), $element);
     }

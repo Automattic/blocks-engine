@@ -503,7 +503,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             // its resolved layout: landmark positioning says nothing about orientation.
             $navigationAttrs['layout'] = array( 'type' => 'flex', 'orientation' => 'vertical' );
         }
-        $navigationAttrs = $this->withClassName($navigationAttrs, $navigationContext->inlineMirrorMarker($element));
+        $navigationAttrs = $this->withClassName($navigationAttrs, $navigationContext->toggleSuppressor()?->inlineMirrorMarker($element) ?? '');
         $navigationAttrs['overlayMenu'] = $this->overlayMenu($element, $navigationContext);
         if ( 'never' === $navigationAttrs['overlayMenu'] && ! $label instanceof DOMElement ) {
             $navigationAttrs = $this->withStackedBlockListLayout($navigationAttrs, $navigationSource, $listSource, $navigationContext);
@@ -538,8 +538,8 @@ final class NavigationPattern implements PatternRecognizerInterface
             if ( ! $splitLandmarkOwnership ) {
                 // In-flow core/navigation still owns the source list directly.
                 // Its generated list needs the existing single-box reset.
-                $navigationContext->projectSourceToNativeTarget(
-                    $listSource,
+                $navigationContext->sourceTargetProjection()?->record(
+                    SourceDom::elementSelector($listSource),
                     '.wp-block-navigation.blocks-engine-list-navigation>.wp-block-navigation__container',
                     'padding:0!important;margin:0!important;border-width:0!important'
                 );
@@ -712,7 +712,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         }
 
         $marker = 'blocks-engine-navigation-font-family-' . substr(hash('sha256', $family), 0, 12);
-        $navigationContext->projectSourceToNativeTarget($element, '.wp-block-navigation.' . $marker, 'font-family:' . $family);
+        $navigationContext->sourceTargetProjection()?->record(SourceDom::elementSelector($element), '.wp-block-navigation.' . $marker, 'font-family:' . $family);
         $attrs = $this->withClassName($attrs, $marker);
         unset($attrs['style']['typography']['fontFamily']);
         if ( array() === $attrs['style']['typography'] ) {
@@ -869,7 +869,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             ) {
                 // Chrome that scripts drive at runtime is not decoration: a
                 // carrier group would drop it, so keep the source shape.
-                if ( $navigationContext->isRuntimeDomTarget($child) || $this->containsDialogCloseTarget($child) || SourceDom::isBoundCapturedDialogTrigger($child) ) {
+                if ( ($navigationContext->runtimeIslands()?->isRuntimeDomTarget($child) ?? false) || $this->containsDialogCloseTarget($child) || SourceDom::isBoundCapturedDialogTrigger($child) ) {
                     return null;
                 }
                 continue;
@@ -1042,8 +1042,8 @@ final class NavigationPattern implements PatternRecognizerInterface
             }
             // The brand carrier retains the existing in-flow list replacement
             // shape, so its generated list still needs one neutralized box.
-            $navigationContext->projectSourceToNativeTarget(
-                $listSource,
+            $navigationContext->sourceTargetProjection()?->record(
+                SourceDom::elementSelector($listSource),
                 '.wp-block-navigation.blocks-engine-list-navigation>.wp-block-navigation__container',
                 'padding:0!important;margin:0!important;border-width:0!important'
             );
@@ -1074,8 +1074,8 @@ final class NavigationPattern implements PatternRecognizerInterface
                 ) {
                     $marker = self::DIRECT_NAVIGATION_CLASS . '-reset-' . $family;
                     $navigationAttrs = $this->withClassName($navigationAttrs, $marker);
-                    $navigationContext->projectSourceToNativeTarget(
-                        $element,
+                    $navigationContext->sourceTargetProjection()?->record(
+                        SourceDom::elementSelector($element),
                         '.wp-block-group.blocks-engine-brand-navigation-carrier>.wp-block-navigation.blocks-engine-direct-navigation.' . $marker,
                         'max-width' === $family ? 'max-width:none' : $family . ':0'
                     );
@@ -1209,10 +1209,11 @@ final class NavigationPattern implements PatternRecognizerInterface
 
         // A captured mobile menu that repeats this row belongs to the row's
         // own navigation. It stays only if the row can take it over whole.
-        $fold = $navigationContext->capturedMenuFold($row);
+        $toggleSuppressor = $navigationContext->toggleSuppressor();
+        $fold = $toggleSuppressor?->capturedMenuFoldForRow($row);
         $result = $this->menuRowSlots($row, $converter, $presentationAttributes, $innerHtml, $createBlock, $navigationContext, $fold);
         if ( null === $result && $fold instanceof CapturedMenuDialogFold ) {
-            $navigationContext->releaseCapturedMenuFold($fold);
+            $toggleSuppressor->releaseCapturedMenuFold($fold);
             return $this->menuRowSlots($row, $converter, $presentationAttributes, $innerHtml, $createBlock, $navigationContext, null);
         }
 
@@ -1366,12 +1367,13 @@ final class NavigationPattern implements PatternRecognizerInterface
         if ( $trailingResponsive ) {
             // The source hides this whole row on phones. Once its toggle is
             // owned by the inner navigation, expose the row but not the CTA.
-            $toggle = $navigationContext->navigationToggleControl($row);
-            $boundary = $toggle instanceof DOMElement ? $navigationContext->menuCollapseBreakpoint($row, $toggle) : null;
+            $toggleSuppressor = $navigationContext->toggleSuppressor();
+            $toggle = $toggleSuppressor?->navigationToggleControl($row);
+            $boundary = $toggle instanceof DOMElement ? $toggleSuppressor->sourceCollapseBreakpoint($row, $toggle) : null;
             $below = null === $boundary || $boundary <= 600 ? 599 : (int) floor($boundary);
             $rule = '@media(max-width:' . $below . 'px){.wp-block-group.%s{display:flex!important}.wp-block-group.%s>.' . self::MENU_FOLD_HIDE_CLASS . '{display:none!important}}';
             $foldMarker = 'blocks-engine-menu-fold-' . substr(hash('sha256', $rule), 0, 12);
-            $navigationContext->registerMenuFoldRule($foldMarker, str_replace('%s', $foldMarker, $rule));
+            $navigationContext->session()->generatedSupportStylesheetState()->registerNativeNavigationOverlay($foldMarker, str_replace('%s', $foldMarker, $rule));
         }
         if ( '' !== $foldMarker ) {
             $groupAttrs = $this->withClassName($groupAttrs, $foldMarker);
@@ -1424,7 +1426,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         // The open overlay is the dialog's panel, so its paint comes from the dialog.
         $attrs = $this->withResponsiveOverlayMarker($attrs, $fold->dialog, $navigationContext);
 
-        $boundary = $navigationContext->menuCollapseBreakpoint($row, $fold->triggers[0]);
+        $boundary = $navigationContext->toggleSuppressor()?->sourceCollapseBreakpoint($row, $fold->triggers[0]);
         $below = null === $boundary || $boundary <= 600 ? 599 : (int) floor($boundary);
         $display = 'flex';
         $declaredDisplay = CssValueInspector::declared(SourceDeclarations::parse($navigationContext->resolvedStyle($row)), 'display');
@@ -1455,7 +1457,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             // for fixed descendants. While the overlay is open the header gives
             // that up so the overlay covers the screen the way Core draws it.
             . ':is(nav,header,div,section):has(' . $host . ' .wp-block-navigation__responsive-container.is-menu-open){backdrop-filter:none!important;-webkit-backdrop-filter:none!important;filter:none!important}';
-        $navigationContext->registerMenuFoldRule($marker, $rule);
+        $navigationContext->session()->generatedSupportStylesheetState()->registerNativeNavigationOverlay($marker, $rule);
 
         return array( $attrs, $extras, $marker );
     }
@@ -1516,7 +1518,7 @@ final class NavigationPattern implements PatternRecognizerInterface
      */
     private function withResponsiveToggleMarker(array $attrs, DOMElement $element, NavigationPatternContext $navigationContext): array
     {
-        $marker = $navigationContext->responsiveToggleMarker($element);
+        $marker = $navigationContext->projectedNavigation()?->responsiveNavigationToggleMarker($element) ?? '';
         if ( '' === $marker ) {
             return $attrs;
         }
@@ -1531,7 +1533,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         if ( null === $this->navigationListSource($element) ) {
             $attrs = $this->withClassName($attrs, self::ANCHOR_ITEMS_NAVIGATION_CLASS);
         }
-        $attrs = $navigationContext->withSourceOpener($attrs, $element);
+        $attrs = $navigationContext->projectedNavigation()?->withSourceOpener($attrs, $element) ?? $attrs;
         return $this->withClassName($attrs, $marker);
     }
 
@@ -1545,7 +1547,7 @@ final class NavigationPattern implements PatternRecognizerInterface
     private function withResponsiveOverlayMarker(array $attrs, DOMElement $element, NavigationPatternContext $navigationContext): array
     {
         $marker = $navigationContext->responsiveOverlayMarker($element);
-        $attrs = array_replace_recursive($attrs, $navigationContext->responsiveOverlayAttributes($element));
+        $attrs = array_replace_recursive($attrs, $navigationContext->projectedNavigation()?->responsiveNavigationOverlayAttributes($element) ?? array());
 
         return '' === $marker ? $attrs : $this->withClassName($attrs, $marker);
     }
@@ -1622,8 +1624,8 @@ final class NavigationPattern implements PatternRecognizerInterface
             }
         }
 
-        $navigationContext->projectSourceToNativeTarget(
-            $element,
+        $navigationContext->sourceTargetProjection()?->record(
+            SourceDom::elementSelector($element),
             '.wp-block-navigation.' . $marker,
             implode(';', $declarations)
         );
@@ -1742,7 +1744,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             return $attrs;
         }
 
-        $display = strtolower(trim($navigationContext->resolvedDisplay($element)));
+        $display = strtolower(trim($navigationContext->styleResolver()->conditionalStyle()->resolvedConditionalDisplay($element)));
 
         if ( '' !== $display && ! in_array($display, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true) ) {
             // core/navigation defaults to flex when layout is omitted. Core maps
@@ -1869,7 +1871,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         // The row that holds the items decides: an outer flex wrapper around a
         // wrapping list must not impose its own (default) nowrap (#3814).
         $row      = $list ?? $element;
-        $declared = $navigationContext->declaredValuesAtAnyViewport($row, array( 'display', 'flex-direction', 'flex-wrap', 'flex-flow' ));
+        $declared = $navigationContext->styleResolver()->conditionalStyle()->authorDeclaredValuesAtAnyViewport($row, array( 'display', 'flex-direction', 'flex-wrap', 'flex-flow' ));
         $values   = static fn (string $property): array => array_map(
             static fn (string $value): string => strtolower(trim((string) preg_replace('/\s*!important\s*$/i', '', trim($value)))),
             $declared[$property] ?? array()
@@ -1897,7 +1899,8 @@ final class NavigationPattern implements PatternRecognizerInterface
      */
     private function isResolvedNavigationRow(DOMElement $list, NavigationPatternContext $navigationContext): bool
     {
-        if ( in_array($navigationContext->resolvedDisplay($list), array( 'flex', 'inline-flex' ), true) ) {
+        $conditionalStyle = $navigationContext->styleResolver()->conditionalStyle();
+        if ( in_array($conditionalStyle->resolvedConditionalDisplay($list), array( 'flex', 'inline-flex' ), true) ) {
             return ! in_array(CssValueInspector::declared(SourceDeclarations::parse($navigationContext->resolvedStyle($list)), 'flex-direction'), array( 'column', 'column-reverse' ), true);
         }
 
@@ -1907,7 +1910,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             if ( ! $child instanceof DOMElement || ( $isList && 'li' !== strtolower($child->tagName) ) ) {
                 continue;
             }
-            $display = $navigationContext->resolvedDisplay($child);
+            $display = $conditionalStyle->resolvedConditionalDisplay($child);
             if ( 'none' === $display ) {
                 continue;
             }
@@ -1953,7 +1956,7 @@ final class NavigationPattern implements PatternRecognizerInterface
     private function withResolvedListPackingJustification(array $attrs, DOMElement $list, NavigationPatternContext $navigationContext): array
     {
         $style = $navigationContext->resolvedStyle($list);
-        if ( ! in_array($navigationContext->resolvedDisplay($list), array( 'flex', 'inline-flex' ), true)
+        if ( ! in_array($navigationContext->styleResolver()->conditionalStyle()->resolvedConditionalDisplay($list), array( 'flex', 'inline-flex' ), true)
             && $this->isResolvedNavigationRow($list, $navigationContext) ) {
             $alignment = $navigationContext->inheritedListPackingAlignment($list, $attrs);
             $justification = $this->listPackingJustification('text-align:' . $alignment);
@@ -1991,8 +1994,8 @@ final class NavigationPattern implements PatternRecognizerInterface
                 if ( 'nowrap' === CssValueInspector::declared(SourceDeclarations::parse($style), 'white-space') ) {
                     $declarations .= ';flex-wrap:nowrap!important';
                 }
-                $navigationContext->projectSourceToNativeTarget(
-                    $list,
+                $navigationContext->sourceTargetProjection()?->record(
+                    SourceDom::elementSelector($list),
                     '.wp-block-navigation.blocks-engine-list-navigation' . $scope . '>.wp-block-navigation__container',
                     $declarations
                 );
@@ -2564,7 +2567,7 @@ final class NavigationPattern implements PatternRecognizerInterface
                     $blocks[] = $createBlock('core/html', array('content' => SourceDom::outerHtml($child)), array(), $child);
                     continue;
                 }
-                if ( $navigationContext?->isRuntimeDomTarget($child)
+                if ( ($navigationContext?->runtimeIslands()?->isRuntimeDomTarget($child) ?? false)
                     && ! $this->isInertOverlayNavigationChrome($child)
                     && ! $hasListBackedMenu
                     // The native responsive overlay takes over its source opener,
@@ -2672,8 +2675,8 @@ final class NavigationPattern implements PatternRecognizerInterface
         // Whether the flattened wrapper's visibility is restated per item is WrapperDecision's (#7471).
         $className = WrapperDecision::flattenedNavigationWrapper(
             null !== $navigationContext,
-            fn (): bool => $navigationContext->isDisplayNoneAtEveryViewport($wrapper),
-            fn (): array => $navigationContext->declaredValuesAtAnyViewport($wrapper, null),
+            fn (): bool => $navigationContext->styleResolver()->conditionalStyle()->isDisplayNoneAtEveryViewport($wrapper),
+            fn (): array => $navigationContext->styleResolver()->conditionalStyle()->authorDeclaredValuesAtAnyViewport($wrapper, null),
             static fn (string $property, array $values): bool => self::isDistributableWrapperDeclaration($property, $values),
             fn (): string => $navigationContext->recordFlattenedWrapperSubject($wrapper)
         )['className'];
@@ -2734,7 +2737,7 @@ final class NavigationPattern implements PatternRecognizerInterface
      */
     private function isInertNavigationSupportChild(DOMElement $element, DOMElement $navigation, ?NavigationPatternContext $navigationContext): bool
     {
-        if ( $navigationContext?->isRuntimeDomTarget($element)
+        if ( ($navigationContext?->runtimeIslands()?->isRuntimeDomTarget($element) ?? false)
             && '' === trim($element->textContent ?? '')
             && 0 === $element->childElementCount
         ) {
@@ -2754,7 +2757,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         $declarations = SourceDeclarations::parse($style);
         $declared = static fn (string $property): string => CssValueInspector::declared($declarations, $property);
         $displayHidden = 'none' === $declared('display')
-            && ( $navigationContext->isDisplayNoneAtEveryViewport($element)
+            && ( $navigationContext->styleResolver()->conditionalStyle()->isDisplayNoneAtEveryViewport($element)
                 || $navigationContext->holdsNavigationToggle($navigation, $element) );
         if ( $displayHidden
             || 'hidden' === $declared('visibility')
@@ -3319,7 +3322,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             return;
         }
         foreach ( $directAnchors as $anchor ) {
-            $navigationContext->recordNavigationSource($anchor, AuthorSelectorProjectionState::NAVIGATION_ANCHOR);
+            $navigationContext->session()->authorSelectorProjectionState()->markNavigationSource($anchor, AuthorSelectorProjectionState::NAVIGATION_ANCHOR);
         }
     }
 
@@ -3339,7 +3342,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         $this->recordOneToOneDirectAnchors($links, $directAnchors, $navigationContext);
         $this->recordNavigationListItems($listItems, $navigationContext);
         if ( in_array(strtolower($navigationSource->tagName), array( 'ul', 'ol' ), true) ) {
-            $navigationContext->recordNavigationSource($navigationSource, AuthorSelectorProjectionState::NAVIGATION_LIST_HOST);
+            $navigationContext->session()->authorSelectorProjectionState()->markNavigationSource($navigationSource, AuthorSelectorProjectionState::NAVIGATION_LIST_HOST);
         }
     }
 
@@ -3372,7 +3375,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             $sourceListsByContainer[$containerOf($item)][null === $parent ? '' : ( $parent->getNodePath() ?? '' )] = true;
         }
         foreach ( $listItems as $item ) {
-            $navigationContext->recordNavigationSource($item, AuthorSelectorProjectionState::NAVIGATION_ITEM, 1 === count($sourceListsByContainer[$containerOf($item)]));
+            $navigationContext->session()->authorSelectorProjectionState()->markNavigationSource($item, AuthorSelectorProjectionState::NAVIGATION_ITEM, 1 === count($sourceListsByContainer[$containerOf($item)]));
         }
     }
 
@@ -3447,7 +3450,7 @@ final class NavigationPattern implements PatternRecognizerInterface
     private function labelHtml(DOMElement $anchor, callable $innerHtml, ?NavigationPatternContext $navigationContext): string
     {
         $measurementCopies = array();
-        $displayNone = null !== $navigationContext ? $navigationContext->isDisplayNoneAtEveryViewport(...) : null;
+        $displayNone = null !== $navigationContext ? $navigationContext->styleResolver()->conditionalStyle()->isDisplayNoneAtEveryViewport(...) : null;
         foreach ( $anchor->getElementsByTagName('*') as $index => $descendant ) {
             if ( InertScaffoldingSuppressor::isMeasurementCopy($descendant, $displayNone) ) {
                 $measurementCopies[$index] = true;
@@ -3594,7 +3597,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         if ( $this->isSubmenuToggleControl($anchor) && ! $this->leadsToPage($anchor) && ! $this->isHoverRevealedLabel($item, $anchor, $submenuContainer, $navigationContext) ) return true;
         foreach ( $item->getElementsByTagName('button') as $button ) {
             // A visually hidden button is a keyboard affordance; it paints no indicator.
-            if ( ! $button instanceof DOMElement || $navigationContext?->isVisuallyHiddenControl($button) ) continue;
+            if ( ! $button instanceof DOMElement || $navigationContext?->styleResolver()->hiddenState()->isVisuallyHiddenAtRest($button) ) continue;
             for ( $node = $button; $node instanceof DOMElement; $node = $node->parentNode ) {
                 if ( null !== $submenuContainer && $node->isSameNode($submenuContainer) ) continue 2;
             }
@@ -3615,7 +3618,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             || true !== $navigationContext?->revealsSubmenuOnItemState($item, $submenuContainer)
             || $this->isHoverRevealedLabel($item, $anchor, $submenuContainer, $navigationContext) ) return false;
         foreach ( $item->getElementsByTagName('button') as $button ) {
-            if ( ! $button instanceof DOMElement || $button->isSameNode($anchor) || $navigationContext->isVisuallyHiddenControl($button) ) continue;
+            if ( ! $button instanceof DOMElement || $button->isSameNode($anchor) || $navigationContext->styleResolver()->hiddenState()->isVisuallyHiddenAtRest($button) ) continue;
             for ( $node = $button; $node instanceof DOMElement; $node = $node->parentNode ) {
                 if ( $node->isSameNode($submenuContainer) ) continue 2;
             }
@@ -3861,7 +3864,17 @@ final class NavigationPattern implements PatternRecognizerInterface
                 $itemAttrs['className'] .= ' ' . self::CURRENT_COLOR_CLASS_PREFIX
                     . hash('sha256', $textColor . "\0" . $stateMask);
             }
-            $decorationColor = null === $navigationContext ? '' : trim($navigationContext->underlineColor($item, $anchor));
+            $decorationColor = '';
+            if ( null !== $navigationContext ) {
+                $sourceStyles = $navigationContext->session()->sourceStyleResolutionState();
+                $decorationColor = trim($navigationContext->underlineColorResolver()->resolve(
+                    $item,
+                    $anchor,
+                    $navigationContext->styleResolver()->presentationDeclarations(...),
+                    $sourceStyles->pseudoElementRules(),
+                    $sourceStyles->matches(...)
+                ));
+            }
             $sourceDecoration = strtolower(trim((string) ($anchorAttrs['style']['typography']['textDecoration'] ?? $itemAttrs['style']['typography']['textDecoration'] ?? '')));
             if ( 'underline' === $sourceDecoration || '' !== $decorationColor ) {
                 $itemAttrs['className'] .= ' blocks-engine-current-navigation-underline';
@@ -4017,7 +4030,7 @@ final class NavigationPattern implements PatternRecognizerInterface
 
     private function projectBlockListDisplay(DOMElement $listSource, NavigationPatternContext $navigationContext, bool $preserveSemanticBlockStack = false): void
     {
-        $display = strtolower(trim($navigationContext->resolvedDisplay($listSource)));
+        $display = strtolower(trim($navigationContext->styleResolver()->conditionalStyle()->resolvedConditionalDisplay($listSource)));
         if ( ! $preserveSemanticBlockStack && in_array($display, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true) ) {
             return;
         }
@@ -4026,8 +4039,8 @@ final class NavigationPattern implements PatternRecognizerInterface
         // flex/grid declaration is a block stack by HTML semantics, so restore
         // that layout only on the top-level native list. Nested submenu
         // containers remain under Core's interaction ownership.
-        $navigationContext->projectSourceToNativeTarget(
-            $listSource,
+        $navigationContext->sourceTargetProjection()?->record(
+            SourceDom::elementSelector($listSource),
             '.wp-block-navigation.blocks-engine-list-navigation>.wp-block-navigation__responsive-container>.wp-block-navigation__responsive-container-content>.wp-block-navigation__container',
             'display:block!important'
         );
@@ -4111,7 +4124,7 @@ final class NavigationPattern implements PatternRecognizerInterface
 
         $mask = 0;
         $bits = array( 'hover' => 1, 'focus' => 2, 'focus-visible' => 4, 'active' => 8 );
-        foreach ( $navigationContext->colorInteractionStates($anchor) as $state ) {
+        foreach ( $navigationContext->navigationStyleProjector()?->navigationColorInteractionStates($anchor) ?? array() as $state ) {
             $mask |= $bits[$state] ?? 0;
         }
 
@@ -4225,7 +4238,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         // A menu kept open inside its own source panel (overlay "never") still
         // renders that panel as a shell around the navigation.
         if ( $this->containsNode($element, $toggle) || 'never' === $this->overlayMenu($element, $context)
-            || 'always' !== $context->projectedOverlayMenu($toggle) ) {
+            || 'always' !== ($context->toggleSuppressor()?->projectedOverlayMenu($toggle) ?? 'never') ) {
             return false;
         }
         for ( $node = $element; $node instanceof DOMElement && ! $this->containsNode($node, $toggle); $node = $node->parentNode ) {
@@ -4240,7 +4253,7 @@ final class NavigationPattern implements PatternRecognizerInterface
     private function navigationContainerAttributes(DOMElement $element, callable $presentationAttributes, ?NavigationPatternContext $navigationContext = null): array
     {
         $attrs = $this->withoutCoreNavigationClasses($presentationAttributes($element));
-        $toggle = $navigationContext?->navigationToggleControl($element);
+        $toggle = $navigationContext?->toggleSuppressor()?->navigationToggleControl($element);
         if ( $toggle instanceof DOMElement && null !== $navigationContext && $this->isHiddenPanelBehind($element, $toggle, $navigationContext) ) {
             // The element is the hidden panel an outside opener reveals: the
             // navigation root renders that opener, so the panel's resting box
@@ -4309,14 +4322,15 @@ final class NavigationPattern implements PatternRecognizerInterface
         ) {
             return $attrs;
         }
+        $conditionalStyle = $context->styleResolver()->conditionalStyle();
         $edges = array();
         foreach ($list->childNodes as $item) {
             if (!$item instanceof DOMElement) {
                 continue;
             }
-            $display = $context->resolvedDisplay($item);
+            $display = $conditionalStyle->resolvedConditionalDisplay($item);
             $row = in_array($display, array('inline-table', 'inline-block', 'inline-flex', 'flex'), true)
-                || in_array($context->resolvedDisplay($list), array('flex', 'inline-flex'), true);
+                || in_array($conditionalStyle->resolvedConditionalDisplay($list), array('flex', 'inline-flex'), true);
             if (!$row || 'li' !== strtolower($item->tagName)) {
                 return $attrs;
             }
@@ -4346,7 +4360,7 @@ final class NavigationPattern implements PatternRecognizerInterface
                     || 0 !== $child->getElementsByTagName('*')->length
                     || $child->hasAttribute('tabindex')
                     || $child->hasAttribute('role')
-                    || $context->isRuntimeDomTarget($child)
+                    || ($context->runtimeIslands()?->isRuntimeDomTarget($child) ?? false)
                 ) {
                     return $attrs;
                 }
@@ -4354,9 +4368,10 @@ final class NavigationPattern implements PatternRecognizerInterface
                     continue;
                 }
                 // A block stacked below a link has no horizontal contribution.
-                if ('table-cell' !== $context->resolvedDisplay($child)
+                $childDisplay = $conditionalStyle->resolvedConditionalDisplay($child);
+                if ('table-cell' !== $childDisplay
                     && !in_array($display, array('flex', 'inline-flex'), true)
-                    && !in_array($context->resolvedDisplay($child), array('inline-block', 'inline'), true)
+                    && !in_array($childDisplay, array('inline-block', 'inline'), true)
                 ) {
                     return $attrs;
                 }
@@ -4378,7 +4393,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         }
         if (array() !== $gaps && 1 === count(array_unique($gaps)) && '0px' !== $gaps[0]) {
             // Authored gap has no used extent on a table/block list.
-            $gap = in_array($context->resolvedDisplay($list), array('flex', 'inline-flex', 'grid', 'inline-grid'), true)
+            $gap = in_array($conditionalStyle->resolvedConditionalDisplay($list), array('flex', 'inline-flex', 'grid', 'inline-grid'), true)
                 ? CssLength::toPx((string) ($attrs['style']['spacing']['blockGap'] ?? '0px')) : 0.0;
             if (null !== $gap) {
                 $attrs['style']['spacing']['blockGap'] = CssLength::format($gap + (CssLength::toPx($gaps[0]) ?? 0.0));
@@ -5955,7 +5970,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             || ! in_array(strtolower($node->tagName), array( 'ul', 'ol' ), true) || ! $this->hasNavigationSignal($node) ) {
             return array();
         }
-        $toggle = $navigationContext->navigationToggleControl($element);
+        $toggle = $navigationContext->toggleSuppressor()?->navigationToggleControl($element);
         if ( ! $toggle instanceof DOMElement ) {
             return array();
         }

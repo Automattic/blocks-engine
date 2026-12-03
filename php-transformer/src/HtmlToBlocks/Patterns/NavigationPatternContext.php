@@ -17,7 +17,6 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProj
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\EngineSupportCss;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedMenuDialogFold;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgMaterializer;
@@ -46,6 +45,15 @@ final class NavigationPatternContext
         private readonly bool $publishesSubjects = true
     ) {
     }
+
+    public function styleResolver(): StyleResolver { return $this->styleResolver; }
+    public function session(): HtmlTransformerSession { return $this->session; }
+    public function navigationStyleProjector(): ?NavigationStyleProjector { return $this->navigationStyleProjector; }
+    public function toggleSuppressor(): ?NavigationToggleSuppressor { return $this->navigationToggleSuppressor; }
+    public function runtimeIslands(): ?RuntimeIslandAnalyzer { return $this->runtimeIslands; }
+    public function sourceTargetProjection(): ?SourceTargetProjectionState { return $this->sourceTargetProjection; }
+    public function projectedNavigation(): ?ProjectedNavigationConverter { return $this->projectedNavigation; }
+    public function underlineColorResolver(): NavigationUnderlineColorResolver { return $this->underlineColorResolver; }
 
     /**
      * Author-selector identities carried by a native navigation part, including
@@ -92,18 +100,6 @@ final class NavigationPatternContext
     }
 
     /**
-     * core/navigation renders some source elements as something else: a direct
-     * anchor inside a list item of its own, a source `<li>` as core's item
-     * without the source-type marker, and a menu list as the block itself.
-     * Author selector projection needs to know which elements that happened
-     * to, by AuthorSelectorProjectionState::NAVIGATION_* role.
-     */
-    public function recordNavigationSource(DOMElement $element, string $role, bool $rendersSourceSiblings = true): void
-    {
-        $this->session->authorSelectorProjectionState()->markNavigationSource($element, $role, $rendersSourceSiblings);
-    }
-
-    /**
      * A wrapper core/navigation flattens away: author rules that address it
      * land on each item that replaces it, through an engine carrier class
      * the items carry. The item class plus the carrier outranks Core's item
@@ -122,16 +118,6 @@ final class NavigationPatternContext
         return $marker;
     }
 
-    /**
-     * A source element whose presentation lands on one of the block's inner
-     * parts: author rules that address it project onto that part instead of
-     * the block wrapper.
-     */
-    public function recordInnerSubject(DOMElement $element, string $selector): void
-    {
-        $this->session->authorSelectorProjectionState()->installInnerSubject($element->getNodePath() ?? '', $selector);
-    }
-
     /** Source list identity also survives when its landmark owns another block. */
     public function navigationListHostIdentity(DOMElement $element, ?DOMElement $list = null, ?string $rowGap = null): string
     {
@@ -141,8 +127,8 @@ final class NavigationPatternContext
             // This projected list box supplies the flex row, so carry its gap
             // through the same support-style serializer as other rendered boxes.
             $gapStyle = array('spacing' => array('blockGap' => $rowGap));
-            $this->projectSourceToNativeTarget($list, '.wp-block-navigation.' . $boxMarker,
-                $this->styleResolver->styleAttributeMapper()->serialize($gapStyle)['style']);
+            $declarations = $this->styleResolver->styleAttributeMapper()->serialize($gapStyle)['style'];
+            $this->sourceTargetProjection?->record(SourceDom::elementSelector($list), '.wp-block-navigation.' . $boxMarker, $declarations);
         }
         if ('' !== $boxMarker && $list instanceof DOMElement) {
             $this->projectListSeparators($list, $boxMarker);
@@ -223,9 +209,10 @@ final class NavigationPatternContext
         // CSS string escaping also handles whitespace and control characters;
         // never interpolate source text as raw CSS syntax.
         $content = '"' . preg_replace_callback('/["\\\\\x00-\x1f\x7f]/', static fn(array $m): string => '\\' . dechex(ord($m[0])) . ' ', $signature[0]) . '"';
-        $this->projectSourceToNativeTarget($separators[0], $target, 'content:' . $content . ';' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($signature[1]));
+        $declarations = 'content:' . $content . ';' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($signature[1]);
+        $this->sourceTargetProjection?->record(SourceDom::elementSelector($separators[0]), $target, $declarations);
         foreach ($separators as $separator) {
-            $this->recordInnerSubject($separator, $target);
+            $this->session->authorSelectorProjectionState()->installInnerSubject($separator->getNodePath() ?? '', $target);
         }
     }
 
@@ -344,22 +331,6 @@ final class NavigationPatternContext
         return false;
     }
 
-    public function isRuntimeDomTarget(DOMElement $element): bool
-    {
-        return $this->runtimeIslands?->isRuntimeDomTarget($element) ?? false;
-    }
-
-    public function underlineColor(DOMElement $item, DOMElement $anchor): string
-    {
-        return $this->underlineColorResolver->resolve(
-            $item,
-            $anchor,
-            fn (DOMElement $element): array => $this->styleResolver->presentationDeclarations($element),
-            $this->session->sourceStyleResolutionState()->pseudoElementRules(),
-            fn (DOMElement $element, string $selector): bool => $this->session->sourceStyleResolutionState()->matches($element, $selector)
-        );
-    }
-
     /** @return array<string, string> */
     public function resolvedDeclarations(DOMElement $element): array
     {
@@ -395,12 +366,6 @@ final class NavigationPatternContext
         return '';
     }
 
-    /** The source path of the document being compiled, for route-relative resolution. */
-    public function sourcePath(): string
-    {
-        return $this->session->sourcePath();
-    }
-
     private static function decodeCssContent(string $value): string
     {
         if ( 1 === preg_match('/^([\'"])(.*)\1$/s', $value, $match) ) {
@@ -434,13 +399,8 @@ final class NavigationPatternContext
         $widthValue = $declarations['width'] ?? 'auto';
         $width = 'auto' === $widthValue ? 0.0 : CssLength::toPx($widthValue);
         if (null === $width) return null;
-        return 'border-box' === $this->resolvedBoxSizing($element)
-            ? max($extent, $width) : $extent + $width;
-    }
-
-    public function resolvedBoxSizing(DOMElement $element): string
-    {
-        return (string) ($this->styleResolver->authorViewport->reference($element, array('box-sizing'))['box-sizing'] ?? 'content-box');
+        $boxSizing = (string) ($this->styleResolver->authorViewport->reference($element, array('box-sizing'))['box-sizing'] ?? 'content-box');
+        return 'border-box' === $boxSizing ? max($extent, $width) : $extent + $width;
     }
 
     /**
@@ -795,12 +755,6 @@ final class NavigationPatternContext
             $found = true;
         }
         return $found;
-    }
-
-    /** Whether the source paints nothing for this control at rest (a focus-only affordance). */
-    public function isVisuallyHiddenControl(DOMElement $control): bool
-    {
-        return $this->styleResolver->hiddenState()->isVisuallyHiddenAtRest($control);
     }
 
     /** Whether a toggle under this source element paints its own indicator. */
@@ -1249,7 +1203,7 @@ final class NavigationPatternContext
     /** The source anchor remains a distinct CSS subject inside Core's item. */
     public function navigationAnchorSubjectMarker(DOMElement $anchor, ?DOMElement $item = null): string
     {
-        if ($this->isRuntimeDomTarget($anchor)) return '';
+        if ($this->runtimeIslands?->isRuntimeDomTarget($anchor) ?? false) return '';
         $presented = $this->hasNavigationSubjectPresentation($anchor) || ($item instanceof DOMElement && $this->hasNavigationSubjectPresentation($item));
         for ($node = $anchor->parentNode; !$presented && $node instanceof DOMElement && $item instanceof DOMElement && !$node->isSameNode($item); $node = $node->parentNode) {
             $presented = $this->hasNavigationSubjectPresentation($node);
@@ -1278,7 +1232,7 @@ final class NavigationPatternContext
     /** Carry an out-of-flow label's sizing independently of anchor subject splitting. */
     public function navigationLabelWidthMarker(DOMElement $anchor): string
     {
-        if ($this->isRuntimeDomTarget($anchor)) return '';
+        if ($this->runtimeIslands?->isRuntimeDomTarget($anchor) ?? false) return '';
         $width = $this->absoluteLabelSizingWidth($anchor);
         if ('' === $width) return '';
         $marker = $this->navigationSubjectMarker($anchor, 'label-width');
@@ -1754,36 +1708,11 @@ final class NavigationPatternContext
         return true;
     }
 
-    /**
-     * Every value the author states for these properties at any viewport.
-     * A recognition signal only, never projected.
-     *
-     * A null property list answers for every property the author states.
-     *
-     * @param array<int, string>|null $properties
-     * @return array<string, list<string>>
-     */
-    public function declaredValuesAtAnyViewport(DOMElement $element, ?array $properties): array
-    {
-        return $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, $properties);
-    }
-
-    /** Whether the author cascade hides the element at every viewport its display rules distinguish. */
-    public function isDisplayNoneAtEveryViewport(DOMElement $element): bool
-    {
-        return $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport($element);
-    }
-
     /** Whether the element is, or contains, the toggle recognized for this navigation. */
     public function holdsNavigationToggle(DOMElement $navigation, DOMElement $element): bool
     {
         $toggle = $this->navigationToggleSuppressor?->navigationToggleControl($navigation);
         return $toggle instanceof DOMElement && SourceDom::elementContains($element, $toggle);
-    }
-
-    public function resolvedDisplay(DOMElement $element): string
-    {
-        return $this->styleResolver->conditionalStyle()->resolvedConditionalDisplay($element);
     }
 
     /**
@@ -1863,17 +1792,6 @@ final class NavigationPatternContext
         return is_numeric($opacity) && 0.0 === (float) $opacity;
     }
 
-    /** @return list<string> */
-    public function colorInteractionStates(DOMElement $element): array
-    {
-        return $this->navigationStyleProjector?->navigationColorInteractionStates($element) ?? array();
-    }
-
-    public function inlineMirrorMarker(DOMElement $element): string
-    {
-        return $this->navigationToggleSuppressor?->inlineMirrorMarker($element) ?? '';
-    }
-
     public function overlayMenu(DOMElement $element): string
     {
         $overlayMenu = $this->navigationToggleSuppressor?->navigationOverlayMenu($element) ?? 'never';
@@ -1881,9 +1799,9 @@ final class NavigationPatternContext
         // A script that addresses both the menu and its toggle keeps that
         // toggle and opens the menu itself. Core's overlay would add a second
         // toggle and hide the links where the script never looks.
-        if ( 'mobile' === $overlayMenu && $this->isRuntimeDomTarget($element) ) {
+        if ( 'mobile' === $overlayMenu && ($this->runtimeIslands?->isRuntimeDomTarget($element) ?? false) ) {
             $toggle = $this->navigationToggleSuppressor?->navigationToggleControl($element);
-            if ( $toggle instanceof DOMElement && $this->isRuntimeDomTarget($toggle) ) {
+            if ( $toggle instanceof DOMElement && ($this->runtimeIslands?->isRuntimeDomTarget($toggle) ?? false) ) {
                 return 'never';
             }
         }
@@ -1930,54 +1848,11 @@ final class NavigationPatternContext
                     $css .= $target . '>.wp-block-navigation-item__content{' . $declarations($this->styleResolver->authorViewport->atViewport($anchor, $properties, $width)) . '}';
                 }
             }
-            $this->registerMenuFoldRule($marker, '@media(max-width:' . $width . 'px){' . $css . '}');
+            $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($marker, '@media(max-width:' . $width . 'px){' . $css . '}');
             return AuthorSelectorProjectionState::MERGED_DEVICE_NAVIGATION_CLASS . ' ' . $marker;
         }
 
         return AuthorSelectorProjectionState::MERGED_DEVICE_NAVIGATION_CLASS;
-    }
-
-    public function capturedMenuFold(DOMElement $row): ?CapturedMenuDialogFold
-    {
-        return $this->navigationToggleSuppressor?->capturedMenuFoldForRow($row);
-    }
-
-    public function releaseCapturedMenuFold(CapturedMenuDialogFold $fold): void
-    {
-        $this->navigationToggleSuppressor?->releaseCapturedMenuFold($fold);
-    }
-
-    /** The width (px) at and below which the source shows the hamburger instead of the row. */
-    public function menuCollapseBreakpoint(DOMElement $row, DOMElement $trigger): ?float
-    {
-        return $this->navigationToggleSuppressor?->sourceCollapseBreakpoint($row, $trigger);
-    }
-
-    public function registerMenuFoldRule(string $marker, string $rule): void
-    {
-        $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($marker, $rule);
-    }
-
-    public function navigationToggleControl(DOMElement $element): ?DOMElement
-    {
-        return $this->navigationToggleSuppressor?->navigationToggleControl($element);
-    }
-
-    /** The overlay mode a projected opener gives its navigation (never|mobile|always). */
-    public function projectedOverlayMenu(DOMElement $toggle): string
-    {
-        return $this->navigationToggleSuppressor?->projectedOverlayMenu($toggle) ?? 'never';
-    }
-
-    public function responsiveToggleMarker(DOMElement $element): string
-    {
-        return $this->projectedNavigation?->responsiveNavigationToggleMarker($element) ?? '';
-    }
-
-    /** @return array<string, mixed> */
-    public function responsiveOverlayAttributes(DOMElement $element): array
-    {
-        return $this->projectedNavigation?->responsiveNavigationOverlayAttributes($element) ?? array();
     }
 
     public function responsiveOverlayMarker(DOMElement $element): string
@@ -2087,12 +1962,6 @@ final class NavigationPatternContext
         $this->session->generatedSupportStylesheetState()->registerNavigationIconBoxes($marker, $responsiveBoxes);
 
         return $marker;
-    }
-
-    /** @param array<string,mixed> $attrs @return array<string,mixed> */
-    public function withSourceOpener(array $attrs, DOMElement $element): array
-    {
-        return $this->projectedNavigation?->withSourceOpener($attrs, $element) ?? $attrs;
     }
 
     /**
@@ -2218,7 +2087,7 @@ final class NavigationPatternContext
     public function recordBareAnchorRowStretch(DOMElement $navigation, array $classes): void
     {
         if ( array() === $classes || ! $this->sourceTargetProjection instanceof SourceTargetProjectionState
-            || ! in_array($this->resolvedDisplay($navigation), array( 'flex', 'inline-flex' ), true) ) {
+            || ! in_array($this->styleResolver->conditionalStyle()->resolvedConditionalDisplay($navigation), array( 'flex', 'inline-flex' ), true) ) {
             return;
         }
         $direction = $this->styleResolver->conditionalStyle()->declaredPresentation($navigation, 'flex-direction');
@@ -2237,11 +2106,6 @@ final class NavigationPatternContext
     }
 
     /** Record unsupported source residue on the native element replacing it. */
-    public function projectSourceToNativeTarget(DOMElement $element, string $targetSelector, string $declarations): void
-    {
-        $this->sourceTargetProjection?->record(SourceDom::elementSelector($element), $targetSelector, $declarations);
-    }
-
     /**
      * Uniform `scale()` transforms between the anchor and its SVG enlarge the
      * artwork around its center (an icon set scaled by a custom property, say).

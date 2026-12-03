@@ -46,25 +46,16 @@ $styles = new StyleResolverFixture($nav);
 // A probe context: no projection, toggle, runtime, or SVG collaborators.
 $context = new NavigationPatternContext($styles->styleResolver, $styles->session);
 
-$assert(false === $context->isRuntimeDomTarget($nav), 'null runtime-island checker is not a runtime target');
+$assert(null === $context->runtimeIslands(), 'probe context has no runtime-island analyzer');
 $assert('never' === $context->overlayMenu($nav), 'null toggle suppressor overlay is never');
-$assert(array() === $context->colorInteractionStates($nav), 'null style projector yields no color states');
-$assert('' === $context->responsiveToggleMarker($nav), 'null projected navigation yields no toggle marker');
+$assert(null === $context->navigationStyleProjector(), 'probe context has no style projector');
+$assert(null === $context->projectedNavigation(), 'probe context has no projected navigation converter');
 $assert('' === $context->linkIconMarker($anchor), 'null svg materializer yields no link icon');
 
 $state = new SourceTargetProjectionState();
 $recording = new NavigationPatternContext($styles->styleResolver, $styles->session, sourceTargetProjection: $state);
-$recording->projectSourceToNativeTarget($nav, '.wp-block-navigation__container', 'padding:0!important');
-$assert(
-    array(
-        array(
-            'source_selector' => SourceDom::elementSelector($nav),
-            'target_selector' => '.wp-block-navigation__container',
-            'declarations' => 'padding:0!important',
-        ),
-    ) === $state->correspondences(),
-    'source-target projection state records native replacement CSS'
-);
+$assert($state === $recording->sourceTargetProjection(), 'conversion context exposes the shared projection state');
+$state->record(SourceDom::elementSelector($nav), '.wp-block-navigation__container', 'padding:0!important');
 $recording->recordInheritedPresentation($nav, array( 'menu' ));
 $assert(1 === count($state->correspondences()), 'inherited presentation records nothing when no author rule styles the links');
 
