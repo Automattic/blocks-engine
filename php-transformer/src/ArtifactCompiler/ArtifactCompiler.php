@@ -2148,9 +2148,18 @@ final class ArtifactCompiler
         $routeMatchIndex = new \Automattic\BlocksEngine\PhpTransformer\Css\RouteSelectorMatchIndex($routeDocuments);
         $reserved = array_fill_keys(array_column($files, 'path'), true);
         $output = array();
+        $projects = static function (array $file) use ($primaryByPath, $sharedByPath, $pageByPath): bool {
+            $path = (string) ($file['path'] ?? '');
+            return 'css' === ($file['kind'] ?? '') && (isset($primaryByPath[$path]) || isset($sharedByPath[$path]) || isset($pageByPath[$path]));
+        };
+        $projectionTotal = 0;
+        if ($timer?->observesProgress()) {
+            foreach ($files as $file) if ($projects($file)) ++$projectionTotal;
+            if ($projectionTotal > 0) $timer->progress('compose.author_stylesheet_projections.stylesheets', 0, $projectionTotal);
+        }
         foreach ( $files as $file ) {
             $path = (string) ($file['path'] ?? '');
-            if ( 'css' !== ($file['kind'] ?? '') || ( ! isset($primaryByPath[$path]) && ! isset($sharedByPath[$path]) && ! isset($pageByPath[$path]) ) ) {
+            if (!$projects($file)) {
                 $output[] = $file;
                 continue;
             }
@@ -2304,6 +2313,7 @@ final class ArtifactCompiler
                 $pageFile['metadata']['native_selectors'] = array_keys($pageNative);
                 $output[] = $pageFile;
             }
+            if ($projectionTotal > 0) $timer?->progress('compose.author_stylesheet_projections.stylesheets', $this->authorStylesheetProjectionCount, $projectionTotal);
         }
         $timer?->start('compose.artifact_assembly');
         return $output;

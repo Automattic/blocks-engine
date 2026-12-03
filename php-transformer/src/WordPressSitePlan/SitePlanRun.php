@@ -362,7 +362,9 @@ final class SitePlanRun
             'resolved_target_path' => $collision['resolved_target_path'],
         ));
         $assets = PageStylesheets::withFrameFallbacks($assets, $shellFrames, $parts);
-        $assets = SharedChromeStylesheets::projectDetachedPaintOrder($assets, $parts, $pages);
+        $this->timer?->progress('compose.site_plan.stylesheets.detached_chrome', 0, 1);
+        $assets = SharedChromeStylesheets::projectDetachedPaintOrder($assets, $parts, $pages, $this->timer);
+        $this->timer?->progress('compose.site_plan.stylesheets.detached_chrome', 1, 1);
         $assets = PageStylesheets::place($assets, $pages, array_merge($pages, $parts, $frameParts));
         $assets = EditorStaticStateAssets::share($assets, $this->references);
         $assets = StylesheetScopes::foldSupport($assets, StylesheetScopes::documentsBySource($pages, $rootDocuments), StylesheetScopes::canonicalDocuments(StylesheetScopes::documentsBySource($assetPages, $rootDocuments)), implode("\n", array_column(array_merge($parts, $frameParts), 'canonical_block_markup')));
@@ -464,7 +466,7 @@ final class SitePlanRun
         // A template part only some documents' templates render is theirs.
         $menuMarkups = array_merge(self::markups($menus), array_filter(array_column($menus, 'block_markup'), 'is_string'));
         $templateParts = RouteStylesheetDeliveries::templatePartMarkups($parts, $templates, $documentsBySource, implode("\n", array_merge(self::markups(array_merge($pages, $syncedPatterns)), $menuMarkups, array($sharedRecords))));
-        $assets = RouteStylesheetDeliveries::specialize($assets, $documentsBySource, implode("\n", array_merge($templateParts['shared'], self::markups(array_merge($templates, $syncedPatterns)), $menuMarkups, array($sharedRecords))), $deliveredDeclarations['documents'], $sharedRecords, $templateParts['documents']);
+        $assets = RouteStylesheetDeliveries::specialize($assets, $documentsBySource, implode("\n", array_merge($templateParts['shared'], self::markups(array_merge($templates, $syncedPatterns)), $menuMarkups, array($sharedRecords))), $deliveredDeclarations['documents'], $sharedRecords, $templateParts['documents'], $this->timer);
         // Copies no route needs for its CSS weight, and that cost the theme
         // more than they save, give way to the one shared sheet.
         $assets = RouteStylesheetDeliveries::withoutUnneededCopies($assets, $pages, $rootDocuments);
@@ -573,7 +575,11 @@ final class SitePlanRun
         $plan['quality']['metrics'] += UnreferencedEngineClasses::metrics($plan);
         $plan = ContentConservation::check($plan, $this->compiled['pages']);
         // Everything that ships is final: engine classes take the theme's names.
-        if (is_string($this->compiled['class_namespace'] ?? null)) $plan = ClassPublisher::publish($plan, $this->compiled['class_namespace']);
+        if (is_string($this->compiled['class_namespace'] ?? null)) {
+            $this->timer?->progress('compose.site_plan.class_publisher', 0, 1);
+            $plan = ClassPublisher::publish($plan, $this->compiled['class_namespace']);
+            $this->timer?->progress('compose.site_plan.class_publisher', 1, 1);
+        }
         $plan['plan_identity'] = WordPressSitePlan::planIdentity($plan);
         WordPressSitePlan::assertValid($plan);
         return $plan;
@@ -915,7 +921,7 @@ final class SitePlanRun
         $shells = $this->shellExtraction->sharedShells($inlineShells['pages'], $reservedPartSlugs, $inlineShells['runtime_declarations'], $runtimeEntityRecords, true, true, $assets);
         $inlineAreas = array_fill_keys(array_column($inlineShells['parts'], 'area'), true);
         $shells['diagnostics'] = array_values(array_filter($shells['diagnostics'], static fn(array $diagnostic): bool => !isset($inlineAreas[$diagnostic['area'] ?? '']) || 'wordpress_site_plan_shell_retained_incomplete' !== ($diagnostic['code'] ?? null)));
-        $trailingChrome = $this->shellExtraction->withSharedFooterTrailingChrome($pages, $shells['pages'], $shells['parts'], $shells['runtime_declarations'], $runtimeEntityRecords, $assets);
+        $trailingChrome = $this->shellExtraction->withSharedFooterTrailingChrome($pages, $shells['pages'], $shells['parts'], $shells['runtime_declarations'], $runtimeEntityRecords, $assets, $this->timer);
         $shells['runtime_declarations'] = $trailingChrome['runtime_declarations'];
         $shells['pages'] = $trailingChrome['pages'];
         $shells['parts'] = $trailingChrome['parts'];

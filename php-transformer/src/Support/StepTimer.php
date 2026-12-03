@@ -13,6 +13,25 @@ final class StepTimer
     private string $active;
     private int $since;
     private int $startedAt;
+    private ?\Closure $observer = null;
+    private ?\Closure $progressObserver = null;
+
+    /**
+     * Observe subsequent step entries and, optionally, counted work within steps.
+     *
+     * @param null|callable(string):void $observer
+     * @param null|callable(string,int,int):void $progressObserver
+     */
+    public function setObserver(?callable $observer, ?callable $progressObserver = null): void
+    {
+        $this->observer = null === $observer ? null : $observer(...);
+        $this->progressObserver = null === $progressObserver ? null : $progressObserver(...);
+    }
+
+    public function observesProgress(): bool
+    {
+        return null !== $this->progressObserver;
+    }
 
     public function __construct(string $step)
     {
@@ -34,6 +53,13 @@ final class StepTimer
         $this->since = $now;
         $this->active = $step;
         $this->enter($step);
+        $this->observer?->__invoke($step);
+    }
+
+    /** Report a work count without entering a new timing step. */
+    public function progress(string $step, int $done, int $total): void
+    {
+        $this->progressObserver?->__invoke($step, $done, $total);
     }
 
     /**
