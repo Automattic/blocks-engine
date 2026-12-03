@@ -210,4 +210,21 @@ foreach (array('hover', 'focus', 'focus-visible', 'visited', 'active') as $state
     rwf_assert($folded($compile($html, '.col{margin:0}.col:' . $state . ' .inner{color:blue}', $neutral)['markup']), 'dynamic ancestor selector should be proven: ' . $state);
 }
 
+// A bare div reset need not acquire a new subject when the neutral div
+// disappears. The paragraph still owns its margins and text presentation.
+$resetPage = str_replace(' class="col"', '', $paragraphPage);
+$reset = 'div{vertical-align:baseline;background:0 0;border:0;outline:0;margin:0;padding:0}';
+$textStyle = '.inner{margin:0;color:blue}';
+$resetNodes = array('w' => $neutral['w'], 'c' => $neutral['c']);
+$resetKept = $compile($resetPage, $reset . $textStyle, null)['markup'];
+$resetFolded = $compile($resetPage, $reset . $textStyle, $resetNodes)['markup'];
+$groups = static fn (string $markup): int => substr_count($markup, '<!-- wp:group');
+rwf_assert($groups($resetFolded) === $groups($resetKept) - 1 && 1 === preg_match('/<p[^>]*class="[^"]*\binner\b[^"]*"[^>]*>Lead/', $resetFolded), 'a neutral div-only reset should not keep an anonymous Group around a paragraph');
+$stateful = $compile($resetPage, $reset . $textStyle . 'div:hover{background:red}', $resetNodes)['markup'];
+rwf_assert($groups($stateful) === $groups($resetKept), 'a stateful paint rule must keep its subject');
+$spacedNodes = $resetNodes;
+$spacedNodes['w']['viewports']['mobile']['styles']['margin-top'] = '4px';
+$spaced = $compile($resetPage, $reset . $textStyle, $spacedNodes)['markup'];
+rwf_assert($groups($spaced) === $groups($resetKept), 'a wrapper with observed spacing must stay');
+
 echo "restated-wrapper-fold: ok\n";
