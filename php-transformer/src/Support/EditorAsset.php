@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
+namespace Automattic\BlocksEngine\PhpTransformer\Support;
 
 /** Loads editor scripts bundled with the transformer package. */
 final class EditorAsset
@@ -9,7 +9,7 @@ final class EditorAsset
     /** @param string $relative Package-authored path under resources/editor/. */
     public static function load(string $relative): string
     {
-        $script = file_get_contents(dirname(__DIR__, 3) . '/resources/editor/' . $relative);
+        $script = file_get_contents(dirname(__DIR__, 2) . '/resources/editor/' . $relative);
         if ( false === $script ) {
             throw new \RuntimeException('Unable to read bundled editor asset: ' . $relative);
         }

@@ -1013,12 +1013,6 @@
         "count": 1
       }
     },
-    "src/HtmlToBlocks/Generators/EditorAsset.php": {
-      "RuntimeException('Unable to read bundled editor asset: '.$relative)": {
-        "class": "operational",
-        "count": 1
-      }
-    },
     "src/HtmlToBlocks/Style/AuthorStyleAnalysis.php": {
       "InvalidArgumentException(\"Undeclared engine marker kind: {$kind}. Declare it in EngineMarker::DOCUMENT_KINDS.\")": {
         "class": "programmer",
@@ -1446,6 +1440,12 @@
       },
       "InvalidArgumentException('Webfont materialization receipts do not cover declared faces.')": {
         "class": "integrity",
+        "count": 1
+      }
+    },
+    "src/Support/EditorAsset.php": {
+      "RuntimeException('Unable to read bundled editor asset: '.$relative)": {
+        "class": "operational",
         "count": 1
       }
     },
