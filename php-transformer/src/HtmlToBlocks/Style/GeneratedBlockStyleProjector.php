@@ -200,11 +200,18 @@ final class GeneratedBlockStyleProjector
         if ( ! $group && $this->hasAuthorClass($sourceElement) ) {
             return $attrs;
         }
-        // For groups, promote bindings to custom properties only. Literal
-        // contextual color stays with its author selector. Check this before
-        // looking up the origin or matching conditional and state rules.
-        $resting = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($sourceElement));
-        if ( ( $group && ! str_contains($resting['color'] ?? '', 'var(') )
+        // A text wrapper is an intermediate paint owner, not a layout group.
+        // Don't pin inherited color on a page section or a mixed-content card.
+        if ( $group && ! $this->wrapsParagraphText($sourceElement) ) {
+            return $attrs;
+        }
+        $presentation = $this->styleResolver->specificityResolvedPresentationStyle($sourceElement);
+        $resting = SourceDeclarations::parse($presentation);
+        // A contextual typography recipe can bind the wrapper's font and
+        // color together. Promote only its color, leaving both ordinary
+        // layout palettes and the recipe's responsive typography in CSS.
+        if ( ( $group && ( ! str_contains($resting['color'] ?? '', 'var(')
+                || ! str_contains(SourceDeclarations::verbatim($presentation)['font'] ?? '', 'var(') ) )
             || ( ! isset($resting['color']) && ( ! $paragraph || ! isset($resting['font-family']) ) ) ) {
             return $attrs;
         }
@@ -253,6 +260,15 @@ final class GeneratedBlockStyleProjector
             }
         }
         return $attrs;
+    }
+
+    /** Whether the group directly wraps paragraph content, rather than layout or controls. */
+    private function wrapsParagraphText(DOMElement $sourceElement): bool
+    {
+        $tags = SourceDom::directChildTags($sourceElement);
+        return in_array('p', $tags, true)
+            && array() === array_diff($tags, array('p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol'))
+            && ! SourceDom::hasDirectText($sourceElement);
     }
 
     /** Whether the source element carries a class its author wrote, as opposed to an engine marker. */
