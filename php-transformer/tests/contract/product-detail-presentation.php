@@ -1,0 +1,36 @@
+<?php
+declare(strict_types=1);
+
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+
+$assert = static function (bool $condition, string $message): void {
+    if (!$condition) throw new RuntimeException($message);
+};
+$schema = array('@context' => 'https://schema.org', '@type' => 'Product', 'name' => 'Lamp', 'image' => array('/front.jpg', '/back.jpg'), 'offers' => array('@type' => 'Offer', 'price' => '15.00'));
+$detail = '<html><head><title>Lamp</title><link rel="stylesheet" href="/shop.css"><script type="application/ld+json">' . json_encode($schema) . '</script></head><body><main>'
+    . '<nav aria-label="Breadcrumb"><a href="/">Studio</a> <span>›</span> <a href="/shop.html">Lighting</a> <span>›</span> <span>Lamp</span></nav>'
+    . '<section><div class="product-gallery" data-gallery-kind="detail" data-wp-context="ignored"><div class="slides"><img src="../back.jpg" width="600" height="400" alt="Back"><img src="/front.jpg" alt="Front"></div>'
+    . '<div class="gallery-thumbnails"><img src="/front.jpg"><img src="/back.jpg"></div></div>'
+    . '<div><h1>Lamp</h1><p class="price">From $15.00 per item</p><form action="/cart/add" method="post"><button type="submit">Add to cart</button></form></div></section></main></body></html>';
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => '<html><body><a href="/shop.html">Shop</a></body></html>',
+    'shop.html' => '<html><body><h1>Shop</h1><a href="/items/lamp.html">Lamp</a></body></html>',
+    'items/lamp.html' => $detail,
+    'shop.css' => '@media (max-width: 720px){.product-gallery > .gallery-thumbnails{display:none}}',
+)))->toArray()['source_reports']['wordpress_site_plan'];
+$product = array_column($plan['runtime_declarations'], 'payload', 'type')['products']['entities'][0];
+$page = array_column($plan['pages'], null, 'source_path')['items/lamp.html'];
+$assert(str_contains($page['canonical_block_markup'], '<!-- wp:breadcrumbs ') && str_contains($page['canonical_block_markup'], '"separator":"›"'), 'The commerce trail emits Core breadcrumbs with its authored separator.');
+$assert(array(array('label' => 'Studio', 'route' => '/'), array('label' => 'Lighting', 'route' => '/shop'), array('label' => 'Lamp', 'route' => null)) === ($page['metadata']['commerce_breadcrumb_trail'] ?? null), 'The commerce trail preserves labels, cross-hierarchy links and the unlinked current item.');
+$bootstrap = array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data'];
+$assert(str_contains($bootstrap, '$blocks_engine_commerce_breadcrumb_trails') && str_contains($bootstrap, 'block_core_breadcrumbs_items'), 'Core receives the whole commerce trail from the plan.');
+$assert(array('prefix' => 'From ', 'suffix' => ' per item') === ($product['price_presentation'] ?? null), 'The detail price retains both affixes, excluding the currency symbol.');
+$gallery = $product['gallery'] ?? array();
+$assert(array('/back.jpg', '/front.jpg') === array_column($gallery['images'] ?? array(), 'src'), 'Gallery order follows the source, independently of catalog image order.');
+$assert(array('data-gallery-kind' => 'detail') === ($gallery['identity_attributes'] ?? null) && 'product-gallery' === ($gallery['class_name'] ?? null), 'Only inert gallery identity is published.');
+$assert('(max-width: 720px)' === ($gallery['thumbnail_hide_query'] ?? null), 'A source media rule supplies the thumbnail hide query.');
+$assert('600/400' === ($gallery['main_aspect_ratio'] ?? null) && true === ($gallery['reset_outer_margin'] ?? null), 'The gallery describes the main box and its outer spacing reset.');
+
+echo "product-detail-presentation: ok\n";

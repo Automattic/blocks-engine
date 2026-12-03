@@ -204,7 +204,7 @@ final class ArtifactPath
         return preg_replace_callback('/%([0-9a-f]{2})/i', static fn (array $match): string => '%' . strtoupper($match[1]), $segment) ?? $segment;
     }
 
-    private static function isAbsoluteReference(string $path): bool
+    public static function isAbsoluteReference(string $path): bool
     {
         return str_starts_with($path, '/') || (bool) preg_match('#^[A-Za-z][A-Za-z0-9+.-]*:#', $path);
     }

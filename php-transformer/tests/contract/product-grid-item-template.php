@@ -43,7 +43,12 @@ $compile = static fn (array $files): array => (new ArtifactCompiler())->compile(
 $declaration = static fn (array $plan, string $type): ?array => current(array_filter($plan['runtime_declarations'] ?? array(), static fn (array $declaration): bool => $type === ($declaration['type'] ?? null))) ?: null;
 
 // Case A: a script-redrawn grid with a card that has no chips.
-$result = $compile(array('shop.html' => $shop, 'app.js' => $script));
+$listing = str_replace(
+    array('</head>', '<h1>Shop</h1>'),
+    array('<link rel="stylesheet" href="shop.css"></head>', '<nav aria-label="Breadcrumb"><a href="/">Studio</a> » <span>Lighting</span></nav><h1>Shop</h1>'),
+    $shop
+);
+$result = $compile(array('shop.html' => $listing, 'app.js' => $script, 'shop.css' => '.grid>*:not(:last-child){border-bottom:1px solid red}'));
 $assert('failed' !== $result['status'] && ! isset($result['source_reports']['wordpress_site_plan_diagnostics']), 'The store composes cleanly: ' . json_encode($result['source_reports']['wordpress_site_plan_diagnostics'] ?? array()));
 $plan = $result['source_reports']['wordpress_site_plan'] ?? array();
 $assert(null !== $declaration($plan, 'products'), 'The products collection is declared.');
@@ -53,11 +58,18 @@ $assert(null !== $grids, 'A generic/product-grids/v1 entity collection is declar
 $entities = $grids['payload']['entities'] ?? array();
 $assert(1 === count($entities) && 'shop.html' === ($entities[0]['source_path'] ?? null), 'Exactly one product grid entity is declared for the shop page.');
 $grid = $entities[0];
+$layout = $grid['collection_layout'] ?? array();
+$assert('contents' === ($layout['wrapper_display'] ?? null) && 3 === count($layout['wrapper_classes'] ?? array()) && isset($layout['wrapper_classes']['collection'], $layout['wrapper_classes']['item'], $layout['wrapper_classes']['items']), 'The collection describes its three transparent transport boxes.');
+$bootstrap = array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data'];
+$assert(str_contains($bootstrap, '.blocks-engine-collection-item-transport{display:contents!important'), 'The plan makes the collection transport transparent on the front end and in the editor.');
+$css = implode("\n", array_column($plan['assets'], 'content'));
+$assert(str_contains($css, ':where(.blocks-engine-collection-transport)>:where(.blocks-engine-collection-items-transport)>:where(.blocks-engine-collection-item-transport):not(:last-child)') && str_contains($css, '>:where(.blocks-engine-collection-items-transport)>:where(.blocks-engine-collection-item-transport):not(:last-child)'), 'Source child selectors replay across both selected and inherited collection transports.');
 
 $binding = $grid['bindings'][0] ?? array();
 $assert('generic/block-binding/v1' === ($binding['schema'] ?? null) && 'commerce_product_grid' === ($binding['role'] ?? null), 'The grid carries a commerce_product_grid block binding.');
 $assert(array('[data-grid]') === ($binding['superseded_runtime_selectors'] ?? null), 'The binding supersedes the script hook that redraws the grid: ' . json_encode($binding['superseded_runtime_selectors'] ?? null));
 $shopPage = current(array_filter($plan['pages'] ?? array(), static fn (array $page): bool => 'shop.html' === ($page['source_path'] ?? null)));
+$assert(str_contains($shopPage['canonical_block_markup'], '<!-- wp:breadcrumbs ') && str_contains($shopPage['canonical_block_markup'], '"separator":"»"'), 'A listing trail also emits Core breadcrumbs with its source separator.');
 $search = (string) ($binding['search_block_markup'] ?? '');
 $assert('' !== $search && 1 === substr_count((string) ($shopPage['canonical_block_markup'] ?? ''), $search), 'The grid anchor appears exactly once in the shop page markup.');
 $assert(str_contains($search, 'Alpha Lamp') && str_contains($search, 'Gamma Rug') && ! str_contains($search, 'Everything we stock.'), 'The anchor covers the cards and nothing outside the grid.');

@@ -79,8 +79,35 @@ catalog-only rows without compiled evidence stay bindingless. Grids, listings,
 carts, and the shop dependency continue to use the merged collection, under the
 same runtime entity budgets.
 
-Relative images named by a products collection's `image`, `images[].src`, or
-`variants[].image` are declaration references, even when no compiled HTML or CSS
+A product can also carry source presentation, independently of its numeric
+price and catalog images:
+
+- `price_presentation`: optional `{prefix, suffix}` plain-text affixes around
+  one recognized amount. Both strings are present (either may be empty), and
+  spacing adjoining the live price is retained. The provider supplies the
+  amount and currency. This is not a substitute for `price_label`.
+- `gallery`: optional presentation of a recognized detail gallery.
+  `images` is the source gallery's ordered list of `{src, alt}` slides, with
+  equivalent renditions deduplicated; it does not reorder `image` or the
+  catalog `images`. `class_name` and `identity_attributes` (inert `data-*`
+  attributes, excluding `data-wp-*`) belong on the gallery root.
+  `reset_outer_margin` requests removal of the provider's default outer
+  margin. `main_aspect_ratio` is an optional CSS ratio for the main image.
+  `thumbnail_hide_query` is an optional simple `(max-width: …px)` media
+  condition under which the rail is hidden and the main viewport fills the
+  gallery. Omitted facts do not request a provider override.
+
+Repeatable `generic/product-grids/v1` entities carry `collection_layout`:
+`wrapper_display: "contents"` and `wrapper_classes` keyed by `collection`,
+`items`, and `item`. The adapter assigns these classes to the introduced
+collection root (when inside the source grid), list and item boxes, not to the
+source grid or repeated card. An inherited collection outside the source grid
+keeps that outer box. The plan supplies wrapper CSS and replays source direct
+child rules onto the card through either transport without removing markup or
+its product classes and interactivity attributes.
+
+Relative images named by a products collection's `image`, `images[].src`,
+`gallery.images[].src`, or `variants[].image` are declaration references, even when no compiled HTML or CSS
 references them. Like page markup, they resolve against the website root: the
 entry document's directory (for example `website/` in a wrapped artifact), then
 the artifact root. A catalog factored into a `runtime-entity-manifest/v1`
