@@ -23,7 +23,8 @@ $hash = hash('sha256', json_encode($strip($result), JSON_THROW_ON_ERROR));
 // Includes native Groups, single-page selector compaction and the generated
 // layout-shell editor script (its anchors cancel canvas navigation, its
 // inner-blocks carrier is marked) and carrier rule in the artifact report.
-if ('3b2d61f23bf6622877cb71436691e4588aa1af294097418b4462eb072601d2d4' !== $hash) throw new RuntimeException('Non-diagnostic output must retain form intent and the control-row presentation baseline: ' . $hash);
+// Also includes the shared helpers in the input and button scripts.
+if ('163b80857df30f24e6b87913b23c9dff1c3e093b5ecd0c0c3bdbb0f966f40272' !== $hash) throw new RuntimeException('Non-diagnostic output must retain form intent and the control-row presentation baseline: ' . $hash);
 $invalid = $graph;
 $invalid['diagnostics'][] = 'unsupported_selector::host(.extra)';
 try {

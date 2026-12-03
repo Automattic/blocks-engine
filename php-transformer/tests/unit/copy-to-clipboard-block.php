@@ -196,12 +196,9 @@ $boundBlock = $findCopy($bound['blocks'] ?? array());
 $assert(null !== $boundBlock && 'npm install blocks' === ($boundBlock['attrs']['copyText'] ?? null), 'a data-copy attribute a source script writes to the clipboard is copy evidence and supplies the payload');
 
 $generator = new CopyToClipboardBlockGenerator();
-// Pin the bound editor asset from trunk before it moved out of the nowdoc.
-$editorAsset = (string) ($generator->definition('blocks-engine')['assets']['index.js'] ?? '');
-$assert('9230ca367e68421b1c1991eacdd131708feaeccee2f606c37b305c605ad1d0fe' === hash('sha256', $editorAsset), 'copy-to-clipboard editor asset stays byte-identical');
 $attrs = array(
     'label' => 'Copy',
-    'copyText' => 'Hello & friends',
+    'copyText' => "It's for you & friends",
     'style' => 'font-size:10px;letter-spacing:.1em',
     'copiedAnnouncement' => 'Copied',
 );

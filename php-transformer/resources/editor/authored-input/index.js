@@ -1,9 +1,9 @@
 (function(blocks,blockEditor,components,element){
     var createElement=element.createElement,RichText=blockEditor.RichText,InspectorControls=blockEditor.InspectorControls;
     var attributes=__BLOCK_ATTRIBUTES__;
-    function escapeAttribute(value){return String(value||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+/* __ESCAPE_ATTRIBUTE__ */
 __CONTROL_HELPERS__
-    function styleObject(value){return value?String(value).split(';').reduce(function(output,declaration){var separator=declaration.indexOf(':');if(separator<1)return output;var name=declaration.slice(0,separator).trim();output[name.indexOf('--')===0?name:name.replace(/-([a-z])/g,function(_,letter){return letter.toUpperCase();})]=declaration.slice(separator+1).trim();return output;},{}):undefined;}
+/* __STYLE_OBJECT__ */
     var indicatorPolicy=__INDICATOR_POLICY__;
     function indicatorTag(attrs){return ['progress','meter','output'].includes(attrs.tagName)?attrs.tagName:'';}
     function indicatorAttributes(attrs){

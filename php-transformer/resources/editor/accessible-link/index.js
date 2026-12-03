@@ -7,7 +7,7 @@
     var PanelBody = components.PanelBody;
     var RawHTML = element.RawHTML;
     var attributes = __BLOCK_ATTRIBUTES__;
-    function escapeAttribute( value ) { return String( value || '' ).replace( /&/g, '&amp;' ).replace( /"/g, '&quot;' ).replace( /</g, '&lt;' ).replace( />/g, '&gt;' ); }
+/* __ESCAPE_ATTRIBUTE__ */
     function linkProps( attrs ) { return Object.assign( {}, attrs.sourceAttributes || {}, { href: attrs.href || undefined, 'aria-label': attrs.accessibleLabel || undefined, className: attrs.className || undefined, style: attrs.style || undefined, id: attrs.id || undefined, target: attrs.linkTarget || undefined, rel: attrs.rel || undefined } ); }
     // Apply the authored declaration string through the DOM, not React's object-only style prop.
     // Keep linkProps and save unchanged so existing serialized content still validates.

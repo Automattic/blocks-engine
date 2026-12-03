@@ -4,7 +4,7 @@
     var RichText = blockEditor.RichText;
     var useEffect = element.useEffect;
     var attributes = __BLOCK_ATTRIBUTES__;
-    function escapeAttribute( value ) { return String( value || '' ).replace( /&/g, '&amp;' ).replace( /"/g, '&quot;' ).replace( /</g, '&lt;' ).replace( />/g, '&gt;' ); }
+/* __ESCAPE_ATTRIBUTE__ */
     function safeCssText( value ) {
         var probe = document.createElement( 'span' );
         probe.setAttribute( 'style', value || '' );

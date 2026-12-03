@@ -1,9 +1,9 @@
 (function(blocks,blockEditor,components,element){
     var createElement=element.createElement,RichText=blockEditor.RichText,InspectorControls=blockEditor.InspectorControls;
     var attributes=__BLOCK_ATTRIBUTES__;
-    function escapeAttribute(value){return String(value||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+/* __ESCAPE_ATTRIBUTE__ */
 __CONTROL_HELPERS__
-    function styleObject(value){return value?String(value).split(';').reduce(function(output,declaration){var separator=declaration.indexOf(':');if(separator<1)return output;var name=declaration.slice(0,separator).trim();output[name.indexOf('--')===0?name:name.replace(/-([a-z])/g,function(_,letter){return letter.toUpperCase();})]=declaration.slice(separator+1).trim();return output;},{}):undefined;}
+/* __STYLE_OBJECT__ */
     function markup(attrs){
         var output='<textarea';
         ['id','name','form','placeholder','ariaLabel','className','style','rows','cols','maxLength'].forEach(function(key){if(attrs[key])output+=' '+({className:'class',ariaLabel:'aria-label',maxLength:'maxlength'}[key]||key)+'="'+escapeAttribute(attrs[key])+'"';});

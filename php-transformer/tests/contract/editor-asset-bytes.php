@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredTexta
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\CanvasBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\CapturedChoiceGroupBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\CollectionFilterBlockGenerator;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\CopyToClipboardBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\CustomBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\DescriptionListBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LayoutShellBlockGenerator;
@@ -38,10 +39,10 @@ $namespace = 'example';
 $session = new HtmlTransformerSession(new Runtime(), new SourceElementDescription(new SourceElementClassifier(), new CommerceStructureRecognizer()));
 $collection = new CollectionFilterBlockGenerator();
 
-// These pins were captured from the bound assets before extracting the nowdocs.
+// Pin the shipped scripts after PHP has inlined helpers and bound block data.
 $cases = array(
     'accessible-link' => array(
-        'f8015a7b4881389a54333b3e3b138aaec633bd9ddeb3a4f91f937b1acfdb005b',
+        '6e8da3e50aa925b08c050bcccf642712259c6da0b2098940fe1fa4470e6bb958',
         (new AccessibleLinkBlockGenerator())->definition($namespace)['assets'],
     ),
     'author-layout' => array(
@@ -49,7 +50,7 @@ $cases = array(
         (new AuthorLayoutBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-button' => array(
-        '07fd4e6b1592beac73ee63caca002b8fdbccb7b11c845698877c67ec34151c74',
+        'eb64986e4eb895c6efd4fccf4ecfcb965eaa83d7ad8df7f3d8c79b39ebf84c15',
         (new AuthoredButtonBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-carousel' => array(
@@ -57,11 +58,11 @@ $cases = array(
         (new AuthoredCarouselBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-input' => array(
-        '0b983d9f3a032e8819cf43ef11ceeaf6b711c6221b1c1c2fb6becce4007600b8',
+        '18a832f9c626e30203ce3f68fb45e2de1ee865d90429da158edf11eb83e044fb',
         (new AuthoredInputBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-label' => array(
-        '712d84562c7efd80eb988be18dc8fa4333028e3a8f0606547f3888fa1be8d402',
+        '10d4c8586fee7bfcfae730e4979cc6dbb8e9366115f49f6307e2afce8b8c79f5',
         (new AuthoredLabelBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-marquee' => array(
@@ -73,11 +74,11 @@ $cases = array(
         (new AuthoredNativeFormBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-select' => array(
-        '81378d45f63766393a63c6ce2d66a0f2b709747ad721f85c846c8b7fd9b3b6ed',
+        'ae6f3dc2f30746e80ba2214eba9641f72a668ebf0569467b251cd2f8aa2ed3b7',
         (new AuthoredSelectBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-textarea' => array(
-        'db609ed6cbe3770683c55bffaffb7a3b0b47faaa3651e7ded09c8c0cec133ef2',
+        '0eaf4d5922e8109f172518acbe30e7b6fc4724a7b2894fab1e0888d547e5d544',
         (new AuthoredTextareaBlockGenerator())->definition($namespace)['assets'],
     ),
     'canvas' => array(
@@ -89,7 +90,7 @@ $cases = array(
         (new CapturedChoiceGroupBlockGenerator())->definition("{$namespace}/captured-choice-group")['assets'],
     ),
     'captured-dialog' => array(
-        'be374695df692e3473ae57696f89618b707622bdc25bcfcc4ee4f525c5b3c388',
+        '7d7705c73bcc0a8a0d05230d3231f796a3e92400ee045f0c6978df82e2ad8faf',
         (new CapturedDialogBlockContract())->definition("{$namespace}/captured-dialog")['assets'],
     ),
     CollectionFilterBlockGenerator::CHOICE => array(
@@ -116,12 +117,16 @@ $cases = array(
         'c7915abb04d60a33f6252a60a24fa4d50d70d7783bd186d33957f55d0375f6ae',
         $collection->definition($namespace, CollectionFilterBlockGenerator::STATUS)['assets'],
     ),
+    'copy-to-clipboard' => array(
+        '03d96e9913a3924e8383d6a8a5598e0fb93734618b392a5e038bbc1dc2dfe50b',
+        (new CopyToClipboardBlockGenerator())->definition('blocks-engine')['assets'],
+    ),
     'custom' => array(
         '44f9c5c27885aa88318459706ac0c109a859c7ac1e2150c405bb8f702ac57262',
         (new CustomBlockGenerator())->assets("{$namespace}/custom"),
     ),
     'description-list' => array(
-        '58b84c6752b30e80ac808497006112840cc21407e40735f7bc49259c5ba1b297',
+        'c95160137e8914bd04884df066824526aa221149b91882eb68c2a0b5bb5dc224',
         (new DescriptionListBlockGenerator())->definition($namespace)['assets'],
     ),
     'layout-shell' => array(
@@ -129,7 +134,7 @@ $cases = array(
         (new LayoutShellBlockGenerator())->definition("{$namespace}/layout-shell")['assets'],
     ),
     'linked-responsive-content' => array(
-        '2058bfa19b16307f61c0bb15d6bfaded754ae6087d647a8e8956dd811c65c030',
+        'a7c8172ada56fa9b1d19d167ee305088229a37164f9eaa67aa067a349c2db9de',
         (new LinkedResponsiveContentBlockGenerator())->definition($namespace)['assets'],
     ),
     'live-clock' => array(
