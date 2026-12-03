@@ -844,8 +844,7 @@ final class SvgMaterializer implements SvgElementMaterializer
     /**
      * Author rules that matched the source subtree keep working on the
      * materialized image, but the custom properties they read were declared on
-     * the wrapper elements the materialization collapses. A Wix button icon is
-     * the common shape: `._animatedIcon svg{width:var(--size)}` survives onto
+     * the wrapper elements the materialization collapses. For a nested button icon, `._animatedIcon svg{width:var(--size)}` survives onto
      * the image while `._animatedIcon{--size:16px}` has nothing left to match,
      * so the width is invalid at computed-value time and the artwork falls back
      * to its intrinsic viewBox geometry. Re-root the definitions the carried
@@ -1026,7 +1025,7 @@ final class SvgMaterializer implements SvgElementMaterializer
      * containing block on all four sides (`position:absolute; inset:0`).
      *
      * Such a wrapper has a definite size without declaring width or height.
-     * Wix vector images (logos) are built this way, with the SVG sized
+     * Vector logos can use this wrapper with the SVG sized
      * `var(--svg-calculated-width,100%)` and the custom property left unset,
      * so the used size is the 100% fallback. Without the fill, the
      * materialized viewBox-only image has no intrinsic width and collapses to
@@ -1086,7 +1085,7 @@ final class SvgMaterializer implements SvgElementMaterializer
         if ( str_contains($value, 'var(') ) {
             $value = $this->plainDeclarationValue($resolveVariables($value));
         }
-        // Wix's SVG root states the fill as `calc(100% - var(--stroke-width,0px))`:
+        // An SVG root can state the fill as `calc(100% - var(--stroke-width,0px))`:
         // an unset stroke width leaves a zero offset, which is still the full axis.
         while ( 1 === preg_match('/^calc\(\s*(.*?)\s*\)$/', $value, $calc) ) {
             $value = preg_replace('/\s*[-+]\s*0(?:\.0*)?(?:[a-z]+|%)?$/', '', $calc[1]) ?? $calc[1];
@@ -1444,8 +1443,8 @@ final class SvgMaterializer implements SvgElementMaterializer
      */
     public static function ensureSvgImageNamespace(string $html): string
     {
-        // Only the root element counts: a nested `<svg xmlns>` (as Wix emits
-        // inside its shape wrapper) leaves the document root unnamespaced.
+        // Only the root element counts: a nested `<svg xmlns>` inside a
+        // shape wrapper leaves the document root unnamespaced.
         if ( ! preg_match('/^\s*<svg\b[^>]*\sxmlns\s*=/i', $html) ) {
             $html = preg_replace('/<svg\b/i', '<svg xmlns="http://www.w3.org/2000/svg"', $html, 1) ?? $html;
         }

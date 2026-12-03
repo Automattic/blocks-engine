@@ -9,9 +9,9 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 /**
  * The id convention for captured responsive document variants.
  *
- * A capture ships one copy of the page per responsive variant (for example a
- * Wix desktop and mobile document). When both copies of a source id land on
- * the same WordPress page, the non-default copy is renamed with a suffix
+ * A capture can ship separate documents for desktop and mobile. When both
+ * copies of a source id land on the same WordPress page, the non-default
+ * copy is renamed with a suffix
  * (`#SITE_FOOTER` / `#SITE_FOOTER--data-blocks-engine-capture-mobile`) so the page keeps unique ids.
  * This class owns that suffix, and keeps the author stylesheets that are
  * delivered to the page pointing at the renamed elements.

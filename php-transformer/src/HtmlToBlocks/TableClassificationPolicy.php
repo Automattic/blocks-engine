@@ -67,7 +67,7 @@ final class TableClassificationPolicy
     /**
      * Nested layout tables lower to columns. Descendant tables must each be a
      * single headerless layout row. The outer table may stack several such
-     * rows (Weebly-style blog chrome) so long as it has no data-table signals.
+     * rows so long as it has no data-table signals.
      * Nested data tables stay outside this conversion.
      */
     public function isNestedLayoutTable(DOMElement $table): bool

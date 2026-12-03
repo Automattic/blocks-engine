@@ -15,9 +15,9 @@ use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
  * Settle captured entrance animations that can never reach their end state.
  *
  * A reveal animation is only ever a way of arriving at a resting appearance.
- * Sources drive one from script — Wix pauses `animation: motion-fadeIn … backwards
- * paused` until its runtime stamps `data-motion-enter="done"`, older themes hold
- * `opacity:0` until an IntersectionObserver adds an in-view class. Capture can also
+ * A script can hold `animation: motion-fadeIn … backwards paused` until it
+ * stamps `data-motion-enter="done"`, or hold `opacity:0` until an
+ * IntersectionObserver adds an in-view class. Capture can also
  * hand the animation to a scroll-driven timeline (`animation-timeline: view()`).
  * When import carries the CSS without a replay driver, the animation is left in a state
  * it cannot leave: `animation-fill-mode: backwards` pins the element to the `0%`

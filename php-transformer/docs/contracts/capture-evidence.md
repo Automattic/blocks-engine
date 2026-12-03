@@ -128,12 +128,13 @@ Two audiences read this vocabulary:
 | `data-blocks-engine-capture-listbox-trigger` | attribute on `<button>` | binding key | Opens a captured listbox. |
 | `data-blocks-engine-capture-listbox-panel` | attribute | binding key | The option panel; equals its trigger's key. |
 
-### Galleries
+### Slideshows and galleries
 
 See [Captured image galleries](../captured-galleries.md).
 
 | Name | Kind | Value | Meaning |
 | ---- | ---- | ----- | ------- |
+| `data-blocks-engine-capture-captured-slide` | attribute | integer | Index of an observed slideshow slide. |
 | `data-blocks-engine-capture-gallery` | attribute (flag) | ignored | A captured gallery root. |
 | `data-blocks-engine-capture-gallery-sequence` | attribute | JSON frame sequence | The observed frame cycle. |
 | `data-blocks-engine-capture-gallery-slot` | attribute | integer | Image slot offset relative to the current frame. |
@@ -312,6 +313,10 @@ What the native replacement reproduces:
   content states as editable blocks. The native wrapper shows opened content
   while open and restores closed content, class and style on close. Reused
   non-dropdown inline panels still retain the capture runtime as noted above.
+- **WordPress re-import.** The transformer intentionally recognizes its own
+  WordPress output vocabulary, such as `wp-site-blocks` and
+  `wp-block-template-part`, when importing that markup again. These are not
+  capture signals.
 - **Gallery helper.** Frame galleries become native carousels. A src-swap
   gallery (`data-blocks-engine-capture-gallery-sequence` with
   `data-blocks-engine-capture-gallery-slot` images) becomes a native src-swap

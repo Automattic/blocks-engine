@@ -1241,9 +1241,9 @@ final class ButtonsPattern
             return true;
         }
 
-        // Wix-style controls commonly put the visual surface on a nested label
-        // span and add a sibling decorative SVG. The single-child surface rule
-        // above intentionally rejects that topology, so inspect safe phrasing
+        // A control can put its visual surface on a nested label span beside
+        // a decorative SVG. The single-child surface rule above intentionally
+        // rejects that topology, so inspect safe phrasing
         // labels without treating arbitrary nested content as a button. Empty
         // spans paint decoration, not the label's control surface: their padding,
         // background and radius must not promote an otherwise bare text link.

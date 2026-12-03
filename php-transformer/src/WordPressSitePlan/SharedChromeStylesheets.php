@@ -1374,7 +1374,7 @@ final class SharedChromeStylesheets
      * The root is the part's single top-level block. A viewport-partitioned
      * part instead holds one visibility group per variant, each wrapping that
      * variant's own root. A root without an anchor contributes nothing: an
-     * anchored descendant (a Wix header's positioned background layer, say)
+     * anchored descendant (such as a header's positioned background layer)
      * is a different element, and lifting it reorders the part's own layers.
      *
      * @return list<string>

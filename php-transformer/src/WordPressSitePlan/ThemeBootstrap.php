@@ -823,7 +823,7 @@ PHP;
             $lines[] = NavigationAnchorRuntime::source();
         }
         // Gutenberg pads every saved block with newlines. Imported presentation can
-        // preserve white-space (Wix rich text uses break-spaces), so that padding
+        // set `white-space: break-spaces` on rich text, so that padding
         // renders as blank lines once a page is saved. Drop serializer newline runs
         // at block edges and between inner blocks; text inside blocks is untouched.
         self::serve($lines, $served, $units, 'navigation_anchor');
