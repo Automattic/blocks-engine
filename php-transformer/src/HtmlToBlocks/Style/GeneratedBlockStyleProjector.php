@@ -266,6 +266,16 @@ final class GeneratedBlockStyleProjector
         if ( isset($attrs['textColor']) || isset($attrs['style']['color']['text']) || '' === trim($element->textContent) ) {
             return $attrs;
         }
+        // A paragraph produced by lowering another HTML box does not prove
+        // this was a prose wrapper (for example, a layout or control label).
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement && 'p' !== strtolower($child->tagName) ) {
+                return $attrs;
+            }
+            if ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent) ) {
+                return $attrs;
+            }
+        }
         $resolver = $this->styleResolver;
         $resting = SourceDeclarations::parse($resolver->specificityResolvedPresentationStyle($element));
         $color = $resting['color'] ?? '';
@@ -275,8 +285,16 @@ final class GeneratedBlockStyleProjector
             || $resolver->conditionalStyle()->hasConditionalStyleFamily($element, 'color') ) {
             return $attrs;
         }
-        // Check dependencies of the colour value itself. Rule-wide references
-        // would also see unrelated variables, such as a responsive font size.
+        // Split only the text recipe that the responsive shorthand keeps in
+        // CSS. A responsive layout declaration (e.g. padding) alone is not
+        // evidence that this colour should move into block support.
+        $font = $resolver->typography()->restingFontShorthand($element);
+        if ( null === $font || ! str_contains($font, 'var(')
+            || $resolver->customProperties->resolve($font, $element) === $resolver->customProperties->resolvePossiblePaint($font, $element) ) {
+            return $attrs;
+        }
+        // Check dependencies of the colour itself, independently of the
+        // responsive variables used by the font shorthand.
         $resolved = $resolver->customProperties->resolve($color, $element);
         if ( null === CssColor::parse($resolved)
             || $resolved !== $resolver->customProperties->resolvePossiblePaint($color, $element, includeInteractionStates: true) ) {
