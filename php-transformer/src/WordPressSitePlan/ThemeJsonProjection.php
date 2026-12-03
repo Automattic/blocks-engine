@@ -890,7 +890,7 @@ final class ThemeJsonProjection
                 else $target = &$styles['elements'][$element];
                 foreach ($path as $key) $target = &$target[$key];
                 // A button colour is what binding relies on when it drops a
-                // button's literal (PresetBinding::rendersThroughElement()),
+                // button's literal (PresetBlockBinding::rendersThroughElement()),
                 // and every button block carried it (DesignSystem::withButtonElementsOwnedBy()),
                 // so it replaces a colour projected from an authored `button` rule.
                 if ($dominantButton || ('button' === $element && 'color' === $path[0]) || ':hover' === $path[0]) $target = $reference($value);

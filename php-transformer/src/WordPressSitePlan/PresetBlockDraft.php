@@ -4,7 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 /**
- * One block's preset binding in progress. Each `PresetBinding` phase reads the
+ * One block's preset binding in progress. Each `PresetBlockBinding` phase reads the
  * block's facts and moves literals out of its inline declarations into
  * preset attributes, classes or variables, counting every binding it makes.
  *
