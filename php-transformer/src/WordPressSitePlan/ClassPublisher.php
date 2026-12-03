@@ -33,8 +33,10 @@ use InvalidArgumentException;
  * runtime names is removed from content. A referenced one becomes
  * `<namespace>-<semantic>`, the semantic part taken from a co-occurring
  * source class, then the block's name or landmark, then its block type;
- * collisions take `-2`, `-3`. Hooks carried by exactly the same elements
- * share a name when doing so preserves selector specificity ordering.
+ * collisions take `-2`, `-3`. Long namespaces use a short, slug-derived
+ * prefix so every projected selector does not pay for the full theme name.
+ * Hooks carried by exactly the same elements share a name when doing so
+ * preserves selector specificity ordering.
  * A class runtime declarations or document roots
  * name is part of a contract this pass cannot see into, so it keeps its
  * internal name. When the published plan would not validate, the plan ships
@@ -68,6 +70,7 @@ final class ClassPublisher
     private const LANDMARKS = array('header', 'footer', 'main', 'nav', 'aside', 'section', 'article', 'form');
 
     private const SEMANTIC_MAX = 40;
+    private const NAMESPACE_MAX = 16;
 
     /** The key of the plan metric that counts the classes kept internal, by reason. */
     public const PIN_METRIC = 'class_publish_pins';
@@ -90,6 +93,13 @@ final class ClassPublisher
         // A published name is a CSS identifier, which starts with a letter,
         // and never reads as an engine class.
         return 1 !== preg_match('/^[a-z]/', $slug) || 1 === preg_match(self::ENGINE_CLASS, $slug . '-x') ? 'theme-' . $slug : $slug;
+    }
+
+    /** Keep a readable stem, but distinguish theme slugs sharing that stem. */
+    private static function classNamespace(string $slug): string
+    {
+        if (strlen($slug) <= self::NAMESPACE_MAX) return $slug;
+        return rtrim(substr($slug, 0, 8), '-') . '-' . substr(hash('sha256', $slug), 0, 7);
     }
 
     /**
@@ -190,7 +200,10 @@ final class ClassPublisher
         $guarded = array_values(array_filter(UnreferencedEngineClasses::predicates($cssText . "\n" . $runtimeText), static fn (array $predicate): bool => array() !== $predicate['excluded']));
         $before = count($pinned);
         $guard = '/' . ClassAttributeSelectorProjection::ENGINE_FREE_GUARD . '/';
-        $prefixes = self::engineFreeGuard($markups, $guarded, $namespace, $order, preg_match_all($guard, $cssText . "\n" . $runtimeText) === preg_match_all($guard, $publishedCss), $drop, $pinned);
+        // Bound only the prefix in class names. Semantic naming and PHP
+        // bootstrap function names still use the caller's full namespace.
+        $classNamespace = self::classNamespace($namespace);
+        $prefixes = self::engineFreeGuard($markups, $guarded, $classNamespace, $order, preg_match_all($guard, $cssText . "\n" . $runtimeText) === preg_match_all($guard, $publishedCss), $drop, $pinned);
         $pins['engine_free_guard'] = count($pinned) - $before;
         $publishCss = static fn (string $css, array $map): string => ClassAttributeSelectorProjection::publishedEngineFree(self::renamedSelectors($css, $map), $prefixes);
 
@@ -220,11 +233,11 @@ final class ClassPublisher
             }
             $semantic = isset($occurrences[$token]) ? self::semantic($occurrences[$token], $namespace) : '';
             if ('' === $semantic) $semantic = self::internalSemantic($token, $namespace);
-            $name = $namespace . '-' . $semantic;
+            $name = $classNamespace . '-' . $semantic;
             // Classes that share evidence read apart by their own role first.
             if (isset($taken[$name])) $semantic = self::roleSemantic($semantic, self::internalSemantic($token, $namespace), $namespace);
-            $name = $namespace . '-' . $semantic;
-            for ($suffix = 2; isset($taken[$name]); ++$suffix) $name = $namespace . '-' . $semantic . '-' . $suffix;
+            $name = $classNamespace . '-' . $semantic;
+            for ($suffix = 2; isset($taken[$name]); ++$suffix) $name = $classNamespace . '-' . $semantic . '-' . $suffix;
             $taken[$name] = true;
             $map[$token] = $name;
         }
