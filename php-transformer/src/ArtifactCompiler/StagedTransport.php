@@ -23,7 +23,6 @@ trait StagedTransport
 {
     /** Deterministic work counters for staged regression tests. */
     private int $stagePartitionCount = 0;
-    private int $sharedShellCompilationCount = 0;
 
     /**
      * Prepare the immutable, serializable shared portion of an artifact.
@@ -37,12 +36,12 @@ trait StagedTransport
      */
     public function prepareShared(array $artifact, ?PayloadReader $payloadReader = null): array
     {
-        return \Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner::run(fn () => $this->cssRuleTrees->run(fn () => $this->prepareSharedWithCssRuleTrees($artifact, $payloadReader)));
+        return \Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner::run(fn () => $this->pages->cssRuleTrees->run(fn () => $this->prepareSharedWithCssRuleTrees($artifact, $payloadReader)));
     }
 
     private function prepareSharedWithCssRuleTrees(array $artifact, ?PayloadReader $payloadReader = null): array
     {
-        $artifact = $this->composeInputArtifact($artifact);
+        $artifact = ArtifactInput::composeInputArtifact($artifact);
         if (null !== $payloadReader && $this->containsPayloadReferences($artifact)) {
             return $this->prepareReferencedStage($artifact, 'shared', '', $payloadReader, null);
         }
@@ -84,7 +83,7 @@ trait StagedTransport
     public function preparePage(array $artifact, array $sharedPlan, string $pageId, ?PayloadReader $payloadReader = null): array
     {
         $this->assertSharedPlan($sharedPlan);
-        $artifact = $this->composeInputArtifact($artifact);
+        $artifact = ArtifactInput::composeInputArtifact($artifact);
         if (null !== $payloadReader && $this->containsPayloadReferences($artifact)) {
             return $this->prepareReferencedStage($artifact, 'page', $pageId, $payloadReader, (string) $sharedPlan['digest']);
         }
@@ -106,13 +105,13 @@ trait StagedTransport
      */
     public function preparePages(array $artifact, array $sharedPlan, ?PayloadReader $payloadReader = null): array
     {
-        return $this->cssRuleTrees->run(fn () => $this->preparePagesWithCssRuleTrees($artifact, $sharedPlan, $payloadReader));
+        return $this->pages->cssRuleTrees->run(fn () => $this->preparePagesWithCssRuleTrees($artifact, $sharedPlan, $payloadReader));
     }
 
     private function preparePagesWithCssRuleTrees(array $artifact, array $sharedPlan, ?PayloadReader $payloadReader = null): array
     {
         $this->assertSharedPlan($sharedPlan);
-        $artifact = $this->composeInputArtifact($artifact);
+        $artifact = ArtifactInput::composeInputArtifact($artifact);
         if (null !== $payloadReader && $this->containsPayloadReferences($artifact)) {
             [$hydratedArtifact, $references] = $this->hydrateReferencedStage($artifact, 'pages', '', $payloadReader);
             $partition = $this->stagePartition($hydratedArtifact, 'pages');
@@ -190,7 +189,7 @@ trait StagedTransport
      */
     public function compilePreparedPage(array $sharedPlan, array $pagePlan, ?PayloadReader $payloadReader = null, ?ChromeJournalStore $chromeJournals = null): array
     {
-        return $this->cssRuleTrees->run(fn () => $this->compilePreparedPageWithCompiler($sharedPlan, $pagePlan, $this->preparedPageCompiler($chromeJournals), $payloadReader));
+        return $this->pages->cssRuleTrees->run(fn () => $this->compilePreparedPageWithCompiler($sharedPlan, $pagePlan, $this->preparedPageCompiler($chromeJournals), $payloadReader));
     }
 
     /**
@@ -203,7 +202,7 @@ trait StagedTransport
      */
     public function compilePreparedPages(array $sharedPlan, array $pagePlans, ?PayloadReader $payloadReader = null, ?ChromeJournalStore $chromeJournals = null): array
     {
-        return $this->cssRuleTrees->run(fn () => $this->compilePreparedPagesWithCssRuleTrees($sharedPlan, $pagePlans, $payloadReader, $chromeJournals));
+        return $this->pages->cssRuleTrees->run(fn () => $this->compilePreparedPagesWithCssRuleTrees($sharedPlan, $pagePlans, $payloadReader, $chromeJournals));
     }
 
     private function compilePreparedPagesWithCssRuleTrees(array $sharedPlan, array $pagePlans, ?PayloadReader $payloadReader, ?ChromeJournalStore $chromeJournals): array
@@ -215,10 +214,10 @@ trait StagedTransport
             if (!is_array($pagePlan) || !is_string($pagePlan['page_id'] ?? null) || isset($receipts[$pagePlan['page_id']])) {
                 throw new \InvalidArgumentException('Prepared page batches require unique page plans with string page ids.');
             }
-            $receipts[$pagePlan['page_id']] = $this->cssRuleTrees->runPage(fn () => $this->compilePreparedPageWithCompiler($sharedPlan, $pagePlan, $stageCompiler, $payloadReader, true));
+            $receipts[$pagePlan['page_id']] = $this->pages->cssRuleTrees->runPage(fn () => $this->compilePreparedPageWithCompiler($sharedPlan, $pagePlan, $stageCompiler, $payloadReader, true));
         }
-        $this->htmlTransformerAnalysisCache = $stageCompiler->htmlTransformerAnalysisCache;
-        $this->stylesheetAssetDiscoveryCount = $stageCompiler->stylesheetAssetDiscoveryCount;
+        $this->pages->htmlTransformerAnalysisCache = $stageCompiler->pages->htmlTransformerAnalysisCache;
+        $this->stylesheets->stylesheetAssetDiscoveryCount = $stageCompiler->stylesheets->stylesheetAssetDiscoveryCount;
         return $receipts;
     }
 
@@ -226,18 +225,17 @@ trait StagedTransport
     private function retainSharedCssRuleTrees(array $files): void
     {
         foreach ($files as $file) {
-            if ('css' === ($file['kind'] ?? null)) $this->cssRuleTrees->retain((string) ($file['content'] ?? ''));
+            if ('css' === ($file['kind'] ?? null)) $this->pages->cssRuleTrees->retain((string) ($file['content'] ?? ''));
         }
     }
 
     private function preparedPageCompiler(?ChromeJournalStore $chromeJournals = null): self
     {
         $compiler = new self(beforeDocumentTransform: $this->beforeDocumentTransform);
-        $compiler->chromeJournals = $chromeJournals ?? new MemoryChromeJournalStore();
-        $compiler->cssRuleTrees = $this->cssRuleTrees;
-        $compiler->htmlTransformerAnalysisCache = $this->htmlTransformerAnalysisCache ?? new HtmlTransformerAnalysisCache();
-        $compiler->glyphColorByHash = &$this->glyphColorByHash;
-        $compiler->glyphColorInspectionCount = &$this->glyphColorInspectionCount;
+        $compiler->pages->chromeJournals = $chromeJournals ?? new MemoryChromeJournalStore();
+        $compiler->pages->cssRuleTrees = $this->pages->cssRuleTrees;
+        $compiler->pages->htmlTransformerAnalysisCache = $this->pages->htmlTransformerAnalysisCache ?? new HtmlTransformerAnalysisCache();
+        $compiler->assets->shareGlyphMemo($this->assets);
         return $compiler;
     }
 
@@ -251,10 +249,10 @@ trait StagedTransport
     private function compilePreparedPageWithCompiler(array $sharedPlan, array $pagePlan, self $stageCompiler, ?PayloadReader $payloadReader, bool $sharedPlanVerified = false): array
     {
         $startedAt = hrtime(true);
-        $initialTransformCount = $stageCompiler->htmlDocumentTransformCount;
+        $initialTransformCount = $stageCompiler->pages->htmlDocumentTransformCount;
         if (!$sharedPlanVerified) $this->assertSharedPlan($sharedPlan);
         $this->assertPagePlan($pagePlan, $sharedPlan);
-        $stageCompiler->glyphColorByHash = array_replace($stageCompiler->glyphColorByHash, $sharedPlan['shared_reduction']['glyph_colors'] ?? array());
+        $stageCompiler->assets->seedGlyphMemo($sharedPlan['shared_reduction']['glyph_colors'] ?? array());
         $sharedArtifact = array_merge($sharedPlan['artifact'], array('files' => $this->sharedReductionFiles($sharedPlan, $payloadReader)));
         $this->retainSharedCssRuleTrees($sharedArtifact['files']);
         $pageArtifact = $this->materializePlanArtifact($pagePlan['artifact'], $payloadReader);
@@ -263,12 +261,12 @@ trait StagedTransport
             if ('html' === ($pageFile['kind'] ?? null)) $pageFile['layout_geometry_proof'] = $pageLayoutGeometryProof;
         }
         unset($pageFile);
-        $files = self::sortedByPath(array_merge($sharedArtifact['files'], $pageArtifact['files']));
+        $files = ArtifactInput::sortedByPath(array_merge($sharedArtifact['files'], $pageArtifact['files']));
 
         $entryPath = (string) ($sharedPlan['analysis']['entry_path'] ?? '');
-        $stageCompiler->generatedAssetRoot = (string) ($sharedPlan['analysis']['generated_asset_root'] ?? '');
-        $stageCompiler->siteSelectorEvidence = $sharedPlan['analysis']['site_selector_evidence'] ?? null;
-        $stageCompiler->repeatedSubtrees = ArrayField::array($sharedPlan['analysis'], 'repeated_subtrees');
+        $stageCompiler->assets->generatedAssetRoot = (string) ($sharedPlan['analysis']['generated_asset_root'] ?? '');
+        $stageCompiler->stylesheets->siteSelectorEvidence = $sharedPlan['analysis']['site_selector_evidence'] ?? null;
+        $stageCompiler->pages->repeatedSubtrees = ArrayField::array($sharedPlan['analysis'], 'repeated_subtrees');
 
         $compiledDocuments = array();
         $stepTimings = array();
@@ -284,10 +282,10 @@ trait StagedTransport
             // The owned document supplies ordered instances; shared files
             // supply resource bytes, exactly as in whole compilation.
             $documentFiles = $files;
-            $stageCompiler->glyphPayloadReader = $payloadReader;
-            $stageCompiler->indexFiles($documentFiles);
+            $stageCompiler->assets->glyphPayloadReader = $payloadReader;
+            $stageCompiler->assets->indexFiles($documentFiles);
             try {
-                $compiledDocuments[$path] = $stageCompiler->compileHtmlDocumentBlocks(
+                $compiledDocuments[$path] = $stageCompiler->pages->compileHtmlDocumentBlocks(
                     (string) ($file['content'] ?? ''),
                     $path,
                     $documentFiles,
@@ -302,7 +300,7 @@ trait StagedTransport
             } catch (\InvalidArgumentException $error) {
                 // The entrypoint is the page the whole site hangs off; losing it fails the compile.
                 if ($path === $entryPath) throw $error;
-                $omittedPages[$path] = self::omittedPageOrRethrow($path, $error);
+                $omittedPages[$path] = ArtifactPageCompiler::omittedPageOrRethrow($path, $error);
             }
         }
         ksort($compiledDocuments, SORT_STRING);
@@ -356,7 +354,7 @@ trait StagedTransport
          */
         $pagePlan['work'] = array(
             'compiled_document_count' => count($compiledDocuments),
-            'html_document_transform_count' => $stageCompiler->htmlDocumentTransformCount - $initialTransformCount,
+            'html_document_transform_count' => $stageCompiler->pages->htmlDocumentTransformCount - $initialTransformCount,
             'normalization_count' => 0,
             'analysis_count' => 3,
             'compile_duration_ms' => (hrtime(true) - $startedAt) / 1000000,
@@ -418,7 +416,7 @@ trait StagedTransport
      */
     public function compose(array $sharedPlan, array $pagePlans, ?PayloadReader $payloadReader = null, ?callable $onProgress = null): TransformerResult
     {
-        return $this->cssRuleTrees->run(fn () => $this->composeWithCssRuleTrees($sharedPlan, $pagePlans, $payloadReader, $onProgress));
+        return $this->pages->cssRuleTrees->run(fn () => $this->composeWithCssRuleTrees($sharedPlan, $pagePlans, $payloadReader, $onProgress));
     }
 
     private function composeWithCssRuleTrees(array $sharedPlan, array $pagePlans, ?PayloadReader $payloadReader = null, ?callable $onProgress = null): TransformerResult
@@ -426,7 +424,7 @@ trait StagedTransport
         $timer = new \Automattic\BlocksEngine\PhpTransformer\Support\StepTimer('compose.receipt_validation');
         // A compiler instance may have performed page work previously; terminal
         // receipt metrics describe this invocation only.
-        $this->htmlDocumentTransformCount = 0;
+        $this->pages->htmlDocumentTransformCount = 0;
         $this->assertSharedPlan($sharedPlan);
         $hasReceipts = false;
         foreach ($pagePlans as $candidate) if ($this->isTerminalReceiptSchema($candidate['receipt_schema'] ?? null)) { $hasReceipts = true; break; }
@@ -665,8 +663,8 @@ trait StagedTransport
         // roles, rejection diagnostics, and source order have exactly the same
         // meaning as inline compilation before ownership partitions are made.
         $normalized = (new ArtifactNormalizer())->normalize($artifact);
-        $sourceCssBytes = $artifact['_captured_source_css_bytes'] ?? self::sourceCssBytes($normalized['files']);
-        $selectorEvidence = 'shared' === $scope ? $this->selectorEvidence($normalized['files']) : array();
+        $sourceCssBytes = $artifact['_captured_source_css_bytes'] ?? ArtifactInput::sourceCssBytes($normalized['files']);
+        $selectorEvidence = 'shared' === $scope ? $this->stylesheets->selectorEvidence($normalized['files']) : array();
         $projection = (new CaptureProjection())->project($normalized['files']);
         $capturedDialogs = $projection['captured_dialogs'];
         $rawFiles = $projection['files'];
@@ -910,21 +908,21 @@ trait StagedTransport
     private function sharedGlyphColors(array $files, array $pages, ?PayloadReader $payloadReader = null): array
     {
         $compiler = $this->preparedPageCompiler();
-        $compiler->glyphPayloadReader = $payloadReader;
-        $compiler->indexFiles($files);
+        $compiler->assets->glyphPayloadReader = $payloadReader;
+        $compiler->assets->indexFiles($files);
         $capturedEverywhere = null;
         foreach ($pages as $pageFiles) {
             foreach ($pageFiles as $pageFile) {
                 if ('html' !== ($pageFile['kind'] ?? null)) continue;
-                $captured = array_filter($compiler->capturedGlyphAssetPaths((string) ($pageFile['content'] ?? ''), (string) $pageFile['path'], $files));
+                $captured = array_filter($compiler->assets->capturedGlyphAssetPaths((string) ($pageFile['content'] ?? ''), (string) $pageFile['path'], $files));
                 $capturedEverywhere = null === $capturedEverywhere ? $captured : array_intersect_key($capturedEverywhere, $captured);
             }
         }
         $colors = array();
-        foreach ($compiler->fileIndex->imageFiles() as $file) {
+        foreach ($compiler->assets->fileIndex->imageFiles() as $file) {
             if (isset($capturedEverywhere[$file['path']])) continue;
             $hash = (string) ($file['raw_sha256'] ?? $file['payload_reference']['sha256'] ?? '');
-            if ('' !== $hash) $colors[$hash] = $compiler->glyphColorForFile($file);
+            if ('' !== $hash) $colors[$hash] = $compiler->assets->glyphColorForFile($file);
         }
         ksort($colors, SORT_STRING);
         return $colors;
@@ -1268,7 +1266,7 @@ trait StagedTransport
     /** @param array<int,array<string,mixed>> $rows @param array<int,string> $sourcePaths @return array<int,array<string,mixed>> */
     private static function sortedBySourcePaths(array $rows, array $sourcePaths, string $pathField = 'path'): array
     {
-        if (array() === $sourcePaths) return 'path' === $pathField ? self::sortedByPath($rows) : array_values($rows);
+        if (array() === $sourcePaths) return 'path' === $pathField ? ArtifactInput::sortedByPath($rows) : array_values($rows);
         $order = array_flip($sourcePaths);
         $fallback = count($order) * 2;
         $decorated = array();
@@ -1303,16 +1301,16 @@ trait StagedTransport
         // Match whole compilation's linked-stylesheet preparation before
         // shared shell layout and presentation are classified, including its
         // selected fallback HTML when no requested entrypoint exists.
-        $entry = $this->entryFile($files, $partition['entrypoints']);
+        $entry = ArtifactInput::entryFile($files, $partition['entrypoints']);
         $entryPath = (string) ($entry['path'] ?? '');
-        $this->generatedAssetRoot = '.' === dirname($entryPath) ? '' : trim(dirname($entryPath), '/');
-        $previousReader = $this->glyphPayloadReader;
-        $this->glyphPayloadReader = $payloadReader;
-        $this->indexFiles($files);
+        $this->assets->generatedAssetRoot = '.' === dirname($entryPath) ? '' : trim(dirname($entryPath), '/');
+        $previousReader = $this->assets->glyphPayloadReader;
+        $this->assets->glyphPayloadReader = $payloadReader;
+        $this->assets->indexFiles($files);
         try {
-            return $this->compileSharedInlineShells($files, $entryPath, (new CompanionPluginPayload())->blockNamespace($artifact));
+            return $this->pages->compileSharedInlineShells($files, $entryPath, (new CompanionPluginPayload())->blockNamespace($artifact));
         } finally {
-            $this->glyphPayloadReader = $previousReader;
+            $this->assets->glyphPayloadReader = $previousReader;
         }
     }
 }

@@ -148,9 +148,8 @@ $cacheReader = new class($png, $garbageAvif) implements PayloadReader {
     }
 };
 $cacheCompiler = new ArtifactCompiler();
-(new ReflectionProperty(ArtifactCompiler::class, 'glyphPayloadReader'))->setValue($cacheCompiler, $cacheReader);
-$indexFiles = new ReflectionMethod(ArtifactCompiler::class, 'indexFiles');
-$glyphColorForFile = new ReflectionMethod(ArtifactCompiler::class, 'glyphColorForFile');
+$assets = (new ReflectionProperty($cacheCompiler, 'assets'))->getValue($cacheCompiler);
+$assets->glyphPayloadReader = $cacheReader;
 foreach (array(
     array($png, true, array('color' => '#ffffff', 'undecodable' => false)),
     array($garbageAvif, false, array('color' => '', 'undecodable' => true)),
@@ -165,8 +164,8 @@ foreach (array(
     }
     $readsBefore = $cacheReader->reads;
     foreach (array('first page', 'second page') as $page) {
-        $indexFiles->invoke($cacheCompiler, array($file));
-        $assert($expected === $glyphColorForFile->invoke($cacheCompiler, $file), 'cached glyph result is preserved on ' . $page);
+        $assets->indexFiles(array($file));
+        $assert($expected === $assets->glyphColorForFile($file), 'cached glyph result is preserved on ' . $page);
         $assert($readsBefore + 1 === $cacheReader->reads, 'a distinct glyph payload is read only once across pages');
     }
 }

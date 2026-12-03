@@ -2,7 +2,8 @@
 declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
-use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactFileIndex;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactStylesheets;
 
 // Already-projected author sheets isolate the compose budget from HTML lowering.
 // Every route carries the same subject, so a route dropping most of the rules
@@ -25,8 +26,8 @@ for ($sheet = 0; $sheet < 3; ++$sheet) {
     }
 }
 $diagnostics = array();
-$compose = new ReflectionMethod(ArtifactCompiler::class, 'applyAuthorStylesheetProjections');
-$output = $compose->invokeArgs(new ArtifactCompiler(), array($files, $projections, $primary, '', $markup, &$diagnostics));
+$stylesheets = new ArtifactStylesheets(new ArtifactFileIndex());
+$output = $stylesheets->applyAuthorStylesheetProjections($files, $projections, $primary, '', $markup, $diagnostics);
 
 // Trunk emits three shared sheets and four page copies per sheet. Pin paths,
 // order, and every CSS byte, independently of the early-stop diagnostic.

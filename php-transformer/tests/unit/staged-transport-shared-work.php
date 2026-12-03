@@ -9,7 +9,8 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\PayloadReader;
 $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
 };
-$get = static fn (ArtifactCompiler $compiler, string $name) => (new ReflectionProperty($compiler, $name))->getValue($compiler);
+$get = static fn (object $owner, string $name) => (new ReflectionProperty($owner, $name))->getValue($owner);
+$glyphInspections = static fn (ArtifactCompiler $compiler): int => $get($get($compiler, 'assets'), 'glyphColorInspectionCount');
 $reader = new class implements PayloadReader {
     public array $payloads = array();
     public function read(array $reference): string { return $this->payloads[$reference['id']]; }
@@ -33,7 +34,7 @@ $add('a.png', $png);
 $add('b.png', $png);
 $compiler = new ArtifactCompiler();
 $shared = $compiler->prepareShared($artifact, $reader);
-$assert(1 === $get($compiler, 'glyphColorInspectionCount'), 'Shared preparation inspects each raw image hash once.');
+$assert(1 === $glyphInspections($compiler), 'Shared preparation inspects each raw image hash once.');
 $assert(1 === count($shared['shared_reduction']['glyph_colors'] ?? array()), 'Portable shared reduction contains one glyph result per hash.');
 $before = $get($compiler, 'stagePartitionCount');
 $start = hrtime(true);
@@ -56,7 +57,7 @@ foreach ($plans as $id => $plan) {
     $receipts += $worker->compilePreparedPages($shared, array($plan), $reader);
 }
 $cachedMs = (hrtime(true) - $start) / 1e6;
-$assert(0 === $get($worker, 'glyphColorInspectionCount'), 'Separate worker reuses portable colours across multiple compilePreparedPages calls.');
+$assert(0 === $glyphInspections($worker), 'Separate worker reuses portable colours across multiple compilePreparedPages calls.');
 
 // Simulate a pre-extension v1 plan. It remains valid, and its worker must carry
 // the in-memory memo across calls. Rebind only transport identity for comparison.
@@ -89,7 +90,7 @@ foreach ($plans as $id => $plan) {
     $assert($receipt === $expected, 'Glyph cache does not change receipt content: ' . $id);
 }
 $legacyMs = (hrtime(true) - $start) / 1e6;
-$assert(1 === $get($legacyWorker, 'glyphColorInspectionCount'), 'Legacy-plan worker memo survives separate batch calls.');
+$assert(1 === $glyphInspections($legacyWorker), 'Legacy-plan worker memo survives separate batch calls.');
 // Emulate the old one-fresh-compiler-per-call behaviour for timing only.
 $start = hrtime(true);
 $legacyReceipts = array();

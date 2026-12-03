@@ -24,7 +24,8 @@ $prepare = static function (int $routes, bool $observations): array {
     $start = hrtime(true);
     $plan = $compiler->prepareShared(array('entrypoint' => 'page-0.html', 'files' => $files));
     $elapsed = (hrtime(true) - $start) / 1e6;
-    $count = (new ReflectionProperty($compiler, 'sharedShellCompilationCount'))->getValue($compiler);
+    $pages = (new ReflectionProperty($compiler, 'pages'))->getValue($compiler);
+    $count = (new ReflectionProperty($pages, 'sharedShellCompilationCount'))->getValue($pages);
     if (2 !== $count) throw new RuntimeException('Expected one shell compile per variant, got ' . $count);
     $shells = $plan['shared_reduction']['inline_shell_compilation']['artifacts'];
     if (2 !== count($shells)) throw new RuntimeException('Expected two shared header variants.');
