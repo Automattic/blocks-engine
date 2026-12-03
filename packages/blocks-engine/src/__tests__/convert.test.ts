@@ -138,6 +138,17 @@ describe('main entry convert', () => {
 });
 
 describe('/wp convert', () => {
+  it.each(['notice x} --> sample', 'callout a&b "sample" <>'])(
+    'round-trips callout classes through one group delimiter: %s',
+    (className) => {
+      const sourceClass = className.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const markup = wpConvert(`<div class="${sourceClass}"><p>Note</p></div>`, { url: 'https://x.test/' });
+      const attrs = /^<!-- wp:group (\{.*\}) -->/m.exec(markup)?.[1];
+      expect(attrs).not.toMatch(/[<>&]|--/);
+      expect(JSON.parse(attrs!).className).toBe(className);
+      expect(markup.match(/<!-- wp:group /g)).toHaveLength(1);
+    },
+  );
   it('composes the original source when rawConvert leaves html residue, then canonicalizes', () => {
     const composeFixture = fixture('compose.sample-callout-div') as Fixture & { expected: string };
     expect(wpConvert(composeFixture.input, { url: 'https://x.test/' })).toBe(

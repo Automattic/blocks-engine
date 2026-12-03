@@ -1,5 +1,6 @@
 import * as cheerio from 'cheerio';
 import { escapeHtmlAttr } from '../escape.js';
+import { serializeBlockAttrs } from '../serialize.js';
 import type { WorkerPool } from '../pool/types.js';
 import { buildFallbackDiagnostic } from './fallback-diagnostic.js';
 import { jetpackFormMaterializer, type FormMaterializer } from './form-blocks.js';
@@ -88,10 +89,6 @@ function dedupe(values: string[]): string[] {
   return [...new Set(values.filter(Boolean))];
 }
 
-function jsonAttrs(attrs: Record<string, unknown>): string {
-  return JSON.stringify(attrs).replace(/--/g, '\\u002d\\u002d');
-}
-
 function classTokens(value: string | undefined): string[] {
   return value ? value.split(/\s+/).filter(Boolean) : [];
 }
@@ -142,8 +139,8 @@ function mergeSectionOpenTagIdentity(openTag: string, anchor: string | undefined
   if (anchor) {
     const id = escapeHtmlAttr(anchor);
     out = /\sid="[^"]*"/.test(out)
-      ? out.replace(/\sid="[^"]*"/, ` id="${id}"`)
-      : out.replace(/^<section\b/, `<section id="${id}"`);
+      ? out.replace(/\sid="[^"]*"/, () => ` id="${id}"`)
+      : out.replace(/^<section\b/, () => `<section id="${id}"`);
   }
   if (sourceClasses.length > 0) {
     out = /\bclass="([^"]*)"/.test(out)
@@ -151,7 +148,7 @@ function mergeSectionOpenTagIdentity(openTag: string, anchor: string | undefined
           const merged = dedupe([...classTokens(value), ...sourceClasses]);
           return `class="${escapeHtmlAttr(merged.join(' '))}"`;
         })
-      : out.replace(/^<section\b/, `<section class="${escapeHtmlAttr(sourceClasses.join(' '))}"`);
+      : out.replace(/^<section\b/, () => `<section class="${escapeHtmlAttr(sourceClasses.join(' '))}"`);
   }
   return out;
 }
@@ -182,7 +179,7 @@ function preserveNativePlaceholderSourceIdentity(markup: string, section: Sectio
   ]).join(' ');
   const nextAttrs = orderGroupAttrsWithIdentity(attrs, identity.anchor, className || undefined);
   const nextOpenTag = mergeSectionOpenTagIdentity(groupMatch[4], identity.anchor, identity.classes);
-  return markup.replace(groupMatch[0], `${groupMatch[1]}${jsonAttrs(nextAttrs)}${groupMatch[3]}${nextOpenTag}`);
+  return markup.replace(groupMatch[0], () => `${groupMatch[1]}${serializeBlockAttrs(nextAttrs)}${groupMatch[3]}${nextOpenTag}`);
 }
 
 function nativeCapturedContent(section: SectionSpec): CapturedSectionContent {
