@@ -154,20 +154,20 @@ array_walk_recursive($utf8FragmentReceipts, static function (mixed $value, int|s
 $assert(array() !== $utf8Fragments && array() === array_filter($utf8Fragments, static fn (mixed $fragment): bool => !is_string($fragment) || 1 !== preg_match('//u', $fragment) || strlen($fragment) > 503), 'Truncated source fragments stay within the 500-byte diagnostic bound at a UTF-8 character boundary.');
 $assert(in_array(502, array_map('strlen', $utf8Fragments), true), 'The UTF-8 source fragment fixture places a multibyte character across the 500-byte truncation boundary.');
 $assert(is_string(json_encode($utf8FragmentReceipts)), 'Compiled page receipts with truncated multibyte source fragments serialize.');
-$largeOptions = '';
-$largeOptionValue = str_repeat('choice-', 16);
-for ($index = 0; $index < 6400; ++$index) $largeOptions .= '<option value="' . $largeOptionValue . '">' . $largeOptionValue . '</option>';
+// A handful of long choices crosses the same byte limit without thousands of DOM nodes.
+$largeOptionCount = 4;
+$largeOptionValue = str_repeat('choice-', 25000);
+$largeOptions = str_repeat('<option value="' . $largeOptionValue . '">' . $largeOptionValue . '</option>', $largeOptionCount);
 $largeFormsArtifact = array('entrypoint' => 'index.html', 'compiler_limits' => array('max_total_bytes' => 10485760), 'files' => array(
     'a.html' => '<main><form method="post" id="first"><select name="first">' . $largeOptions . '</select><button type="submit">Submit</button></form></main>',
     'index.html' => '<main><form method="post" id="second"><select name="second">' . $largeOptions . '</select><button type="submit">Submit</button></form></main>',
 ));
-$largeFormsWhole = $compiler->compile($largeFormsArtifact)->toArray();
 $largeFormsShared = json_decode(json_encode($compiler->prepareShared($largeFormsArtifact), JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
 $largeFormsPages = json_decode(json_encode($compiler->preparePages($largeFormsArtifact, $largeFormsShared), JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
 $largeFormsReceipts = json_decode(json_encode($compiler->compilePreparedPages($largeFormsShared, $largeFormsPages), JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
 $largeFormsStaged = $compiler->compose($largeFormsShared, array_reverse($largeFormsReceipts))->toArray();
 $unbudgetedForms = array();
-foreach ($largeFormsWhole['fallbacks'] ?? array() as $fallback) {
+foreach ($largeFormsStaged['fallbacks'] ?? array() as $fallback) {
     if ('html_form_fallback' !== ($fallback['diagnostic_code'] ?? null) || !is_array($fallback['controls'] ?? null)) continue;
     $sourcePath = is_string($fallback['source'] ?? null) ? $fallback['source'] : 'index.html';
     $selector = is_string($fallback['selector'] ?? null) ? $fallback['selector'] : '';
@@ -186,20 +186,21 @@ $largeFormRecords = array_values(array_filter($largeFormsPlan['runtime_entity_re
 $largeFormsResolved = (new WordPressSitePlanResolver())->resolve($largeFormsPlan, array('theme_uri' => 'https://example.test/theme'));
 $resolvedLargeForms = $largeFormsResolved['runtime_entity_resolution'][0]['entities'] ?? array();
 $assert(1 === count($largeFormsDeclarations) && RuntimeEntityManifest::SCHEMA === ($largeFormsDeclarations[0]['payload']['schema'] ?? null) && strlen(RuntimeDeclarations::canonicalJson($largeFormsDeclarations[0]['payload'] ?? null)) <= RuntimeDeclarations::MAX_TOTAL_DECLARATION_BYTES && 2 === count($largeFormRecords) && 2 === count($resolvedLargeForms), 'JSON shared, page, and receipt checkpoints retain a bounded content-addressed forms manifest while the production resolver expands every entity.');
-$assert(6400 === count($resolvedLargeForms[0]['controls'][0]['options'] ?? array()) && isset($resolvedLargeForms[0]['control_topology'], $resolvedLargeForms[0]['layout_graph'], $resolvedLargeForms[0]['presentation_graph'], $resolvedLargeForms[0]['bindings'][0]['search_block_markup']) && 6400 === count($resolvedLargeForms[1]['controls'][0]['options'] ?? array()), 'The manifest resolver materializes every source form with controls, layout and presentation graphs, bindings, and source identity intact.');
+$assert($largeOptionCount === count($resolvedLargeForms[0]['controls'][0]['options'] ?? array()) && isset($resolvedLargeForms[0]['control_topology'], $resolvedLargeForms[0]['layout_graph'], $resolvedLargeForms[0]['presentation_graph'], $resolvedLargeForms[0]['bindings'][0]['search_block_markup']) && $largeOptionCount === count($resolvedLargeForms[1]['controls'][0]['options'] ?? array()), 'The manifest resolver materializes every source form with controls, layout and presentation graphs, bindings, and source identity intact.');
 $assert(!array_filter($largeFormsStaged['diagnostics'] ?? array(), static fn(array $diagnostic): bool => 'runtime_declarations_forms_budgeted' === ($diagnostic['code'] ?? null)), 'Oversized generated forms no longer emit a lossy budget omission diagnostic.');
 $tamperedManifestPlan = $largeFormsPlan; $tamperedManifestPlan['runtime_entity_records'][(int) array_key_first(array_filter($largeFormsPlan['runtime_entity_records'], static fn(array $record): bool => isset($record['entity'])))]['entity']['controls'][0]['options'][0]['label'] = 'forged';
 $throws(static fn() => WordPressSitePlan::assertValid($tamperedManifestPlan), 'Canonical WordPress plan validation rejects a content-addressed runtime record whose entity no longer matches its hash.');
 $throws(static fn() => RuntimeEntityManifest::fromEntities('generic/forms/v1', array(array('value' => str_repeat('x', RuntimeDeclarations::MAX_PAYLOAD_BYTES)))), 'Runtime entity manifests reject a single entity record that exceeds the 5 MiB payload cap.');
-// A many-page collection can fit at compiler intake as entity records, then
-// exceed the declaration cap when composition projects final binding anchors.
+// Distinct page bindings share one anchor record. Two copies of the
+// markup in the inline payload cross the cap; one stored copy fits.
+$largeAnchor = str_repeat('x', intdiv(RuntimeDeclarations::MAX_PAYLOAD_BYTES, 2));
 $siteEntities = array();
-for ($index = 0; $index < 74; ++$index) $siteEntities[] = array('source_path' => 'page-' . $index . '.html', 'bindings' => array(array('source_path' => 'page-' . $index . '.html', 'search_block_markup' => str_repeat('x', 72000), 'occurrence' => 1)));
+foreach (array('page-a.html', 'page-b.html') as $path) $siteEntities[] = array('source_path' => $path, 'bindings' => array(array('source_path' => $path, 'search_block_markup' => $largeAnchor, 'occurrence' => 1)));
 $siteDeclaration = array(array('kind' => 'entity_collection', 'type' => 'forms', 'source_path' => 'index.html', 'payload' => array('schema' => 'generic/forms/v1', 'entities' => $siteEntities)));
-$throws(static fn() => RuntimeDeclarations::normalizeList($siteDeclaration), 'The projected 74-page forms collection reproduces the pre-factoring 5 MiB rejection.');
+$throws(static fn() => RuntimeDeclarations::normalizeList($siteDeclaration), 'The projected multi-page forms collection reproduces the pre-factoring 5 MiB rejection.');
 $composingDeclarations = RuntimeDeclarations::normalizeForComposition($siteDeclaration);
 $siteFactor = RuntimeDeclarations::factor($composingDeclarations);
-$assert(array() === $siteFactor['records'] && RuntimeEntityManifest::SCHEMA === ($siteFactor['declarations'][0]['payload']['schema'] ?? null) && 74 === count(array_filter($siteFactor['entity_records'], static fn(array $record): bool => isset($record['entity']))) && 1 === count(array_filter($siteFactor['entity_records'], static fn(array $record): bool => isset($record['anchor']))) && RuntimeDeclarations::canonicalJson($siteEntities) === RuntimeDeclarations::canonicalJson(RuntimeEntityManifest::resolve($siteFactor['declarations'][0]['payload'], $siteFactor['entity_records'])), 'Composition retains all 74 entity bindings as a content-addressed entity manifest without changing their content or order.');
+$assert(array() === $siteFactor['records'] && RuntimeEntityManifest::SCHEMA === ($siteFactor['declarations'][0]['payload']['schema'] ?? null) && 2 === count(array_filter($siteFactor['entity_records'], static fn(array $record): bool => isset($record['entity']))) && 1 === count(array_filter($siteFactor['entity_records'], static fn(array $record): bool => isset($record['anchor']))) && RuntimeDeclarations::canonicalJson($siteEntities) === RuntimeDeclarations::canonicalJson(RuntimeEntityManifest::resolve($siteFactor['declarations'][0]['payload'], $siteFactor['entity_records'])), 'Composition retains both entity bindings as a content-addressed entity manifest without changing their content or order.');
 $assert(strlen(RuntimeDeclarations::canonicalJson($siteFactor['declarations'][0]['payload'])) <= RuntimeDeclarations::MAX_PAYLOAD_BYTES, 'The published declaration remains within the public 5 MiB payload limit.');
 $tamperedRuntimeRecord = $largeFormsPlan;
 $tamperedRuntimeRecord['runtime_declarations'] = $siteFactor['declarations'];
@@ -217,8 +218,9 @@ $rootAssetStaged = $compiler->compose($rootAssetShared, array($rootAssetReceipt)
 $rootAssetPlan = $rootAssetStaged['source_reports']['wordpress_site_plan'] ?? array();
 $rootAssetSources = array_column($rootAssetPlan['assets'] ?? array(), 'source_path');
 $assert(array() !== $rootAssetPlan && !isset($rootAssetStaged['source_reports']['wordpress_site_plan_diagnostics']) && in_array($rootAssetPath, $rootAssetSources, true), 'Staged compilation resolves percent-encoded site-root srcset references to shared assets beneath the entrypoint root.');
+$pageCount = 4; // Two worker batches, each with more than one page.
 $manyPages = array();
-for ($index = 0; $index < 50; ++$index) {
+for ($index = 0; $index < $pageCount; ++$index) {
     $path = sprintf('pages/page-%02d.html', $index);
     $manyPages[] = array('path' => $path, 'content' => '<link rel="stylesheet" href="../assets/site.css"><main class="page"><h1>Page ' . $index . '</h1><p>Page-local content ' . str_repeat((string) $index, 8) . '</p></main>');
 }
@@ -226,20 +228,20 @@ $manyPages[0]['path'] = 'index.html';
 $manyPages[0]['content'] = '<link rel="stylesheet" href="assets/site.css"><main class="page"><h1>Page 0</h1><p>Page-local content</p></main>';
 $manyArtifact = array('entrypoints' => array('index.html'), 'files' => array_merge(array(array('path' => 'assets/site.css', 'content' => '.page{color:#123;margin:1rem}', 'metadata' => array('compilation' => array('scope' => 'shared')))), $manyPages));
 $manyShared = $compiler->prepareShared($manyArtifact);
-$assert(50 === count($manyShared['analysis']['page_ids'] ?? array()) && 'assets/site.css' === ($manyShared['analysis']['stylesheets'][0]['path'] ?? null), 'Shared preparation persists immutable stylesheet and source analysis for all page receipts.');
+$assert($pageCount === count($manyShared['analysis']['page_ids'] ?? array()) && 'assets/site.css' === ($manyShared['analysis']['stylesheets'][0]['path'] ?? null), 'Shared preparation persists immutable stylesheet and source analysis for all page receipts.');
 $manyInline = $compiler->compile($manyArtifact)->toArray();
 $serializedShared = json_decode(json_encode($manyShared, JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
 $preparedPages = $compiler->preparePages($manyArtifact, $manyShared);
-$assert(50 === count($preparedPages), 'Batch preparation emits every page plan from one bounded whole-artifact partition.');
+$assert($pageCount === count($preparedPages), 'Batch preparation emits every page plan from one bounded whole-artifact partition.');
 $serializedPages = json_decode(json_encode($preparedPages, JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
 // Resume from serialized plans in fresh workers. Page compilation receives no
-// source artifact, so a worker cannot normalize or retain all fifty pages.
+// source artifact, so a worker cannot normalize or retain all pages.
 $manyReceipts = array();
 $initialWorker = new ArtifactCompiler();
-$manyReceipts = array_values($initialWorker->compilePreparedPages($serializedShared, array_slice($serializedPages, 0, 25, true)));
+$manyReceipts = array_values($initialWorker->compilePreparedPages($serializedShared, array_slice($serializedPages, 0, 2, true)));
 unset($initialWorker, $manyArtifact, $preparedPages);
 $resumedWorker = new ArtifactCompiler();
-$manyReceipts = array_merge($manyReceipts, array_values($resumedWorker->compilePreparedPages($serializedShared, array_slice($serializedPages, 25, null, true))));
+$manyReceipts = array_merge($manyReceipts, array_values($resumedWorker->compilePreparedPages($serializedShared, array_slice($serializedPages, 2, null, true))));
 $serializedReceipts = json_decode(json_encode($manyReceipts, JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
 $expandedReceipts = $serializedReceipts;
 foreach ($expandedReceipts as &$expandedReceipt) {
@@ -249,7 +251,7 @@ foreach ($expandedReceipts as &$expandedReceipt) {
 unset($expandedReceipt);
 $compactReceiptBytes = strlen(json_encode($serializedReceipts, JSON_THROW_ON_ERROR));
 $expandedReceiptBytes = strlen(json_encode($expandedReceipts, JSON_THROW_ON_ERROR));
-$assert($compactReceiptBytes < $expandedReceiptBytes, sprintf('Fifty compact receipts serialize fewer bytes than equivalent duplicate terminal payloads (%d compact bytes versus %d expanded bytes).', $compactReceiptBytes, $expandedReceiptBytes));
+$assert($compactReceiptBytes < $expandedReceiptBytes, sprintf('Compact receipts serialize fewer bytes than equivalent duplicate terminal payloads (%d compact bytes versus %d expanded bytes).', $compactReceiptBytes, $expandedReceiptBytes));
 $terminalWorker = new ArtifactCompiler();
 $manyStaged = $terminalWorker->compose($serializedShared, array_reverse($serializedReceipts))->toArray();
 $canonical = static function (mixed $value) use (&$canonical): mixed {
@@ -260,11 +262,11 @@ $canonical = static function (mixed $value) use (&$canonical): mixed {
 };
 $assert(0 === ($manyStaged['metrics']['html_document_transform_count'] ?? null), 'Terminal aggregation performs no HTML document transformations after independently serialized page receipts are complete.');
 $assert(0 === ($manyStaged['metrics']['normalization_count'] ?? null) && 0 === ($manyStaged['metrics']['analysis_count'] ?? null) && 0 === ($serializedReceipts[0]['work']['normalization_count'] ?? null) && 3 === ($serializedReceipts[0]['work']['analysis_count'] ?? null), 'Prepared pages are not normalized again by receipt workers, and terminal aggregation performs no normalization or raw analysis.');
-$assert(50 === ($manyInline['metrics']['html_document_transform_count'] ?? null), 'Inline compilation performs bounded work once per page document.');
-$assert($canonical($manyInline['source_reports']['wordpress_site_plan'] ?? array()) === $canonical($manyStaged['source_reports']['wordpress_site_plan'] ?? array()) && $canonical($manyInline['diagnostics'] ?? array()) === $canonical($manyStaged['diagnostics'] ?? array()), 'Fifty-page arbitrary-order resume preserves canonical WordPress plans and diagnostics after observational fields are excluded.');
-$assert($canonical($manyInline) === $canonical($manyStaged), 'Fifty-page arbitrary-order resume preserves the complete canonical transformer result after observational fields are excluded.');
+$assert($pageCount === ($manyInline['metrics']['html_document_transform_count'] ?? null), 'Inline compilation performs bounded work once per page document.');
+$assert($canonical($manyInline['source_reports']['wordpress_site_plan'] ?? array()) === $canonical($manyStaged['source_reports']['wordpress_site_plan'] ?? array()) && $canonical($manyInline['diagnostics'] ?? array()) === $canonical($manyStaged['diagnostics'] ?? array()), 'Arbitrary-order resume preserves canonical WordPress plans and diagnostics after observational fields are excluded.');
+$assert($canonical($manyInline) === $canonical($manyStaged), 'Arbitrary-order resume preserves the complete canonical transformer result after observational fields are excluded.');
 $manyPageComponent = current(array_filter($manyStaged['components'], static fn(array $component): bool => 'page' === ($component['name'] ?? null)));
-$assert(50 === ($manyPageComponent['occurrences'] ?? null), 'A class occurring once per page is qualified from the globally summed uncapped component facts.');
+$assert($pageCount === ($manyPageComponent['occurrences'] ?? null), 'A class occurring once per page is qualified from the globally summed uncapped component facts.');
 $largeReceiptArtifact = array('entrypoint' => 'index.html', 'files' => array(array('path' => 'index.html', 'content' => '<main><p>' . str_repeat('receipt-payload ', 32768) . '</p></main>')));
 $largeReceiptShared = $compiler->prepareShared($largeReceiptArtifact);
 $largeReceipt = $compiler->compilePage($largeReceiptArtifact, $largeReceiptShared, 'index.html');
@@ -583,27 +585,27 @@ $sameCompiler->compile($artifact);
 $sameInstanceTerminal = $sameCompiler->compose($shared, array_reverse($compiledPages))->toArray();
 $assert(0 === ($sameInstanceTerminal['metrics']['html_document_transform_count'] ?? null) && 0 === ($sameInstanceTerminal['metrics']['normalization_count'] ?? null) && 0 === ($sameInstanceTerminal['metrics']['analysis_count'] ?? null), 'Compose resets inherited process-observability counters after prior compiler work.');
 
-$fiftyReferencePayloads = array('shared-css' => '.page{color:#123}');
-$fiftyReferenceFiles = array(array('path' => 'assets/site.css', 'payload_reference' => array('schema' => 'blocks-engine/payload-reference/v1', 'id' => 'shared-css', 'bytes' => strlen($fiftyReferencePayloads['shared-css']), 'sha256' => hash('sha256', $fiftyReferencePayloads['shared-css'])), 'metadata' => array('compilation' => array('scope' => 'shared'))));
-for ($index = 0; $index < 50; ++$index) {
+$multiPageReferencePayloads = array('shared-css' => '.page{color:#123}');
+$multiPageReferenceFiles = array(array('path' => 'assets/site.css', 'payload_reference' => array('schema' => 'blocks-engine/payload-reference/v1', 'id' => 'shared-css', 'bytes' => strlen($multiPageReferencePayloads['shared-css']), 'sha256' => hash('sha256', $multiPageReferencePayloads['shared-css'])), 'metadata' => array('compilation' => array('scope' => 'shared'))));
+for ($index = 0; $index < $pageCount; ++$index) {
     $path = sprintf('pages/page-%02d.html', $index);
     $content = '<link rel="stylesheet" href="../assets/site.css"><main class="page">Page ' . $index . '</main>';
     $id = 'page-' . $index;
-    $fiftyReferencePayloads[$id] = $content;
-    $fiftyReferenceFiles[] = array('path' => $path, 'payload_reference' => array('schema' => 'blocks-engine/payload-reference/v1', 'id' => $id, 'bytes' => strlen($content), 'sha256' => hash('sha256', $content)));
+    $multiPageReferencePayloads[$id] = $content;
+    $multiPageReferenceFiles[] = array('path' => $path, 'payload_reference' => array('schema' => 'blocks-engine/payload-reference/v1', 'id' => $id, 'bytes' => strlen($content), 'sha256' => hash('sha256', $content)));
 }
-$fiftyReferenceFiles[1]['path'] = 'index.html';
-$fiftyReferenceArtifact = array('entrypoint' => 'index.html', 'files' => $fiftyReferenceFiles);
-$boundedReader = new class($fiftyReferencePayloads) implements PayloadReader { public array $reads = array(); public function __construct(private array $payloads) {} public function read(array $reference): string { $this->reads[] = $reference['id']; return $this->payloads[$reference['id']] ?? throw new InvalidArgumentException('missing'); } };
-$fiftyShared = (new ArtifactCompiler())->prepareShared($fiftyReferenceArtifact, $boundedReader);
+$multiPageReferenceFiles[1]['path'] = 'index.html';
+$multiPageReferenceArtifact = array('entrypoint' => 'index.html', 'files' => $multiPageReferenceFiles);
+$boundedReader = new class($multiPageReferencePayloads) implements PayloadReader { public array $reads = array(); public function __construct(private array $payloads) {} public function read(array $reference): string { $this->reads[] = $reference['id']; return $this->payloads[$reference['id']] ?? throw new InvalidArgumentException('missing'); } };
+$multiPageShared = (new ArtifactCompiler())->prepareShared($multiPageReferenceArtifact, $boundedReader);
 $boundedReader->reads = array();
-$selectedPlan = (new ArtifactCompiler())->preparePage($fiftyReferenceArtifact, $fiftyShared, 'pages/page-24.html', $boundedReader);
-$assert(array('shared-css', 'page-24') === $boundedReader->reads, 'A 50-page reference-backed page preparation reads only its selected page plus bounded shared inputs.');
+$selectedPlan = (new ArtifactCompiler())->preparePage($multiPageReferenceArtifact, $multiPageShared, 'pages/page-02.html', $boundedReader);
+$assert(array('shared-css', 'page-2') === $boundedReader->reads, 'A multi-page reference-backed page preparation reads only its selected page plus bounded shared inputs.');
 $boundedReader->reads = array();
-$selectedReceipt = (new ArtifactCompiler())->compilePreparedPage($fiftyShared, $selectedPlan, $boundedReader);
-$assert(array('page-24') === $boundedReader->reads, 'A reference-backed page worker reads only its selected page after shared catalog preparation.');
+$selectedReceipt = (new ArtifactCompiler())->compilePreparedPage($multiPageShared, $selectedPlan, $boundedReader);
+$assert(array('page-2') === $boundedReader->reads, 'A reference-backed page worker reads only its selected page after shared catalog preparation.');
 $terminalNoRead = new class implements PayloadReader { public int $reads = 0; public function read(array $reference): string { ++$this->reads; throw new InvalidArgumentException('terminal read'); } };
-$throws(static fn() => (new ArtifactCompiler())->compose($fiftyShared, array($selectedReceipt), $terminalNoRead), 'Incomplete 50-page receipt composition fails before terminal payload access.');
+$throws(static fn() => (new ArtifactCompiler())->compose($multiPageShared, array($selectedReceipt), $terminalNoRead), 'Incomplete multi-page receipt composition fails before terminal payload access.');
 $assert(0 === $terminalNoRead->reads, 'Incomplete terminal composition performs zero payload reads.');
 $oversizedReads = new class implements PayloadReader { public int $reads = 0; public function read(array $reference): string { ++$this->reads; return ''; } };
 $oversizedReference = array('entrypoint' => 'index.html', 'files' => array(array('path' => 'index.html', 'payload_reference' => array('schema' => 'blocks-engine/payload-reference/v1', 'id' => 'oversized', 'bytes' => ArtifactNormalizer::DEFAULT_MAX_FILE_BYTES + 1, 'sha256' => hash('sha256', 'oversized')))));
@@ -637,4 +639,4 @@ $deepMediaStaged = $deepMediaCompiler->compose($deepMediaShared, array_reverse($
 $assert('passed' === ($deepMediaWhole['source_reports']['editability_policy']['status'] ?? null), 'Depth-44 SVG and depth-39 custom media routes satisfy editability policy without a nesting cap.');
 $assert($canonical($deepMediaWhole) === $canonical($deepMediaStaged), 'Deep media wrapper coalescing preserves direct and staged canonical equivalence.');
 
-fwrite(STDOUT, sprintf("Staged artifact compilation contract passed (50-page receipts: %d compact / %d expanded bytes; large receipt: %d compact / %d expanded bytes)\n", $compactReceiptBytes, $expandedReceiptBytes, $largeCompactBytes, $largeExpandedBytes));
+fwrite(STDOUT, sprintf("Staged artifact compilation contract passed (multi-page receipts: %d compact / %d expanded bytes; large receipt: %d compact / %d expanded bytes)\n", $compactReceiptBytes, $expandedReceiptBytes, $largeCompactBytes, $largeExpandedBytes));
