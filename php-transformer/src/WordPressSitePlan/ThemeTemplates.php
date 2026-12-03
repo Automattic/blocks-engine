@@ -353,9 +353,11 @@ final class ThemeTemplates
         if ( array() !== $pages && $separateAuthoredPage && ($authoredMarkup = $markup('page', true)) !== $markup('page') ) $templates[] = $make(self::AUTHORED_PAGE, 'templates/' . self::AUTHORED_PAGE . '.html', $authoredMarkup);
         // Without captured posts, single.html only renders content authored
         // after the import: its title over its content, as the new-page
-        // template already does. One template serves both, so editing it
-        // restyles new posts and pages alike (ThemeBootstrap selects it).
-        if (self::authoredPageShowsTitle($templates) && !$hasCapturedPosts && !$hasCommentForm && !isset($documentChrome['single']) && (!isset($frames['single']) || array() === $frames['single']['shells'])) {
+        // template already does. An inherited lifecycle frame is not a
+        // captured post layout: the shared template can use the page frame
+        // for both content types, but must not leave a framed site bare.
+        $keepsShellFrame = empty($frames['single']['shells']) || !empty($frames['page']['shells']);
+        if (self::authoredPageShowsTitle($templates) && !$hasCapturedPosts && !$hasCommentForm && !isset($documentChrome['single']) && $keepsShellFrame) {
             $templates = array_values(array_filter($templates, static fn(array $template): bool => 'single' !== $template['slug']));
         }
         foreach ( $pages as $page ) if ( ! empty($page['entrypoint']) ) { $templates[] = $make('front-page', 'templates/front-page.html', $markup('front-page')); break; }
