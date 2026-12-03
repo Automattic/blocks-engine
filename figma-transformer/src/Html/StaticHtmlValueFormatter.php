@@ -73,4 +73,9 @@ final class StaticHtmlValueFormatter
 
         return max(0, min(255, (int) round($channel)));
     }
+
+    public function sanitizeText(string $text): string
+    {
+        return htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
 }

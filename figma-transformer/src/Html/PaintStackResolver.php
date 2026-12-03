@@ -400,7 +400,7 @@ final class PaintStackResolver
      * @param array<string, mixed> $paint
      * @return array{x: float, y: float, width: float, height: float}|null
      */
-    private function imagePaintCropRect(array $paint): ?array
+    public function imagePaintCropRect(array $paint): ?array
     {
         $cropRect = $paint['cropRect'] ?? null;
         if ( ! is_array($cropRect) ) {

@@ -1304,6 +1304,27 @@ function blocks_engine_figma_transformer_run_visual_node_map_contract(callable $
     $assert(str_contains($reusedSingleHtml, 'data-page-path="single.html"') && null === blocks_engine_figma_transformer_contract_find_visual_node_in_map($reusedSinglePage['source_report']['visual_node_map'] ?? array(), 'reuse:home'), 'visual-map-emitter-reuse-clears-prior-site-page-state');
     $assert(! isset($reusedSingleDiagnostics['decision_traces']['reason_counts']['non_renderable_unsupported_vector_suppressed']), 'visual-map-emitter-reuse-clears-prior-decision-traces');
 
+    $isolatedClone = clone $reusedEmitter;
+    $outerEmission = $reusedEmitter->emit(array(
+        'assets' => array('clone-test' => array('mime_type' => 'image/png')),
+        'nodes' => array(array(
+            'id' => 'reuse:outer',
+            'type' => 'RECTANGLE',
+            'box' => array('width' => 320, 'height' => 160),
+            'figma_paints' => array('fills' => array(array('type' => 'IMAGE', 'imageRef' => 'clone-test'))),
+        )),
+    ), array(
+        'static_site_page_path' => 'outer.html',
+        'archive_asset_content_resolver' => static function () use ($isolatedClone, $assert): array {
+            $innerEmission = $isolatedClone->emit(array(
+                'nodes' => array(array('id' => 'reuse:inner', 'type' => 'FRAME', 'name' => 'Inner', 'width' => 320, 'height' => 160)),
+            ));
+            $assert(str_contains(blocks_engine_figma_transformer_contract_file_content($innerEmission, 'index.html'), 'data-figma-node-id="reuse:inner"'), 'cloned-emitter-renders-own-nodes');
+            return array('content' => 'image bytes');
+        },
+    ));
+    $assert('image bytes' === blocks_engine_figma_transformer_contract_file_content($outerEmission, 'assets/clone-test.png'), 'cloned-emitter-does-not-replace-original-asset-registry');
+
     $inlineSite = (new \Automattic\BlocksEngine\FigmaTransformer\Html\StaticHtmlEmitter())->emitSite(array(
         'name' => 'Inline diagnostics site',
         'nodes' => array(array('id' => 'inline:home', 'type' => 'FRAME', 'name' => 'Inline home', 'width' => 320, 'height' => 160)),

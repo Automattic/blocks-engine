@@ -64,7 +64,7 @@ final class StaticHtmlCssRuleSet
     public function negativeAutoLayoutSpacingRules(string $className, array $node): array
     {
         $layout = is_array($node['layout'] ?? null) ? $node['layout'] : array();
-        if ( 'flex' !== ($layout['display'] ?? null) || ! $this->isFiniteNumeric($layout['item_spacing'] ?? null) || (float) $layout['item_spacing'] >= 0.0 ) {
+        if ( 'flex' !== ($layout['display'] ?? null) || ! self::isFiniteNumeric($layout['item_spacing'] ?? null) || (float) $layout['item_spacing'] >= 0.0 ) {
             return array();
         }
 
@@ -192,7 +192,7 @@ final class StaticHtmlCssRuleSet
         return '' === $slug ? 'node' : $slug;
     }
 
-    private function isFiniteNumeric(mixed $value): bool
+    public static function isFiniteNumeric(mixed $value): bool
     {
         return is_numeric($value) && is_finite((float) $value);
     }

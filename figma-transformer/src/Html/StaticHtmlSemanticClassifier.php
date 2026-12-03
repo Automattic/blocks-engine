@@ -865,16 +865,11 @@ final class StaticHtmlSemanticClassifier
         }
 
         $parentName = strtolower((string) ($parentNode['name'] ?? ''));
-        if ( $this->isMenuItemName($parentName) ) {
+        if ( StaticHtmlNodeInspector::isMenuItemName($parentName) ) {
             return true;
         }
 
-        return (str_contains($parentName, 'nav') || str_contains($parentName, 'menu')) && ! $this->isMenuItemName($parentName);
-    }
-
-    private function isMenuItemName(string $lowerName): bool
-    {
-        return 1 === preg_match('/\b(menu|nav(?:igation)?)\s*item\b|\bitem\s*(menu|nav(?:igation)?)\b/', $lowerName);
+        return (str_contains($parentName, 'nav') || str_contains($parentName, 'menu')) && ! StaticHtmlNodeInspector::isMenuItemName($parentName);
     }
 
     /**
