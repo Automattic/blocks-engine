@@ -73,22 +73,24 @@ final class AbsentCarrierSelectors
      * The stylesheet without selector arms that require a class `$pattern`
      * matches (see {@see live()}); a rule left with no arm is dropped.
      * `$pattern` is a regex, or a predicate over selector text for class
-     * sets too large to compile into one regex.
+     * sets too large to compile into one regex. Route copies can also
+     * trim zero-weight exclusions using that same absence proof.
      *
      * @param string|\Closure(string):bool $pattern
      */
-    public static function withoutArmsRequiring(string $css, string|\Closure $pattern): string
+    public static function withoutArmsRequiring(string $css, string|\Closure $pattern, bool $compactGuards = false): string
     {
         if (!self::requires($pattern, $css)) return $css;
         return (new CssStylesheetTransformer())->transformStyleRules(
             $css,
-            static function (string $prelude, string $body) use ($pattern): string {
+            static function (string $prelude, string $body) use ($pattern, $compactGuards): string {
                 if (!self::requires($pattern, $prelude)) return $prelude . '{' . $body . '}';
                 $arms = CssStylesheetTransformer::splitSelectorList($prelude);
                 if (null === $arms) return $prelude . '{' . $body . '}';
                 $kept = array();
                 foreach ($arms as $arm) {
-                    $live = self::live(trim($arm), $pattern);
+                    $required = '';
+                    $live = self::live(trim($arm), $pattern, $required, $compactGuards);
                     if (null !== $live) $kept[] = $live;
                 }
                 if (array() === $kept) return '';
@@ -109,12 +111,13 @@ final class AbsentCarrierSelectors
      *
      * @param string|\Closure(string):bool $pattern
      */
-    private static function live(string $selector, string|\Closure $pattern, string &$requiredOut = ''): ?string
+    private static function live(string $selector, string|\Closure $pattern, string &$requiredOut = '', bool $compactGuards = false): ?string
     {
         $live = '';
         $required = '';
         // An unreadable selector requires nothing it can be pruned for.
         $requiredOut = '';
+        $compactGuards = $compactGuards && !str_contains($selector, '/*');
         $length = strlen($selector);
         for ($i = 0; $i < $length; ++$i) {
             $char = $selector[$i];
@@ -150,6 +153,13 @@ final class AbsentCarrierSelectors
             $group = substr($selector, $i, $end - $i);
             $i = $end - 1;
             $name = strtolower($match[1]);
+            if ($compactGuards) {
+                $guard = self::withoutAbsentGuardClasses($group, $pattern);
+                if ($guard !== $group) {
+                    $live .= $guard;
+                    continue;
+                }
+            }
             $alternatives = in_array($name, self::REQUIRED_ARGUMENT, true) ? CssStylesheetTransformer::splitSelectorList(substr($selector, $open, $end - 1 - $open)) : null;
             if (null === $alternatives || array() === $alternatives) {
                 $live .= $group;
@@ -159,7 +169,7 @@ final class AbsentCarrierSelectors
             $alive = $aliveRequired = array();
             $alternativeRequired = '';
             foreach ($alternatives as $alternative) {
-                $kept = self::live($alternative, $pattern, $alternativeRequired);
+                $kept = self::live($alternative, $pattern, $alternativeRequired, $compactGuards);
                 if (null === $kept) continue;
                 $alive[] = $kept;
                 $aliveRequired[] = $alternativeRequired;
@@ -179,6 +189,25 @@ final class AbsentCarrierSelectors
         if (self::requires($pattern, $required)) return null;
         $requiredOut = $required;
         return $live;
+    }
+
+    /**
+     * A control projection can exclude many carrier aliases in one guard.
+     * An absent alias cannot exclude anything. Only read plain class lists
+     * in zero-weight guards; weighted negations keep their specificity.
+     * An all-namespace universal keeps a standalone guard weightless and
+     * valid, even in a stylesheet with a default namespace.
+     *
+     * @param string|\Closure(string):bool $pattern
+     */
+    private static function withoutAbsentGuardClasses(string $group, string|\Closure $pattern): string
+    {
+        $class = '\.(?:-?[A-Za-z_]|--)[\w-]*';
+        if (!preg_match('/^:(not\(:where|where\(:not)\((' . $class . '(?:,\s*' . $class . ')*)\)\)$/D', $group, $match)) return $group;
+        $classes = array_map('trim', explode(',', $match[2]));
+        $kept = array_filter($classes, static fn(string $class): bool => !self::requires($pattern, $class));
+        if ($classes === $kept) return $group;
+        return array() === $kept ? ':where(*|*)' : ':' . $match[1] . '(' . implode(',', $kept) . '))';
     }
 
     /** @param string|\Closure(string):bool $pattern */

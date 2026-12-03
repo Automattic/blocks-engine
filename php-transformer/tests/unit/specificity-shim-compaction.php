@@ -53,6 +53,7 @@ foreach (array(
     '.a[title="x:not(.be-c-0):not(.be-c-0)"]' => '.a[title="x:not(.be-c-0):not(.be-c-0)"]',
     '.a:not .b, .c:where(.d)' => '.a:not .b, .c:where(.d)',
     'a:is, b:where(.x)' => 'a:is, b:where(.x)',
+    '.utility\\,name,:where(.carrier):not(.be-c-0)' => '.utility\\,name,.carrier',
 ) as $before => $expected) {
     $after = CssSpecificityShimCompactor::selectorList($before);
     $assert($expected === $after, $before . ' compacts to ' . $after);

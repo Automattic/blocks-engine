@@ -168,7 +168,7 @@ final class RouteStylesheetDeliveries
                     // A set lookup, not an alternation: a framework sheet's
                     // uncarried classes outgrow PCRE's pattern size.
                     $set = array_fill_keys($required, true);
-                    $content = array() === $required ? $asset['content'] : AbsentCarrierSelectors::withoutArmsRequiring($asset['content'], static fn(string $text): bool => preg_match_all(self::CLASS_SPELLING, $text, $found) > 0 && array() !== array_intersect_key(array_flip($found[1]), $set));
+                    $content = array() === $required ? $asset['content'] : AbsentCarrierSelectors::withoutArmsRequiring($asset['content'], static fn(string $text): bool => preg_match_all(self::CLASS_SPELLING, $text, $found) > 0 && array() !== array_intersect_key(array_flip($found[1]), $set), true);
                     $content = self::withoutArmsRequiringApart($content, $apart, $spelled ?? array());
                     $content = self::withoutArms($content, $excluded);
                     $content = self::withoutSatisfiedRootGuards(self::withoutDecidedRootGates(self::withoutArmsExcludingRoot($content, $present), $present, $absent), $rootTokens);

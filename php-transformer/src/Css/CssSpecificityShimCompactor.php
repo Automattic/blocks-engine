@@ -49,12 +49,16 @@ final class CssSpecificityShimCompactor
 
     public static function selectorList(string $prelude, bool $weightless = false): string
     {
-        if (str_contains($prelude, '/*') || str_contains($prelude, '\\') || str_contains($prelude, '&')) return $prelude;
         $arms = CssStylesheetTransformer::splitSelectorList($prelude);
         if (null === $arms) return $prelude;
         $compacted = array();
         foreach ($arms as $arm) {
-            $arm = self::complex($arm, $weightless) ?? $arm;
+            // An escaped utility or a nested selector does not prevent other
+            // arms of the same rule from shedding their specificity padding.
+            // The list scanner already accounts for escaped commas and comments.
+            if (!str_contains($arm, '/*') && !str_contains($arm, '\\') && !str_contains($arm, '&')) {
+                $arm = self::complex($arm, $weightless) ?? $arm;
+            }
             // Two arms the rewrite spells alike are one arm.
             if (!in_array($arm, $compacted, true)) $compacted[] = $arm;
         }
