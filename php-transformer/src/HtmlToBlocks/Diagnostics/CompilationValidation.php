@@ -77,7 +77,7 @@ final class CompilationValidation
         // its own `alt` text is not absent, so every loss counter stayed at zero
         // while the page lost its pictures.
         $timer->start('transform.validation.media_retention');
-        $sourceMediaRetentionReport = $this->sourceMediaRetention->evaluate(
+        $sourceMediaRetentionReport = $this->sourceMediaRetention->report(
             $html,
             $serializedBlocks,
             array_map(
@@ -87,7 +87,7 @@ final class CompilationValidation
                     static fn (mixed $asset): bool => is_array($asset) && 'css' === ( $asset['kind'] ?? '' )
                 )
             )
-        )->report();
+        );
         $timer->start('transform.validation.dead_selectors');
         $deadProjectedSelectorHaystack = $serializedBlocks;
         foreach ( $shellArtifacts as $shellArtifact ) {

@@ -40,8 +40,9 @@ final class SourceMediaRetentionReporter
      * @param array<int, string> $outputHaystacks Everything the output can name a
      *        file from: serialized blocks, plus any generated stylesheets whose
      *        `background-image` declarations carry an address.
+     * @return array<string, mixed>
      */
-    public function evaluate(string $sourceHtml, string $serializedBlocks, array $outputHaystacks = array()): SourceMediaRetentionEvaluation
+    public function report(string $sourceHtml, string $serializedBlocks, array $outputHaystacks = array()): array
     {
         $haystack = $serializedBlocks;
         foreach ( $outputHaystacks as $extra ) {
@@ -62,13 +63,12 @@ final class SourceMediaRetentionReporter
             ));
         }
 
-        return new SourceMediaRetentionEvaluation($findings);
-    }
-
-    /** @return array<string, mixed> */
-    public function report(string $sourceHtml, string $serializedBlocks, array $outputHaystacks = array()): array
-    {
-        return $this->evaluate($sourceHtml, $serializedBlocks, $outputHaystacks)->report();
+        return array(
+            'schema'         => self::SCHEMA,
+            'finding_schema' => ConversionFindingContract::SCHEMA,
+            'status'         => array() === $findings ? 'pass' : 'error',
+            'findings'       => $findings,
+        );
     }
 
     /**
