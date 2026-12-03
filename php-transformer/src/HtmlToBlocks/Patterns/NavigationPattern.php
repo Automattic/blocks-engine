@@ -126,20 +126,6 @@ final class NavigationPattern implements PatternRecognizerInterface
             return null;
         }
 
-        // A wrapper around a captured opener and its projected panel is not
-        // an inline menu. Recurse so the native overlay takes the opener's slot.
-        $projection = $navigationContext->session()->navigationProjectionState();
-        if ( $projection->hasProjection() ) {
-            foreach ( $element->getElementsByTagName('button') as $control ) {
-                if ( ! $control->hasAttribute(CaptureEvidence::DIALOG_TRIGGER) ) continue;
-                $target = $projection->targetForControl($control);
-                $panel = null === $target ? null : $projection->projectedPanelForRoot($target);
-                if ( null !== $panel && SourceDom::elementContains($element, $panel) ) {
-                    return null;
-                }
-            }
-        }
-
         // Image-only links are brand content, even when alt text supplies an
         // accessible name. Defer the whole candidate to linked image conversion;
         // mixed menus still keep their logo item alongside the text links.

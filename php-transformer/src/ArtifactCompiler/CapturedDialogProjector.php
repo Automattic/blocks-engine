@@ -838,7 +838,15 @@ final class CapturedDialogProjector
                 $panels = $xpath->query('.//*[@' . CaptureEvidence::DIALOG_PANEL . '=' . $this->xpathLiteral((string) $key) . ']', $scope);
                 $panel = $panels && 1 === $panels->length ? $panels->item(0) : null;
                 if (! $panel instanceof DOMElement || array() !== array_filter($triggers, static fn(DOMElement $trigger): bool => SourceDom::elementContains($panel, $trigger))) continue;
-                if (array() !== array_filter($triggers, fn(DOMElement $trigger): bool => $this->isCapturedNavigationOverlayTrigger($trigger))) continue;
+                $navigationTriggers = array_filter($triggers, fn(DOMElement $trigger): bool => $this->isCapturedNavigationOverlayTrigger($trigger));
+                $popover = null;
+                if (array() !== $navigationTriggers) {
+                    // This sheet has its own dialog chrome, not just a navigation list.
+                    if (count($navigationTriggers) !== count($triggers)
+                        || array_filter($triggers, fn(DOMElement $trigger): bool => !$this->isWrappedHeaderOpener($trigger, $panel))) continue;
+                    $popover = $this->wrappedNavigationPopover($panel);
+                    if (null === $popover) continue;
+                }
                 // One owner consumes both the projected panel and raw component
                 // evidence: these triggers must not be projected again below.
                 if (CapturedNavigationPanels::isSourceNavigationPanel($panel)) {
@@ -865,6 +873,11 @@ final class CapturedDialogProjector
                 $resting = $this->restingPresentation($panel);
                 // A panel with a resting snapshot is adopted whole: the panel
                 // itself, at its resting presentation, becomes the dialog.
+                if (null !== $popover) {
+                    // The native dialog takes over the popover's open state
+                    // and carries the sheet's own classes and contents.
+                    $html = (string) $document->saveHTML($popover);
+                }
                 $fragment = array() !== $resting ? $this->safeDialogFragment('<div>' . $this->restPanel($document, $panel, $resting, $triggers[0]) . '</div>') : $this->safeDialogFragment($html, (string) $key);
                 if (null === $fragment) continue;
                 if (array() !== $resting && (1 !== count($fragment['nodes']) || ! $fragment['nodes'][0] instanceof DOMElement)) continue;
@@ -1394,6 +1407,20 @@ final class CapturedDialogProjector
                 if ($triggers && $triggers->length > 0) { $matched = true; break; }
             }
             if (!$matched) {
+                foreach ($xpath->query('//*[@' . CaptureEvidence::DIALOG_PANEL . '][@hidden]') ?: array() as $panel) {
+                    if (!$panel instanceof DOMElement || null === $this->wrappedNavigationPopover($panel)) continue;
+                    $key = $panel->getAttribute(CaptureEvidence::DIALOG_PANEL);
+                    if (1 !== preg_match('/^[A-Za-z0-9_-]{1,64}$/', $key)) continue;
+                    $triggers = $xpath->query('//button[@' . CaptureEvidence::DIALOG_TRIGGER . '=' . $this->xpathLiteral($key) . '][@aria-controls=' . $this->xpathLiteral($key) . ']');
+                    foreach ($triggers ?: array() as $trigger) {
+                        if ($trigger instanceof DOMElement && $this->isCapturedNavigationOverlayTrigger($trigger) && $this->isWrappedHeaderOpener($trigger, $panel)) {
+                            $matched = true;
+                            break 2;
+                        }
+                    }
+                }
+            }
+            if (!$matched) {
                 foreach ($document->getElementsByTagName('nav') as $panel) {
                     if (CapturedNavigationPanels::isSourceNavigationPanel($panel)) { $matched = true; break; }
                 }
@@ -1833,6 +1860,33 @@ final class CapturedDialogProjector
             return is_array($decoded) ? $decoded : null;
         }
         return null;
+    }
+
+    /** The capture envelope holds a snapshot of a separate, closed-at-rest modal. */
+    private function wrappedNavigationPopover(DOMElement $panel): ?DOMElement
+    {
+        if ('dialog' !== SourceDom::role($panel) || !$panel->hasAttribute('hidden')
+            || $panel->hasAttribute(CaptureEvidence::EXISTING_PANEL)
+            || $panel->hasAttribute(CaptureEvidence::OBSERVED_PLACEMENT)
+            || SourceDom::hasClass($panel, CaptureEvidence::DROPDOWN_CLASS)) {
+            return null;
+        }
+        $sheet = $this->soleElementChild($panel);
+        return $sheet instanceof DOMElement && 'dialog' === SourceDom::role($sheet)
+            && 'manual' === strtolower(trim($sheet->getAttribute('popover')))
+            && 0 < $sheet->getElementsByTagName('nav')->length ? $sheet : null;
+    }
+
+    private function isWrappedHeaderOpener(DOMElement $trigger, DOMElement $panel): bool
+    {
+        if ('button' !== strtolower($trigger->tagName)) return false;
+        $landmark = false;
+        for ($ancestor = $trigger->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
+            $tag = strtolower($ancestor->tagName);
+            if ('nav' === $tag && SourceDom::elementContains($ancestor, $panel)) $landmark = true;
+            if ('header' === $tag) return $landmark;
+        }
+        return false;
     }
 
     private function soleElementChild(DOMElement $element): ?DOMElement

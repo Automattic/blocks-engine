@@ -682,11 +682,17 @@ final class AuthoredFormControlBlockConverter
         foreach ($element->attributes as $attribute) {
             $attributes[strtolower($attribute->nodeName)] = $attribute->nodeValue ?? '';
         }
-        if ('button' === strtolower($element->tagName) && !isset($attributes['type'])) $attributes['type'] = 'submit';
+        $tagName = strtolower($element->tagName);
+        $metadata = array();
+        if ('button' === $tagName) {
+            $attributes['type'] ??= 'submit';
+            $metadata['blocksEngineControlTagName'] = 'button';
+        }
+        $metadata['blocksEngineControlBox'] = $attributes;
         return $this->createBlock->createBlock('core/group', array(
-            'tagName' => strtolower($element->tagName),
+            'tagName' => 'button' === $tagName ? 'div' : $tagName,
             'className' => SourceDom::attr($element, 'class'),
-            'metadata' => array('blocksEngineControlBox' => $attributes),
+            'metadata' => $metadata,
         ), $children, $element);
     }
 
