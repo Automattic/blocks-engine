@@ -11,7 +11,7 @@ declare(strict_types=1);
  *   every name the transformer reads or emits comes from a constant;
  * - every constant is used by src/, so the vocabulary has no dead entries,
  *   except those explicitly flagged in PUBLISHED_FOR_DOWNSTREAM: names Blocks
- *   Engine publishes for downstream importers and must itself never read;
+ *   Engine publishes for downstream importers or ahead of reader support;
  * - docs/contracts/capture-evidence.md documents exactly the published names,
  *   with the downstream-only names in their own section;
  * - each recognized capture runtime identity is the digest of its published
@@ -30,6 +30,19 @@ unset($constants['PUBLISHED_FOR_DOWNSTREAM'], $constants['RECOGNIZED_RUNTIMES'])
 $failures = array();
 if ( 'data-blocks-engine-capture-inert-control' !== ($constants['INERT_CONTROL'] ?? null) ) {
     $failures[] = 'CaptureEvidence::INERT_CONTROL must publish the capture-proven inert control attribute';
+}
+$producerSignals = array(
+    'RUNTIME_STATE_CLASSES' => 'data-blocks-engine-capture-runtime-state-classes',
+    'INTERACTION_HOST' => 'data-blocks-engine-capture-interaction-host',
+    'ORIGINAL_SRC' => 'data-blocks-engine-capture-original-src',
+);
+foreach ( $producerSignals as $name => $attribute ) {
+    if ( $attribute !== ($constants[$name] ?? null) ) {
+        $failures[] = "CaptureEvidence::{$name} must publish {$attribute}";
+    }
+    if ( ! in_array($name, $downstream, true) ) {
+        $failures[] = "CaptureEvidence::{$name} must be flagged in PUBLISHED_FOR_DOWNSTREAM until the engine reads it";
+    }
 }
 foreach ( $downstream as $name ) {
     if ( ! is_string($constants[$name] ?? null) ) {
@@ -78,7 +91,7 @@ foreach ( new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '
 foreach ( $uses as $name => $count ) {
     $flagged = in_array($name, $downstream, true);
     if ( 0 === $count && ! $flagged ) {
-        $failures[] = "CaptureEvidence::{$name} is published but nothing in src/ uses it; flag it in PUBLISHED_FOR_DOWNSTREAM only if a downstream importer reads it";
+        $failures[] = "CaptureEvidence::{$name} is published but nothing in src/ uses it; flag it in PUBLISHED_FOR_DOWNSTREAM only for downstream use or ahead of reader support";
     }
     if ( 0 < $count && $flagged ) {
         $failures[] = "CaptureEvidence::{$name} is flagged as downstream-only but src/ uses it; remove it from PUBLISHED_FOR_DOWNSTREAM";

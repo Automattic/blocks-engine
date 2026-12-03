@@ -15,8 +15,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\Contract;
  * emits is declared here once and referenced by constant; the
  * capture-evidence contract test fails on a literal elsewhere in src/ and on
  * an entry nothing uses. Names listed in PUBLISHED_FOR_DOWNSTREAM are not read
- * by Blocks Engine; they are published so downstream importers and producers
- * share one spelling.
+ * by Blocks Engine; they are published for downstream importers or ahead of
+ * engine reader support so producers can emit them first.
  */
 final class CaptureEvidence
 {
@@ -269,7 +269,7 @@ final class CaptureEvidence
     public const ANCHOR_UNRESOLVED = 'data-blocks-engine-capture-anchor-unresolved';
     /** On an empty placeholder: the fragment a route's link scrolls to. It belongs to that route, not to the element it sits in. */
     public const ANCHOR_TARGET = 'data-blocks-engine-capture-anchor-target';
-    /** Recorded scroll-entrance states of an element the source reveals on viewport entry. */
+    /** JSON scroll-entrance states, with optional `customProperties` listing CSS custom property names to keep inline. */
     public const VIEWPORT_ENTRANCE = 'data-blocks-engine-capture-viewport-entrance';
     /** Marks the capture's viewport-entrance activator script; engine-owned, not source behavior. */
     public const VIEWPORT_ENTRANCE_ACTIVATOR = 'data-blocks-engine-capture-viewport-entrances';
@@ -347,12 +347,22 @@ final class CaptureEvidence
     /** Class prefix marking a member-login link: `<prefix><provider>`. */
     public const MEMBER_LOGIN_CLASS_PREFIX = 'data-blocks-engine-capture-member-login-';
 
-    /** Constants above that are published for downstream importers only. */
+    /** Space-separated class tokens a script added after load; ignored for chrome identity. */
+    public const RUNTIME_STATE_CLASSES = 'data-blocks-engine-capture-runtime-state-classes';
+    /** Marks a scripted interaction host; space-separated source attribute names to carry when it folds (or empty). */
+    public const INTERACTION_HOST = 'data-blocks-engine-capture-interaction-host';
+    /** On an `<img>`: the absolute or capture-relative original media URL behind a resized rendition. */
+    public const ORIGINAL_SRC = 'data-blocks-engine-capture-original-src';
+
+    /** Published constants that Blocks Engine does not yet read or that only downstream importers read. */
     public const PUBLISHED_FOR_DOWNSTREAM = array(
         'COMPONENT_DISCLOSURE_RUNTIME',
         'DEVICE_SELECTION',
         'DOCUMENT_UNAVAILABLE',
         'MEMBER_LOGIN',
         'MEMBER_LOGIN_CLASS_PREFIX',
+        'RUNTIME_STATE_CLASSES',
+        'INTERACTION_HOST',
+        'ORIGINAL_SRC',
     );
 }
