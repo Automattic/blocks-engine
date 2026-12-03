@@ -95,7 +95,7 @@ final class PresetCascade
                     if (1 !== preg_match('/^:where\(\.blocks-engine-role-control\.blocks-engine-subject\.(' . preg_quote(EngineMarker::SUBJECT_CLASS_PREFIX, '/') . '[a-f0-9]+)\)(?::not\(\.be-c-\d+\))*\s*>\s*:where\(\.wp-block-button__link\)(?::not\(be-t-\d+\))*$/', $selector, $match)) continue;
                     $control = true;
                 }
-                foreach (PresetValues::declarations($body) as [$property, $value]) {
+                foreach (PresetValues::declarationPairs($body) as [$property, $value]) {
                     if (!$control && in_array($property, array('color', 'background-color', 'background', 'font-size'), true)) $this->classColors[$match[1]][$property][] = $value;
                     elseif ('border-color' === $property) $this->classColors[$match[1]][$property][] = $value;
                     elseif ('border' === $property) $this->classColors[$match[1]]['border-color'][] = self::borderShorthandColor($value);

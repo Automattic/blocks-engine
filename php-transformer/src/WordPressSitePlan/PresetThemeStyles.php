@@ -85,8 +85,8 @@ final class PresetThemeStyles
     /** @param list<string> $ancestors */
     public function indexFonts(string $prelude, string $body, array $ancestors): void
     {
-        $font = PresetValues::declared(PresetValues::declarations($body), 'font-family');
-        $shorthand = PresetValues::declared(PresetValues::declarations($body), 'font');
+        $font = PresetValues::declared(PresetValues::declarationPairs($body), 'font-family');
+        $shorthand = PresetValues::declared(PresetValues::declarationPairs($body), 'font');
         if (null !== $font || null !== $shorthand || str_contains($body, '{')) {
             // `font: inherit` (a reset's form controls) passes the
             // parent's font on rather than introducing one.
@@ -145,7 +145,7 @@ final class PresetThemeStyles
             foreach ($ancestors as $ancestor) {
                 if (!preg_match('/^@layer(?:\s|$)/', $ancestor)) return $prelude;
             }
-            $value = PresetValues::declared(PresetValues::declarations($body), 'font-family');
+            $value = PresetValues::declared(PresetValues::declarationPairs($body), 'font-family');
             if (str_contains($body, '{')) return $prelude;
             if (null === $value && (array() === $this->bodyColorDefaults || !preg_match('/(?:^|,)\s*(?:body|(?::root\s+)?body\.editor-styles-wrapper)\s*(?:,|$)/', $prelude))) return $prelude;
             $rawValue = $value ?? '';
@@ -162,7 +162,7 @@ final class PresetThemeStyles
                 // winning when the user edits styles.color rather than a preset.
                 // Never lift route/state/conditional selectors or a shorthand reset.
                 if ('body' === $tag) {
-                    $declarations = PresetValues::declarations($kept);
+                    $declarations = PresetValues::declarationPairs($kept);
                     $hasReset = null !== PresetValues::declared($declarations, 'all');
                     $retained = array_values(array_filter($declarations, function (array $pair) use ($declarations, $hasReset): bool {
                         [$property, $literal] = $pair;
@@ -173,12 +173,12 @@ final class PresetThemeStyles
                     if (count($retained) !== count($declarations)) $kept = PresetValues::declarationText($retained);
                 }
                 if (isset($this->fontDefaults[$tag])) {
-                    $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarations($kept), static fn(array $pair): bool => 'font-family' !== $pair[0])));
+                    $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($kept), static fn(array $pair): bool => 'font-family' !== $pair[0])));
                 } elseif (1 === preg_match('/^h[1-6]$/i', $subjectTag = PresetCascade::subjectCompound($selector)) && $this->rendersDefaultFont(strtolower($subjectTag), $rawValue) && !$this->hasCompetingFont(strtolower($subjectTag))) {
                     // A descendant heading rule (`.hero h1`) restating the
                     // heading element font yields it to Global Styles, as
                     // the plain `h1` rule does above.
-                    $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarations($kept), static fn(array $pair): bool => 'font-family' !== $pair[0])));
+                    $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($kept), static fn(array $pair): bool => 'font-family' !== $pair[0])));
                 } elseif (!str_contains($subject = PresetCascade::subjectCompound($selector), '::') && 1 !== preg_match('/^(?:html|:root|:host)(?![\w-])|\.editor-styles-wrapper(?![\w-])/i', $subject) && !(preg_match(PresetCascade::TYPE_SELECTOR, $subject, $subjectType) && in_array(strtolower($subjectType[1]), self::FONT_RESET_TAGS, true))
                     && $this->rendersDefaultFont('body', $rawValue) && (!$this->hasInheritedFontCompetitor() || $this->selectsRootFontWrapper($selector))) {
                     // The rule restates the root Global Styles font, and no
@@ -194,7 +194,7 @@ final class PresetThemeStyles
                     // inherits where editor-only defaults out-weigh Global
                     // Styles on the canvas body.
                     $keepers = $this->rootFontKeepers($rawValue);
-                    $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarations($body), static fn(array $pair): bool => 'font-family' !== $pair[0])));
+                    $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($body), static fn(array $pair): bool => 'font-family' !== $pair[0])));
                     if (array() !== $keepers) {
                         if ('' !== $kept) $rules[] = array('prelude' => $selector, 'body' => $kept);
                         $kept = 'font-family:' . $rawValue;
@@ -207,9 +207,9 @@ final class PresetThemeStyles
                         if ('body' !== $target && $this->rendersDefaultFont($target, $rawValue) && !$this->hasCompetingFont($target, $ownClass)) $excluded[] = $target;
                     }
                     if (array() !== $excluded) {
-                        $other = PresetValues::declarationText(array_values(array_filter(PresetValues::declarations($body), static fn(array $pair): bool => 'font-family' !== $pair[0])));
+                        $other = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($body), static fn(array $pair): bool => 'font-family' !== $pair[0])));
                         if ('' !== $other) $rules[] = array('prelude' => $selector, 'body' => $other);
-                        $kept = 'font-family:' . PresetValues::declared(PresetValues::declarations($body), 'font-family');
+                        $kept = 'font-family:' . PresetValues::declared(PresetValues::declarationPairs($body), 'font-family');
                         $selector .= ':not(:where(' . implode(',', $excluded) . '))';
                     }
                 }

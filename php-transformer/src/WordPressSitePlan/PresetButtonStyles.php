@@ -64,7 +64,7 @@ final class PresetButtonStyles
             foreach (array('text' => 'color', 'background' => 'background-color') as $key => $property) {
                 $value = $style->color->{$key} ?? null;
                 if (!is_string($value) || !$this->matchesButtonElement($property, $value)) continue;
-                $slug = $this->values->presetSlug('color', $value, null);
+                $slug = $this->values->matchBindingPresetSlug('color', $value, null);
                 $added = null === $slug ? array() : array('text' === $key ? 'has-text-color' : 'has-background', 'has-' . $slug . ('text' === $key ? '-color' : '-background-color'));
                 // Native button elements need explicit palette bindings; link
                 // variants retain their existing element-default ownership.
@@ -84,7 +84,7 @@ final class PresetButtonStyles
         if (null === $this->buttonLinkCompetitors) {
             $this->buttonLinkCompetitors = array();
             foreach ($this->buttonLinkBodies as $body) {
-                foreach (PresetValues::declarations($body) as [$name, $value]) {
+                foreach (PresetValues::declarationPairs($body) as [$name, $value]) {
                     if (str_starts_with($name, '--') || $this->matchesButtonElement($name, $value)) continue;
                     $this->buttonLinkCompetitors[$name] = true;
                     if ('font' === $name) $this->buttonLinkCompetitors['font-size'] = $this->buttonLinkCompetitors['font-weight'] = $this->buttonLinkCompetitors['font-family'] = true;
@@ -157,7 +157,7 @@ final class PresetButtonStyles
             if (null !== $expected && str_starts_with($expected, 'var:preset|spacing|')) {
                 $slug = substr($expected, strlen('var:preset|spacing|'));
                 return $value === $expected || $value === 'var(--wp--preset--spacing--' . $slug . ')'
-                    || $this->values->spacingSlug($this->values->resolve($value)) === $slug;
+                    || $this->values->matchValuePresetSlug('spacing', $this->values->resolve($value)) === $slug;
             }
         }
         if (null === $expected || '' === $value) return false;

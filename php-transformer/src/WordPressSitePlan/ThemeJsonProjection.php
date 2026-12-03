@@ -109,7 +109,7 @@ final class ThemeJsonProjection
                     }
                 }
                 $resolved = array();
-                foreach ($this->declarations($body) as $name => $value) {
+                foreach ($this->nonImportantDeclarationMap($body) as $name => $value) {
                     if (in_array($name, self::VARIABLE_REFERENCED_PROPERTIES, true) || in_array($name, array('color', 'background-color'), true)) $value = $this->resolveVariableReferences($value, $variables);
                     $resolved[$name] = $value;
                     if ('font-family' === $name && $this->representable('body', 'font-family', $value) && !in_array(strtolower($value), self::CSS_WIDE_KEYWORDS, true)) $fontFamilyStacks[$value] = true;
@@ -654,7 +654,7 @@ final class ThemeJsonProjection
      *
      * @return array<string,string>
      */
-    private function declarations(string $body): array
+    private function nonImportantDeclarationMap(string $body): array
     {
         $declarations = array();
         foreach (CssRuleAnalyzer::declarationList($body) as ['name' => $name, 'value' => $value]) {
@@ -728,10 +728,10 @@ final class ThemeJsonProjection
             $group = match ($candidate['property']) {
                 'color', 'background-color' => 'color', 'font-family' => 'font-family', 'font-size' => 'font-size', 'padding', 'margin', 'gap' => 'spacing', default => '',
             };
-            if ('' !== $group && !in_array(strtolower($candidate['value']), self::CSS_WIDE_KEYWORDS, true)) $presets[$group][$candidate['value']] = $this->slug($group, $candidate['value']);
+            if ('' !== $group && !in_array(strtolower($candidate['value']), self::CSS_WIDE_KEYWORDS, true)) $presets[$group][$candidate['value']] = $this->hashedPresetSlug($group, $candidate['value']);
         }
         foreach (array_keys($fontFamilyStacks) as $stack) {
-            if (is_string($stack) && '' !== $stack) $presets['font-family'][$stack] = $this->slug('font-family', $stack);
+            if (is_string($stack) && '' !== $stack) $presets['font-family'][$stack] = $this->hashedPresetSlug('font-family', $stack);
         }
         foreach ($presets as &$values) ksort($values, SORT_STRING); unset($values);
         return $presets;
@@ -775,7 +775,7 @@ final class ThemeJsonProjection
             $visitor->visitStyleRules($asset['content'], function (string $prelude, string $body) use (&$authored, $variables): void {
                 $targets = $this->targets($prelude);
                 if (null === $targets) return;
-                foreach ($this->declarations($body) as $name => $value) {
+                foreach ($this->nonImportantDeclarationMap($body) as $name => $value) {
                     if ('font-family' === $name) $value = $this->resolveVariableReferences($value, $variables);
                     foreach ($targets as $target) $authored[$target . "\n" . $name][] = $value;
                 }
@@ -1134,7 +1134,7 @@ final class ThemeJsonProjection
         }
         return false;
     }
-    private function slug(string $group, string $value): string
+    private function hashedPresetSlug(string $group, string $value): string
     {
         $digest = substr(hash('sha256', strtolower($value)), 0, 10);
         return $group . '-' . (preg_replace('/(?<=\d)(?=[a-f])|(?<=[a-f])(?=\d)/', '-', $digest) ?? $digest);

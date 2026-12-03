@@ -393,7 +393,7 @@ final class PresetBinding
             foreach (array('text' => array('textColor', 'color', 'has-text-color', 'has-%s-color'), 'background' => array('backgroundColor', 'background-color', 'has-background', 'has-%s-background-color')) as $key => [$preset, $property, $marker, $class]) {
                 $literal = $color->$key ?? null;
                 if (isset($attributes->$preset) || !is_string($literal) || str_starts_with($literal, 'var')) continue;
-                $slug = $this->values->slug('color', $literal);
+                $slug = $this->values->matchValuePresetSlug('color', $literal);
                 if (null === $slug) continue;
                 $tokens = $this->cascade->tagTokens('<p>', $classes);
                 if ($this->cascade->safe($property, $tokens, array($marker, sprintf($class, $slug)))) {
@@ -491,7 +491,7 @@ final class PresetBinding
             $attributes = json_decode($block[2] ?? '', true);
             $classes = (ArrayField::string($attributes, 'className')) . ' ' . (is_string($attributes['metadata']['blocksEngineNavigationAnchor']['className'] ?? null) ? $attributes['metadata']['blocksEngineNavigationAnchor']['className'] : '');
             $observation = $this->cascade->classStyles[PresetCascade::authoredClassKey($classes)]['color'] ?? null;
-            $slug = $this->values->presetSlug('color', null, $observation, $reason);
+            $slug = $this->values->matchBindingPresetSlug('color', null, $observation, $reason);
             $links[] = $slug;
             $reasons[] = $reason;
         }
@@ -556,13 +556,13 @@ final class PresetBinding
         return (string) preg_replace_callback(self::INLINE_COLOR_TAG, function (array $tag): string {
             $values = PresetMarkup::tagAttributes($tag[2]);
             if (null === $values || !isset($values['style'])) return $tag[0];
-            $declarations = PresetValues::declarations($values['style']);
+            $declarations = PresetValues::declarationPairs($values['style']);
             $tokens = $this->cascade->tagTokens('<' . strtolower($tag[1]) . '>', $values['class'] ?? '');
             $changed = false;
             foreach ($declarations as &$declaration) {
                 [$property, $value] = $declaration;
                 if (!in_array($property, array('color', 'font-family'), true) || str_contains($value, 'var(')) continue;
-                $slug = $this->values->presetSlug($property, $value, null);
+                $slug = $this->values->matchBindingPresetSlug($property, $value, null);
                 if (null === $slug || !$this->cascade->safe($property, $tokens, array(), true, false, $reason, true)) continue;
                 $declaration[1] = 'var(--wp--preset--' . $property . '--' . $slug . ')';
                 $changed = true;
@@ -584,7 +584,7 @@ final class PresetBinding
             if (null !== $carried) {
                 [$end, $name, $values, $inner, $contentStart] = $carried;
                 $skipUntil = $end;
-                if (null !== self::paintedBackground(PresetValues::declarations((string) ($values['style'] ?? '')))) $this->tally->refuse('inline_format_unsupported');
+                if (null !== self::paintedBackground(PresetValues::declarationPairs((string) ($values['style'] ?? '')))) $this->tally->refuse('inline_format_unsupported');
                 $bound = $this->inlineFormat($name, $values, $html, $contentStart, $reason);
                 if (null === $bound) {
                     $this->tally->refuse($reason);
@@ -596,7 +596,7 @@ final class PresetBinding
             $name = strtolower($tag[1][0]);
             $attributes = PresetMarkup::tagAttributes($tag[2][0]);
             $values = $attributes ?? array();
-            $declarations = PresetValues::declarations((string) ($values['style'] ?? ''));
+            $declarations = PresetValues::declarationPairs((string) ($values['style'] ?? ''));
             $color = PresetValues::declared($declarations, 'color');
             $background = self::paintedBackground($declarations);
             if (!PresetValues::paints($color)) {
@@ -633,7 +633,7 @@ final class PresetBinding
     private function inlineFormat(string $name, array $values, string $html, int $after, ?string &$reason = null): ?array
     {
         $reason = 'inline_format_unsupported';
-        $declarations = PresetValues::declarations((string) ($values['style'] ?? ''));
+        $declarations = PresetValues::declarationPairs((string) ($values['style'] ?? ''));
         $color = PresetValues::declared($declarations, 'color');
         $background = self::paintedBackground($declarations);
         $classes = preg_split('/\s+/', trim((string) ($values['class'] ?? ''))) ?: array();
@@ -642,7 +642,7 @@ final class PresetBinding
             && 'none' === ($values['role'] ?? 'none')
             && !PresetValues::paints(PresetValues::declared($declarations, 'background'));
         if (!$carrier || null === $color || ('span' === $name && (null === self::closingTag($html, 'span', $after) || $this->cascade->selectsMarks()))) return null;
-        $slug = $this->values->presetSlug('color', $color, null, $reason);
+        $slug = $this->values->matchBindingPresetSlug('color', $color, null, $reason);
         $tokens = $this->cascade->tagTokens('<mark>', implode(' ', $classes)) + $this->cascade->tagTokens('<' . $name . '>', '');
         $added = null === $slug ? array() : array('has-inline-color', 'has-' . $slug . '-color');
         if (null === $slug || !$this->cascade->safe('color', $tokens, $added, false, false, $reason)) return null;
@@ -685,11 +685,11 @@ final class PresetBinding
         $innerClose = self::closingTag($html, $name, $contentStart);
         $outerClose = self::closingTag($html, 'mark', $offset + $length);
         if (null === $values || null === $innerClose || null === $outerClose || $innerClose[0] + $innerClose[1] !== $outerClose[0]) return null;
-        $declarations = PresetValues::declarations((string) ($values['style'] ?? ''));
+        $declarations = PresetValues::declarationPairs((string) ($values['style'] ?? ''));
         if (!PresetValues::paints(PresetValues::declared($declarations, 'color')) || str_contains((string) ($values['style'] ?? ''), '--blocks-engine-richtext-marker:')) return null;
         $own = array_flip(array_column($declarations, 0));
         $moved = array();
-        foreach (PresetValues::declarations($outerValues['style']) as [$property, $value]) {
+        foreach (PresetValues::declarationPairs($outerValues['style']) as [$property, $value]) {
             if ('color' === $property || (in_array($property, array('background', 'background-color'), true) && !PresetValues::paints($value))) continue;
             if (isset($own[$property]) || (!str_starts_with($property, '--') && !in_array($property, self::INHERITED_TEXT_PROPERTIES, true))) return null;
             $moved[] = array($property, $value);

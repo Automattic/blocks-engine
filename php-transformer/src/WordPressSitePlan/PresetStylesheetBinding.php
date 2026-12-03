@@ -132,7 +132,7 @@ final class PresetStylesheetBinding
             foreach ($this->cascade->classStyles as $key => $properties) {
                 if (array() !== array_diff($classes, explode(' ', $key))) continue;
                 $matched = true;
-                $observed = $this->values->presetSlug('color', null, $properties[$property] ?? null);
+                $observed = $this->values->matchBindingPresetSlug('color', null, $properties[$property] ?? null);
                 // This fallback is still a stylesheet binding, not a block
                 // attribute. Scoped variables must obey the same palette
                 // boundary as directly resolved declarations.
