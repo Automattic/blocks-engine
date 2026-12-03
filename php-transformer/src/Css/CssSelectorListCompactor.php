@@ -389,11 +389,11 @@ final class CssSelectorListCompactor
      * zero-specificity restrictions (`.btn:not(:where(.role))`,
      * `:where(.marker)` beside `*`), and folding repeated declaration blocks
      * puts the restatement in one list with the original. Removing every
-     * top-level `:where(…)` and `:not(:where(…))` from such an arm only
-     * widens what it matches and leaves its specificity unchanged, so when
-     * that relaxed arm is itself in the list, every element the restricted
-     * arm matches is matched by the other arm with the same weight, in the
-     * same rule: the rule applies exactly as before. Validity is unchanged
+     * top-level `:where(…)` and `:not(:where(…))` from such an arm, or
+     * removing just one of them, only widens what it matches and leaves its
+     * specificity unchanged. When a relaxed arm is itself in the list, it
+     * matches every element the restricted arm matches at the same weight,
+     * so the rule applies exactly as before. Validity is unchanged
      * too, since `:where()` is forgiving. Arms with comments, escapes,
      * namespaces or nesting are left alone.
      */
@@ -415,10 +415,10 @@ final class CssSelectorListCompactor
         }
         $kept = array();
         foreach ( $arms as $arm ) {
-            $relaxed = self::relaxedArm(trim($arm));
-            $relaxed = null === $relaxed ? null : self::canonicalArm($relaxed);
-            if ( null !== $relaxed && isset($present[ $relaxed ]) && $relaxed !== self::canonicalArm(trim($arm)) ) {
-                continue;
+            foreach ( array_slice(self::coveringForms($arm), 1) as $broader ) {
+                if ( isset($present[ $broader ]) ) {
+                    continue 2;
+                }
             }
             $kept[] = $arm;
         }
@@ -435,9 +435,10 @@ final class CssSelectorListCompactor
     /**
      * The canonical spellings of the arms that match at least every element
      * $arm matches with the same specificity: $arm itself, then $arm without
-     * its top-level zero-weight `:where(…)` and `:not(:where(…))`
-     * restrictions (see withoutSubsumedArms()). Empty when the arm cannot be
-     * read safely.
+     * all or one of its top-level zero-weight restrictions. Route variants
+     * often still share a guard: `.x:where(:root *)` covers
+     * `.x:not(:where(.role)):where(:root *)` without covering the root.
+     * Empty when the arm cannot be read safely.
      *
      * @return list<string>
      */
@@ -448,13 +449,39 @@ final class CssSelectorListCompactor
         if ( null === $canonical ) {
             return array();
         }
-        $relaxed = self::relaxedArm($arm);
-        $relaxed = null === $relaxed ? null : self::canonicalArm($relaxed);
-        return null === $relaxed || $relaxed === $canonical ? array( $canonical ) : array( $canonical, $relaxed );
+        if ( false === stripos($arm, ':where(') ) {
+            return array($canonical);
+        }
+        $guards = array();
+        $relaxed = self::relaxedArm($arm, $guards);
+        if ( null === $relaxed || array() === $guards ) {
+            return array($canonical);
+        }
+        $forms = array($canonical, self::canonicalArm($relaxed) ?? $canonical);
+        // Bounded linear work in the arm length, rather than enumerating
+        // all subsets of restrictions.
+        if ( count($guards) > 1 && count($guards) <= 8 ) {
+            $ends = " \t\n\r\f>+~";
+            foreach ( $guards as [$start, $length] ) {
+                $before = 0 === $start ? '' : $arm[ $start - 1 ];
+                $after = $arm[ $start + $length ] ?? '';
+                $atEnd = '' === $after || str_contains($ends, $after);
+                $wholeCompound = ('' === $before || str_contains($ends, $before)) && $atEnd;
+                $form = self::canonicalArm(substr_replace($arm, $wholeCompound ? '*' : '', $start, $length));
+                if ( null !== $form ) {
+                    $forms[] = $form;
+                }
+            }
+        }
+        return array_values(array_unique($forms));
     }
 
-    /** The arm without its top-level `:where(…)` and `:not(:where(…))`, or null when it cannot be read safely. */
-    private static function relaxedArm(string $arm): ?string
+    /**
+     * The arm without top-level zero-weight guards, and their byte spans.
+     *
+     * @param list<array{int, int}> $guards
+     */
+    private static function relaxedArm(string $arm, array &$guards): ?string
     {
         if ( '' === $arm || str_contains($arm, '/*') || false !== strpbrk($arm, '\\|&') ) {
             return null;
@@ -488,10 +515,16 @@ final class CssSelectorListCompactor
                     $piece = null !== $close && $close === $inner + 1 ? $close : null;
                 }
                 if ( null !== $piece ) {
+                    // Do not join tokens across a guard in malformed syntax,
+                    // for example `.foo:where(.bar)baz` becoming `.foobaz`.
+                    if ( isset($arm[ $piece + 1 ]) && ! str_contains(".#:[ \t\n\r\f>+~", $arm[ $piece + 1 ]) ) {
+                        return null;
+                    }
                     // A compound left without a simple selector is `*`.
                     if ( '' === $out || false !== strpos(" \t\n\r\f>+~", substr($out, -1)) ) {
                         $out .= '*';
                     }
+                    $guards[] = array($i, $piece - $i + 1);
                     $i = $piece;
                     continue;
                 }
