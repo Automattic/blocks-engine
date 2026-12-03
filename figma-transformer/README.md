@@ -138,7 +138,11 @@ node figma-transformer/bench/figma-fixture-matrix.bench.mjs --fixture=/path/to/f
 
 ### Large `.fig` Memory Profiles
 
-Large production `.fig` exports should default to bounded inspection before full scenegraph materialization. Keep the library defaults conservative: the eager Kiwi message decode limit is 16 MB, the selective decode preflight limit is 32 MB, and the zstd inflated chunk limit is 64 MB. With those defaults, oversized modern Kiwi messages are reported with `figma_transformer_kiwi_message_decode_skipped_preflight` instead of risking a PHP fatal.
+Large production `.fig` exports should default to bounded inspection before full scenegraph materialization. Keep the library defaults conservative: the eager Kiwi message decode limit is 16 MB, the selective decode preflight limit is 32 MB, and the DEFLATE and Zstandard inflated chunk limits are 64 MiB each. With those defaults, oversized modern Kiwi messages are reported with `figma_transformer_kiwi_message_decode_skipped_preflight` instead of risking a PHP fatal.
+
+A canvas supports up to 32 chunks and 128 MiB of total inflated data. An archive supports one outer `.fig` wrapper. Positive `max_zlib_inflated_bytes` and `max_zstd_inflated_bytes` values set the corresponding inflation budgets. Native Zstandard decoding uses the ext-zstd stream wrapper; custom adapters must enforce the supplied `max_decoded_bytes` while decoding.
+
+Conversion loads only archive assets referenced by the selected output trees, up to `max_archive_asset_content_bytes` in total (128 MiB by default). Component expansion has its own work budget (`max_instance_expansion_nodes`, 20,000 by default) and does not use `max_nodes` as an expansion limit.
 
 Recommended operator profiles:
 

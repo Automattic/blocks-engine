@@ -224,8 +224,8 @@ function blocks_engine_figma_transformer_run_kiwi_parser_contract(callable $asse
     $assert(24 === ($assetPreflightResult['source_reports']['figma']['archive']['metrics']['total_asset_bytes'] ?? null), 'asset-preflight-total-asset-bytes');
     $assert(false === ($assetPreflightResult['source_reports']['figma']['archive']['metrics']['asset_content_included'] ?? null), 'asset-preflight-content-omitted-metric');
     $assert(! array_key_exists('content', $assetPreflightResult['source_reports']['figma']['assets'][0] ?? array()), 'asset-preflight-source-asset-content-omitted');
-    $assert('assets/oversized-a.bin' === ($assetPreflightResult['assets'][0]['path'] ?? null), 'asset-preflight-referenced-asset-lazily-hydrated');
-    $assert(12 === strlen((string) ($assetPreflightResult['files'][2]['content'] ?? '')), 'asset-preflight-lazy-asset-content-emitted');
+    $assert(empty($assetPreflightResult['assets']), 'asset-preflight-referenced-asset-over-budget-not-emitted');
+    $assert(in_array('archive_asset_content_omitted', $assetPreflightDiagnosticCodes, true), 'asset-preflight-referenced-asset-reported-omitted');
 
     $canvasPreflightFixture = SyntheticFigKiwiFixtureBuilder::figArchive(
         SyntheticFigKiwiFixtureBuilder::canvas(array(SyntheticFigKiwiFixtureBuilder::jsonZlibChunk(SyntheticFigKiwiFixtureBuilder::nodeChangesPayload('Canvas Preflight'))))

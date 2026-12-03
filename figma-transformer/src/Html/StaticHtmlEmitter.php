@@ -41,12 +41,12 @@ final class StaticHtmlEmitter
      * @param array<string, mixed> $options
      * @return array<string, mixed>
      */
-    private function prepareArtifactEmission(array $scenegraph, array $options): array
+    private function prepareArtifactEmission(array $scenegraph, array $options, array $roots): array
     {
         $diagnostics = array();
         $designSystem = $this->context->designSystemExtractor()->extract($scenegraph);
         $this->context->emissionSession->typographyState()->replace(is_array($designSystem['type_token_map'] ?? null) ? $designSystem['type_token_map'] : array());
-        $assetFiles = $this->context->assets->normalizeAssets($scenegraph['assets'] ?? array(), $diagnostics);
+        $assetFiles = $this->context->assets->normalizeAssets($scenegraph['assets'] ?? array(), $diagnostics, $roots);
 
         return array(
             'diagnostics'         => $diagnostics,
@@ -167,7 +167,7 @@ final class StaticHtmlEmitter
         $this->context->stickyLayoutCoordinator()->detectStickyGhostCandidates($nodes);
         $templateType = is_scalar($options['static_site_template_type'] ?? null) ? (string) $options['static_site_template_type'] : '';
         $templateSlug = is_scalar($options['static_site_template_slug'] ?? null) ? (string) $options['static_site_template_slug'] : $this->templateSlugFromPath($pagePath);
-        $emission = $this->prepareArtifactEmission($scenegraph, $options);
+        $emission = $this->prepareArtifactEmission($scenegraph, $options, $nodes);
         $diagnostics = $emission['diagnostics'];
         $nodeStyleDiagnostics = array();
         $page = $this->emitPageDocument($nodes, $pagePath, $title, html_entity_decode($title, ENT_QUOTES | ENT_HTML5, 'UTF-8'), $templateType, $templateSlug, $this->context->semantics->sectionDepthFor($nodes), $emission['css_rules'], $diagnostics, $nodeStyleDiagnostics, $options);
@@ -263,8 +263,6 @@ final class StaticHtmlEmitter
             $implicitRouteData['targets']
         );
         $title = $this->context->valueFormatter()->sanitizeText((string) ($scenegraph['name'] ?? 'Figma Site'));
-        $emission = $this->prepareArtifactEmission($scenegraph, $options);
-        $diagnostics = $emission['diagnostics'];
         $nodeStyleDiagnostics = array();
         $nodeMap = $this->context->pagePlan->nodeMap($scenegraph);
         $files = array();
@@ -299,6 +297,8 @@ final class StaticHtmlEmitter
                 }
             }
         }
+        $emission = $this->prepareArtifactEmission($scenegraph, $options, $stickyDetectionRoots);
+        $diagnostics = $emission['diagnostics'];
         $this->context->stickyLayoutCoordinator()->detectStickyGhostCandidates($stickyDetectionRoots);
 
         foreach ( $plannedPages as $index => $page ) {

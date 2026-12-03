@@ -9,7 +9,10 @@ namespace Automattic\BlocksEngine\FigmaTransformer\Compression;
  */
 final class ZstdCapability
 {
+    public const DEFAULT_MAX_DECODED_BYTES = 67108864;
+
     /**
+     * Adapters must enforce max_decoded_bytes while decoding; oversized results are also discarded here.
      * @param callable|null $decoder Optional adapter: fn (string $payload, array $context): string|array{data?: string|null, diagnostics?: array<int, array<string, mixed>>}|false|null
      */
     public function __construct(
@@ -29,7 +32,7 @@ final class ZstdCapability
     public function status(): array
     {
         $extensionLoaded = extension_loaded('zstd');
-        $nativeAvailable = $extensionLoaded && function_exists('zstd_uncompress');
+        $nativeAvailable = $extensionLoaded && in_array('compress.zstd', stream_get_wrappers(), true);
         $adapterRegistered = is_callable($this->decoder);
         $filterRegistered = $this->hasWordPressFilterDecoder();
 
@@ -62,9 +65,12 @@ final class ZstdCapability
     public function uncompress(string $payload, string $source, int $chunkIndex, array $context = array()): array
     {
         $status = $this->status();
+        $limit = (int) ($context['max_decoded_bytes'] ?? 0);
+        $limit = $limit > 0 ? min(PHP_INT_MAX - 1, $limit) : self::DEFAULT_MAX_DECODED_BYTES;
+        $context['max_decoded_bytes'] = $limit;
 
         if ( 'ext-zstd' === $status['provider'] ) {
-            return $this->uncompressWithNativeExtension($payload, $source, $chunkIndex);
+            return $this->uncompressWithNativeExtension($payload, $source, $chunkIndex, $limit);
         }
 
         $decoder = $this->decoder();
@@ -110,6 +116,9 @@ final class ZstdCapability
         }
 
         if ( is_string($decoded) ) {
+            if ( strlen($decoded) > $limit ) {
+                return $this->limitResult($source, $chunkIndex, $limit);
+            }
             return array(
                 'data'        => $decoded,
                 'diagnostics' => $diagnostics,
@@ -132,10 +141,34 @@ final class ZstdCapability
     /**
      * @return array{data: string|null, diagnostics: array<int, array<string, mixed>>}
      */
-    private function uncompressWithNativeExtension(string $payload, string $source, int $chunkIndex): array
+    private function uncompressWithNativeExtension(string $payload, string $source, int $chunkIndex, int $limit): array
     {
+        // Check native decoder window allocations as well as declared output sizes.
+        $frame = ZstdFramePreflight::check($payload, $limit);
+        if ( false === $frame ) {
+            return $this->limitResult($source, $chunkIndex, $limit);
+        }
         try {
-            $decoded = zstd_uncompress($payload);
+            $decoded = false;
+            if ( true === $frame ) {
+                $input = tmpfile();
+                if ( false !== $input ) {
+                    try {
+                        if ( strlen($payload) === fwrite($input, $payload) && fflush($input) ) {
+                            $stream = @fopen('compress.zstd://' . stream_get_meta_data($input)['uri'], 'rb');
+                            if ( false !== $stream ) {
+                                try {
+                                    $decoded = @BoundedOutput::read($stream, $limit);
+                                } finally {
+                                    fclose($stream);
+                                }
+                            }
+                        }
+                    } finally {
+                        fclose($input);
+                    }
+                }
+            }
         } catch ( \Throwable $throwable ) {
             return array(
                 'data'        => null,
@@ -170,10 +203,23 @@ final class ZstdCapability
             );
         }
 
+        if ( strlen($decoded) > $limit ) {
+            return $this->limitResult($source, $chunkIndex, $limit);
+        }
         return array(
             'data'        => $decoded,
             'diagnostics' => array($this->diagnostic($source, $chunkIndex)),
         );
+    }
+
+    private function limitResult(string $source, int $chunkIndex, int $limit): array
+    {
+        return array('data' => null, 'diagnostics' => array(array(
+            'code' => 'figma_transformer_zstd_inflate_limit',
+            'message' => 'Zstandard output or decoder window exceeds the safe inflation limit.',
+            'source' => $source,
+            'context' => array('chunk_index' => $chunkIndex, 'max_decoded_bytes' => $limit),
+        )));
     }
 
     /**
@@ -204,7 +250,7 @@ final class ZstdCapability
         if ( true === $status['extension_loaded'] ) {
             return array(
                 'code'    => 'figma_transformer_zstd_function_missing',
-                'message' => 'Zstandard chunk detected; ext-zstd is loaded but zstd_uncompress is unavailable.',
+                'message' => 'Zstandard chunk detected; ext-zstd is loaded but bounded stream decoding is unavailable.',
                 'source'  => $source,
                 'context' => array_merge(array('chunk_index' => $chunkIndex), $status),
             );

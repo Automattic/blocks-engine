@@ -29,34 +29,32 @@ final class ZstdCommandDecoder
             );
         }
 
-        $inputPath = tempnam(sys_get_temp_dir(), 'blocks-engine-zstd-in-');
-        $outputPath = tempnam(sys_get_temp_dir(), 'blocks-engine-zstd-out-');
-        if ( false === $inputPath || false === $outputPath ) {
-            if ( false !== $inputPath ) {
-                @unlink($inputPath);
+        $maxDecodedBytes = (int) ($context['max_decoded_bytes'] ?? 0);
+        $maxDecodedBytes = $maxDecodedBytes > 0 ? min(PHP_INT_MAX - 1, $maxDecodedBytes) : ZstdCapability::DEFAULT_MAX_DECODED_BYTES;
+        if ( str_starts_with($payload, "\x28\xb5\x2f\xfd") ) {
+            $preflight = ZstdFramePreflight::check($payload, $maxDecodedBytes);
+            if ( true !== $preflight ) {
+                return array('data' => null, 'diagnostics' => array($this->diagnostic(
+                    false === $preflight ? 'figma_transformer_zstd_command_output_preflight_failed' : 'figma_transformer_zstd_command_failed',
+                    false === $preflight ? 'Zstandard frame exceeds the safe output or decoder window limit.' : 'Zstandard frame is malformed or unsupported.',
+                    $context
+                )));
             }
-            if ( false !== $outputPath ) {
-                @unlink($outputPath);
-            }
+        }
 
+        $input = tmpfile();
+        $stderr = fopen(PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'wb');
+        if ( false === $input || false === $stderr || fwrite($input, $payload) !== strlen($payload) || ! rewind($input) ) {
             return array(
                 'data'        => null,
-                'diagnostics' => array($this->diagnostic('figma_transformer_zstd_command_tempfile_failed', 'Temporary files could not be created for Zstandard command decoding.', $context)),
+                'diagnostics' => array($this->diagnostic('figma_transformer_zstd_command_tempfile_failed', 'Could not prepare Zstandard command input.', $context)),
             );
         }
 
-        file_put_contents($inputPath, $payload);
-
-        $descriptors = array(
-            0 => array('file', $inputPath, 'r'),
-            1 => array('file', $outputPath, 'w'),
-            2 => array('pipe', 'w'),
-        );
-
-        $process = @proc_open($this->command, $descriptors, $pipes);
+        $process = @proc_open($this->command, array($input, array('pipe', 'w'), $stderr), $pipes);
+        fclose($input);
+        fclose($stderr);
         if ( ! is_resource($process) ) {
-            @unlink($inputPath);
-            @unlink($outputPath);
 
             return array(
                 'data'        => null,
@@ -64,26 +62,25 @@ final class ZstdCommandDecoder
             );
         }
 
-        $stderr = stream_get_contents($pipes[2]);
-        fclose($pipes[2]);
-
+        $decoded = BoundedOutput::read($pipes[1], $maxDecodedBytes);
+        $exceeded = is_string($decoded) && strlen($decoded) > $maxDecodedBytes;
+        if ( $exceeded || false === $decoded ) {
+            proc_terminate($process, 9);
+        }
+        fclose($pipes[1]);
         $exitCode = proc_close($process);
-        $decodedBytes = 0 === $exitCode && is_readable($outputPath) ? filesize($outputPath) : false;
-        $maxDecodedBytes = isset($context['max_decoded_bytes']) && is_numeric($context['max_decoded_bytes']) ? max(0, (int) $context['max_decoded_bytes']) : 0;
-        if ( 0 === $exitCode && false !== $decodedBytes && $maxDecodedBytes > 0 && (int) $decodedBytes > $maxDecodedBytes ) {
-            @unlink($inputPath);
-            @unlink($outputPath);
+        if ( $exceeded ) {
 
             return array(
                 'data'        => null,
                 'diagnostics' => array(
                     $this->diagnostic(
                         'figma_transformer_zstd_command_output_preflight_failed',
-                        'Configured Zstandard command output exceeds the safe read limit and was not loaded into memory.',
+                        'Configured Zstandard command stopped after exceeding the safe output limit.',
                         array_merge(
                             $context,
                             array(
-                                'decoded_bytes'     => (int) $decodedBytes,
+                                'decoded_bytes'     => strlen($decoded),
                                 'max_decoded_bytes' => $maxDecodedBytes,
                             )
                         )
@@ -92,9 +89,6 @@ final class ZstdCommandDecoder
             );
         }
 
-        $decoded = 0 === $exitCode && is_readable($outputPath) ? file_get_contents($outputPath) : false;
-        @unlink($inputPath);
-        @unlink($outputPath);
         if ( 0 !== $exitCode || ! is_string($decoded) ) {
             return array(
                 'data'        => null,
@@ -106,7 +100,6 @@ final class ZstdCommandDecoder
                             $context,
                             array(
                                 'exit_code'      => $exitCode,
-                                'stderr_preview' => is_string($stderr) ? substr($stderr, 0, 200) : '',
                             )
                         )
                     ),

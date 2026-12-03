@@ -20,9 +20,9 @@ final class ChildLayerCompositionResolver
      * @param array<int, mixed> $children
      * @return array{clip_paths: array<string, string>, image_mask_paths: array<string, string>, suppressed_child_ids: array<string, string>}
      */
-    public function resolveChildMaps(array $children): array
+    public function resolveChildMaps(array $children, array &$diagnostics = array()): array
     {
-        $imageMaskComposition = $this->imageMaskComposition($children);
+        $imageMaskComposition = $this->imageMaskComposition($children, $diagnostics);
 
         return array(
             'clip_paths' => $this->simpleMaskClipPathsByTargetId($children),
@@ -66,13 +66,35 @@ final class ChildLayerCompositionResolver
     private function simpleMaskClipPathsByTargetId(array $children): array
     {
         $nodes = array_values(array_filter($children, 'is_array'));
-        $clipPaths = array();
-        foreach ( $nodes as $maskNode ) {
-            if ( ! $this->isMaskOperatorNode($maskNode) ) {
+        $targets = array();
+        $masks = array();
+        foreach ( $nodes as $index => $node ) {
+            if ( ! is_numeric($node['_source_order'] ?? null) ) {
                 continue;
             }
-            $targetNode = $this->simpleMaskTargetNode($maskNode, $nodes);
-            if ( null === $targetNode ) {
+            $order = (int) $node['_source_order'];
+            if ( $this->isMaskOperatorNode($node) ) {
+                $masks[$index] = $order;
+            } elseif ( $order < PHP_INT_MAX ) {
+                $targets[$order] ??= $node;
+            }
+        }
+        asort($masks, SORT_NUMERIC);
+        ksort($targets, SORT_NUMERIC);
+        $matches = array();
+        foreach ( $masks as $index => $order ) {
+            while ( null !== key($targets) && key($targets) <= $order ) {
+                next($targets);
+            }
+            if ( null !== key($targets) ) {
+                $matches[$index] = current($targets);
+            }
+        }
+        ksort($matches, SORT_NUMERIC);
+        $clipPaths = array();
+        foreach ( $matches as $index => $targetNode ) {
+            $maskNode = $nodes[$index];
+            if ( ! $this->isMaskOperatorNode($maskNode) ) {
                 continue;
             }
             $targetId = isset($targetNode['id']) && is_scalar($targetNode['id']) ? (string) $targetNode['id'] : '';
@@ -89,57 +111,108 @@ final class ChildLayerCompositionResolver
      * @param array<int, mixed> $children
      * @return array{mask_paths: array<string, string>, source_ids: array<string, string>}
      */
-    private function imageMaskComposition(array $children): array
+    private function imageMaskComposition(array $children, array &$diagnostics): array
     {
-        $nodes = array_values(array_filter($children, 'is_array'));
-        $maskPaths = array();
-        $sourceIds = array();
-        foreach ( $nodes as $node ) {
-            if ( $this->isMaskOperatorNode($node) ) {
+        $maskPaths = $sourceIds = array();
+        if ( array() === $this->assetRegistry->index() ) {
+            return array('mask_paths' => $maskPaths, 'source_ids' => $sourceIds);
+        }
+        $sources = $overlays = array();
+        $steps = array(0.5, 0.5, 0.5, 0.5);
+        foreach ( array_values($children) as $index => $node ) {
+            if ( ! is_array($node) || $this->isMaskOperatorNode($node) ) {
                 continue;
             }
-
-            $nodeId = isset($node['id']) && is_scalar($node['id']) ? (string) $node['id'] : '';
-            if ( '' === $nodeId || null !== $this->assetRegistry->resolveAndMarkNode($node) || ! $this->hasVisibleSolidFill($node) ) {
+            $assetPath = $this->assetRegistry->resolveNode($node);
+            $box = $this->vectorStateBox($node);
+            if ( null === $box ) {
                 continue;
             }
-
-            foreach ( $nodes as $candidate ) {
-                if ( $candidate === $node || $this->isMaskOperatorNode($candidate) ) {
-                    continue;
-                }
-
-                $assetPath = $this->assetRegistry->resolveAndMarkNode($candidate);
-                if ( null !== $assetPath && $this->isSameBoxNode($node, $candidate) && $this->isIconRecolorMaskComposition($node, $candidate, $assetPath) ) {
-                    $maskPaths[$nodeId] = $assetPath;
-                    $sourceId = isset($candidate['id']) && is_scalar($candidate['id']) ? (string) $candidate['id'] : '';
-                    if ( '' !== $sourceId ) {
-                        $sourceIds[$sourceId] = 'image_mask_alpha_source_suppressed';
-                    }
-                    break;
-                }
+            $cell = $this->boxCell($box, $steps);
+            if ( null === $cell ) {
+                continue;
+            }
+            $id = is_scalar($node['id'] ?? null) ? (string) $node['id'] : '';
+            if ( null !== $assetPath ) {
+                $icon = $this->isIconName((string) ($node['name'] ?? '') . ' ' . basename($assetPath)) || 'svg' === strtolower(pathinfo($assetPath, PATHINFO_EXTENSION));
+                $sources[implode(':', $cell)][(int) $icon][] = array($index, $box, $assetPath, $id);
+            } elseif ( '' !== $id && $box['width'] <= 128.0 && $box['height'] <= 128.0 && $this->hasVisibleSolidFill($node) ) {
+                $overlays[] = array($id, $box, $cell, $this->isIconName((string) ($node['name'] ?? '')));
             }
         }
 
+        if ( array() === $sources ) {
+            return array('mask_paths' => $maskPaths, 'source_ids' => $sourceIds);
+        }
+        // Bound dense neighboring cells as well as typical sparse layouts.
+        $checks = 64 * count($children);
+        foreach ( $overlays as [$id, $box, $cell, $icon] ) {
+            $match = null;
+            foreach ( $this->nearbyBoxCells($cell) as $key ) {
+                foreach ( $icon ? array(0, 1) : array(1) as $group ) {
+                    foreach ( $sources[$key][$group] ?? array() as $source ) {
+                        if ( --$checks < 0 ) {
+                            $diagnostics[] = array('severity' => 'warning', 'code' => 'image_mask_comparison_limit', 'message' => 'Image mask composition reached its comparison limit.');
+                            break 4;
+                        }
+                        if ( null !== $match && $source[0] >= $match[0] ) {
+                            break;
+                        }
+                        if ( $this->boxesWithin($box, $source[1], $steps) ) {
+                            $match = $source;
+                            break;
+                        }
+                    }
+                }
+            }
+            if ( null !== $match ) {
+                $maskPaths[$id] = $match[2];
+                $this->assetRegistry->markPathUsed($match[2]);
+                if ( '' !== $match[3] ) {
+                    $sourceIds[$match[3]] = 'image_mask_alpha_source_suppressed';
+                }
+            }
+        }
         return array('mask_paths' => $maskPaths, 'source_ids' => $sourceIds);
     }
 
-    /**
-     * @param array<string, mixed> $solidOverlay
-     * @param array<string, mixed> $assetSource
-     */
-    private function isIconRecolorMaskComposition(array $solidOverlay, array $assetSource, string $assetPath): bool
+    private function isIconName(string $name): bool
     {
-        $box = is_array($solidOverlay['box'] ?? null) ? $solidOverlay['box'] : array();
-        $width = isset($box['width']) && is_numeric($box['width']) ? (float) $box['width'] : null;
-        $height = isset($box['height']) && is_numeric($box['height']) ? (float) $box['height'] : null;
-        if ( null === $width || null === $height || $width > 128.0 || $height > 128.0 ) {
-            return false;
-        }
+        return 1 === preg_match('/\b(icon|social|facebook|instagram|linkedin|twitter|youtube|tiktok|pinterest|logo|mask)\b/i', $name);
+    }
 
-        $name = strtolower((string) ($solidOverlay['name'] ?? '') . ' ' . (string) ($assetSource['name'] ?? '') . ' ' . basename($assetPath));
-        return 1 === preg_match('/\b(icon|social|facebook|instagram|linkedin|twitter|youtube|tiktok|pinterest|logo|mask)\b/', $name)
-            || 'svg' === strtolower(pathinfo($assetPath, PATHINFO_EXTENSION));
+    private function boxCell(array $box, array $steps): ?array
+    {
+        $cell = array();
+        foreach ( array_values($box) as $index => $value ) {
+            $coordinate = floor($value / $steps[$index]);
+            if ( ! is_finite($coordinate) || abs($coordinate) >= PHP_INT_MAX / 2 ) {
+                return null;
+            }
+            $cell[] = (int) $coordinate;
+        }
+        return $cell;
+    }
+
+    private function nearbyBoxCells(array $cell): \Generator
+    {
+        foreach ( array(-1, 0, 1) as $a ) {
+            foreach ( array(-1, 0, 1) as $b ) {
+                foreach ( array(-1, 0, 1) as $c ) {
+                    foreach ( array(-1, 0, 1) as $d ) {
+                        yield implode(':', array($cell[0] + $a, $cell[1] + $b, $cell[2] + $c, $cell[3] + $d));
+                    }
+                }
+            }
+        }
+    }
+
+    private function boxesWithin(array $box, array $other, array $steps): bool
+    {
+        return abs($box['x'] - $other['x']) <= $steps[0]
+            && abs($box['y'] - $other['y']) <= $steps[1]
+            && abs($box['width'] - $other['width']) <= $steps[2]
+            && abs($box['height'] - $other['height']) <= $steps[3];
     }
 
     /**
@@ -171,10 +244,15 @@ final class ChildLayerCompositionResolver
             }
 
             $emitted = array();
+            $steps = array(1.5, 1.5, 0.5, 0.5);
             foreach ( $candidates as $candidate ) {
+                $cell = $this->boxCell($candidate['box'], $steps);
+                if ( null === $cell ) {
+                    continue;
+                }
                 $duplicate = false;
-                foreach ( $emitted as $kept ) {
-                    if ( $this->isNearSameVectorStateBox($candidate['box'], $kept['box']) ) {
+                foreach ( $this->nearbyBoxCells($cell) as $key ) {
+                    if ( isset($emitted[$key]) && $this->boxesWithin($candidate['box'], $emitted[$key], $steps) ) {
                         $duplicate = true;
                         break;
                     }
@@ -183,7 +261,7 @@ final class ChildLayerCompositionResolver
                 if ( $duplicate ) {
                     $suppressed[$candidate['id']] = 'same_path_vector_state_duplicate_suppressed';
                 } else {
-                    $emitted[] = $candidate;
+                    $emitted[implode(':', $cell)] = $candidate['box'];
                 }
             }
         }
@@ -238,18 +316,6 @@ final class ChildLayerCompositionResolver
         return $resolved;
     }
 
-    /**
-     * @param array{x: float, y: float, width: float, height: float} $box
-     * @param array{x: float, y: float, width: float, height: float} $candidateBox
-     */
-    private function isNearSameVectorStateBox(array $box, array $candidateBox): bool
-    {
-        return abs($box['x'] - $candidateBox['x']) <= 1.5
-            && abs($box['y'] - $candidateBox['y']) <= 1.5
-            && abs($box['width'] - $candidateBox['width']) <= 0.5
-            && abs($box['height'] - $candidateBox['height']) <= 0.5;
-    }
-
     /** @param array<string, mixed> $node */
     private function wrappedSingleVectorPathSignature(array $node, int $depth): ?string
     {
@@ -300,25 +366,6 @@ final class ChildLayerCompositionResolver
         return hash('sha256', implode('|', array_values(array_unique($paths))));
     }
 
-    /**
-     * @param array<string, mixed> $node
-     * @param array<string, mixed> $candidate
-     */
-    private function isSameBoxNode(array $node, array $candidate): bool
-    {
-        $box = is_array($node['box'] ?? null) ? $node['box'] : array();
-        $candidateBox = is_array($candidate['box'] ?? null) ? $candidate['box'] : array();
-        foreach ( array('x', 'y', 'width', 'height') as $key ) {
-            $value = isset($box[$key]) && is_numeric($box[$key]) ? (float) $box[$key] : ( in_array($key, array('x', 'y'), true) ? 0.0 : null );
-            $candidateValue = isset($candidateBox[$key]) && is_numeric($candidateBox[$key]) ? (float) $candidateBox[$key] : ( in_array($key, array('x', 'y'), true) ? 0.0 : null );
-            if ( null === $value || null === $candidateValue || abs($value - $candidateValue) > 0.5 ) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     /** @param array<string, mixed> $node */
     private function hasVisibleSolidFill(array $node): bool
     {
@@ -346,34 +393,6 @@ final class ChildLayerCompositionResolver
         }
 
         return false;
-    }
-
-    /**
-     * @param array<string, mixed> $maskNode
-     * @param array<int, array<string, mixed>> $nodes
-     * @return array<string, mixed>|null
-     */
-    private function simpleMaskTargetNode(array $maskNode, array $nodes): ?array
-    {
-        if ( ! isset($maskNode['_source_order']) || ! is_numeric($maskNode['_source_order']) ) {
-            return null;
-        }
-
-        $maskOrder = (int) $maskNode['_source_order'];
-        $targetNode = null;
-        $targetOrder = PHP_INT_MAX;
-        foreach ( $nodes as $node ) {
-            if ( $this->isMaskOperatorNode($node) || ! isset($node['_source_order']) || ! is_numeric($node['_source_order']) ) {
-                continue;
-            }
-            $nodeOrder = (int) $node['_source_order'];
-            if ( $nodeOrder > $maskOrder && $nodeOrder < $targetOrder ) {
-                $targetNode = $node;
-                $targetOrder = $nodeOrder;
-            }
-        }
-
-        return $targetNode;
     }
 
     /**

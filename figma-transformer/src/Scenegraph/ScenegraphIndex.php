@@ -9,6 +9,7 @@ namespace Automattic\BlocksEngine\FigmaTransformer\Scenegraph;
  */
 final class ScenegraphIndex
 {
+    private const MAX_DEPTH = 128;
     /**
      * @param array<string, mixed> $source Decoded NODE_CHANGES-shaped source array.
      * @return array<string, mixed>
@@ -26,6 +27,7 @@ final class ScenegraphIndex
         }
 
         ksort($rawNodes, SORT_NATURAL);
+        $this->boundParentChains($rawNodes, $diagnostics);
 
         $nodeMap       = array();
         $parentIndex   = array();
@@ -63,8 +65,18 @@ final class ScenegraphIndex
         }
         $topLevelNodeIds = $this->sortNodeIds($topLevelNodeIds, $nodeMap);
 
-        foreach ( array_keys($nodeMap) as $id ) {
-            $nodeMap[$id] = $this->hydrateNode($id, $nodeMap, $childrenIndex);
+        // Parents share their finalized child arrays by value (PHP copy-on-write).
+        $order = $topLevelNodeIds;
+        for ( $i = 0; $i < count($order); ++$i ) {
+            foreach ( $childrenIndex[$order[$i]] as $childId ) {
+                $order[] = $childId;
+            }
+        }
+        for ( $i = count($order) - 1; $i >= 0; --$i ) {
+            $id = $order[$i];
+            foreach ( $childrenIndex[$id] as $childId ) {
+                $nodeMap[$id]['children'][] = $nodeMap[$childId];
+            }
         }
 
         return array(
@@ -72,33 +84,44 @@ final class ScenegraphIndex
             'parent_index'       => $parentIndex,
             'children_index'     => $childrenIndex,
             'top_level_node_ids' => $topLevelNodeIds,
-            'diagnostics'        => $diagnostics,
+            'diagnostics'        => array_values($diagnostics),
         );
     }
 
-    /**
-     * @param array<string, array<string, mixed>> $nodeMap
-     * @param array<string, array<int, string>> $childrenIndex
-     * @param array<int, string> $trail
-     * @return array<string, mixed>
-     */
-    private function hydrateNode(string $id, array $nodeMap, array $childrenIndex, array $trail = array()): array
+    private function boundParentChains(array &$nodes, array &$diagnostics): void
     {
-        $node = $nodeMap[$id];
-        $node['children'] = array();
-
-        if ( in_array($id, $trail, true) ) {
-            return $node;
-        }
-
-        $trail[] = $id;
-        foreach ( $childrenIndex[$id] ?? array() as $childId ) {
-            if ( isset($nodeMap[$childId]) ) {
-                $node['children'][] = $this->hydrateNode($childId, $nodeMap, $childrenIndex, $trail);
+        $depths = array();
+        $cycle = false;
+        $tooDeep = false;
+        foreach ( $nodes as $id => $entry ) {
+            $trail = array();
+            $cursor = $id;
+            while ( null !== $cursor && isset($nodes[$cursor]) && ! isset($depths[$cursor]) ) {
+                if ( isset($trail[$cursor]) ) {
+                    $nodes[array_key_last($trail)]['parent'] = null;
+                    $cycle = true;
+                    break;
+                }
+                $trail[$cursor] = true;
+                $cursor = $nodes[$cursor]['parent'];
+            }
+            foreach ( array_reverse(array_keys($trail)) as $child ) {
+                $parent = $nodes[$child]['parent'];
+                $depth = ($depths[$parent] ?? 0) + 1;
+                if ( $depth > self::MAX_DEPTH ) {
+                    $nodes[$child]['parent'] = null;
+                    $depth = 1;
+                    $tooDeep = true;
+                }
+                $depths[$child] = $depth;
             }
         }
-
-        return $node;
+        if ( $cycle ) {
+            $diagnostics[] = array('code' => 'scenegraph_parent_cycle', 'message' => 'Removed cyclic scenegraph parent links.');
+        }
+        if ( $tooDeep ) {
+            $diagnostics['depth_limit'] = array('code' => 'scenegraph_depth_limit', 'message' => 'Scenegraph exceeded the supported nesting depth.');
+        }
     }
 
     /**
@@ -129,8 +152,12 @@ final class ScenegraphIndex
      * @param array<string, array{node: array<string, mixed>, parent: ?string}> $rawNodes
      * @param array<int, array<string, mixed>> $diagnostics
      */
-    private function collectNode(array $value, ?string $fallbackId, ?string $parentId, ?int $sourceOrder, array &$rawNodes, array &$diagnostics): void
+    private function collectNode(array $value, ?string $fallbackId, ?string $parentId, ?int $sourceOrder, array &$rawNodes, array &$diagnostics, int $depth = 1): void
     {
+        if ( $depth > self::MAX_DEPTH ) {
+            $diagnostics['depth_limit'] = array('code' => 'scenegraph_depth_limit', 'message' => 'Scenegraph exceeded the supported nesting depth.');
+            return;
+        }
         $node = $this->unwrapNodeChange($value);
         if ( null === $node ) {
             $diagnostics[] = array(
@@ -186,7 +213,7 @@ final class ScenegraphIndex
 
         foreach ( $children as $key => $child ) {
             if ( is_array($child) ) {
-                $this->collectNode($child, is_string($key) ? $key : null, $id, is_int($key) ? $key : null, $rawNodes, $diagnostics);
+                $this->collectNode($child, is_string($key) ? $key : null, $id, is_int($key) ? $key : null, $rawNodes, $diagnostics, $depth + 1);
             }
         }
     }

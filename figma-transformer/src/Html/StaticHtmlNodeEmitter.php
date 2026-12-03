@@ -124,7 +124,7 @@ final class StaticHtmlNodeEmitter
 
         if ( ! in_array($tag, array('input', 'textarea'), true) && ! ( 'BOOLEAN_OPERATION' === $type && null !== $vectorSvg ) && ! $this->context->assets->vectorSvgComposesChildren($vectorSvg) ) {
             $insertedAccessoryInput = false;
-            $childCompositionMaps = $this->context->emissionSession->childLayerCompositionResolver()->resolveChildMaps($children);
+            $childCompositionMaps = $this->context->emissionSession->childLayerCompositionResolver()->resolveChildMaps($children, $diagnostics);
             if ( ! empty($buttonLayerComposition['suppressed_child_ids']) ) {
                 $childCompositionMaps['suppressed_child_ids'] = array_merge($childCompositionMaps['suppressed_child_ids'], $buttonLayerComposition['suppressed_child_ids']);
             }

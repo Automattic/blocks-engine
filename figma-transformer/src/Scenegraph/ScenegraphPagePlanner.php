@@ -311,6 +311,10 @@ final class ScenegraphPagePlanner
             );
         }
 
+        if ( ! empty(reset($detectionById)['responsive_comparison_limited']) ) {
+            $diagnostics[] = array('severity' => 'info', 'code' => 'responsive_sibling_comparison_limit', 'message' => 'Responsive sibling comparison reached its work limit.');
+        }
+
         $grouping = $this->responsiveGroups($pageCandidates, $detectionById);
         $responsiveGroups = $grouping['groups'];
         foreach ( $grouping['diagnostics'] as $groupDiagnostic ) {

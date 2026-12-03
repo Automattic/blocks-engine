@@ -133,7 +133,8 @@ final class FigmaTransformer
     public function transformFile(string $path, array $options = array()): FigmaTransformResult
     {
         $startedAt = microtime(true);
-        $archive   = $this->archiveReader->read($path, $options);
+        $resolver = null;
+        $archive = $this->archiveReader->readForTransform($path, $options, $resolver);
 
         $diagnostics = $archive['diagnostics'];
         $sourceReports = array(
@@ -162,9 +163,17 @@ final class FigmaTransformer
             if ( ! empty($sourceLossEvidence) ) {
                 $options['source_loss_evidence'] = $sourceLossEvidence;
             }
-            $options['archive_asset_content_resolver'] = fn (array $asset): ?array => $this->archiveReader->hydrateAssetContent($path, $asset, $options);
+            // The emitter keeps its options for the current artifact. Do not let
+            // that state retain an open archive or cached bytes after conversion.
+            $scope = (object) array('resolve' => $resolver);
+            unset($resolver);
+            $options['archive_asset_content_resolver'] = null === $scope->resolve ? null : static fn (array $asset): ?array => null === $scope->resolve ? null : ($scope->resolve)($asset);
             $scenegraph = $this->withArchiveAssets($scenegraphCandidate['payload'], $archive['assets']);
-            $scenegraphResult = $this->transformScenegraph($scenegraph, $options)->toArray();
+            try {
+                $scenegraphResult = $this->transformScenegraph($scenegraph, $options)->toArray();
+            } finally {
+                $scope->resolve = null;
+            }
             $scenegraphStatus = (string) ($scenegraphResult['status'] ?? 'success_with_warnings');
             if ( 'success' === $scenegraphStatus && ! empty($diagnostics) ) {
                 $scenegraphStatus = 'success_with_warnings';
@@ -532,7 +541,12 @@ final class FigmaTransformer
                 'figma_transformer_canvas_too_short',
                 'figma_transformer_kiwi_truncated_chunk_table',
                 'figma_transformer_kiwi_truncated_chunk',
-                'figma_transformer_kiwi_zlib_inflate_failed',
+                'figma_transformer_kiwi_zlib_inflate_limit',
+                'figma_transformer_kiwi_chunk_count_limit',
+                'figma_transformer_kiwi_canvas_inflate_limit',
+                'figma_transformer_zstd_inflate_limit',
+                'figma_transformer_zstd_command_output_preflight_failed',
+                'figma_transformer_nested_fig_depth_limit',
             ), true) ) {
                 return 'decode_failed';
             }

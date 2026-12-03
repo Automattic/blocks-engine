@@ -84,7 +84,28 @@ final class StaticHtmlAssetRegistry
     /** @param array<string, mixed> $node */
     public function resolveAndMarkNode(array $node): ?string
     {
-        return $this->resolveAndMarkReferences($this->nodeReferences($node));
+        $path = $this->resolveNode($node);
+        if ( null !== $path ) {
+            $this->markPathUsed($path);
+        }
+        return $path;
+    }
+
+    /** @param array<string, mixed> $node */
+    public function resolveNode(array $node): ?string
+    {
+        foreach ( $this->nodeReferences($node) as $reference ) {
+            $path = $this->resolvePath($reference);
+            if ( null !== $path ) {
+                return $path;
+            }
+        }
+        return null;
+    }
+
+    public function markPathUsed(string $path): void
+    {
+        $this->usedPaths[$path] = true;
     }
 
     /** @param array<string, mixed> $paint */
@@ -153,7 +174,9 @@ final class StaticHtmlAssetRegistry
             foreach ( $paintCollections as $paints ) {
                 foreach ( $paints as $paint ) {
                     if ( is_array($paint) && 'IMAGE' === strtoupper((string) ($paint['type'] ?? '')) ) {
-                        $references = array_merge($references, VisualLayerEvidence::paintAssetReferences($paint));
+                        foreach ( VisualLayerEvidence::paintAssetReferences($paint) as $reference ) {
+                            $references[] = $reference;
+                        }
                     }
                 }
             }
