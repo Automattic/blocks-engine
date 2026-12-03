@@ -23,7 +23,7 @@ $compiled = (new ArtifactCompiler())->compile(array(
     'class_namespace' => 'catalog',
     'files' => array('index.html' => '<!doctype html><html><head><title>Gallery</title><style>' . $source['css']
         . '[data-hook="more"],[data-hook="more"] *{fill:#333}</style></head><body><main>' . $source['html']
-        . '<div class="code"><p>npm install blocks</p><button type="button" data-clipboard-text="npm install blocks">Copy</button></div>'
+        . '<div class="code"><p>npm install blocks</p><button type="button" data-clipboard-text="npm install blocks" aria-label="Copy the installer&#039;s command">Copy</button></div>'
         . '<button type="button" aria-label="More actions" data-hook="more"><span class="icon"><svg width="19" viewBox="0 0 19 19" aria-hidden="true"><path d="M2 5h3v3H2z"></path></svg></span></button></main></body></html>'),
 ));
 $plan = $compiled->toWordPressSitePlanView()['wordpress_site_plan'];
@@ -118,6 +118,9 @@ $tree = static function (string $html): array {
 foreach ($generated as $name => $block) {
     $saved = $save($definitions[$name], $block);
     $stored = $runtime->serializeBlocks(array($block));
+    if (str_ends_with($name, '/copy-to-clipboard')) {
+        $assert(str_contains($saved, 'aria-label="Copy the installer&#039;s command"'), 'save() escapes the apostrophe in the published accessible name');
+    }
     $assert($tree($stored) === $tree($saved), "published $name markup agrees with the shipped save() output\nstored: $stored\nsaved:  $saved");
 }
 echo 'PASS: published generated block save agreement (' . implode(', ', array_keys($generated)) . ")\n";

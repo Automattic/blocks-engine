@@ -15,8 +15,8 @@ export default [
         },
     },
     {
-        // Keep the extracted templates byte-identical. PHP binds placeholders
-        // and injects helper definitions before the editor runs these scripts.
+        // PHP binds placeholders and injects helper definitions before the
+        // editor runs these scripts.
         files: ['resources/editor/**/*.js'],
         languageOptions: {
             sourceType: 'script',
@@ -50,6 +50,15 @@ export default [
             'no-var': 'off',
             'object-shorthand': 'off',
         },
+    },
+    {
+        files: ['resources/editor/*/index.js'],
+        languageOptions: { globals: { escapeAttribute: 'readonly', styleObject: 'readonly' } },
+    },
+    {
+        // Included functions are used by the composed scripts, not the snippets.
+        files: ['resources/editor/shared/*.js'],
+        rules: { 'no-unused-vars': 'off' },
     },
     {
         // Legacy edit callbacks are passed directly to registerBlockType.

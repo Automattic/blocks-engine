@@ -11,11 +11,11 @@
     var Button = components.Button;
     var attributes = __BLOCK_ATTRIBUTES__;
     var labelTags = { span: true, strong: true, em: true, b: true, i: true, small: true, mark: true };
-    function escapeAttribute( value ) { return String( value == null ? '' : value ).replace( /&/g, '&amp;' ).replace( /"/g, '&quot;' ).replace( /'/g, '&#039;' ).replace( /</g, '&lt;' ).replace( />/g, '&gt;' ); }
+/* __ESCAPE_ATTRIBUTE__ */
     function safeHref( value ) { value = String( value || '' ).trim(); if ( ! value || /[\u0000-\u0020\u007f]/.test( value ) ) return ''; var match = /^([a-z][a-z0-9+.-]*):/i.exec( value ); if ( match && [ 'http', 'https', 'mailto', 'tel' ].indexOf( match[ 1 ].toLowerCase() ) < 0 && value.charAt( 0 ) !== '/' && value.charAt( 0 ) !== '#' && value.charAt( 0 ) !== '?' ) return ''; return value; }
     function labelTag( attrs ) { return labelTags[ attrs.labelTag ] ? attrs.labelTag : 'span'; }
     function dataAttributes( bag ) { if ( ! bag ) return ''; return Object.keys( bag ).sort().map( function( name ) { return ' ' + name + '="' + escapeAttribute( bag[ name ] ) + '"'; } ).join( '' ); }
-    function styleObject( value ) { var style = {}; String( value || '' ).split( ';' ).forEach( function( declaration ) { var separator = declaration.indexOf( ':' ); if ( separator < 1 ) return; var name = declaration.slice( 0, separator ).trim(); var property = name.indexOf( '--' ) === 0 ? name : name.replace( /-([a-z])/g, function( _, letter ) { return letter.toUpperCase(); } ); style[ property ] = declaration.slice( separator + 1 ).trim(); } ); return style; }
+/* __STYLE_OBJECT__ */
     function imageMarkup( attrs ) {
         var output = '<img alt="' + escapeAttribute( attrs.alt || '' ) + '"';
         [ [ 'imageClassName', 'class' ], [ 'decoding', 'decoding' ], [ 'height', 'height' ], [ 'imageId', 'id' ], [ 'loading', 'loading' ], [ 'sizes', 'sizes' ], [ 'src', 'src' ], [ 'srcset', 'srcset' ], [ 'imageTitle', 'title' ], [ 'width', 'width' ], [ 'imageLabelledBy', 'aria-labelledby' ], [ 'imageDescribedBy', 'aria-describedby' ] ].forEach( function( item ) { if ( attrs[ item[ 0 ] ] ) output += ' ' + item[ 1 ] + '="' + escapeAttribute( attrs[ item[ 0 ] ] ) + '"'; } );

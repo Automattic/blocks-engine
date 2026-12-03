@@ -14,7 +14,7 @@
         } );
         return safe;
     }
-    function escapeAttribute( value ) { return String( value || '' ).replace( /&/g, '&amp;' ).replace( /"/g, '&quot;' ).replace( /</g, '&lt;' ).replace( />/g, '&gt;' ); }
+/* __ESCAPE_ATTRIBUTE__ */
     function markup( attrs ) {
         var output = '<label';
         Object.keys( hostAttributes ).forEach( function( key ) {
