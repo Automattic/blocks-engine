@@ -86,7 +86,7 @@ shapes, with why they stay local:
 | --- | --- |
 | `Patterns/CoverPattern`, `Patterns/LogoPattern`, the rest of `Patterns/MediaTextPattern` | Pattern recognition gates: a bail returns the whole subtree to ordinary lowering, where `WrapperDecision` decides its wrappers. |
 | `WordPressSitePlan/ListingQueryLoops` saved card wrappers (route link, lead image) | Materialization must not import translation (`tests/contract/layer-direction.php`), so these restatement decisions stay in the site-plan layer. |
-| `WordPressSitePlan/ShellExtraction::isLayoutTransparentBlock()` / `isExtraDepthWrapper()` | Chrome identity comparison only, never emitted output; kept in the site-plan layer for the same layer-direction rule. |
+| `WordPressSitePlan/ShellCandidateDiscovery::isLayoutTransparentBlock()` / `isExtraDepthWrapper()` | Chrome identity comparison and candidate discovery, not wrapper emission; kept in the site-plan layer for the same layer-direction rule. |
 
 ## Stage 2 candidates seen while mapping
 

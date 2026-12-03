@@ -819,7 +819,7 @@ final class SitePlanRun
             foreach ($document['shell_artifacts'] ?? array() as $key => $artifact) {
                 if (is_array($artifact) && is_string($artifact['block_markup'] ?? null)) $document['shell_artifacts'][$key]['block_markup'] = $this->presetBinding->bind($artifact['block_markup'], $page['source_path']);
             }
-            $page['shell_candidates'] = $this->shellExtraction->shellCandidates($document, $this->references, $bound);
+            $page['shell_candidates'] = $this->shellExtraction->discovery->shellCandidates($document, $this->references, $bound);
         }
         unset($page);
         return $pages;
@@ -912,7 +912,7 @@ final class SitePlanRun
         $pages = $this->shellExtraction->withSourceSharedShellIdentity($pages, $canonicalInlineParts, $runtimeDeclarations, $runtimeEntityRecords);
         $inlineShells = $this->shellExtraction->inlineSharedShells($pages, $reservedPartSlugs, $runtimeDeclarations, $canonicalInlineParts, $runtimeEntityRecords, $assets);
         $reservedPartSlugs += array_fill_keys(array_column($inlineShells['parts'], 'slug'), true);
-        $edgeShells = $this->shellExtraction->edgeShells($inlineShells['pages'], $reservedPartSlugs, $inlineShells['runtime_declarations']);
+        $edgeShells = $this->shellExtraction->routeVariants->edgeShells($inlineShells['pages'], $reservedPartSlugs, $inlineShells['runtime_declarations']);
         $inlineShells['pages'] = $edgeShells['pages'];
         $inlineShells['parts'] = array_merge($inlineShells['parts'], $edgeShells['parts']);
         $inlineShells['diagnostics'] = array_merge($inlineShells['diagnostics'], $edgeShells['diagnostics']);
@@ -930,7 +930,7 @@ final class SitePlanRun
         $shells['parts'] = $footerContent['parts'];
         $shells['diagnostics'] = array_merge($shells['diagnostics'], $footerContent['diagnostics']);
         $parts = array_merge($existingParts, $inlineShells['parts'], $shells['parts']);
-        $documentChrome = $this->shellExtraction->separateCaptureDocumentChrome($shells['pages'], $shells['runtime_declarations'], $runtimeEntityRecords);
+        $documentChrome = $this->shellExtraction->discovery->separateCaptureDocumentChrome($shells['pages'], $shells['runtime_declarations'], $runtimeEntityRecords);
         $shells['diagnostics'] = array_merge($shells['diagnostics'], $documentChrome['diagnostics']);
         $leadingChrome = $this->shellExtraction->withLeadingBoundChromeInHeader($documentChrome['pages'], $parts, $shells['runtime_declarations'], $assets);
         $parts = $leadingChrome['parts'];
@@ -1058,7 +1058,7 @@ final class SitePlanRun
             }
             // A proven empty source body keeps its empty content; the contract admits it only with this proof.
             if ( ! $part && '' === trim($canonical) && DocumentIdentity::hasEmptySourceBody($document) ) $row['empty_source_body'] = true;
-            if ( ! $part ) $row['shell_candidates'] = $this->shellExtraction->shellCandidates($document, $references, $canonical);
+            if ( ! $part ) $row['shell_candidates'] = $this->shellExtraction->discovery->shellCandidates($document, $references, $canonical);
             $rows[] = $row;
         }
         return $rows;

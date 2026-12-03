@@ -259,7 +259,7 @@ final class SharedChromeStylesheets
         $hooks = str_replace(array(':where(', ':is(', ')'), '', CssSelectorCompoundInspector::positiveSelector($compound));
         if (!preg_match('/^(?:\.[_a-zA-Z][\w-]*)+$/', $hooks)) return null;
         $classes = explode('.', ltrim($hooks, '.'));
-        foreach ($classes as $class) if (!ShellExtraction::isResponsiveVariantClass($class)) return null;
+        foreach ($classes as $class) if (!ShellCandidateDiscovery::isResponsiveVariantClass($class)) return null;
         return $classes;
     }
 
@@ -366,7 +366,7 @@ final class SharedChromeStylesheets
         if ('#' === $sigil) return array('id', $name);
         // A responsive variant root scopes rules to one variant; it is neither
         // chrome nor an ancestor the chrome was hoisted out of.
-        if (ShellExtraction::isResponsiveVariantClass($name)) return null;
+        if (ShellCandidateDiscovery::isResponsiveVariantClass($name)) return null;
         $anchorId = EngineMarker::editorAnchorId($name);
         if (null !== $anchorId) return array('id', $anchorId);
         return 1 === preg_match('/^(?:wp-|blocks-engine-|has-|is-|be-)/', $name) ? null : array('class', $name);
@@ -1436,7 +1436,7 @@ final class SharedChromeStylesheets
         $className = is_array($wrappers) && 1 === count($wrappers) ? ($wrappers[0]['attributes']['class'] ?? null) : ($attrs['className'] ?? null);
         if (1 !== count($attrs) || !is_string($className)) return false;
         foreach (preg_split('/\s+/', trim($className)) ?: array() as $class) {
-            if (ShellExtraction::isResponsiveVariantClass($class)) return true;
+            if (ShellCandidateDiscovery::isResponsiveVariantClass($class)) return true;
         }
         return false;
     }
