@@ -863,12 +863,8 @@ final class NavigationPattern implements PatternRecognizerInterface
     }
 
     /**
-     * A menu row that also holds controls which are not menu items, such as a
-     * language switcher made of buttons. A dropdown button item proves the row
-     * is a menu, so each run of menu items becomes one core/navigation and the
-     * other children are converted on their own, in authored order, inside the
-     * row's group. A row whose other children cannot convert natively is left
-     * alone.
+     * Whether the candidate wraps both a captured dialog opener and the panel
+     * it opens, with the panel holding the menu that opener projects onto.
      */
     private function wrapsProjectedCapturedDialogOpener(DOMElement $element, NavigationPatternContext $navigationContext): bool
     {
@@ -895,6 +891,14 @@ final class NavigationPattern implements PatternRecognizerInterface
         return false;
     }
 
+    /**
+     * A menu row that also holds controls which are not menu items, such as a
+     * language switcher made of buttons. A dropdown button item proves the row
+     * is a menu, so each run of menu items becomes one core/navigation and the
+     * other children are converted on their own, in authored order, inside the
+     * row's group. A row whose other children cannot convert natively is left
+     * alone.
+     */
     private function menuRowBesideControls(DOMElement $row, PatternContext $context, callable $presentationAttributes, callable $innerHtml, callable $createBlock, NavigationPatternContext $navigationContext): ?PatternRecognitionResult
     {
         $converter = $context->recursiveConverter();
