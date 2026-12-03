@@ -925,7 +925,7 @@ final class DesignSystem
      * stays where the source paints it: on the band, which the element
      * inherits from, or on the element itself. Painted output is unchanged:
      * binding never drops a link or heading literal for an element style
-     * (PresetBinding::rendersThroughElement() is buttons only). Buttons paint
+     * (PresetBlockBinding::rendersThroughElement() is buttons only). Buttons paint
      * their own background and keep their colours.
      *
      * @param string|null $background The colour `styles.color.background`
