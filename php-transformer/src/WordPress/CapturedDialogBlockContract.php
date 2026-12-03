@@ -270,12 +270,14 @@ class CapturedDialogBlockContract
         // that trigger. Anything else keeps the modal contract.
         var dropdown = 'dropdown' === dialog.getAttribute( 'data-blocks-engine-presentation' );
         var opener = null;
+        var returningFocus = false;
         // A dropdown adopted in place from an existing source panel is that
         // panel. Closed, it keeps its resting class and style, so authored
         // CSS decides whether it shows; open, it takes the class and style
         // the source gave it open, as the capture runtime did.
         var resting = JSON.parse( dialog.getAttribute( 'data-blocks-engine-resting-state' ) || 'null' );
         var panel = resting && resting.closed && resting.opened ? dialog : null;
+        function isOverflowTrigger( trigger ) { return panel && trigger.matches( 'li' ) && ! trigger.contains( dialog ); }
         // Core navigation repeats the source wrapper classes and anchor on its
         // inner list. Each copy is subject to the same authored closed rule.
         var panels = panel ? [ panel ] : [];
@@ -297,7 +299,11 @@ class CapturedDialogBlockContract
             if ( 'Escape' !== event.key || ! dialog.hasAttribute( 'open' ) ) return;
             event.preventDefault();
             close();
-            if ( opener ) control( opener ).focus();
+            if ( opener ) {
+                returningFocus = true;
+                control( opener ).focus();
+                returningFocus = false;
+            }
         } );
         if ( dropdown ) window.addEventListener( 'resize', function() {
             if ( dialog.hasAttribute( 'open' ) && opener && ! control( opener ).getClientRects().length ) close();
@@ -307,6 +313,29 @@ class CapturedDialogBlockContract
             event.preventDefault();
             control( trigger ).click();
         } ); } );
+        function openDropdown( trigger ) {
+            opener = trigger;
+            applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
+            if ( 'under-header' === dialog.getAttribute( 'data-blocks-engine-placement' ) ) placeDropdown( dialog, trigger );
+            if ( panel ) replayPanels( resting.closed, resting.opened );
+            if ( dialog.show ) dialog.show(); else dialog.setAttribute( 'open', '' );
+            expanded( true );
+        }
+        // A resting dropdown bound to a list item is an overflow menu. Keep
+        // it open while the pointer or keyboard focus is in either surface.
+        if ( dropdown && panel ) triggers.forEach( function( trigger ) {
+            if ( ! isOverflowTrigger( trigger ) ) return;
+            function reveal() { if ( ! returningFocus && ! dialog.hasAttribute( 'open' ) ) openDropdown( trigger ); }
+            function dismiss() {
+                if ( opener === trigger && dialog.hasAttribute( 'open' ) && ! trigger.matches( ':hover,:focus-within' ) && ! dialog.matches( ':hover,:focus-within' ) ) close();
+            }
+            trigger.addEventListener( 'mouseenter', reveal );
+            trigger.addEventListener( 'focusin', reveal );
+            [ trigger, dialog ].forEach( function( node ) {
+                node.addEventListener( 'mouseleave', function() { setTimeout( dismiss, 0 ); } );
+                node.addEventListener( 'focusout', function() { setTimeout( dismiss, 0 ); } );
+            } );
+        } );
         var selection = JSON.parse( dialog.getAttribute( 'data-blocks-engine-gallery-selection' ) || '[]' );
         triggers.forEach( function( trigger ) { trigger.addEventListener( 'click', function( event ) {
             var binding = selection.find( function( item ) { return item.triggerId === trigger.id; } );
@@ -322,13 +351,8 @@ class CapturedDialogBlockContract
             }
             event.preventDefault();
             if ( dropdown ) {
-                if ( dialog.hasAttribute( 'open' ) ) { close(); return; }
-                opener = trigger;
-                applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
-                if ( 'under-header' === dialog.getAttribute( 'data-blocks-engine-placement' ) ) placeDropdown( dialog, trigger );
-                if ( panel ) replayPanels( resting.closed, resting.opened );
-                if ( dialog.show ) dialog.show(); else dialog.setAttribute( 'open', '' );
-                expanded( true );
+                if ( ! dialog.hasAttribute( 'open' ) ) openDropdown( trigger );
+                else if ( ! isOverflowTrigger( trigger ) ) close();
                 return;
             }
             if ( ! dialog.open ) applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );

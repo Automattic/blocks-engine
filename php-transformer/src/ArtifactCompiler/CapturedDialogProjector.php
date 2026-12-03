@@ -1398,6 +1398,23 @@ final class CapturedDialogProjector
                     if (CapturedNavigationPanels::isSourceNavigationPanel($panel)) { $matched = true; break; }
                 }
             }
+            // Adopt list-item overflow dropdowns even without a report. Do
+            // not pull standalone navigation panels away from native lowering.
+            if (!$matched) {
+                foreach ($xpath->query('//*[@' . CaptureEvidence::DIALOG_PANEL . '][@' . CaptureEvidence::EXISTING_PANEL . ']') ?: array() as $panel) {
+                    if (!$panel instanceof DOMElement || !SourceDom::hasClass($panel, CaptureEvidence::DROPDOWN_CLASS) || array() === $this->restingPresentation($panel)) continue;
+                    $key = trim($panel->getAttribute(CaptureEvidence::DIALOG_PANEL));
+                    if ('' === $key) continue;
+                    $triggers = $xpath->query('//*[@' . CaptureEvidence::DIALOG_TRIGGER . '=' . $this->xpathLiteral($key) . ']');
+                    foreach ($triggers ?: array() as $trigger) {
+                        if ($trigger instanceof DOMElement && 'li' === strtolower($trigger->tagName)
+                            && $key === trim($trigger->getAttribute('aria-controls'))) {
+                            $matched = true;
+                            break 2;
+                        }
+                    }
+                }
+            }
             if (!$matched) continue;
             $projection = $this->projectPage($content, array(), $path);
             $result['diagnostics'] = array_merge($result['diagnostics'], $projection['diagnostics']);

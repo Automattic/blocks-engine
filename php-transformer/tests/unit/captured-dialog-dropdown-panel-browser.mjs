@@ -54,6 +54,27 @@ const state = page => page.evaluate(() => {
   await page.close();
 }
 
+// The Wix overflow uses an adopted panel beside the list, not a nested submenu.
+{
+  const page = await load(fixture.overflowPanel);
+  const panel = page.locator('#comp-lb7a1wvzdropWrapper');
+  const more = page.getByRole('button', { name: 'المزيد' });
+  check(await panel.isVisible(), false, 'overflow stays closed at rest');
+  await more.hover();
+  check(await panel.getByRole('link', { name: 'تواصل معنا' }).isVisible(), true, 'hover reveals the overflow links');
+  await page.mouse.move(380, 500);
+  await panel.waitFor({ state: 'hidden' });
+  await more.focus();
+  const team = panel.getByRole('link', { name: 'Team' });
+  check(await team.isVisible(), true, 'focus reveals the overflow links');
+  await team.focus();
+  check(await team.isVisible(), true, 'moving focus into the panel keeps its links reachable');
+  await page.keyboard.press('Escape');
+  check(await panel.isVisible(), false, 'Escape restores the resting presentation');
+  check(await more.evaluate(node => node === document.activeElement), true, 'Escape returns focus without reopening');
+  await page.close();
+}
+
 for (const [name, markup, placement] of [['in-place', fixture.inPlace, 'static'], ['under-header', fixture.underHeader, 'fixed']]) {
   const page = await load(markup);
   const control = page.locator('dialog[data-blocks-engine-triggers]').evaluateHandle(dialog => document.getElementById(dialog.getAttribute('data-blocks-engine-triggers').split(' ')[0]).querySelector('button'));
