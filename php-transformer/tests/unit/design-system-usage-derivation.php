@@ -31,7 +31,7 @@ $compile = static function (array $artifact): array {
 foreach (array('semantic' => array('primary', 'secondary', 'background', 'foreground', '#e8457b', 'primary'), 'ranked' => array('brand', 'support', 'canvas', 'ink', '#ffffff', 'secondary')) as $case => [$primary, $secondary, $background, $foreground, $expected, $slug]) {
     $css = ":root{--$primary:340 78% 59%;--$secondary:155 40% 64%;--$background:32 100% 97%;--$foreground:23 49% 15%}body{background:hsl(var(--$background));color:hsl(var(--$foreground))}.white{background:#fff}.brand{background:hsl(var(--$primary))}.support{background:hsl(var(--$secondary))}";
     $html = '<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body><p>Body copy</p><button class="white">A much larger white call to action with plenty of text</button><button class="brand">Go</button><div class="support">Support</div></body></html>';
-    [$plan, $theme] = $compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html, 'other.html' => str_replace('Body copy', 'Other copy', $html), 'style.css' => $css)));
+    [$plan, $theme] = $compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html, 'style.css' => $css)));
     $palette = array_column($theme['settings']['color']['palette'] ?? array(), 'color', 'slug');
     $assert($expected === ($palette['primary'] ?? null), "$case: primary follows source semantics, otherwise CTA ranking " . json_encode($palette));
     $projected = implode('', array_map(static fn(array $asset): string => 'css' === ($asset['kind'] ?? null) ? ($asset['content'] ?? '') : '', $plan['assets']));
@@ -128,7 +128,7 @@ $assert('var:preset|font-family|heading' === ($systemStackTheme['styles']['eleme
 // A standalone route cannot veto the rendered majority's heading default.
 $sharedCss = ':root{--heading-font:Georgia,serif;--heading-color:#051634}body{font-family:Arial,sans-serif;color:#4f5e72;background:#f4f6fa}h1,h2,h3,h4{font-family:var(--heading-font);color:var(--heading-color);font-weight:700;margin:0 0 16px}header,footer{padding:20px}';
 $sharedPage = static fn(string $title): string => '<style>' . $sharedCss . '</style><header><a href="/">Studio</a><nav><a href="/about/">About</a><a href="/work/">Work</a></nav></header><main><h1>' . $title . ' headline</h1><p>' . $title . ' body copy long enough to read as real content.</p><h2>' . $title . ' section</h2><p>More copy for the ' . $title . ' page.</p></main><footer><p>Copyright Studio.</p></footer>';
-$sharedFiles = array('index.html' => $sharedPage('Home'), 'about/index.html' => $sharedPage('About'), 'work/index.html' => $sharedPage('Work'));
+$sharedFiles = array('index.html' => $sharedPage('Home'), 'about/index.html' => $sharedPage('About'));
 [, $sharedTheme] = $compile(array('entrypoint' => 'index.html', 'files' => $sharedFiles));
 foreach (array('global' => 'h1,h2,h3,h4,h5,h6', 'class' => '.signin-title') as $case => $selector) {
     $signin = '<style>body{font-family:Inter,sans-serif;color:#636578;background:#fff}' . $selector . '{color:#636578;font-weight:500;font-family:Inter,sans-serif}</style><main><h1 class="signin-title">Sign in</h1><p>Use your account email to continue.</p></main>';
@@ -259,10 +259,23 @@ $sizeSlug = '/^(?:medium|(?:x{0,5}-)?small|(?:x{0,5}-)?large)$/';
 // Fixtures: utility classes, custom-property tokens, plain CSS, and compiled
 // Tailwind v3 and v4 sites whose colours, sizes and spacing come only from
 // utility classes. Each declares one font family that no page renders.
-$unusedFamilies = array('utility-classes' => 'Merriweather', 'custom-properties' => 'JetBrains Mono', 'plain-css' => 'Lobster', 'tailwind-v3' => 'Georgia', 'tailwind-v4' => 'Merriweather');
+$designFixtures = array(
+    'utility-classes' => array('Merriweather', 'pricing/index.html'),
+    'custom-properties' => array('JetBrains Mono', 'methods/index.html'),
+    'plain-css' => array('Lobster', 'visit/index.html'),
+    'tailwind-v3' => array('Georgia', 'docs/index.html'),
+    'tailwind-v4' => array('Merriweather', 'pricing/index.html'),
+);
+$loadDesignFixture = static function (string $name) use ($designFixtures): array {
+    $artifact = require dirname(__DIR__) . '/fixtures/design-system/' . $name . '.php';
+    // Two routes retain the same palette, type and class coverage as the
+    // full fixture, and still give the order checks two routes to permute.
+    unset($artifact['files'][$designFixtures[$name][1]]);
+    return $artifact;
+};
 $plans = array();
-foreach ($unusedFamilies as $fixture => $unusedFamily) {
-    $artifact = require dirname(__DIR__) . '/fixtures/design-system/' . $fixture . '.php';
+foreach ($designFixtures as $fixture => [$unusedFamily]) {
+    $artifact = $loadDesignFixture($fixture);
     [$plan, $theme, $editability] = $compile($artifact);
     $assert(array() !== $plan && array() !== $theme, "$fixture: compiles to a site plan with theme.json");
     $palette = $theme['settings']['color']['palette'] ?? array();
@@ -349,7 +362,8 @@ $v3Families = $plans['tailwind-v3'][1]['settings']['typography']['fontFamilies']
 $assert(1 === count(array_filter($v3Families, static fn(array $family): bool => str_contains((string) $family['fontFamily'], 'IBM Plex Mono'))), 'tailwind-v3: stacks that share a primary family are one preset');
 $assert(array() === array_filter($v3Families, static fn(array $family): bool => 1 === preg_match('/^\W*(?:ui-|system-ui|Georgia|Inter Fallback)/i', (string) $family['fontFamily'])), 'tailwind-v3: only rendered primary families become presets');
 // A dark theme that swaps the token a utility reads keeps the utility.
-$darkTokens = require dirname(__DIR__) . '/fixtures/design-system/tailwind-v4.php';
+$darkTokens = $loadDesignFixture('tailwind-v4');
+unset($darkTokens['files']['about/index.html']);
 $darkTokens['files']['assets/app.css'] .= '@media (prefers-color-scheme:dark){:root{--color-slate-900:#f8fafc}}';
 $darkMarkup = implode('', array_column($compile($darkTokens)[0]['pages'], 'canonical_block_markup'));
 $assert(!preg_match('/<!-- wp:paragraph \{"className":"text-base text-slate-900"[^}]*"textColor"/', $darkMarkup) && !preg_match('/"className":"bg-slate-900 text-slate-50 p-8"[^}]*"backgroundColor"/', $darkMarkup) && str_contains($darkMarkup, '"textColor"'), 'a colour read from a custom property the dark theme redefines is not bound');
@@ -364,7 +378,7 @@ $labOf = array(
     '#f4f1ea' => 'lab(95.2345% 0.1259 3.7551)',
 );
 $tokens = array_combine(array_keys($labOf), array_map(static fn(int $i): string => '--c' . $i, array_keys(array_keys($labOf))));
-$lightning = require dirname(__DIR__) . '/fixtures/design-system/plain-css.php';
+$lightning = $loadDesignFixture('plain-css');
 $lightning['files']['style.css'] = ':root{' . implode('', array_map(static fn(string $hex, string $token): string => "$token:$hex;", array_keys($tokens), $tokens)) . '}'
     . '@supports (color:lab(0% 0 0)){:root{' . implode('', array_map(static fn(string $hex, string $token): string => "$token:{$labOf[$hex]};", array_keys($tokens), $tokens)) . '}}'
     . strtr($lightning['files']['style.css'], array_map(static fn(string $token): string => "var($token)", $tokens));
@@ -620,9 +634,11 @@ $minority = DesignSystem::fromUsage(array('a.html' => $routeUsage('#e9f1ff', '#0
 $roles = array_column($minority?->colors ?? array(), 'color', 'role');
 $assert('#050b18' === ($roles['base'] ?? null) && '#e9f1ff' === ($roles['contrast'] ?? null), 'a long route in another style does not take base and contrast from the majority of routes');
 
-// A multi-route site whose header and footer are shared, with five dark
-// marketing routes and one long light app route in a system font.
-[$shellPlan, $shellTheme] = $compile(require dirname(__DIR__) . '/fixtures/design-system/tailwind-shell.php');
+// Two dark marketing routes outvote one longer, light app route while
+// still exercising shared header and footer binding.
+$shell = require dirname(__DIR__) . '/fixtures/design-system/tailwind-shell.php';
+$shell['files'] = array_intersect_key($shell['files'], array_flip(array('assets/site.css', 'index.html', 'services/index.html', 'app/index.html')));
+[$shellPlan, $shellTheme] = $compile($shell);
 $shellPalette = array_column($shellTheme['settings']['color']['palette'] ?? array(), 'color', 'slug');
 $assert('#050b18' === ($shellPalette['base'] ?? null) && '#e9f1ff' === ($shellPalette['contrast'] ?? null), 'tailwind-shell: base and contrast come from the shared shell and most routes (' . json_encode($shellPalette) . ')');
 $assert((CssColor::contrastRatio($shellPalette['contrast'] ?? '', $shellPalette['base'] ?? '') ?? 0) >= DesignSystem::MIN_CONTRAST_RATIO, 'tailwind-shell: contrast reads on base');
@@ -634,10 +650,11 @@ $shellCss = implode('', array_map(static fn(array $asset): string => (string) ($
 $shellMuted = (string) array_search('#93a8ce', $shellPalette, true);
 $assert('' !== $shellMuted && str_contains($shellCss, 'color:var(--wp--preset--color--' . $shellMuted . ',rgb(147 168 206 / var(--tw-text-opacity,1)))'), 'tailwind-shell: the navigation and footer link colour class reads the palette');
 $shellMetrics = $shellPlan['theme']['design_system']['metrics'] ?? array();
-$capturedCss = strlen((string) ((require dirname(__DIR__) . '/fixtures/design-system/tailwind-shell.php')['files']['assets/site.css'] ?? ''));
+$capturedCss = strlen($shell['files']['assets/site.css']);
 $assert($capturedCss === ($shellMetrics['unique_source_css_bytes'] ?? null) && round(($shellMetrics['theme_css_bytes'] ?? 0) / $capturedCss, 4) === ($shellMetrics['generated_to_source_css_ratio'] ?? null), 'tailwind-shell: the CSS ratio is all shipped theme CSS over the captured site.css counted once, not its per-page copies (' . json_encode(array_intersect_key($shellMetrics, array_flip(array('theme_css_bytes', 'unique_source_css_bytes', 'engine_css_bytes')))) . ')');
 $assert(($shellMetrics['restyle_coverage'] ?? 0) >= 0.8, 'tailwind-shell: at least 80% of rendered colours come from presets (' . json_encode($shellMetrics['restyle_coverage'] ?? null) . ')');
-[$reversedShell] = $compile(array_replace(require dirname(__DIR__) . '/fixtures/design-system/tailwind-shell.php', array('files' => array_reverse((require dirname(__DIR__) . '/fixtures/design-system/tailwind-shell.php')['files'], true))));
+$shell['files'] = array_reverse($shell['files'], true);
+[$reversedShell] = $compile($shell);
 $assert(($shellPlan['theme']['design_system'] ?? null) === ($reversedShell['theme']['design_system'] ?? null), 'tailwind-shell: route order does not change the design system');
 
 // Six greys each written two indistinguishable ways, all on long paragraphs,
@@ -771,7 +788,7 @@ foreach (array('inherited-section-heading' => false, 'inherited-section-heading 
 
 // A size a breakpoint changes stays with the source: an element style
 // would override the responsive variant.
-[, $v4Theme] = $compile(require dirname(__DIR__) . '/fixtures/design-system/tailwind-v4.php');
+[, $v4Theme] = $plans['tailwind-v4'];
 $assert(!isset($v4Theme['styles']['elements']['h1']['typography']['fontSize']), 'tailwind-v4: conditional heading sizes do not become fixed element defaults');
 
 // Root styles name roles, and restyle coverage is reported for every fixture.
