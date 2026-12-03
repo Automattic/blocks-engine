@@ -156,4 +156,50 @@ final class StaticHtmlNodeInspector
         $layout = is_array($node['layout'] ?? null) ? $node['layout'] : array();
         return 'flex' === ($layout['display'] ?? null) && 'row' === ($layout['flex_direction'] ?? null);
     }
+
+    /**
+     * @param array<string, mixed> $node
+     */
+    public function subtreeHasText(array $node): bool
+    {
+        return '' !== trim($this->subtreePlainText($node));
+    }
+
+    /**
+     * @param array<string, mixed> $node
+     */
+    public static function hasComponentCloneGeometry(array $node): bool
+    {
+        if ( true === ($node['_component_source_clone_geometry'] ?? false) ) {
+            return true;
+        }
+
+        foreach ( array('box', 'figma_box') as $boxKey ) {
+            $box = is_array($node[$boxKey] ?? null) ? $node[$boxKey] : array();
+            if ( 'component_source_clone' === ($box['geometry_semantics'] ?? null) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<string, mixed> $node
+     */
+    public static function isUnresolvedComponentPlaceholderText(array $node, string $characters): bool
+    {
+        $placeholder = strtolower(trim($characters));
+        if ( ! in_array($placeholder, array('button label', 'label'), true) ) {
+            return false;
+        }
+
+        $id = (string) ($node['id'] ?? '');
+        return str_contains($id, '/') || isset($node['figma_component_source_id']);
+    }
+
+    public static function isMenuItemName(string $lowerName): bool
+    {
+        return 1 === preg_match('/\b(menu|nav(?:igation)?)\s*item\b|\bitem\s*(menu|nav(?:igation)?)\b/', $lowerName);
+    }
 }

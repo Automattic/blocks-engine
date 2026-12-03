@@ -36,9 +36,10 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
  *   palette and moves with the representative when the palette is edited
  *   (#3043, #6754). Block attributes never carry a derivation: WordPress's
  *   safecss strips relative colours and color-mix() from inline styles, so
- *   a block's near-shade text names a derived token whose value is the
- *   derivation (withBlockNearShades()), and other block-level near shades
- *   keep their exact literal.
+ *   a block's near-shade text, or a near-shade background in its inline
+ *   style, names a derived token whose value is the derivation
+ *   (withBlockNearShades()). Other block-level near shades keep their exact
+ *   literal; class rules in the stylesheet carry their derivation.
  *
  *   Grouping selects distinct palette entries: opaque colours within
  *   CIE76 ΔE*ab 2.3 (one just-noticeable difference) form a family, and
@@ -119,7 +120,7 @@ final class DesignSystem
     public const PRIMARY_COLORS = 12;
     /** Role of the exact tokens withBlockColors() adds for block-only colours. */
     public const BLOCK_COLOR_ROLE = 'block';
-    /** Role of the derived tokens withBlockNearShades() adds for near shades blocks paint as text. */
+    /** Role of the derived tokens withBlockNearShades() adds for near shades blocks paint as text or background. */
     public const NEAR_SHADE_ROLE = 'near-shade';
     public const MAX_FONT_SIZES = 8;
     public const MAX_SPACING = 10;
@@ -688,7 +689,7 @@ final class DesignSystem
         uksort($sizes, static fn(string $a, string $b): int => (float) $a <=> (float) $b);
         foreach ($sizes as $px => $value) {
             // Kebab-case splits letters from digits (see fontSizes()).
-            $base = self::presetSlug('size-' . rtrim((string) $px, 'px'));
+            $base = self::normalizePresetSlug('size-' . rtrim((string) $px, 'px'));
             $slug = $base;
             for ($suffix = 2; isset($used[$slug]); $suffix++) $slug = $base . '-' . $suffix;
             $used[$slug] = true;
@@ -697,7 +698,7 @@ final class DesignSystem
         uksort($fluid, static fn(string $a, string $b): int => ($fluid[$a][1] <=> $fluid[$b][1]) ?: ($fluid[$a][0] <=> $fluid[$b][0]) ?: strcmp($a, $b));
         foreach ($fluid as $value => [$min, $max]) {
             $range = CssLength::format($min) === CssLength::format($max) ? rtrim(CssLength::format($max), 'px') : rtrim(CssLength::format($min), 'px') . '-' . rtrim(CssLength::format($max), 'px');
-            $base = self::presetSlug('fluid-' . $range);
+            $base = self::normalizePresetSlug('fluid-' . $range);
             $slug = $base;
             for ($suffix = 2; isset($used[$slug]); $suffix++) $slug = $base . '-' . $suffix;
             $used[$slug] = true;
@@ -714,7 +715,7 @@ final class DesignSystem
             uksort($choices, static fn(string $a, string $b): int => ($choices[$b] <=> $choices[$a]) ?: strcmp($a, $b));
             $stack = (string) array_key_first($choices);
             $name = self::familyName($stack);
-            $base = self::presetSlug($name);
+            $base = self::normalizePresetSlug($name);
             if ('' === $base) $base = 'family';
             $slug = $base;
             for ($suffix = 2; isset($used[$slug]); $suffix++) $slug = $base . '-' . $suffix;
@@ -795,35 +796,47 @@ final class DesignSystem
 
     /**
      * The system with a derived palette token for each near shade a block
-     * paints as text: an inline text colour in block markup, or the colour
-     * an author class list renders (usage `class_styles`). The token's value
+     * paints as text (an inline text colour in block markup, or the colour
+     * an author class list renders, usage `class_styles`) or as an inline
+     * background in block markup. The token's value
      * is the shade's stylesheet derivation (nearShadeColor()), so at the
      * default palette the block paints the exact source shade and the shade
      * follows its representative when the palette is edited; the palette
      * gains no independent colour. Without it the block's text stays painted
      * by imported CSS that neither the block's colour support nor Global
-     * Styles reaches. Text only: background and border shades keep their
-     * stylesheet derivation. Bound through blockNearShadeSlug().
+     * Styles reaches, and an inline background (an off-white panel beside a
+     * white base) stays a literal no stylesheet derivation reaches. A
+     * background shade a stylesheet rule paints, and border shades, keep
+     * their stylesheet derivation. Bound through blockNearShadeSlug().
      *
      * @param list<string> $markups
      * @param array<string,array<string,mixed>> $usageBySource
+     * @param list<string> $stylesheets
      */
-    public function withBlockNearShades(array $markups, array $usageBySource): self
+    public function withBlockNearShades(array $markups, array $usageBySource, array $stylesheets = array()): self
     {
         $values = array();
+        foreach ($usageBySource as $usage) {
+            foreach (ArrayField::array($usage, 'class_styles') as $row) {
+                foreach ((array) ($row['properties']['color'] ?? array()) as $observation) {
+                    array_push($values, ...explode(';', (string) $observation));
+                }
+            }
+        }
+        $ruleBackgrounds = null;
         foreach ($markups as $markup) {
             if (!preg_match_all('/<!-- wp:[a-z0-9\/-]+ (\{.*?\}) \/?-->/s', $markup, $matches)) continue;
             foreach ($matches[1] as $json) {
                 $attributes = json_decode($json, true);
                 $text = is_array($attributes) ? ($attributes['style']['color']['text'] ?? null) : null;
                 if (is_string($text)) $values[] = $text;
-            }
-        }
-        foreach ($usageBySource as $usage) {
-            foreach (ArrayField::array($usage, 'class_styles') as $row) {
-                foreach ((array) ($row['properties']['color'] ?? array()) as $observation) {
-                    array_push($values, ...explode(';', (string) $observation));
-                }
+                // A stylesheet rule that paints the shade carries its own
+                // derivation; only a background no rule paints (an inline
+                // style) needs a token.
+                $background = is_array($attributes) ? ($attributes['style']['color']['background'] ?? null) : null;
+                if (!is_string($background) || null === $this->nearShadeHex($background)) continue;
+                $ruleBackgrounds ??= self::stylesheetBackgrounds($stylesheets);
+                if (!isset($ruleBackgrounds[(string) CssColor::hex($background)])) $values[] = $background;
             }
         }
         $colors = $this->colors;
@@ -843,9 +856,34 @@ final class DesignSystem
     }
 
     /**
+     * Opaque hex colours a stylesheet rule paints as `background` or
+     * `background-color`.
+     *
+     * @param list<string> $stylesheets
+     * @return array<string,true>
+     */
+    private static function stylesheetBackgrounds(array $stylesheets): array
+    {
+        $colors = array();
+        foreach ($stylesheets as $css) {
+            foreach ((new CssRuleTree($css))->rules() as $rule) {
+                if ($rule['boundary'] === $rule['end']) continue;
+                foreach (CssRuleAnalyzer::declarations(substr($css, $rule['boundary'] + 1, $rule['end'] - $rule['boundary'] - 1), array('background', 'background-color')) as $declaration) {
+                    foreach (CssValueSplitter::splitTopLevelWhitespace($declaration['value']) as $value) {
+                        $hex = CssColor::opaque($value) ? CssColor::hex($value) : null;
+                        if (null !== $hex) $colors[$hex] = true;
+                    }
+                }
+            }
+        }
+        return $colors;
+    }
+
+    /**
      * Slug of the derived near-shade token (withBlockNearShades()) that
-     * paints exactly this opaque colour, or null. Block text colour only:
-     * stylesheets keep the literal and its relative-colour derivation.
+     * paints exactly this opaque colour, or null. Block text and inline
+     * background colours only: stylesheets keep the literal and its
+     * relative-colour derivation.
      */
     public function blockNearShadeSlug(string $value): ?string
     {
@@ -887,7 +925,7 @@ final class DesignSystem
      * stays where the source paints it: on the band, which the element
      * inherits from, or on the element itself. Painted output is unchanged:
      * binding never drops a link or heading literal for an element style
-     * (PresetBinding::rendersThroughElement() is buttons only). Buttons paint
+     * (PresetBlockBinding::rendersThroughElement() is buttons only). Buttons paint
      * their own background and keep their colours.
      *
      * @param string|null $background The colour `styles.color.background`
@@ -1539,7 +1577,7 @@ final class DesignSystem
             }
         }
         $token = static fn(string $slug, string $color, int $weight): array => array(
-            'slug' => self::presetSlug($slug),
+            'slug' => self::normalizePresetSlug($slug),
             'name' => self::colorName($color),
             'color' => $color,
             'role' => preg_replace('/-\d+$/', '', $slug) ?? $slug,
@@ -1742,7 +1780,7 @@ final class DesignSystem
         $sizes = array();
         foreach ($clusters as $index => $cluster) {
             $step = $index - $medium;
-            $slug = self::presetSlug(0 === $step ? 'medium' : ((abs($step) > 1 ? str_repeat('x', abs($step) - 1) . '-' : '') . ($step < 0 ? 'small' : 'large')));
+            $slug = self::normalizePresetSlug(0 === $step ? 'medium' : ((abs($step) > 1 ? str_repeat('x', abs($step) - 1) . '-' : '') . ($step < 0 ? 'small' : 'large')));
             $sizes[] = array('slug' => $slug, 'name' => ucwords(str_replace('-', ' ', (string) preg_replace_callback('/^x+(?=-)/', static fn(array $m): string => strtoupper($m[0]), $slug))), 'size' => self::lengthText($cluster['px'], $rootPx), 'px' => $cluster['px'], 'weight' => $cluster['weight']);
         }
         // Do not re-cluster or rename the established scale: existing source
@@ -1755,7 +1793,7 @@ final class DesignSystem
             // digits: "heading-28px" would save as has-heading-28px-font-size
             // and re-render as has-heading-28-px-font-size, so the editor
             // rejects the block. Keep the bare number, decimals dashed.
-            $slug = self::presetSlug('heading-' . rtrim((string) $px, 'px'));
+            $slug = self::normalizePresetSlug('heading-' . rtrim((string) $px, 'px'));
             $sizes[] = array('slug' => $slug, 'name' => self::sizeName((float) $px, $rootPx), 'size' => self::lengthText((float) $px, $rootPx), 'px' => (float) $px, 'weight' => $weight);
         }
         return $sizes;
@@ -1783,7 +1821,7 @@ final class DesignSystem
             uksort($choices, static fn(string $a, string $b): int => ($choices[$b] <=> $choices[$a]) ?: strcmp($a, $b));
             $value = (string) (array_key_first($choices) ?? CssLength::format($cluster['px']));
             if (!$sharedRoot && CssLength::rootRelative($value)) $value = CssLength::format($cluster['px']);
-            $slug = self::presetSlug((string) (($index + 2) * 10));
+            $slug = self::normalizePresetSlug((string) (($index + 2) * 10));
             $steps[] = array('slug' => $slug, 'name' => self::spacingName($cluster['px']) . ' (' . $value . ')', 'size' => $value, 'px' => $cluster['px'], 'weight' => $cluster['weight']);
         }
         return $steps;
@@ -1820,7 +1858,7 @@ final class DesignSystem
      * Lowercase first to preserve established name slugs, then separate both
      * letter/digit boundaries (including those inside opaque font identifiers).
      */
-    private static function presetSlug(string $value): string
+    private static function normalizePresetSlug(string $value): string
     {
         $slug = trim((string) preg_replace('/[^a-z0-9]+/', '-', strtolower($value)), '-');
         return (string) preg_replace('/(?<=[a-z])(?=[0-9])|(?<=[0-9])(?=[a-z])/', '-', $slug);
@@ -1864,7 +1902,7 @@ final class DesignSystem
             $name = self::familyName($stack);
             $slug = $roles[$key] ?? null;
             if (null === $slug) {
-                $base = self::presetSlug($name);
+                $base = self::normalizePresetSlug($name);
                 $slug = '' === $base ? 'family' : $base;
                 for ($suffix = 2; isset($used[$slug]); $suffix++) $slug = $base . '-' . $suffix;
             }

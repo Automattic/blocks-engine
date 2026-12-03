@@ -9,6 +9,8 @@ namespace Automattic\BlocksEngine\FigmaTransformer\Scenegraph;
  */
 final class ScenegraphFrameInspector
 {
+    private const MAX_RESPONSIVE_PAIRS = 100000;
+    private const MAX_SIMILARITY_NAME_BYTES = 64;
     public function __construct(
         private readonly ScenegraphIndex $index = new ScenegraphIndex(),
         private readonly ScenegraphFrameClassifier $frameClassifier = new ScenegraphFrameClassifier()
@@ -74,8 +76,12 @@ final class ScenegraphFrameInspector
         $diagnostics = is_array($index['diagnostics'] ?? null) ? $index['diagnostics'] : array();
         $rejectionCount = 0;
         $rejectionSamples = array();
+        $assessments = $this->responsiveAssessments($candidates, $bounded);
+        if ( $bounded ) {
+            $diagnostics[] = array('code' => 'responsive_sibling_comparison_limit', 'message' => 'Responsive sibling comparison reached its work limit.');
+        }
         foreach ( $candidates as $id => $candidate ) {
-            $assessment = $this->responsiveSiblingAssessment($id, $candidate, $candidates);
+            $assessment = $assessments[$id];
             $candidates[$id]['responsive_siblings'] = $assessment['siblings'];
             if ( array() !== $assessment['rejections'] ) {
                 $candidates[$id]['responsive_sibling_rejections'] = $assessment['rejections'];
@@ -429,8 +435,12 @@ final class ScenegraphFrameInspector
         }
 
         $detection = array();
+        $assessments = $this->responsiveAssessments($candidates, $bounded);
         foreach ( $candidates as $id => $candidate ) {
-            $assessment = $this->responsiveSiblingAssessment((string) $id, $candidate, $candidates);
+            $assessment = $assessments[$id];
+            if ( $bounded ) {
+                $candidate['responsive_comparison_limited'] = true;
+            }
             $candidate['responsive_siblings'] = $assessment['siblings'];
             if ( array() !== $assessment['rejections'] ) {
                 $candidate['responsive_sibling_rejections'] = $assessment['rejections'];
@@ -473,26 +483,69 @@ final class ScenegraphFrameInspector
      * @param array<string, array<string, mixed>> $candidates
      * @return array<int, array<string, mixed>>
      */
-    private function responsiveSiblingAssessment(string $id, array $candidate, array $candidates): array
+    private function responsiveAssessments(array $candidates, ?bool &$bounded): array
+    {
+        $groups = array();
+        $keysById = array();
+        $names = $groupIds = array();
+        foreach ( $candidates as $id => $candidate ) {
+            $groupIds[$id] = hash('sha256', $candidate['sibling_group_key']);
+            $keys = array('group:' . $groupIds[$id]);
+            foreach ( array('section', 'parent', 'page') as $scope ) {
+                if ( '' !== ($candidate[$scope]['id'] ?? '') ) {
+                    $keys[] = $scope . ':' . $candidate[$scope]['id'];
+                }
+            }
+            foreach ( $keys as $key ) {
+                $groups[$key][] = $id;
+            }
+            $keysById[$id] = $keys;
+            $names[$id] = $this->normalizedPageName($candidate['name']);
+            if ( strlen($names[$id]) > self::MAX_SIMILARITY_NAME_BYTES ) {
+                $names[$id] = null;
+            }
+        }
+        $budget = self::MAX_RESPONSIVE_PAIRS;
+        $bounded = false;
+        $order = array_flip(array_keys($candidates));
+        $results = array();
+        foreach ( $candidates as $id => $candidate ) {
+            $peers = array();
+            foreach ( $keysById[$id] as $key ) {
+                foreach ( $groups[$key] as $peer ) {
+                    if ( $peer === $id || isset($peers[$peer]) ) {
+                        continue;
+                    }
+                    if ( $budget === 0 ) {
+                        $bounded = true;
+                        break 2;
+                    }
+                    --$budget;
+                    $peers[$peer] = $order[$peer];
+                }
+            }
+            asort($peers, SORT_NUMERIC);
+            $results[$id] = $this->responsiveSiblingAssessment($id, $candidate, $candidates, $peers, $names, $groupIds);
+        }
+        return $results;
+    }
+
+    private function responsiveSiblingAssessment(string|int $id, array $candidate, array $candidates, array $peers, array $names, array $groupIds): array
     {
         $siblings = array();
         $rejections = array();
-        $groupKey = (string) ($candidate['sibling_group_key'] ?? '');
         $deviceHint = (string) ($candidate['device_hint'] ?? 'unknown');
         $pageId = (string) ($candidate['page']['id'] ?? '');
         $sectionId = (string) ($candidate['section']['id'] ?? '');
         $parentId = (string) ($candidate['parent']['id'] ?? '');
 
-        foreach ( $candidates as $siblingId => $sibling ) {
-            if ( $siblingId === $id || ! is_array($sibling) ) {
-                continue;
-            }
-
-            $sameScope = '' !== $groupKey && $groupKey === (string) ($sibling['sibling_group_key'] ?? '');
+        foreach ( $peers as $siblingId => $_ ) {
+            $sibling = $candidates[$siblingId];
+            $sameScope = $groupIds[$id] === $groupIds[$siblingId];
             $sameContainer = ('' !== $sectionId && $sectionId === (string) ($sibling['section']['id'] ?? ''))
                 || ('' !== $parentId && $parentId === (string) ($sibling['parent']['id'] ?? ''))
                 || ('' !== $pageId && $pageId === (string) ($sibling['page']['id'] ?? ''));
-            $nameSimilarity = $this->nameSimilarity((string) ($candidate['name'] ?? ''), (string) ($sibling['name'] ?? ''));
+            $nameSimilarity = $sameScope ? 100 : $this->nameSimilarity($names[$id], $names[$siblingId]);
             $siblingDeviceHint = (string) ($sibling['device_hint'] ?? 'unknown');
 
             if ( ! $sameScope && ( ! $sameContainer || $nameSimilarity < 70 ) ) {
@@ -634,10 +687,11 @@ final class ScenegraphFrameInspector
         return '' === $normalized ? 'frame' : $normalized;
     }
 
-    private function nameSimilarity(string $left, string $right): int
+    private function nameSimilarity(?string $leftName, ?string $rightName): int
     {
-        $leftName = $this->normalizedPageName($left);
-        $rightName = $this->normalizedPageName($right);
+        if ( null === $leftName || null === $rightName ) {
+            return 0;
+        }
         if ( $leftName === $rightName ) {
             return 100;
         }

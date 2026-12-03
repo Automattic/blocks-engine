@@ -58,9 +58,35 @@ $compiler = new ArtifactCompiler();
 $shared = $compiler->prepareShared($artifact);
 $pages = $compiler->preparePages($artifact, $shared);
 $receipts = $compiler->compilePreparedPages($shared, $pages);
-$stagedPlan = $compiler->compose($shared, array_values($receipts))->toArray()['source_reports']['wordpress_site_plan'] ?? array();
+$stagedResult = $compiler->compose($shared, array_values($receipts))->toArray();
+$stagedPlan = $stagedResult['source_reports']['wordpress_site_plan'] ?? array();
 $compiledPlan = $compiler->compile($artifact)->toArray()['source_reports']['wordpress_site_plan'] ?? array();
 $assert($compiledPlan === $stagedPlan, 'Whole and staged compilation yield byte-identical canonical site plans');
+
+$progress = array();
+$observedResult = $compiler->compose($shared, array_values($receipts), onProgress: static function (string $stage, int $done, int $total) use (&$progress): void {
+    $progress[] = array($stage, $done, $total);
+})->toArray();
+$start = array_search(array('finalize_artifact', 0, 1), $progress, true);
+$finish = array_search(array('finalize_artifact', 1, 1), $progress, true);
+$assert(false !== $start && false !== $finish && $start < $finish, 'Finalization has ordered start and finish markers');
+$substeps = array();
+foreach ($progress as $index => [$stage, $done, $total]) {
+    $assert(0 <= $done && $done <= $total, 'Progress has valid counts: ' . $stage);
+    if (!str_starts_with($stage, 'finalize_artifact.')) continue;
+    $assert(false !== $start && false !== $finish && $start < $index && $index < $finish, 'Finalization sub-step is inside the finalize span: ' . $stage);
+    $substeps[$stage][] = array($done, $total);
+}
+$assert(isset($substeps['finalize_artifact.compose.site_plan.stylesheets']), 'Site-plan timing steps are reported during finalization');
+$assert(isset($substeps['finalize_artifact.compose.compaction']), 'Measured timing steps are reported during finalization');
+$assert(array(array(0, 1), array(1, 1)) === ($substeps['finalize_artifact.compose.author_stylesheet_projections.stylesheets'] ?? null), 'Stylesheet projections report against the actual stylesheet count');
+$digest = static function (array $result): string {
+    unset($result['metrics']['transform_duration_ms'], $result['source_reports']['conversion_report']['metrics']['transform_duration_ms']);
+    foreach ($result['metrics']['step_timings'] as &$step) unset($step['ms']);
+    unset($step);
+    return hash('sha256', serialize($result));
+};
+$assert($digest($stagedResult) === $digest($observedResult), 'Progress leaves the composed result and timing structure unchanged');
 
 if ( $failures ) {
     fwrite(STDERR, $failures . " staged transport test(s) failed\n");

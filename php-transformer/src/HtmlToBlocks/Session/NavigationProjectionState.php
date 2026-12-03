@@ -4,7 +4,11 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedMenuDialogFold;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationModel;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleRecognition;
+use Closure;
 use DOMElement;
+use SplObjectStorage;
 
 /**
  * Per-transform navigation projection relationships.
@@ -40,6 +44,85 @@ final class NavigationProjectionState
 
     private bool $buildingMirror = false;
 
+    /** @var SplObjectStorage<DOMElement, NavigationModel> */
+    private SplObjectStorage $models;
+
+    /** @var (Closure(DOMElement): NavigationModel)|null */
+    private ?Closure $buildModel = null;
+
+    /** @var SplObjectStorage<DOMElement, array<string, DOMElement>> */
+    private SplObjectStorage $controlsByRoot;
+
+    /** @var SplObjectStorage<DOMElement, DOMElement> */
+    private SplObjectStorage $panelsByRoot;
+
+    public function __construct()
+    {
+        $this->forgetModels();
+        $this->controlsByRoot = new SplObjectStorage();
+        $this->panelsByRoot = new SplObjectStorage();
+    }
+
+    /** @param Closure(DOMElement): NavigationModel $buildModel */
+    public function installModelBuilder(Closure $buildModel): void
+    {
+        $this->buildModel = $buildModel;
+    }
+
+    public function forgetModels(): void
+    {
+        $this->models = new SplObjectStorage();
+    }
+
+    /** Probe contexts do not install a builder. Conversion reads share one snapshot per root. */
+    public function model(DOMElement $root): ?NavigationModel
+    {
+        if ( null === $this->buildModel ) {
+            return null;
+        }
+        if ( ! $this->models->contains($root) ) {
+            $this->models[$root] = ($this->buildModel)($root);
+        }
+        return $this->models[$root];
+    }
+
+    public function currentToggle(DOMElement $root): ?NavigationToggleRecognition
+    {
+        $model = $this->model($root);
+        return $this->buildingMirror ? $model?->mirrorToggle : $model?->toggle;
+    }
+
+    public function currentCollapseBreakpoint(DOMElement $root): ?float
+    {
+        $model = $this->model($root);
+        return $this->buildingMirror ? $model?->mirrorToggleBreakpoint : $model?->collapseBreakpoint;
+    }
+
+    /** @return 'never'|'mobile'|'always' */
+    public function currentOverlayMode(DOMElement $root): string
+    {
+        $model = $this->model($root);
+        return ($this->buildingMirror ? $model?->mirrorOverlayMode : $model?->overlayMode) ?? 'never';
+    }
+
+    /** @return list<DOMElement> */
+    public function currentPanelBoxes(DOMElement $root): array
+    {
+        $model = $this->model($root);
+        return ($this->buildingMirror ? $model?->mirrorPanelBoxes : $model?->controlledPanelBoxes) ?? array();
+    }
+
+    /** @return array<string, DOMElement> */
+    public function controlsForRoot(DOMElement $root): array
+    {
+        return $this->controlsByRoot[$root] ?? array();
+    }
+
+    public function projectedPanelForRoot(DOMElement $root): ?DOMElement
+    {
+        return $this->panelsByRoot[$root] ?? null;
+    }
+
     public function hasProjection(): bool
     {
         return array() !== $this->targetsByControlPath;
@@ -55,9 +138,16 @@ final class NavigationProjectionState
         return $this->targetsByControlPath[$control->getNodePath()] ?? null;
     }
 
-    public function projectTarget(DOMElement $control, DOMElement $navigation): void
+    public function projectTarget(DOMElement $control, DOMElement $navigation, ?DOMElement $panel = null): void
     {
-        $this->targetsByControlPath[$control->getNodePath()] = $navigation;
+        $path = $control->getNodePath() ?? '';
+        $this->targetsByControlPath[$path] = $navigation;
+        $controls = $this->controlsByRoot[$navigation] ?? array();
+        $controls[$path] = $control;
+        $this->controlsByRoot[$navigation] = $controls;
+        if ( null !== $panel ) {
+            $this->panelsByRoot[$navigation] = $panel;
+        }
     }
 
     /**
@@ -71,17 +161,6 @@ final class NavigationProjectionState
         if ( null !== $panel ) {
             $this->suppress($panel);
         }
-    }
-
-    /** The inline occurrence shares its menu with this separate toggle slot. */
-    public function mirrorControlForNavigation(DOMElement $navigation): ?DOMElement
-    {
-        foreach ($this->targetsByControlPath as $path => $target) {
-            if ($target->isSameNode($navigation) && array_key_exists($path, $this->mirrorPanelsByControlPath)) {
-                return (new \DOMXPath($navigation->ownerDocument))->query($path)->item(0);
-            }
-        }
-        return null;
     }
 
     public function mirrorPanel(DOMElement $control): ?DOMElement

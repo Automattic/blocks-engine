@@ -33,9 +33,10 @@ members and calls, valid declarations, and initialized readonly collaborators.
 PHPDoc is descriptive at untrusted-data boundaries rather than proof that an
 input already passed validation. The gate has no baseline or ignored errors.
 
-The owned JavaScript harnesses use `npm run lint --prefix tools/visual-parity`
-and `eslint.config.mjs` for parser, constructor, duplicate declaration/case,
-assignment, unreachable-code and `typeof` correctness checks.
+The owned JavaScript harnesses and bundled scripts in `resources/editor` use
+`eslint.config.mjs` for parser, constructor, duplicate declaration/case,
+assignment, unreachable-code and `typeof` correctness checks. Run
+`npm run lint --prefix tools/visual-parity` to run the same checks as CI.
 
 ## Boundary
 

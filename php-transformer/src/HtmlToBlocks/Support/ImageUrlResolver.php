@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use DOMElement;
 
@@ -106,6 +107,14 @@ final class ImageUrlResolver
         }
 
         return 2 === count($size) ? $matches[1] : '';
+    }
+
+    /** The declared original, or null when the capture did not supply one. */
+    public function capturedOriginal(DOMElement $image): ?string
+    {
+        if (!$image->hasAttribute(CaptureEvidence::ORIGINAL_SRC)) return null;
+        $url = trim($image->getAttribute(CaptureEvidence::ORIGINAL_SRC));
+        return SourceDom::safeFallbackUrl($url, 'src') ? $url : '';
     }
 
     /**

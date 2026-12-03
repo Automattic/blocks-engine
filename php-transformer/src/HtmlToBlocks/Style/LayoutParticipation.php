@@ -350,7 +350,7 @@ final class LayoutParticipation
     private static function resolvedDisplay(DOMElement $element, StyleResolver $styleResolver): string
     {
         $declarations = SourceDeclarations::parse($styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($element));
-        // A declared `var(--d)` (Wix states container display this way) classifies
+        // A container's `display: var(--d)` classifies
         // only after expansion against the element's cascaded custom properties;
         // the raw reference matches neither flex nor grid.
         $display = CssValueInspector::comparable(

@@ -190,7 +190,9 @@ final class AuthorStylesheetMaterialization
         }
         if ( '' !== trim($authorCss) ) {
             $authorCssParts[] = $authorCss;
-            $afterAuthorCss->add(CascadeLayer::VIEWPORT_CHROME_COMPAT, (new AdminBarAccommodation())->supportCss($authorCss));
+            $accommodation = new AdminBarAccommodation();
+            $afterAuthorCss->add(CascadeLayer::VIEWPORT_CHROME_COMPAT, $accommodation->supportCss($authorCss));
+            $afterAuthorCss->add(CascadeLayer::VIEWPORT_CHROME_COMPAT, $accommodation->splitUtilityCss(array($authorCss), array($serializedBlocks)));
             $afterAuthorCss->add(CascadeLayer::VIEWPORT_CHROME_COMPAT, (new TemplatePartStickyContainment())->supportCss($authorCss));
         }
         if ( str_contains($serializedBlocks, 'blocks-engine-list-navigation') ) {

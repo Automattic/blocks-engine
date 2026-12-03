@@ -511,6 +511,17 @@ jobs:
           node-version: "20"
       - run: composer install --no-interaction --prefer-dist --no-progress
       - run: npm ci --prefix tools/visual-parity
-      - run: npx --prefix tools/visual-parity playwright install --with-deps chromium
+      - name: Install Chromium and its system dependencies
+        run: |
+          # Ubuntu package mirrors can time out before the browser tests start.
+          for attempt in 1 2 3; do
+            if npx --prefix tools/visual-parity playwright install --with-deps chromium; then
+              exit 0
+            fi
+            if [[ "$attempt" -lt 3 ]]; then
+              sleep "$((attempt * 10))"
+            fi
+          done
+          exit 1
       - name: Verify real generated WordPress paint, selection, editor assets and save/reload
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" bash tests/integration/stylesheet-activation-docker.sh

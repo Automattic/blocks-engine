@@ -122,7 +122,7 @@ final class SitePlanRun
         $markups = array_values(array_filter(array_column($documents, 'block_markup'), 'is_string'));
         $stylesheets = array_values(array_filter(array_map(static fn(array $asset): ?string => 'css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null) ? $asset['content'] : null, $assets), 'is_string'));
         $usageBySource = DesignSystem::usageBySource($documents);
-        $this->designSystem = DesignSystem::fromUsage($usageBySource)?->withButtonElementsOwnedBy($markups, $stylesheets)->withBlockTypography($markups)->withBlockColors($markups)->withBlockNearShades($markups, $usageBySource);
+        $this->designSystem = DesignSystem::fromUsage($usageBySource)?->withButtonElementsOwnedBy($markups, $stylesheets)->withBlockTypography($markups)->withBlockColors($markups)->withBlockNearShades($markups, $usageBySource, $stylesheets);
         $this->presetBinding = null === $this->designSystem ? null : new PresetBinding($this->designSystem, $assets, $usageBySource, $markups);
         $this->timer?->start('compose.site_plan.routes');
         $tokens = $this->tokens($assets);
@@ -268,9 +268,13 @@ final class SitePlanRun
         $paginationDiagnostics = $pagination['diagnostics'];
         $paginationOwners = $pagination['owners'];
         $foldedListingRoutes = array();
+        $foldedListingMarkup = array();
+        $markupBySource = array_column($pages, 'canonical_block_markup', 'source_path');
         foreach ($paginationOwners as $source => $owner) {
             $route = $routeBySource[$source] ?? '';
-            if (isset($paginationSources[$source]) && str_contains($route, '/page/')) $foldedListingRoutes[$owner][] = $route;
+            if (!isset($paginationSources[$source]) || !str_contains($route, '/page/')) continue;
+            $foldedListingRoutes[$owner][] = $route;
+            if (is_string($markupBySource[$source] ?? null)) $foldedListingMarkup[$owner][] = $markupBySource[$source];
         }
         $pages = array_values(array_filter($pages, static fn(array $page): bool => !isset($paginationSources[$page['source_path']])));
         $documents = array_values(array_filter($documents, static fn(array $document): bool => !isset($paginationSources[$document['source_path']])));
@@ -358,12 +362,13 @@ final class SitePlanRun
             'resolved_target_path' => $collision['resolved_target_path'],
         ));
         $assets = PageStylesheets::withFrameFallbacks($assets, $shellFrames, $parts);
-        $assets = SharedChromeStylesheets::projectDetachedPaintOrder($assets, $parts, $pages);
+        $this->timer?->progress('compose.site_plan.stylesheets.detached_chrome', 0, 1);
+        $assets = SharedChromeStylesheets::projectDetachedPaintOrder($assets, $parts, $pages, $this->timer);
+        $this->timer?->progress('compose.site_plan.stylesheets.detached_chrome', 1, 1);
         $assets = PageStylesheets::place($assets, $pages, array_merge($pages, $parts, $frameParts));
         $assets = EditorStaticStateAssets::share($assets, $this->references);
         $assets = StylesheetScopes::foldSupport($assets, StylesheetScopes::documentsBySource($pages, $rootDocuments), StylesheetScopes::canonicalDocuments(StylesheetScopes::documentsBySource($assetPages, $rootDocuments)), implode("\n", array_column(array_merge($parts, $frameParts), 'canonical_block_markup')));
         $tokens = $this->tokens($assets);
-        if (array() !== $parts) $themeProjection['theme']['templateParts'] = array_values(array_map(static fn(array $part): array => array('name' => $part['slug'], 'title' => $part['title'], 'area' => $part['area']), $parts));
         $runtimeDeclarations = $shellDeclarations;
         $this->timer?->start('compose.site_plan.templates');
         $runtimeDeclarations = $this->entityBindings->canonical($runtimeDeclarations, $runtimeEntityRecords, $this->references, $pages, array_merge($parts, $bindingTemplates), $paginationOwners);
@@ -372,8 +377,9 @@ final class SitePlanRun
         $pages = $this->postChrome->extractCommentForms($pages);
         $blockThemeChrome = $this->postChrome->extractBlockThemeChrome($pages, $runtimeDeclarations, $runtimeEntityRecords);
         $pages = $blockThemeChrome['pages'];
+        // Only the block-theme lifecycle can supply the generic single frame.
         $singleContent = $blockThemeChrome['templates']['single'] ?? null;
-          $pages = $this->listings->materialize($pages, $runtimeDeclarations, $taxonomyProjection['entities'], true, $foldedListingRoutes);
+          $pages = $this->listings->materialize($pages, $runtimeDeclarations, $taxonomyProjection['entities'], true, $foldedListingRoutes, $foldedListingMarkup);
          $navigation = NavigationEntityProjection::project($pages, $parts, $this->input->menus, $runtimeDeclarations, $runtimeEntityRecords);
          $pages = $navigation['pages'];
          $parts = $navigation['parts'];
@@ -404,8 +410,10 @@ final class SitePlanRun
         $pages = $articleChrome['pages'];
         $templates = $articleChrome['templates'];
         $parts = $articleChrome['parts'];
+        ThemeTemplates::shareAuthoredTitle($templates, $parts, $pages);
+        if (array() !== $parts) $themeProjection['theme']['templateParts'] = array_values(array_map(static fn(array $part): array => array('name' => $part['slug'], 'title' => $part['title'], 'area' => $part['area']), $parts));
         // Template-group lifting settles post bodies and can add featured images.
-        $pages = $this->listings->materialize($pages, $runtimeDeclarations, $taxonomyProjection['entities'], true, $foldedListingRoutes);
+        $pages = $this->listings->materialize($pages, $runtimeDeclarations, $taxonomyProjection['entities'], true, $foldedListingRoutes, $foldedListingMarkup);
         $pages = ListingFieldProjection::resolveFeaturedImageTargets($pages, $tokens);
         // Article chrome moves shared post chrome out of each post body, which
         // shifts the page-owned blocks after it. Rebase their runtime anchors.
@@ -458,7 +466,10 @@ final class SitePlanRun
         // A template part only some documents' templates render is theirs.
         $menuMarkups = array_merge(self::markups($menus), array_filter(array_column($menus, 'block_markup'), 'is_string'));
         $templateParts = RouteStylesheetDeliveries::templatePartMarkups($parts, $templates, $documentsBySource, implode("\n", array_merge(self::markups(array_merge($pages, $syncedPatterns)), $menuMarkups, array($sharedRecords))));
-        $assets = RouteStylesheetDeliveries::specialize($assets, $documentsBySource, implode("\n", array_merge($templateParts['shared'], self::markups(array_merge($templates, $syncedPatterns)), $menuMarkups, array($sharedRecords))), $deliveredDeclarations['documents'], $sharedRecords, $templateParts['documents']);
+        $assets = RouteStylesheetDeliveries::specialize($assets, $documentsBySource, implode("\n", array_merge($templateParts['shared'], self::markups(array_merge($templates, $syncedPatterns)), $menuMarkups, array($sharedRecords))), $deliveredDeclarations['documents'], $sharedRecords, $templateParts['documents'], $this->timer);
+        // Copies no route needs for its CSS weight, and that cost the theme
+        // more than they save, give way to the one shared sheet.
+        $assets = RouteStylesheetDeliveries::withoutUnneededCopies($assets, $pages, $rootDocuments);
         $tokens = array_merge($tokens, $this->tokens(array_values(array_filter($assets, static fn(array $asset): bool => !in_array($asset['target_path'] ?? null, $known, true)))));
         // Writing canonicalizes references and can still drop rules (a missing
         // font source drops its face). Emptiness is judged on the written bytes,
@@ -502,7 +513,8 @@ final class SitePlanRun
         $integrity = new SubresourceIntegrity($assetWrites, $tokens);
         $pages = $integrity->documents($pages);
         $parts = $integrity->documents($parts);
-        $scriptLoading = DocumentScripts::loading($pages, $parts, $assets, $tokens, $operations, $runtimeDeclarations);
+        $rootDocuments = $integrity->documents($rootDocuments);
+        $scriptLoading = DocumentScripts::loading($pages, $parts, $assets, $tokens, $operations, $runtimeDeclarations, $rootDocuments);
         $bootstrap = ThemeBootstrap::bootstrap($assets, $scriptLoading['scripts'], $parts, $tokens, $templates, $pages, $menus, $this->runtimeEmoji, $rootDocuments, $data['fallbacks']);
         $writes = array_merge(ThemeScaffold::writes($assets, $templates, $parts, $scriptLoading['scripts'], $themeProjection['theme'], $tokens, $pages, $menus, $this->runtimeEmoji, $rootDocuments, $bootstrap['source']), $assetWrites);
         $unitFindings = array_merge($this->unitFindings->diagnostics(), NavigationInstanceDiagnostics::collect($assets, $navigationMarkup));
@@ -518,7 +530,7 @@ final class SitePlanRun
         $droppedDeclarations = $factoredRuntimeDeclarations['diagnostics'];
         // Entity lists factoring moved out of their declarations join the
         // compiled entity manifests' content-addressed store.
-        if (array() !== $factoredRuntimeDeclarations['entity_records']) $runtimeEntityRecords = RuntimeEntityManifest::normalizeRecords(array_values(array_column(array_merge($runtimeEntityRecords, $factoredRuntimeDeclarations['entity_records']), null, 'content_hash')));
+        if (array() !== $factoredRuntimeDeclarations['entity_records']) $runtimeEntityRecords = RuntimeEntityManifest::normalizeRecords(array_merge($runtimeEntityRecords, $factoredRuntimeDeclarations['entity_records']));
         if (array() !== $droppedDeclarations) {
             $runtimeEntityRecords = RuntimeEntityManifest::referencedRecords(RuntimeDeclarations::materialize($runtimeDeclarations, $runtimeRecords), $runtimeEntityRecords);
             $pages = WholePageCandidates::attach(array_map(static function (array $page): array { unset($page['whole_page_candidates']); return $page; }, $pages), RuntimeDeclarations::materialize($runtimeDeclarations, $runtimeRecords), $runtimeEntityRecords);
@@ -569,7 +581,11 @@ final class SitePlanRun
         $plan['quality']['metrics'] += UnreferencedEngineClasses::metrics($plan);
         $plan = ContentConservation::check($plan, $this->compiled['pages']);
         // Everything that ships is final: engine classes take the theme's names.
-        if (is_string($this->compiled['class_namespace'] ?? null)) $plan = ClassPublisher::publish($plan, $this->compiled['class_namespace']);
+        if (is_string($this->compiled['class_namespace'] ?? null)) {
+            $this->timer?->progress('compose.site_plan.class_publisher', 0, 1);
+            $plan = ClassPublisher::publish($plan, $this->compiled['class_namespace']);
+            $this->timer?->progress('compose.site_plan.class_publisher', 1, 1);
+        }
         $plan['plan_identity'] = WordPressSitePlan::planIdentity($plan);
         WordPressSitePlan::assertValid($plan);
         return $plan;
@@ -809,7 +825,7 @@ final class SitePlanRun
             foreach ($document['shell_artifacts'] ?? array() as $key => $artifact) {
                 if (is_array($artifact) && is_string($artifact['block_markup'] ?? null)) $document['shell_artifacts'][$key]['block_markup'] = $this->presetBinding->bind($artifact['block_markup'], $page['source_path']);
             }
-            $page['shell_candidates'] = $this->shellExtraction->shellCandidates($document, $this->references, $bound);
+            $page['shell_candidates'] = $this->shellExtraction->discovery->shellCandidates($document, $this->references, $bound);
         }
         unset($page);
         return $pages;
@@ -902,7 +918,7 @@ final class SitePlanRun
         $pages = $this->shellExtraction->withSourceSharedShellIdentity($pages, $canonicalInlineParts, $runtimeDeclarations, $runtimeEntityRecords);
         $inlineShells = $this->shellExtraction->inlineSharedShells($pages, $reservedPartSlugs, $runtimeDeclarations, $canonicalInlineParts, $runtimeEntityRecords, $assets);
         $reservedPartSlugs += array_fill_keys(array_column($inlineShells['parts'], 'slug'), true);
-        $edgeShells = $this->shellExtraction->edgeShells($inlineShells['pages'], $reservedPartSlugs, $inlineShells['runtime_declarations']);
+        $edgeShells = $this->shellExtraction->routeVariants->edgeShells($inlineShells['pages'], $reservedPartSlugs, $inlineShells['runtime_declarations']);
         $inlineShells['pages'] = $edgeShells['pages'];
         $inlineShells['parts'] = array_merge($inlineShells['parts'], $edgeShells['parts']);
         $inlineShells['diagnostics'] = array_merge($inlineShells['diagnostics'], $edgeShells['diagnostics']);
@@ -911,7 +927,7 @@ final class SitePlanRun
         $shells = $this->shellExtraction->sharedShells($inlineShells['pages'], $reservedPartSlugs, $inlineShells['runtime_declarations'], $runtimeEntityRecords, true, true, $assets);
         $inlineAreas = array_fill_keys(array_column($inlineShells['parts'], 'area'), true);
         $shells['diagnostics'] = array_values(array_filter($shells['diagnostics'], static fn(array $diagnostic): bool => !isset($inlineAreas[$diagnostic['area'] ?? '']) || 'wordpress_site_plan_shell_retained_incomplete' !== ($diagnostic['code'] ?? null)));
-        $trailingChrome = $this->shellExtraction->withSharedFooterTrailingChrome($pages, $shells['pages'], $shells['parts'], $shells['runtime_declarations'], $runtimeEntityRecords, $assets);
+        $trailingChrome = $this->shellExtraction->withSharedFooterTrailingChrome($pages, $shells['pages'], $shells['parts'], $shells['runtime_declarations'], $runtimeEntityRecords, $assets, $this->timer);
         $shells['runtime_declarations'] = $trailingChrome['runtime_declarations'];
         $shells['pages'] = $trailingChrome['pages'];
         $shells['parts'] = $trailingChrome['parts'];
@@ -920,7 +936,7 @@ final class SitePlanRun
         $shells['parts'] = $footerContent['parts'];
         $shells['diagnostics'] = array_merge($shells['diagnostics'], $footerContent['diagnostics']);
         $parts = array_merge($existingParts, $inlineShells['parts'], $shells['parts']);
-        $documentChrome = $this->shellExtraction->separateCaptureDocumentChrome($shells['pages'], $shells['runtime_declarations'], $runtimeEntityRecords);
+        $documentChrome = $this->shellExtraction->discovery->separateCaptureDocumentChrome($shells['pages'], $shells['runtime_declarations'], $runtimeEntityRecords);
         $shells['diagnostics'] = array_merge($shells['diagnostics'], $documentChrome['diagnostics']);
         $leadingChrome = $this->shellExtraction->withLeadingBoundChromeInHeader($documentChrome['pages'], $parts, $shells['runtime_declarations'], $assets);
         $parts = $leadingChrome['parts'];
@@ -1006,12 +1022,17 @@ final class SitePlanRun
         $pageSources = array_fill_keys(array_column($assetPages, 'source_path'), true);
         $archiveQueries = array();
         foreach ($taxonomyProjection['entities'] as $entity) if (is_string($entity['archive']['source_path'] ?? null) && is_array($entity['archive']['query'] ?? null)) $archiveQueries[$entity['archive']['source_path']] = array_diff_key($entity['archive']['query'], array('post_type' => true));
+        $pagesBySource = array_column($pages, null, 'source_path');
         foreach ($this->compiled['pages'] as $document) {
             if (isset($pageSources[$document['source_path']]) || isset($paginationOwners[$document['source_path']]) || isset($paginationSources[$document['source_path']])) continue;
             $path = $routeBySource[$document['source_path']] ?? $document['metadata']['route_path'] ?? PageRoute::fromSource($document['source_path'], $this->entryRoot);
             $metadata = $document['document_metadata'] ?? array();
             $rootDocument = array('source_path' => $document['source_path'], 'reconciliation_identity' => WordPressSitePlan::identity('page', $document['source_path'], $document['source_path']), 'route' => array('path' => $path), 'document_metadata' => array_intersect_key($metadata, array('root_attributes' => true, 'body_attributes' => true)));
             if (isset($archiveQueries[$document['source_path']])) $rootDocument['archive_query'] = $archiveQueries[$document['source_path']];
+            // An archive request loads the scripts its captured document ran,
+            // such as one that selects device stylesheets, like a page does.
+            $scripts = $pagesBySource[$document['source_path']]['document_metadata']['scripts'] ?? array();
+            if (array() !== $scripts) $rootDocument['document_metadata']['scripts'] = $scripts;
             $rootDocuments[] = $rootDocument;
         }
         return array('asset_pages' => $assetPages, 'root_documents' => $rootDocuments);
@@ -1043,7 +1064,7 @@ final class SitePlanRun
             }
             // A proven empty source body keeps its empty content; the contract admits it only with this proof.
             if ( ! $part && '' === trim($canonical) && DocumentIdentity::hasEmptySourceBody($document) ) $row['empty_source_body'] = true;
-            if ( ! $part ) $row['shell_candidates'] = $this->shellExtraction->shellCandidates($document, $references, $canonical);
+            if ( ! $part ) $row['shell_candidates'] = $this->shellExtraction->discovery->shellCandidates($document, $references, $canonical);
             $rows[] = $row;
         }
         return $rows;

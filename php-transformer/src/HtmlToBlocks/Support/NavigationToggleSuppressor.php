@@ -4,13 +4,11 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationDiscovery;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DeclaredPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
@@ -73,7 +71,8 @@ final class NavigationToggleSuppressor
     public function __construct(
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession $session,
         private readonly NavigationToggleSuppressionContext $context,
-        private readonly StyleResolver $styleResolver
+        private readonly StyleResolver $styleResolver,
+        private readonly NavigationToggleRecognizer $toggleRecognizer
     ) {
         $this->forgetCoreNavigationRecognitions();
     }
@@ -81,6 +80,8 @@ final class NavigationToggleSuppressor
     /** Source markup changed after selector analysis, so memoized recognitions are stale. */
     public function forgetCoreNavigationRecognitions(): void
     {
+        $this->session->navigationProjectionState()->forgetModels();
+        $this->collapseBoundaries = new SplObjectStorage();
         $this->toggleCandidates = new SplObjectStorage();
         $this->navigationToggles = new SplObjectStorage();
         $this->coreNavigationRecognitions = new SplObjectStorage();
@@ -110,13 +111,14 @@ final class NavigationToggleSuppressor
             }
         }
 
-        $previous = $this->labelsByFor;
+        $previous = $this->toggleRecognizer->labelsByFor;
         try {
             $this->collectProjectedNavigationRelationshipsFrom($root, $elementsById);
         } finally {
-            $this->labelsByFor = $previous;
+            $this->toggleRecognizer->labelsByFor = $previous;
             // Relationships and mirror ownership have now settled. Reads
             // made while collecting them must not survive into conversion.
+            $this->session->navigationProjectionState()->forgetModels();
             $this->navigationToggles = new SplObjectStorage();
         }
     }
@@ -127,15 +129,15 @@ final class NavigationToggleSuppressor
         // Most elements are rejected as toggles by reads alone, so they share
         // one label index; a recognised toggle's projection may edit the DOM,
         // so the index starts over after each (#6752).
-        $this->labelsByFor = new \WeakMap();
+        $this->toggleRecognizer->labelsByFor = new \WeakMap();
         foreach ( $root->getElementsByTagName('*') as $control ) {
             if ( ! $control instanceof DOMElement || $this->isCapturedDialogControl($control) || $this->isInsideNativeDisclosurePanel($control) ) {
                 continue;
             }
-            if ( ! $this->isHamburgerMenuToggleControl($control) && ! $this->isProjectableHashAnchorMenuToggle($control) ) {
+            if ( null === $this->toggleRecognizer->recognize($control)?->opener ) {
                 continue;
             }
-            $this->labelsByFor = new \WeakMap();
+            $this->toggleRecognizer->labelsByFor = new \WeakMap();
 
             $ownedPanels = array();
             foreach ( SourceDom::tokens(SourceDom::attr($control, 'aria-controls')) as $controlledId ) {
@@ -163,7 +165,7 @@ final class NavigationToggleSuppressor
             // An inferred panel belongs to the opener that can actually show
             // in the collapsed layout, not a hidden desktop-header copy.
             if ( ! $control->hasAttribute(CaptureEvidence::DIALOG_TRIGGER)
-                && ! $this->isProjectableHashAnchorMenuToggle($control)
+                && ! ($this->toggleRecognizer->recognize($control)?->hashAnchor ?? false)
                 && $this->hiddenAtCollapsedViewport($control, true) ) {
                 continue;
             }
@@ -185,7 +187,7 @@ final class NavigationToggleSuppressor
                 // slot. Out-of-flow panels cannot host an in-row opener, so
                 // they, dialogs and hash-anchor overlays still occupy the control.
                 if ( ! $isDialogProjection
-                    && ! $this->isProjectableHashAnchorMenuToggle($control)
+                    && ! ($this->toggleRecognizer->recognize($control)?->hashAnchor ?? false)
                     && ! $this->isOutOfFlowNavigationPanel($relationship['target'])
                     && $this->hasEquivalentSourceNavigationVariant($relationship['navigation']) ) {
                     continue;
@@ -258,7 +260,7 @@ final class NavigationToggleSuppressor
                 && $this->hiddenBelowSharedAncestor($found[0], $scope, StyleResolver::MOBILE_REFERENCE_WIDTH)
                 && ! $this->isOutOfFlowNavigationPanel($control)
                 && ! $this->isOutOfFlowNavigationPanel($found[0])
-                && null !== $this->sourceCollapseBreakpoint($found[0], $control)
+                && null !== $this->collapseBoundary($found[0], $control)
                 && $this->rowHoldsOtherContent($control, $scope)
                 ? $found[0]
                 : null;
@@ -376,20 +378,9 @@ final class NavigationToggleSuppressor
     }
 
     /** The captured panel this toggle's navigation replaces. */
-    public function mirrorPanel(DOMElement $control): ?DOMElement
-    {
-        return $this->session->navigationProjectionState()->mirrorPanel($control);
-    }
-
-    /** Whether this toggle gets its own navigation beside links that stay in their row. */
     public function isMirrorControl(DOMElement $control): bool
     {
         return $this->session->navigationProjectionState()->isMirrorControl($control);
-    }
-
-    public function setBuildingMirror(bool $building): void
-    {
-        $this->session->navigationProjectionState()->setBuildingMirror($building);
     }
 
     /** A collapsed panel cannot host the replacement opener in the header row. */
@@ -432,11 +423,11 @@ final class NavigationToggleSuppressor
             return;
         }
 
-        $this->session->navigationProjectionState()->projectTarget($control, $navigation);
+        $this->session->navigationProjectionState()->projectTarget($control, $navigation, $target);
         $this->session->navigationProjectionState()->suppress($target);
         $this->session->navigationProjectionState()->suppress($navigation);
         $this->suppressCaptureCloseHelpers($target);
-        if ( $this->isProjectableHashAnchorMenuToggle($control) ) {
+        if ( ($this->toggleRecognizer->recognize($control)?->hashAnchor ?? false) ) {
             $this->suppressEquivalentNavigationDuplicates($control, $navigation);
         }
     }
@@ -530,7 +521,7 @@ final class NavigationToggleSuppressor
     private function implicitHiddenNavigationRelationship(DOMElement $control): ?array
     {
         $depth = 0;
-        for ( $scope = $this->menuToggleScope($control); $scope instanceof DOMElement && $depth < 12; $scope = $scope->parentNode, ++$depth ) {
+        for ( $scope = NavigationToggleRecognizer::menuToggleScope($control); $scope instanceof DOMElement && $depth < 12; $scope = $scope->parentNode, ++$depth ) {
             $dialogCandidates = array();
             $navigationCandidates = array();
             foreach ( $scope->getElementsByTagName('*') as $candidate ) {
@@ -573,7 +564,7 @@ final class NavigationToggleSuppressor
                     if ( ! $this->isOutOfFlowNavigationPanel($candidate)
                         && ! $control->hasAttribute(CaptureEvidence::DIALOG_TRIGGER)
                         && ! $this->hasDialogPopupSemantics($control)
-                        && ! $this->isProjectableHashAnchorMenuToggle($control)
+                        && ! ($this->toggleRecognizer->recognize($control)?->hashAnchor ?? false)
                         && $this->hasEquivalentSourceNavigationVariant($navigation) ) {
                         continue;
                     }
@@ -855,37 +846,6 @@ final class NavigationToggleSuppressor
         return $this->session->navigationProjectionState()->targetForControl($control);
     }
 
-    /**
-     * The panel boxes a toggle's controlled target draws around a navigation
-     * the control projects: the target itself and each wrapper down to (not
-     * including) the navigation, outer first. Core's overlay replaces that
-     * whole surface, so its paint belongs to the overlay.
-     *
-     * @return list<DOMElement>
-     */
-    public function controlledPanelBoxes(DOMElement $navigation): array
-    {
-        $toggle = $this->navigationToggleControl($navigation);
-        if ( ! $toggle instanceof DOMElement ) {
-            return array();
-        }
-        foreach ( SourceDom::tokens(SourceDom::attr($toggle, 'aria-controls')) as $controlledId ) {
-            $panel = '' === trim($controlledId) ? null : $this->elementWithId($toggle, ltrim(trim($controlledId), '#'));
-            if ( ! $panel instanceof DOMElement || $panel->isSameNode($navigation) || ! SourceDom::elementContains($panel, $navigation) ) {
-                continue;
-            }
-            $boxes = array();
-            for ( $node = $navigation->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
-                array_unshift($boxes, $node);
-                if ( $node->isSameNode($panel) ) {
-                    return $boxes;
-                }
-            }
-        }
-
-        return array();
-    }
-
     public function isImplicitDialogNavigationControl(DOMElement $control): bool
     {
         return $this->session->navigationProjectionState()->isImplicitDialogControl($control);
@@ -913,13 +873,13 @@ final class NavigationToggleSuppressor
      */
     public function isMenuToggleSupersededByNativeNavigationOpener(DOMElement $control): bool
     {
-        if ( ! $this->isHamburgerMenuToggleControl($control) && ! $this->isProjectableHashAnchorMenuToggle($control) ) {
+        if ( null === $this->toggleRecognizer->recognize($control)?->opener ) {
             return false;
         }
 
         $controlledPanels = array();
         foreach ( SourceDom::tokens(SourceDom::attr($control, 'aria-controls')) as $controlledId ) {
-            $target = '' === trim($controlledId) ? null : $this->elementWithId($control, trim($controlledId));
+            $target = '' === trim($controlledId) ? null : NavigationToggleRecognizer::elementWithId($control, trim($controlledId));
             if ( $target instanceof DOMElement && ! $target->isSameNode($control) ) {
                 $controlledPanels[] = $target;
             }
@@ -927,12 +887,12 @@ final class NavigationToggleSuppressor
         // A control that opens something other than a menu (a notes or
         // search dialog) is not a menu toggle, however it is drawn.
         foreach ( $controlledPanels as $panel ) {
-            if ( ! $this->panelHoldsNavigation($panel) ) {
+            if ( ! $this->toggleRecognizer->panelHoldsNavigation($panel) ) {
                 return false;
             }
         }
 
-        $scope = $this->menuToggleScope($control);
+        $scope = NavigationToggleRecognizer::menuToggleScope($control);
         foreach ( $scope->getElementsByTagName('*') as $candidate ) {
             if ( ! $candidate instanceof DOMElement
                 || $candidate->isSameNode($control)
@@ -940,7 +900,7 @@ final class NavigationToggleSuppressor
                 || ! $this->ownsCoreNavigation($candidate) ) {
                 continue;
             }
-            $toggle = $this->navigationToggleControl($candidate);
+            $toggle = $this->session->navigationProjectionState()->currentToggle($candidate)?->opener;
             if ( ! $toggle instanceof DOMElement || ! $toggle->isSameNode($control) ) {
                 continue;
             }
@@ -952,20 +912,6 @@ final class NavigationToggleSuppressor
             }
 
             return true;
-        }
-
-        return false;
-    }
-
-    private function panelHoldsNavigation(DOMElement $panel): bool
-    {
-        if ( $this->isAssociatedNavigationTarget($panel) ) {
-            return true;
-        }
-        foreach ( $panel->getElementsByTagName('*') as $descendant ) {
-            if ( $descendant instanceof DOMElement && $this->isAssociatedNavigationTarget($descendant) ) {
-                return true;
-            }
         }
 
         return false;
@@ -995,12 +941,13 @@ final class NavigationToggleSuppressor
             return false;
         }
 
-        if ( $this->isProjectableHashAnchorMenuToggle($element) ) {
+        $toggle = $this->toggleRecognizer->recognize($element);
+        if ( $toggle?->hashAnchor ) {
             if ( $this->session->navigationProjectionState()->hasTargetForControl($element)
                 || ! $this->session->navigationProjectionState()->hasProjection() ) {
                 return false;
             }
-        } elseif ( ! $this->isHamburgerMenuToggleControl($element) ) {
+        } elseif ( null === $toggle?->opener ) {
             return false;
         }
 
@@ -1131,7 +1078,7 @@ final class NavigationToggleSuppressor
     public function collectSupersededCapturedSubmenuSelectors(DOMElement $root): void
     {
         foreach ($root->getElementsByTagName('*') as $element) {
-            if (!$element instanceof DOMElement || !NavigationPattern::ownsCapturedSubmenuTrigger($element)) continue;
+            if (!$element instanceof DOMElement || !NavigationDiscovery::ownsCapturedSubmenuTrigger($element)) continue;
             foreach (array($element->getAttribute('id'), $element->getAttribute('aria-controls'), $element->getAttribute(CaptureEvidence::DIALOG_TRIGGER)) as $id) {
                 $id = ltrim(trim($id), '#');
                 if ('' !== $id && 1 === preg_match('/^[A-Za-z][A-Za-z0-9_.:-]*$/', $id)) $this->session->runtimeSelectorState()->supersede('#' . $id);
@@ -1153,8 +1100,8 @@ final class NavigationToggleSuppressor
     {
         // The pass only records selectors and paths, so each document's
         // labels are indexed by their trimmed `for` once for it (#6752).
-        $previous = $this->labelsByFor;
-        $this->labelsByFor = new \WeakMap();
+        $previous = $this->toggleRecognizer->labelsByFor;
+        $this->toggleRecognizer->labelsByFor = new \WeakMap();
         try {
             foreach ( $root->getElementsByTagName('*') as $element ) {
                 if ( $element instanceof DOMElement && $this->isRedundantMenuToggleControl($element) ) {
@@ -1163,44 +1110,8 @@ final class NavigationToggleSuppressor
                 }
             }
         } finally {
-            $this->labelsByFor = $previous;
+            $this->toggleRecognizer->labelsByFor = $previous;
         }
-    }
-
-    /** @var \WeakMap<DOMDocument, array<string, list<DOMElement>>>|null Document labels by trimmed `for`, during read-only scans. */
-    private ?\WeakMap $labelsByFor = null;
-
-    /**
-     * The document's labels whose trimmed `for` is `$id`, in document order.
-     *
-     * @return list<DOMElement>
-     */
-    private function labelsNaming(DOMDocument $document, string $id): iterable
-    {
-        if ( null !== $this->labelsByFor ) {
-            if ( ! isset($this->labelsByFor[$document]) ) {
-                $index = array();
-                foreach ( $document->getElementsByTagName('label') as $label ) {
-                    if ( $label instanceof DOMElement ) {
-                        $index[trim(SourceDom::attr($label, 'for'))][] = $label;
-                    }
-                }
-                $this->labelsByFor[$document] = $index;
-            }
-
-            return $this->labelsByFor[$document][$id] ?? array();
-        }
-        // Outside that pass the DOM may change between lookups. A `for` that
-        // trims to the id contains it, so XPath narrows the labels to those
-        // without reading each one in PHP per checkbox.
-        $labels = array();
-        foreach ( (new \DOMXPath($document))->query('//*[contains(@for, ' . SourceDom::xpathLiteral($id) . ')]') ?: array() as $label ) {
-            if ( $label instanceof DOMElement && 'label' === $label->tagName && $id === trim(SourceDom::attr($label, 'for')) ) {
-                $labels[] = $label;
-            }
-        }
-
-        return $labels;
     }
 
     /**
@@ -1249,7 +1160,7 @@ final class NavigationToggleSuppressor
 
             $this->session->runtimeSelectorState()->supersede('#' . $controlledId);
 
-            $target = $this->elementWithId($toggle, $controlledId);
+            $target = NavigationToggleRecognizer::elementWithId($toggle, $controlledId);
             if ( $target instanceof DOMElement && ! $target->isSameNode($toggle) ) {
                 $this->recordSupersededSelectorsForElement($target);
             }
@@ -1330,483 +1241,6 @@ final class NavigationToggleSuppressor
         }
     }
 
-    private function isHamburgerMenuToggleControl(DOMElement $element): bool
-    {
-        $tagName = strtolower($element->tagName);
-        if ( 'label' === $tagName ) {
-            return $this->isNestedHamburgerBarLabel($element) || $this->isCheckboxBoundEmptyLabel($element);
-        }
-        if ( 'input' === $tagName ) {
-            return $this->isCheckboxWithEmptyBoundLabel($element);
-        }
-
-        if ( 'details' === $tagName ) {
-            $summary = $element->getElementsByTagName('summary')->item(0);
-            return $summary instanceof DOMElement
-                && $summary->parentNode instanceof DOMElement
-                && $summary->parentNode->isSameNode($element)
-                && $this->isHamburgerMenuToggleControl($summary);
-        }
-
-        if ( 'summary' === $tagName ) {
-            $parent = $element->parentNode;
-            $accessibleName = strtolower(trim(implode(' ', array(
-                SourceDom::attr($element, 'aria-label'),
-                SourceDom::attr($element, 'title'),
-            ))));
-            return $parent instanceof DOMElement
-                && 'details' === strtolower($parent->tagName)
-                && $this->namesMenu($accessibleName)
-                && '' === $this->visibleMenuToggleLabel($element);
-        }
-
-        $isButton = 'button' === $tagName;
-        $isRoleButton = ('a' === $tagName && 'button' === strtolower(SourceDom::attr($element, 'role')))
-            || AuthoredButtonBlockGenerator::isRoleButton($element);
-        if ( ! $isButton && ! $isRoleButton ) {
-            return false;
-        }
-
-        // A control inside a form belongs to that form's own fields (a country
-        // code picker, a date popup): it opens the field's list, never the
-        // site menu, however far up the page a menu dialog sits.
-        if ( null !== SourceDom::ancestorElement($element, 'form') ) {
-            return false;
-        }
-
-        // Explicit ownership outranks icon shape and nearby menus. A search
-        // expander (or any other non-navigation disclosure) must not borrow a
-        // sibling menu merely because its button has no visible text.
-        foreach ( SourceDom::tokens(SourceDom::attr($element, 'aria-controls')) as $controlledId ) {
-            $panel = '' === $controlledId ? null : $this->elementWithId($element, $controlledId);
-            if ( $panel instanceof DOMElement && ! $panel->isSameNode($element) && ! $this->panelHoldsNavigation($panel) ) {
-                return false;
-            }
-        }
-
-        // A control wired to a source navigation (or a collapse panel holding
-        // one) is its toggle, whatever its visible text ("Menu", "Browse").
-        if ( SourceDom::controlsSourceNavigation($element) || $this->controlsCollapsibleNavigation($element) ) {
-            return true;
-        }
-
-        if ( '' !== $this->visibleMenuToggleLabel($element) ) {
-            return false;
-        }
-
-        // ARIA-toggle shape: a labelless control that opens a menu via ARIA
-        // state (aria-controls/aria-expanded), regardless of its icon markup.
-        // An accessible name that names another purpose ("Open search bar")
-        // outranks that shape: only an unnamed toggle, or one named a menu,
-        // is presumed to open the site navigation.
-        if ( ( $element->hasAttribute('aria-controls') || $element->hasAttribute('aria-expanded') )
-            && ( '' === trim(SourceDom::attr($element, 'aria-label') . SourceDom::attr($element, 'title')) || $this->accessibleNameNamesMenu($element) ) ) {
-            return true;
-        }
-
-        // Icon-bars shape: a labelless control whose only content is the stacked
-        // empty <span> bars that draw a hamburger glyph, with no ARIA toggle
-        // wiring. Many themes draw the bars with CSS on empty spans and bind the
-        // open/close behavior in JS the importer cannot carry, so the control
-        // arrives with no aria-* hooks at all — only its bar-stack shape betrays
-        // it. Recognizing that shape (never a class string) lets these toggles be
-        // dropped too, instead of surfacing as an empty, always-visible button.
-        if ( $this->isHamburgerBarStackControl($element) ) {
-            return true;
-        }
-
-        // Icon-bars shape drawn as a character: the control's only visible
-        // content is the hamburger glyph itself (☰, or its ≡ stand-in). Sites
-        // without an icon font or SVG set type the three bars as text, so
-        // the control reads as "labelled" although nothing on screen is a
-        // word. It is the same icon the empty-span stack paints, with the
-        // same JS-only behavior the importer cannot carry.
-        if ( $this->isHamburgerGlyphControl($element) ) {
-            return true;
-        }
-
-        // Named-icon shape: a labelless control whose accessible name — its
-        // aria-label/title, or the text it hides visually (an off-screen
-        // "Menu" behind a CSS-drawn glyph) — names a menu.
-        return $this->accessibleNameNamesMenu($element);
-    }
-
-    /** An explicit collapse binding is menu evidence even when its label is visible. */
-    private function controlsCollapsibleNavigation(DOMElement $control): bool
-    {
-        if ( 'collapse' !== strtolower(trim(SourceDom::attr($control, 'data-toggle'))) ) {
-            return false;
-        }
-        $selector = trim(SourceDom::attr($control, 'data-target'));
-        if ( '' === $selector ) {
-            return false;
-        }
-        $parsed = CssSelectorMatcher::parse($selector);
-        if ( ! $parsed['supported'] ) {
-            return false;
-        }
-        $found = false;
-        foreach ( $this->menuToggleScope($control)->getElementsByTagName('*') as $target ) {
-            if ( ! (CssSelectorMatcher::matches($target, $parsed)['matches'] ?? false) ) {
-                continue;
-            }
-            // Do not borrow a nearby menu for a search or other collapse panel.
-            if ( $target->isSameNode($control) || ! $this->panelHoldsNavigation($target) ) {
-                return false;
-            }
-            $found = true;
-        }
-        return $found;
-    }
-
-    private function accessibleNameNamesMenu(DOMElement $element): bool
-    {
-        return $this->namesMenu(implode(' ', array(
-            SourceDom::attr($element, 'aria-label'),
-            SourceDom::attr($element, 'title'),
-            $element->textContent,
-        )));
-    }
-
-    /**
-     * Whether an accessible name calls its control a menu. The word is matched
-     * whole, including its accented spellings (`Menú`, `Menü`).
-     */
-    private function namesMenu(string $accessibleName): bool
-    {
-        return 1 === preg_match('/(?:^|[^\p{L}\p{N}])(?:navigation|nav|men[uúùü]|hamburger)(?:[^\p{L}\p{N}]|$)/iu', $accessibleName);
-    }
-
-    private function isCheckboxBoundEmptyLabel(DOMElement $element): bool
-    {
-        $controlId = trim(SourceDom::attr($element, 'for'));
-        // A label in a form is never the toggle; decide that before reading
-        // its visible text through the cascade.
-        if ( '' === $controlId || self::isInsideForm($element) || '' !== $this->visibleMenuToggleLabel($element) ) {
-            return false;
-        }
-
-        $control = $this->elementWithId($element, $controlId);
-        if ( ! $control instanceof DOMElement
-            || 'input' !== strtolower($control->tagName)
-            || 'checkbox' !== strtolower(SourceDom::attr($control, 'type'))
-            || ! $this->hasCheckboxNavigationToggleSignal($element, $control)
-        ) {
-            return false;
-        }
-
-        return ! self::isInsideForm($control);
-    }
-
-    private static function isInsideForm(DOMElement $element): bool
-    {
-        for ( $node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
-            if ( 'form' === strtolower($node->tagName) ) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private function hasCheckboxNavigationToggleSignal(DOMElement $label, DOMElement $control): bool
-    {
-        $identity = array();
-        foreach ( array( $label, $control ) as $element ) {
-            foreach ( array( 'id', 'class', 'aria-label', 'aria-controls', 'title' ) as $attribute ) {
-                $identity[] = SourceDom::attr($element, $attribute);
-            }
-        }
-
-        return 1 === preg_match('/(?:^|[^a-z0-9])(?:navigation|nav|menu|hamburger|drawer|offcanvas)(?:[^a-z0-9]|$)/', strtolower(implode(' ', $identity)));
-    }
-
-    private function isCheckboxWithEmptyBoundLabel(DOMElement $element): bool
-    {
-        $controlId = trim(SourceDom::attr($element, 'id'));
-        if ( '' === $controlId || 'checkbox' !== strtolower(SourceDom::attr($element, 'type')) ) {
-            return false;
-        }
-
-        $document = $element->ownerDocument;
-        if ( ! $document instanceof DOMDocument ) {
-            return false;
-        }
-
-        foreach ( $this->labelsNaming($document, $controlId) as $label ) {
-            if ( $this->isCheckboxBoundEmptyLabel($label) ) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private function isNestedHamburgerBarLabel(DOMElement $element): bool
-    {
-        if ( $element->hasAttribute('for')
-            || 0 !== $element->getElementsByTagName('input')->length
-            || 0 !== $element->getElementsByTagName('select')->length
-            || 0 !== $element->getElementsByTagName('textarea')->length ) {
-            return false;
-        }
-
-        foreach ( $element->getElementsByTagName('*') as $container ) {
-            if ( ! $container instanceof DOMElement ) {
-                continue;
-            }
-
-            $bars = 0;
-            foreach ( $container->childNodes as $child ) {
-                if ( XML_TEXT_NODE === $child->nodeType && '' === trim($child->textContent ?? '') ) {
-                    continue;
-                }
-                if ( ! $child instanceof DOMElement
-                    || ! in_array(strtolower($child->tagName), array( 'div', 'span' ), true)
-                    || '' !== trim($child->textContent ?? '')
-                    || 0 !== $child->childNodes->length ) {
-                    $bars = 0;
-                    break;
-                }
-                ++$bars;
-            }
-            if ( $bars >= 2 ) {
-                return true;
-            }
-        }
-
-        return $this->isCssGeneratedHamburgerGlyphLabel($element);
-    }
-
-    /**
-     * A labelless control whose only element child is a single empty span/div:
-     * the host CSS paints as a 3-bar glyph via the child's own box plus
-     * :before/:after. Two nested empty bars are already handled above; this
-     * shape has one host and no nested bars in the DOM. Restricted to controls
-     * the source hides at the default viewport beside a menu, so an empty
-     * decorative label elsewhere is not treated as a hamburger.
-     */
-    private function isCssGeneratedHamburgerGlyphLabel(DOMElement $element): bool
-    {
-        if ( '' !== $this->visibleMenuToggleLabel($element) || ! $this->isHiddenAtDefaultViewport($element) ) {
-            return false;
-        }
-
-        $hosts = array();
-        foreach ( $element->childNodes as $child ) {
-            if ( XML_COMMENT_NODE === $child->nodeType ) {
-                continue;
-            }
-            if ( XML_TEXT_NODE === $child->nodeType ) {
-                if ( '' !== trim($child->textContent ?? '') ) {
-                    return false;
-                }
-                continue;
-            }
-            if ( ! $child instanceof DOMElement ) {
-                return false;
-            }
-            $hosts[] = $child;
-        }
-        if ( 1 !== count($hosts) ) {
-            return false;
-        }
-
-        $host = $hosts[0];
-        if ( ! in_array(strtolower($host->tagName), array( 'span', 'div', 'i' ), true)
-            || '' !== trim($host->textContent ?? '')
-            || 0 !== $host->childNodes->length ) {
-            return false;
-        }
-
-        return $this->sitsBesideNavigationCandidate($element);
-    }
-
-    private function sitsBesideNavigationCandidate(DOMElement $element): bool
-    {
-        $parent = $element->parentNode;
-        if ( ! $parent instanceof DOMElement ) {
-            return false;
-        }
-
-        foreach ( $parent->childNodes as $sibling ) {
-            if ( $sibling instanceof DOMElement
-                && ! $sibling->isSameNode($element)
-                && $this->isEquivalentNavigationVariantCandidate($sibling) ) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * Whether the control's only content is a stack of two or more empty <span>
-     * bars: the framework-agnostic shape of a CSS-drawn hamburger glyph. A real
-     * button carries a text label, an image, or other meaningful content, so it
-     * is never matched. Genuinely empty controls (no bars) are not matched
-     * either; only the deliberate multi-bar stack qualifies.
-     */
-    private function isHamburgerBarStackControl(DOMElement $element): bool
-    {
-        $emptyBars = 0;
-        foreach ( $element->childNodes as $child ) {
-            if ( XML_COMMENT_NODE === $child->nodeType ) {
-                continue;
-            }
-
-            if ( XML_TEXT_NODE === $child->nodeType ) {
-                if ( '' !== trim($child->textContent ?? '') ) {
-                    return false;
-                }
-                continue;
-            }
-
-            if ( ! $child instanceof DOMElement ) {
-                return false;
-            }
-
-            if ( 'svg' === strtolower($child->tagName) ) {
-                $svgBars = $child->getElementsByTagName('line')->length + $child->getElementsByTagName('rect')->length;
-                if ( $svgBars < 2 ) {
-                    return false;
-                }
-                $emptyBars += $svgBars;
-                continue;
-            }
-
-            if ( 'span' !== strtolower($child->tagName)
-                || '' !== trim($child->textContent ?? '')
-                || 0 !== $child->getElementsByTagName('img')->length
-                || 0 !== $child->getElementsByTagName('svg')->length ) {
-                return false;
-            }
-
-            ++$emptyBars;
-        }
-
-        return $emptyBars >= 2;
-    }
-
-    /**
-     * Whether the control's only visible content is the hamburger glyph: the
-     * three bars typed as a character instead of drawn with spans or SVG.
-     * An image beside it, a word beside it, or a different symbol (a kebab
-     * "more" control, an ellipsis, a plus) is never matched.
-     */
-    private function isHamburgerGlyphControl(DOMElement $element): bool
-    {
-        return 0 === $element->getElementsByTagName('img')->length
-            && $this->isMenuGlyph($this->visibleMenuToggleTextContent($element));
-    }
-
-    /**
-     * Whether a text run is nothing but one pictographic menu glyph:
-     * U+2630 TRIGRAM FOR HEAVEN (☰), the hamburger as a character, or
-     * U+2261 IDENTICAL TO (≡), the stand-in used where ☰ lacked font
-     * coverage. An optional variation selector and surrounding whitespace
-     * (including no-break spaces) are allowed. Other symbols are not menu
-     * glyphs: ⋮ and … open "more"/overflow actions, and a repeated or
-     * mixed run is a label, not an icon.
-     */
-    private function isMenuGlyph(string $text): bool
-    {
-        return 1 === preg_match('/^[\s\p{Z}]*[\x{2630}\x{2261}][\x{FE0E}\x{FE0F}]?[\s\p{Z}]*$/u', $text);
-    }
-
-    /**
-     * Visible text label of a control with decorative chrome (icons, empty
-     * hamburger bars, the hamburger glyph) and source-hidden descendants
-     * stripped. Empty means the control shows no text label; accessible
-     * names remain separate semantics.
-     */
-    private function visibleMenuToggleLabel(DOMElement $element): string
-    {
-        if ( $this->hidesTextVisually($element, false) ) {
-            return '';
-        }
-
-        $label = $this->visibleMenuToggleTextContent($element);
-
-        return $this->isMenuGlyph($label) ? '' : $label;
-    }
-
-    /** The control's visible text, before deciding whether it is a label or an icon. */
-    private function visibleMenuToggleTextContent(DOMElement $element): string
-    {
-        $text = '';
-        foreach ( $element->childNodes as $child ) {
-            $text .= $this->visibleMenuToggleText($child);
-        }
-
-        return trim($text);
-    }
-
-    private function visibleMenuToggleText(DOMNode $node): string
-    {
-        if ( XML_TEXT_NODE === $node->nodeType ) {
-            return $node->textContent ?? '';
-        }
-
-        if ( ! $node instanceof DOMElement
-            || 'svg' === strtolower($node->tagName)
-            || 'true' === strtolower(SourceDom::attr($node, 'aria-hidden'))
-            || $this->hidesTextVisually($node, true) ) {
-            return '';
-        }
-
-        $text = '';
-        foreach ( $node->childNodes as $child ) {
-            $text .= $this->visibleMenuToggleText($child);
-        }
-
-        return $text;
-    }
-
-    /**
-     * Whether the source keeps the element's text out of sight at any viewport
-     * it declares. A toggle label only has to be hidden where the toggle
-     * shows, and that is usually behind a mobile media query. Text-hiding
-     * declarations (off-screen text-indent, zero font-size) keep the box
-     * painting, so they apply to the control itself; a label descendant is
-     * also hidden by `display:none`, `visibility:hidden`, or a clipped box.
-     */
-    private function hidesTextVisually(DOMElement $element, bool $isLabelDescendant): bool
-    {
-        $resolved = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($element));
-        if ( $isLabelDescendant && 1 === preg_match('/^none(?:\s*!important)?$/i', trim((string) ($resolved['display'] ?? ''))) ) {
-            return true;
-        }
-
-        $textProperties = $isLabelDescendant ? array( 'visibility', 'text-indent', 'font-size' ) : array( 'text-indent', 'font-size' );
-        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport(
-            $element,
-            array_merge($textProperties, $isLabelDescendant ? array( 'display', 'position', 'overflow', 'width', 'height', 'clip', 'clip-path' ) : array())
-        );
-        foreach ( $textProperties as $property ) {
-            foreach ( $declared[$property] ?? array() as $value ) {
-                if ( CssValueInspector::hidesText($property, $value) ) {
-                    return true;
-                }
-            }
-        }
-
-        if ( ! $isLabelDescendant ) {
-            return false;
-        }
-
-        foreach ( $declared['display'] ?? array() as $value ) {
-            if ( 'none' === CssValueInspector::comparable($value) ) {
-                return true;
-            }
-        }
-
-        return CssValueInspector::isVisuallyClippedBox(array_map(
-            static fn (array $values): string => (string) end($values),
-            $declared
-        ));
-    }
-
     /**
      * Whether the toggle is associated with a source navigation menu: it opens
      * one via aria-controls, lives inside a navigation landmark, or sits beside a
@@ -1823,7 +1257,7 @@ final class NavigationToggleSuppressor
                 continue;
             }
 
-            $target = $this->elementWithId($toggle, $controlledId);
+            $target = NavigationToggleRecognizer::elementWithId($toggle, $controlledId);
             if ( $target instanceof DOMElement
                 && ! $target->isSameNode($toggle)
                 && ! $this->isInsideOwnDisclosurePanel($toggle, $target)
@@ -1832,7 +1266,7 @@ final class NavigationToggleSuppressor
             }
         }
 
-        $scope = $this->menuToggleScope($toggle);
+        $scope = NavigationToggleRecognizer::menuToggleScope($toggle);
         if ( $this->isNavigationLandmark($scope) ) {
             return true;
         }
@@ -1854,35 +1288,17 @@ final class NavigationToggleSuppressor
         return false;
     }
 
-    /**
-     * Preserve a responsive overlay only when the source declares equivalent
-     * desktop/mobile menus or an associated hamburger control.
-     */
     /** Keep the inline native occurrence out of the collapsed layout. */
     public function inlineMirrorMarker(DOMElement $navigation): string
     {
         $state = $this->session->navigationProjectionState();
-        $control = $state->mirrorControlForNavigation($navigation);
-        if ($state->isBuildingMirror() || null === $control) return '';
-        $boundary = $this->sourceCollapseBreakpoint($navigation, $control);
+        if ($state->isBuildingMirror()) return '';
+        $boundary = $state->model($navigation)?->mirrorBreakpoint;
         if (null === $boundary) return '';
         $marker = 'blocks-engine-navigation-inline-slot-' . substr(hash('sha256', (string) $boundary), 0, 12);
         $this->session->generatedSupportStylesheetState()->registerNativeNavigationToggle($marker,
             '@media(max-width:' . $boundary . 'px){.wp-block-navigation.' . $marker . ':not(.wp-block-navigation__container){display:none!important}}');
         return $marker;
-    }
-
-    public function navigationOverlayMenu(DOMElement $navigation): string
-    {
-        if ('' !== $this->inlineMirrorMarker($navigation)) return 'never';
-        if ( null !== $this->expandedMobileNavigation($navigation) ) {
-            return 'never';
-        }
-        if ( $this->hasEquivalentSourceNavigationVariant($navigation) ) {
-            return 'mobile';
-        }
-
-        return $this->navigationToggleControl($navigation) instanceof DOMElement ? 'mobile' : 'never';
     }
 
     /**
@@ -1930,7 +1346,7 @@ final class NavigationToggleSuppressor
             if ( $values !== $targets ) {
                 continue;
             }
-            $boundary = $this->sourceCollapseBreakpoint($navigation, $select);
+            $boundary = $this->collapseBoundary($navigation, $select);
             if ( null === $boundary ) {
                 continue;
             }
@@ -1968,65 +1384,73 @@ final class NavigationToggleSuppressor
     public function releaseCapturedMenuFold(CapturedMenuDialogFold $fold): void
     {
         $this->session->navigationProjectionState()->releaseFold($fold);
+        $this->session->navigationProjectionState()->forgetModels();
         $this->navigationToggles = new SplObjectStorage();
     }
 
     /** @var SplObjectStorage<DOMDocument, list<DOMElement>> */
     private SplObjectStorage $toggleCandidates;
 
-    /** @var SplObjectStorage<DOMElement, array<int, DOMElement|null>> */
+    /** @var SplObjectStorage<DOMElement, array{?NavigationToggleRecognition, ?NavigationToggleRecognition}> */
     private SplObjectStorage $navigationToggles;
 
-    public function navigationToggleControl(DOMElement $navigation): ?DOMElement
+    /** @return array{?NavigationToggleRecognition, ?NavigationToggleRecognition} Inline and mirror opener. */
+    public function associatedToggles(DOMElement $navigation): array
     {
-        $mode = (int) $this->session->navigationProjectionState()->isBuildingMirror();
-        $entries = $this->navigationToggles[$navigation] ?? array();
-        if (array_key_exists($mode, $entries)) return $entries[$mode];
-        $entries[$mode] = $this->lookupNavigationToggleControl($navigation);
-        $this->navigationToggles[$navigation] = $entries;
-        return $entries[$mode];
+        if ( ! $this->navigationToggles->contains($navigation) ) {
+            $this->navigationToggles[$navigation] = $this->scanAssociatedToggles($navigation);
+        }
+        return $this->navigationToggles[$navigation];
     }
 
-    private function lookupNavigationToggleControl(DOMElement $navigation): ?DOMElement
+    /** @return array{?NavigationToggleRecognition, ?NavigationToggleRecognition} */
+    private function scanAssociatedToggles(DOMElement $navigation): array
     {
         // This read-only scan may inspect every checkbox. Share one label index
         // for the scan, but do not retain it across possible source mutations.
-        $previous = $this->labelsByFor;
-        $this->labelsByFor ??= new \WeakMap();
+        $previous = $this->toggleRecognizer->labelsByFor;
+        $this->toggleRecognizer->labelsByFor ??= new \WeakMap();
         try {
-            return $this->findNavigationToggleControl($navigation);
+            return $this->findAssociatedToggles($navigation);
         } finally {
-            $this->labelsByFor = $previous;
+            $this->toggleRecognizer->labelsByFor = $previous;
         }
     }
 
-    private function findNavigationToggleControl(DOMElement $navigation): ?DOMElement
+    /** @return array{?NavigationToggleRecognition, ?NavigationToggleRecognition} */
+    private function findAssociatedToggles(DOMElement $navigation): array
     {
         $fold = $this->session->navigationProjectionState()->foldForRow($navigation);
         if ( $fold instanceof CapturedMenuDialogFold ) {
-            return $fold->triggers[0];
+            $trigger = $fold->triggers[0];
+            $recognition = $this->toggleRecognizer->associatedOpener($trigger, $this->toggleRecognizer->recognize($trigger));
+            return array($recognition, $recognition);
         }
 
         $alternate = $this->alternateNavigationSelect($navigation);
         if ( $alternate instanceof DOMElement ) {
-            return $alternate;
+            $recognition = $this->toggleRecognizer->associatedOpener($alternate, null);
+            return array($recognition, $recognition);
         }
 
         $document = $navigation->ownerDocument;
         if ( ! $document instanceof DOMDocument ) {
-            return null;
+            return array(null, null);
         }
 
+        $mirror = null;
         $navigationVariantRoot = SourceDom::documentVariantRoot($navigation);
         foreach ( $this->candidateToggleControls($document) as $toggle ) {
             // Prefer the authored collapse target to an unrelated captured dialog.
             if ( $toggle instanceof DOMElement && $this->authoredCollapseControlsNavigation($toggle, $navigation) ) {
-                return $this->concreteToggleControl($toggle);
+                $recognition = $this->toggleRecognizer->recognize($toggle);
+                $recognition = null !== $recognition?->opener ? $recognition : $this->toggleRecognizer->associatedOpener($toggle, $recognition);
+                return array($recognition, $mirror ?? $recognition);
             }
             if ( ! $toggle instanceof DOMElement
                 || SourceDom::documentVariantRoot($toggle) !== $navigationVariantRoot
                 || $this->isCapturedDialogControl($toggle)
-                || ( ! $this->isHamburgerMenuToggleControl($toggle) && ! $this->isProjectableHashAnchorMenuToggle($toggle) )
+                || null === ($recognition = $this->toggleRecognizer->recognize($toggle))?->opener
             ) {
                 continue;
             }
@@ -2035,9 +1459,11 @@ final class NavigationToggleSuppressor
             if ( $projectedTarget instanceof DOMElement ) {
                 // A mirror toggle belongs to the copy in its own slot, not to
                 // the links that stay inline in their row.
-                if ( $projectedTarget->isSameNode($navigation)
-                    && ( ! $this->isMirrorControl($toggle) || $this->session->navigationProjectionState()->isBuildingMirror() ) ) {
-                    return $this->concreteToggleControl($toggle);
+                if ( $projectedTarget->isSameNode($navigation) ) {
+                    if ( ! $this->isMirrorControl($toggle) ) {
+                        return array($recognition, $mirror ?? $recognition);
+                    }
+                    $mirror ??= $recognition;
                 }
                 continue;
             }
@@ -2051,33 +1477,33 @@ final class NavigationToggleSuppressor
             }
 
             if ( SourceDom::elementContains($navigation, $toggle) ) {
-                return $this->concreteToggleControl($toggle);
+                return array($recognition, $mirror ?? $recognition);
             }
 
             foreach ( SourceDom::tokens(SourceDom::attr($toggle, 'aria-controls')) as $controlledId ) {
-                $target = '' === $controlledId ? null : $this->elementWithId($toggle, $controlledId);
+                $target = '' === $controlledId ? null : NavigationToggleRecognizer::elementWithId($toggle, $controlledId);
                 if ( $target instanceof DOMElement
                     && (SourceDom::elementContains($target, $navigation) || SourceDom::elementContains($navigation, $target))
                 ) {
-                    return $this->concreteToggleControl($toggle);
+                    return array($recognition, $mirror ?? $recognition);
                 }
             }
 
             for ( $container = $toggle->parentNode; $container instanceof DOMElement && 'body' !== strtolower($container->tagName); $container = $container->parentNode ) {
                 if ( SourceDom::elementContains($container, $navigation) && $this->isUniqueNavigationInScope($container, $navigation) ) {
-                    return $this->concreteToggleControl($toggle);
+                    return array($recognition, $mirror ?? $recognition);
                 }
             }
 
-            $scope = $this->menuToggleScope($toggle);
+            $scope = NavigationToggleRecognizer::menuToggleScope($toggle);
             if ( 'body' !== strtolower($scope->tagName)
                 && SourceDom::elementContains($scope, $navigation)
                 && $this->isUniqueNavigationInScope($scope, $navigation) ) {
-                return $this->concreteToggleControl($toggle);
+                return array($recognition, $mirror ?? $recognition);
             }
         }
 
-        return null;
+        return array(null, $mirror);
     }
 
     /** @return list<DOMElement> Stable control candidates in source order. */
@@ -2088,7 +1514,7 @@ final class NavigationToggleSuppressor
         foreach ($document->getElementsByTagName('*') as $element) {
             if ('collapse' === trim(SourceDom::attr($element, 'data-bs-toggle') ?: SourceDom::attr($element, 'data-toggle'))
                 || (!$this->isCapturedDialogControl($element)
-                    && ($this->isHamburgerMenuToggleControl($element) || $this->isProjectableHashAnchorMenuToggle($element)))) {
+                    && null !== $this->toggleRecognizer->recognize($element)?->opener)) {
                 $candidates[] = $element;
             }
         }
@@ -2149,40 +1575,7 @@ final class NavigationToggleSuppressor
             || SourceDom::elementContains($navigation, $candidate);
     }
 
-    private function concreteToggleControl(DOMElement $toggle): DOMElement
-    {
-        // A checkbox stores state; its bound label paints the opener. Prefer
-        // the icon-bearing label over an empty backdrop bound to the same input.
-        if ( 'input' === strtolower($toggle->tagName) && $this->isCheckboxWithEmptyBoundLabel($toggle) ) {
-            $fallback = null;
-            foreach ( $toggle->ownerDocument->getElementsByTagName('label') as $label ) {
-                if ( $label instanceof DOMElement
-                    && SourceDom::attr($toggle, 'id') === trim(SourceDom::attr($label, 'for'))
-                    && $this->isCheckboxBoundEmptyLabel($label) ) {
-                    if ( 0 < $label->childElementCount ) {
-                        return $label;
-                    }
-                    $fallback ??= $label;
-                }
-            }
-            return $fallback ?? $toggle;
-        }
-        if ( 'details' === strtolower($toggle->tagName) ) {
-            $summary = $toggle->getElementsByTagName('summary')->item(0);
-            if ( $summary instanceof DOMElement ) {
-                return $summary;
-            }
-        }
-        return $toggle;
-    }
-
-    /** Whether the source shows an equivalent copy of this menu at other widths. */
-    public function hasEquivalentNavigationVariant(DOMElement $navigation): bool
-    {
-        return '' === $this->inlineMirrorMarker($navigation) && $this->hasEquivalentSourceNavigationVariant($navigation);
-    }
-
-    private function hasEquivalentSourceNavigationVariant(DOMElement $navigation): bool
+    public function hasEquivalentSourceNavigationVariant(DOMElement $navigation): bool
     {
         return null !== $this->equivalentSourceNavigationVariant($navigation);
     }
@@ -2192,15 +1585,15 @@ final class NavigationToggleSuppressor
      *
      * @return array{source: DOMElement, breakpoint: float}|null
      */
-    public function expandedMobileNavigation(DOMElement $navigation): ?array
+    public function expandedMobileNavigation(DOMElement $navigation, bool $mirror = false): ?array
     {
         $candidate = $this->equivalentSourceNavigationVariant($navigation);
-        if ( ! $candidate instanceof DOMElement || $this->navigationToggleControl($navigation) instanceof DOMElement
-            || $this->navigationToggleControl($candidate) instanceof DOMElement
+        if ( ! $candidate instanceof DOMElement || null !== $this->associatedToggles($navigation)[(int) $mirror]
+            || null !== $this->associatedToggles($candidate)[(int) $mirror]
             || ! in_array(strtolower($candidate->tagName), array('ul', 'ol'), true) ) {
             return null;
         }
-        $boundary = $this->sourceCollapseBreakpoint($navigation, $candidate);
+        $boundary = $this->collapseBoundary($navigation, $candidate);
         if ( null === $boundary ) return null;
         for ( $node = $candidate; $node instanceof DOMElement; $node = $node->parentNode ) {
             $values = $this->styleResolver->authorViewport->atViewport($node, array('display', 'visibility', 'opacity'), $boundary);
@@ -2304,7 +1697,7 @@ final class NavigationToggleSuppressor
      * emit the desktop list and its overlay copy as signaled containers
      * (`div.nav`, `ul.menu`, a drawer whose class names the collapsed surface).
      */
-    private function isEquivalentNavigationVariantCandidate(DOMElement $element): bool
+    public function isEquivalentNavigationVariantCandidate(DOMElement $element): bool
     {
         // A branch inherits its mobile menu's signal, but is not a device
         // counterpart of an independent navigation with the same links.
@@ -2445,54 +1838,20 @@ final class NavigationToggleSuppressor
      */
     public function isHashAnchorMenuProjection(DOMElement $element): bool
     {
-        return ! $this->isMirrorControl($element) && $this->isProjectableHashAnchorMenuToggle($element);
+        return ! $this->isMirrorControl($element) && ($this->toggleRecognizer->recognize($element)?->hashAnchor ?? false);
     }
 
-    /**
-     * Overlay mode for a projected control. A hash-anchor hamburger whose
-     * associated menu is hidden at the default viewport stays `always`. When
-     * the default stylesheet hides that hamburger and leaves an equivalent
-     * inline list visible, Core's mobile overlay keeps the desktop links.
-     */
-    public function projectedOverlayMenu(DOMElement $control): string
-    {
-        // The toggle's row already decides where this copy shows.
-        if ( $this->isMirrorControl($control) ) {
-            return 'always';
-        }
-        // The hamburger of an absorbed menu dialog is hidden at the wide
-        // reference viewport, so the navigation that takes it over shows its
-        // own button only on narrow screens.
-        if ( $this->session->navigationProjectionState()->foldForTrigger($control) instanceof CapturedMenuDialogFold ) {
-            return 'mobile';
-        }
-        // A captured dialog trigger the source shows at the reference viewport
-        // opens its menu at every width. One the source hides there (a
-        // mobile-only hamburger beside a desktop menu) falls through to the
-        // responsive checks below.
-        if ( $control->hasAttribute(CaptureEvidence::DIALOG_TRIGGER) && ! $this->isHiddenAtDefaultViewport($control) ) {
-            return 'always';
-        }
-        if ( ! NavigationPattern::ownsCapturedSubmenuTrigger($control)
-            && 'dialog' === strtolower(trim(SourceDom::attr($control, 'aria-haspopup')))
-            && ! $this->isHiddenAtDefaultViewport($control)
-            && ! $this->hasDefaultViewportVisibleNavigationTwin($control)
-        ) {
-            return 'always';
-        }
-        // The enclosing document branch already owns its viewport visibility.
-        // A control visible throughout that branch must keep its opener above
-        // Core's fixed mobile breakpoint as well.
-        if ( null !== SourceDom::documentVariantRoot($control) && ! $this->isHiddenAtDefaultViewport($control) ) {
-            return 'always';
-        }
-        if ( ! $this->isHashAnchorMenuProjection($control) ) {
-            return 'mobile';
-        }
+    /** @var SplObjectStorage<DOMElement, SplObjectStorage<DOMElement, float|null>> */
+    private SplObjectStorage $collapseBoundaries;
 
-        return $this->isHiddenAtDefaultViewport($control) && $this->hasDefaultViewportVisibleNavigationTwin($control)
-            ? 'mobile'
-            : 'always';
+    public function collapseBoundary(DOMElement $navigation, DOMElement $toggle): ?float
+    {
+        $boundaries = $this->collapseBoundaries[$navigation] ?? new SplObjectStorage();
+        if ( ! $boundaries->contains($toggle) ) {
+            $boundaries[$toggle] = $this->measureCollapseBoundary($navigation, $toggle);
+            $this->collapseBoundaries[$navigation] = $boundaries;
+        }
+        return $boundaries[$toggle];
     }
 
     /**
@@ -2527,7 +1886,7 @@ final class NavigationToggleSuppressor
      * `prefers-*`-only hide names no width and leaves the result null, as
      * does a menu hidden or shown at every width.
      */
-    public function sourceCollapseBreakpoint(DOMElement $navigation, DOMElement $toggle): ?float
+    private function measureCollapseBoundary(DOMElement $navigation, DOMElement $toggle): ?float
     {
         $menuLinks = array();
         foreach ( $navigation->getElementsByTagName('a') as $anchor ) {
@@ -2671,7 +2030,7 @@ final class NavigationToggleSuppressor
         return $found;
     }
 
-    private function hasDefaultViewportVisibleNavigationTwin(DOMElement $control): bool
+    public function hasDefaultViewportVisibleNavigationTwin(DOMElement $control): bool
     {
         $navigation = $this->projectedNavigationTargetForControl($control);
         if ( ! $navigation instanceof DOMElement ) {
@@ -2731,26 +2090,6 @@ final class NavigationToggleSuppressor
         return false;
     }
 
-    private function isProjectableHashAnchorMenuToggle(DOMElement $element): bool
-    {
-        if ( 'a' !== strtolower($element->tagName) ) {
-            return false;
-        }
-
-        $href = trim(SourceDom::attr($element, 'href'));
-        if ( '' !== $href && ! str_starts_with($href, '#') && ! str_starts_with(strtolower($href), 'javascript:') ) {
-            return false;
-        }
-
-        $accessibleName = strtolower(trim(implode(' ', array(
-            SourceDom::attr($element, 'aria-label'),
-            SourceDom::attr($element, 'title'),
-        ))));
-
-        // The visible label resolves the cascade of the anchor and every
-        // descendant; read it only for an anchor the attributes already qualify.
-        return $this->namesMenu($accessibleName) && '' === $this->visibleMenuToggleLabel($element);
-    }
 
 
     /**
@@ -2759,7 +2098,7 @@ final class NavigationToggleSuppressor
      * list), or any container that converts to core/navigation (e.g. a signaled
      * direct-anchor menu div).
      */
-    private function isAssociatedNavigationTarget(DOMElement $element): bool
+    public function isAssociatedNavigationTarget(DOMElement $element): bool
     {
         return $this->isNavigationMenuCandidate($element) || $this->convertsToCoreNavigation($element);
     }
@@ -2767,26 +2106,6 @@ final class NavigationToggleSuppressor
     private function isNavigationLandmark(DOMElement $element): bool
     {
         return 'nav' === strtolower($element->tagName) || 'navigation' === strtolower(SourceDom::attr($element, 'role'));
-    }
-
-    /**
-     * Nearest enclosing navigation/header landmark, or the document body, used
-     * to bound the search for a sibling navigation menu.
-     */
-    private function menuToggleScope(DOMElement $toggle): DOMElement
-    {
-        for ( $node = $toggle->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
-            $tagName = strtolower($node->tagName);
-            if ( 'body' === $tagName ) {
-                return $node;
-            }
-
-            if ( in_array($tagName, array( 'header', 'nav' ), true) || in_array(strtolower(SourceDom::attr($node, 'role')), array( 'banner', 'navigation' ), true) ) {
-                return $node;
-            }
-        }
-
-        return $toggle;
     }
 
     public function isNavigationMenuCandidate(DOMElement $element): bool
@@ -2857,19 +2176,4 @@ final class NavigationToggleSuppressor
             && array() === array_filter(array_slice($innerBlocks, 1), static fn (array $child): bool => ! in_array($child['blockName'] ?? '', array( 'core/button', 'core/buttons' ), true));
     }
 
-    private function elementWithId(DOMElement $context, string $id): ?DOMElement
-    {
-        $document = $context->ownerDocument;
-        if ( ! $document instanceof DOMDocument ) {
-            return null;
-        }
-
-        foreach ( $document->getElementsByTagName('*') as $element ) {
-            if ( $element instanceof DOMElement && $element->getAttribute('id') === $id ) {
-                return $element;
-            }
-        }
-
-        return null;
-    }
 }

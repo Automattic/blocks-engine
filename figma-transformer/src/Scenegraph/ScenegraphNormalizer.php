@@ -67,7 +67,10 @@ final class ScenegraphNormalizer
         $this->applyReverseChildZIndex($nodeMap);
         $components  = $this->buildComponentDefinitions($nodeMap);
         $componentDefinitionCount = $this->countComponentDefinitions($nodeMap);
+        $options['_instance_budget'] = (object) array('remaining' => max(1, (int) ($options['max_instance_expansion_nodes'] ?? 20000)), 'depth' => 0);
         $instanceReport = $this->resolveInstances($nodeMap, $components, $diagnostics, $blobs, $paintStyles, $textStyles, $options);
+        $refreshBudget = $options['_instance_budget'];
+        $refreshBudget->limited = false;
         $this->applyReverseChildZIndex($nodeMap);
         $topLevelIds = $index['top_level_node_ids'];
         $frameIds    = $this->selectTopLevelFrameIds($topLevelIds, $nodeMap);
@@ -87,7 +90,7 @@ final class ScenegraphNormalizer
         if ( $renderDocument ) {
             $documentFrameIds = $this->documentFrameIds($options, $frameIds, $nodeMap);
             foreach ( $documentFrameIds as $documentFrameId ) {
-                $rebasedFrame = $this->rebasePageFrameToLocalOrigin($this->refreshResolvedTree($nodeMap[$documentFrameId], $nodeMap));
+                $rebasedFrame = $this->rebasePageFrameToLocalOrigin($this->refreshResolvedTree($nodeMap[$documentFrameId], $nodeMap, $refreshBudget));
                 $this->appendNodeMap($rebasedFrame, $nodeMap);
             }
         }
@@ -97,7 +100,7 @@ final class ScenegraphNormalizer
         $renderNodes = array();
         foreach ( $renderIds as $id ) {
             if ( isset($nodeMap[$id]) ) {
-                $node = $this->refreshResolvedTree($nodeMap[$id], $nodeMap);
+                $node = $this->refreshResolvedTree($nodeMap[$id], $nodeMap, $refreshBudget);
                 if ( $explicitSelectedFrameId && $id === $selectedFrameId ) {
                     $node = $this->rebasePageFrameToLocalOrigin($node);
                 }
@@ -105,6 +108,9 @@ final class ScenegraphNormalizer
             }
         }
 
+        if ( $refreshBudget->limited && ! in_array('figma_instance_expansion_limit', array_column($diagnostics, 'code'), true) ) {
+            $diagnostics[] = array('severity' => 'warning', 'code' => 'figma_instance_expansion_limit', 'message' => 'Component instance refresh reached its expansion limit.');
+        }
         $textInventory          = $this->buildTextInventory($nodeMap);
         $assetReferences        = $this->buildAssetReferences($nodeMap);
         $variableBindingSummary = $this->buildVariableBindingSummary($nodeMap);
@@ -1454,7 +1460,13 @@ final class ScenegraphNormalizer
                 continue;
             }
 
-            $resolved = $this->cloneComponentForInstance($components[$reference['id']], $node, $reference['id'], $overrides, $nodeMap, $components, $diagnostics, $blobs, $paintStyles, $textStyles, $options, array($id));
+            try {
+                $resolved = $this->cloneComponentForInstance($components[$reference['id']], $node, $reference['id'], $overrides, $nodeMap, $components, $diagnostics, $blobs, $paintStyles, $textStyles, $options, array($id => true));
+            } catch ( \LengthException $error ) {
+                $diagnostics[] = array('severity' => 'warning', 'code' => 'figma_instance_expansion_limit', 'message' => $error->getMessage(), 'context' => array('instance_id' => $id));
+                $unresolved[] = array('instance_id' => $id, 'component_id' => $reference['id']);
+                break;
+            }
             $nodeMap[$id] = $resolved;
             $resolvedCount++;
         }
@@ -1469,20 +1481,33 @@ final class ScenegraphNormalizer
     /**
      * @param array<string, mixed> $node
      * @param array<string, array<string, mixed>> $nodeMap
-     * @param array<int, string> $trail
+     * @param array<string, true> $trail
      * @return array<string, mixed>
      */
-    private function refreshResolvedTree(array $node, array $nodeMap, array $trail = array()): array
+    private function refreshResolvedTree(array $node, array $nodeMap, object $budget, array $trail = array(), int $depth = 0): array
     {
+        if ( $depth > 128 ) {
+            $budget->limited = true;
+            $node['children'] = array();
+            return $node;
+        }
         $id = (string) ($node['id'] ?? '');
         $sourceId = (string) ($node['figma_component_source_id'] ?? '');
         $refreshId = '' !== $id && isset($nodeMap[$id]) ? $id : $sourceId;
         $refreshesComponentSourceClone = '' !== $sourceId && $refreshId === $sourceId && $this->componentSourceCloneGeometry->isRefreshable($node, $nodeMap[$refreshId] ?? array());
-        if ( '' !== $refreshId && isset($nodeMap[$refreshId]) && ! in_array($refreshId, $trail, true) && ($refreshId === $id || ($refreshesComponentSourceClone && ! $this->componentSourceCloneGeometry->subtreeHasInstanceOverrideApplied($node))) ) {
+        if ( '' !== $refreshId && isset($nodeMap[$refreshId]) && ! isset($trail[$refreshId]) && ($refreshId === $id || ($refreshesComponentSourceClone && ! $this->componentSourceCloneGeometry->subtreeHasInstanceOverrideApplied($node))) ) {
+            if ( $refreshId !== $id || 'INSTANCE' === ($nodeMap[$refreshId]['type'] ?? null) && ! empty($nodeMap[$refreshId]['figma_component']['resolved']) ) {
+                try {
+                    $this->chargeInstanceSubtree($nodeMap[$refreshId], $budget);
+                } catch ( \LengthException ) {
+                    $budget->limited = true;
+                    return $node;
+                }
+            }
             $node = $refreshId === $id
                 ? $nodeMap[$refreshId]
                 : $this->componentSourceCloneGeometry->mergeRefreshed($node, $nodeMap[$refreshId], $refreshId);
-            $trail[] = $refreshId;
+            $trail[$refreshId] = true;
         }
 
         if ( ! is_array($node['children'] ?? null) ) {
@@ -1494,7 +1519,7 @@ final class ScenegraphNormalizer
 				continue;
 			}
 
-			$node['children'][$index] = $this->refreshResolvedTree($child, $nodeMap, $trail);
+			$node['children'][$index] = $this->refreshResolvedTree($child, $nodeMap, $budget, $trail, $depth + 1);
 		}
 
 		return $this->componentSourceCloneGeometry->repairFarGeometry($node, $nodeMap);
@@ -1787,6 +1812,21 @@ final class ScenegraphNormalizer
      * @return array<string, mixed>
      */
     private function cloneComponentForInstance(array $component, array $instance, string $componentId, array $overrides, array $nodeMap, array $components, array &$diagnostics, array $blobs = array(), array $paintStyles = array(), array $textStyles = array(), array $options = array(), array $resolutionTrail = array()): array
+    {
+        $this->chargeInstanceSubtree($component, $options['_instance_budget']);
+        $budget = $options['_instance_budget'];
+        if ( $budget->depth >= 32 ) {
+            throw new \LengthException('Component instance nesting depth limit exceeded.');
+        }
+        ++$budget->depth;
+        try {
+            return $this->buildInstanceClone($component, $instance, $componentId, $overrides, $nodeMap, $components, $diagnostics, $blobs, $paintStyles, $textStyles, $options, $resolutionTrail);
+        } finally {
+            --$budget->depth;
+        }
+    }
+
+    private function buildInstanceClone(array $component, array $instance, string $componentId, array $overrides, array $nodeMap, array $components, array &$diagnostics, array $blobs, array $paintStyles, array $textStyles, array $options, array $resolutionTrail): array
     {
         $context = $this->buildInstanceCloneContext($component, $instance, $componentId, $overrides);
         $resolved = $component;
@@ -2403,13 +2443,29 @@ final class ScenegraphNormalizer
         return is_array($override['transform'] ?? null);
     }
 
+    /** Charge before copying or rebasing a subtree, including previously resolved instances. */
+    private function chargeInstanceSubtree(array $node, object $budget, int $depth = 0): void
+    {
+        if ( $depth > 128 || --$budget->remaining < 0 ) {
+            throw new \LengthException('Component instance expansion node or depth limit exceeded.');
+        }
+        foreach ( $node['children'] ?? array() as $child ) {
+            if ( is_array($child) ) {
+                $this->chargeInstanceSubtree($child, $budget, $depth + 1);
+            }
+        }
+    }
+
     /**
      * @param array<int, mixed> $children
      * @param array<string, array<string, mixed>> $nodeMap
      * @return array<int, mixed>
      */
-    private function resolveClonedInstanceChildren(array $children, array $nodeMap, array $components, array &$diagnostics, array $blobs = array(), array $paintStyles = array(), array $textStyles = array(), array $options = array(), array $resolutionTrail = array()): array
+    private function resolveClonedInstanceChildren(array $children, array $nodeMap, array $components, array &$diagnostics, array $blobs = array(), array $paintStyles = array(), array $textStyles = array(), array $options = array(), array $resolutionTrail = array(), int $depth = 0): array
     {
+        if ( $depth > 128 ) {
+            throw new \LengthException('Component instance subtree depth limit exceeded.');
+        }
         foreach ( $children as $index => $child ) {
             if ( ! is_array($child) ) {
                 continue;
@@ -2419,17 +2475,18 @@ final class ScenegraphNormalizer
             if ( 'INSTANCE' === strtoupper((string) ($child['type'] ?? '')) && '' !== $id && isset($nodeMap[$id]) ) {
                 $refreshed = $nodeMap[$id];
                 $reference = $this->readComponentReference($refreshed);
-                if ( empty($refreshed['children']) && null !== $reference && isset($components[$reference['id']]) && ! in_array($id, $resolutionTrail, true) ) {
+                if ( empty($refreshed['children']) && null !== $reference && isset($components[$reference['id']]) && ! isset($resolutionTrail[$id]) ) {
                     $overrides = $this->normalizeInstanceOverrides($refreshed, $id, $diagnostics);
                     if ( null !== $overrides ) {
-                        $refreshed = $this->cloneComponentForInstance($components[$reference['id']], $refreshed, $reference['id'], $overrides, $nodeMap, $components, $diagnostics, $blobs, $paintStyles, $textStyles, $options, array_merge($resolutionTrail, array($id)));
+                        $refreshed = $this->cloneComponentForInstance($components[$reference['id']], $refreshed, $reference['id'], $overrides, $nodeMap, $components, $diagnostics, $blobs, $paintStyles, $textStyles, $options, $resolutionTrail + array($id => true));
                     }
                 }
+                $this->chargeInstanceSubtree($refreshed, $options['_instance_budget']);
                 $child = $this->componentSourceCloneGeometry->mergeRefreshed($child, $refreshed, $id);
             }
 
             if ( is_array($child['children'] ?? null) ) {
-                $child['children'] = $this->resolveClonedInstanceChildren($child['children'], $nodeMap, $components, $diagnostics, $blobs, $paintStyles, $textStyles, $options, $resolutionTrail);
+                $child['children'] = $this->resolveClonedInstanceChildren($child['children'], $nodeMap, $components, $diagnostics, $blobs, $paintStyles, $textStyles, $options, $resolutionTrail, $depth + 1);
             }
 
             $children[$index] = $child;
@@ -2595,8 +2652,11 @@ final class ScenegraphNormalizer
      * @param array<string, array<string, mixed>> $overrides
      * @return array<int, mixed>
      */
-    private function applyInstanceOverridesToChildren(array $children, array $overrides, array $nodeMap, array $components, array &$diagnostics, array $blobs = array(), array $paintStyles = array(), array $textStyles = array(), array $options = array(), array $parentSourcePaths = array()): array
+    private function applyInstanceOverridesToChildren(array $children, array $overrides, array $nodeMap, array $components, array &$diagnostics, array $blobs = array(), array $paintStyles = array(), array $textStyles = array(), array $options = array(), array $parentSourcePaths = array(), int $depth = 0): array
     {
+        if ( $depth > 128 ) {
+            throw new \LengthException('Component instance override depth limit exceeded.');
+        }
 		foreach ( $children as $index => $child ) {
 			if ( ! is_array($child) ) {
 				continue;
@@ -2617,6 +2677,7 @@ final class ScenegraphNormalizer
             $nestedComponentPropertyOverrides = $this->nestedComponentPropertyOverridesForChild($child, $overrideFields, $components);
             unset($overrideFields['componentPropAssignments']);
             if ( null !== $swapComponentId && isset($components[$swapComponentId]) ) {
+                $this->chargeInstanceSubtree($components[$swapComponentId], $options['_instance_budget']);
                 $child = $this->componentSourceCloneGeometry->mergeRefreshed($child, $components[$swapComponentId], $swapComponentId);
                 if ( is_array($child['children'] ?? null) ) {
                     $child['children'] = $this->resolveClonedInstanceChildren($child['children'], $nodeMap, $components, $diagnostics, $blobs, $paintStyles, $textStyles, $options);
@@ -2641,7 +2702,7 @@ final class ScenegraphNormalizer
 
             if ( is_array($child['children'] ?? null) ) {
                 $childOverrides = $this->descendantInstanceOverrideFieldsForChild($child, $overrides);
-                $child['children'] = $this->applyInstanceOverridesToChildren($child['children'], array_merge($overrides, $childOverrides, $nestedComponentPropertyOverrides), $nodeMap, $components, $diagnostics, $blobs, $paintStyles, $textStyles, $options, $sourcePaths);
+                $child['children'] = $this->applyInstanceOverridesToChildren($child['children'], array_merge($overrides, $childOverrides, $nestedComponentPropertyOverrides), $nodeMap, $components, $diagnostics, $blobs, $paintStyles, $textStyles, $options, $sourcePaths, $depth + 1);
             }
 
             $children[$index] = $child;

@@ -23,6 +23,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
  * - a class the compound names twice is named once, its second weight folded
  *   in as a class shim;
  * - inside `:where()`, which weighs nothing, shims are dropped;
+ * - adjacent weightless exclusions share one negated selector list;
  * - a shim beside a one-compound `:where()` is paid by a simple selector the
  *   `:where()` already requires, named outside it instead:
  *   `:where(.role.subject.x):not(.be-c-0)` is `.x:where(.role.subject)`.
@@ -40,25 +41,35 @@ final class CssSpecificityShimCompactor
     private const ELEMENT_PSEUDOS = array('before', 'after', 'first-line', 'first-letter');
     private const IDENT = '(?:-?[A-Za-z_]|--)[\w-]*';
 
-    public static function stylesheet(string $css): string
+    public static function stylesheet(string $css, bool $mixedArms = false): string
     {
         if (1 !== preg_match('/:not\([.#]?' . EngineMarker::specificityPatternBody() . '\)|:where\(/', $css)) return $css;
-        return (new CssStylesheetTransformer())->transform($css, static fn (string $prelude): string => self::selectorList($prelude));
+        return (new CssStylesheetTransformer())->transform($css, static fn (string $prelude): string => self::selectorList($prelude, false, $mixedArms));
     }
 
-    public static function selectorList(string $prelude, bool $weightless = false): string
+    public static function selectorList(string $prelude, bool $weightless = false, bool $mixedArms = false): string
     {
-        if (str_contains($prelude, '/*') || str_contains($prelude, '\\') || str_contains($prelude, '&')) return $prelude;
+        if (!$mixedArms && self::hasOpaqueSyntax($prelude)) return $prelude;
         $arms = CssStylesheetTransformer::splitSelectorList($prelude);
         if (null === $arms) return $prelude;
         $compacted = array();
         foreach ($arms as $arm) {
-            $arm = self::complex($arm, $weightless) ?? $arm;
+            // An escaped utility or a nested selector does not prevent other
+            // arms of the same rule from shedding their specificity padding.
+            // The list scanner already accounts for escaped commas and comments.
+            if (!self::hasOpaqueSyntax($arm)) {
+                $arm = self::complex($arm, $weightless) ?? $arm;
+            }
             // Two arms the rewrite spells alike are one arm.
             if (!in_array($arm, $compacted, true)) $compacted[] = $arm;
         }
         $result = implode(',', $compacted);
         return strlen($result) < strlen($prelude) ? $result : $prelude;
+    }
+
+    private static function hasOpaqueSyntax(string $selector): bool
+    {
+        return str_contains($selector, '/*') || str_contains($selector, '\\') || str_contains($selector, '&');
     }
 
     /** One complex selector, or null when it is not read whole. */
@@ -147,6 +158,7 @@ final class CssSpecificityShimCompactor
         }
         $pieces = $kept;
         if (!$weightless) $pieces = self::withLiftedWeight($pieces, $shims, $classes);
+        $pieces = self::mergeExclusionGuards($pieces);
 
         if (array() === $pieces && array() === $shims['type'] && array() === $shims['id'] && array() === $shims['class']) return $compound;
 
@@ -165,6 +177,44 @@ final class CssSpecificityShimCompactor
         foreach ($shims['type'] as $type) $head .= ':not(' . $type . ')';
         $result = $head . $tail;
         return strlen($result) <= strlen($compound) ? $result : $compound;
+    }
+
+    /**
+     * Two adjacent zero-specificity exclusions on one subject can share the
+     * same selector list: not(A) and not(B) is not(A or B). Limit this to
+     * class-led paths with no functional pseudos or namespace prefixes, so
+     * combining the lists cannot change how invalid arguments are handled.
+     * Do not alter selectors after a pseudo-element.
+     *
+     * @param list<array{kind: string, text: string, name?: string, args?: string}> $pieces
+     * @return list<array{kind: string, text: string, name?: string, args?: string}>
+     */
+    private static function mergeExclusionGuards(array $pieces): array
+    {
+        $space = '[ \t\n\r\f]';
+        $step = '(?:\.?' . self::IDENT . '|\*)';
+        $path = '\.' . self::IDENT . '(?:(?:' . $space . '*[>+~]' . $space . '*|' . $space . '+)' . $step . ')*';
+        $list = $path . '(?:,' . $space . '*' . $path . ')*';
+        $guard = '%^:(?:where\(:not|not\(:where)\((' . $list . ')\)\)$%D';
+        $lists = array();
+        foreach ($pieces as $index => $piece) {
+            if ('element' === $piece['kind']) break;
+            if ('pseudo' === $piece['kind'] && preg_match($guard, $piece['text'], $match)) {
+                $lists[$index] = $match[1];
+            }
+        }
+        // Combine each run in place, leaving other simple selectors alone.
+        foreach ($lists as $index => $list) {
+            if (!isset($lists[$index + 1]) || isset($lists[$index - 1])) continue;
+            $run = array($list);
+            for ($next = $index + 1; isset($lists[$next]); ++$next) {
+                $run[] = $lists[$next];
+                unset($pieces[$next]);
+            }
+            $args = implode(',', array_unique($run));
+            $pieces[$index] = array('kind' => 'pseudo', 'text' => ':not(:where(' . $args . '))', 'name' => 'not');
+        }
+        return array_values($pieces);
     }
 
     /**

@@ -8,10 +8,10 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 // Captured pages share page.html and own their layout (title included) in
 // content. A page authored after the import renders the entry's prose column,
 // the border-box container's content box, with its native title.
-$style = '<style>*{box-sizing:border-box}.container{max-width:1280px;margin-left:auto;margin-right:auto;padding-left:20px;padding-right:20px}</style>';
+$proseStyle = '<style>*{box-sizing:border-box}.container{max-width:1280px;margin-left:auto;margin-right:auto;padding-left:20px;padding-right:20px}</style>';
 $compiled = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
-    'index.html' => '<html><head><title>Atelier</title>' . $style . '</head><body><main><section><div class="container"><h1>Engineered to your standard</h1><p>Home story in the site column.</p></div></section></main></body></html>',
-    'about.html' => '<html><head><title>About</title>' . $style . '</head><body><main><section><div class="container"><h1>About the atelier</h1><p>Our story.</p></div></section></main></body></html>',
+    'index.html' => '<html><head><title>Atelier</title>' . $proseStyle . '</head><body><main><section><div class="container"><h1>Engineered to your standard</h1><p>Home story in the site column.</p></div></section></main></body></html>',
+    'about.html' => '<html><head><title>About</title>' . $proseStyle . '</head><body><main><section><div class="container"><h1>About the atelier</h1><p>Our story.</p></div></section></main></body></html>',
 )))->toArray();
 $plan = $compiled['source_reports']['wordpress_site_plan'];
 $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
@@ -54,4 +54,27 @@ foreach (array(22 => array('single-post-new.php', 'single-post.php', 'authored-p
     foreach ($filters['single_template_hierarchy'] ?? array() as $callback) $actual = $callback($actual);
     if ($actual !== $expected) $fail("post {$id} resolves " . implode(',', $actual));
 }
+// New posts and pages retain their own framed layouts but share one native
+// title block when both generated templates use it.
+$framedPage = static fn(string $title): string => '<html><head><title>' . $title . '</title>' . $proseStyle
+    . '<style>.app{min-height:100vh}</style>'
+    . '</head><body><div id="root"><div class="app"><header><strong>Atelier</strong><nav><a href="/">Home</a><a href="/about/">About</a></nav></header>'
+    . '<main><section><div class="container"><h1>' . $title . '</h1><p>Read about ' . $title . ' and the work we do at the atelier.</p></div></section></main>'
+    . '<footer><p>Atelier contact details</p></footer></div></div></body></html>';
+$framedPlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => $framedPage('Home'),
+    'about/index.html' => $framedPage('About'),
+    'contact/index.html' => $framedPage('Contact'),
+)))->toWordPressSitePlanView()['wordpress_site_plan'];
+$framed = array_column($framedPlan['templates'], null, 'slug');
+if (empty($framed['authored-page']['shell_frame'])) $fail('the new-page template should carry the app frame and its shared chrome');
+$titlePart = array_column($framedPlan['template_parts'], null, 'slug')['authored-title'] ?? null;
+if ('<!-- wp:post-title {"level":1} /-->' !== ($titlePart['canonical_block_markup'] ?? null)) $fail('the title part should contain the native title block');
+foreach (array('single', 'authored-page') as $slug) {
+    $markup = $framed[$slug]['canonical_block_markup'] ?? '';
+    if (empty($framed[$slug]['shell_frame']) || !str_contains($markup, 'wp:post-content')) $fail("{$slug} must retain its shell and content slot");
+    if (1 !== substr_count($markup, 'wp:template-part {"slug":"authored-title"') || str_contains($markup, 'wp:post-title')) $fail("{$slug} must reference the shared title instead of duplicating it");
+}
+if (!str_contains($framed['single']['canonical_block_markup'], '<main class="wp-block-group">')) $fail('single must retain its main landmark');
+if (!str_contains($framed['authored-page']['canonical_block_markup'], '"contentSize":"1240px"')) $fail('authored pages must retain their prose column');
 echo "authored-page-template: passed\n";

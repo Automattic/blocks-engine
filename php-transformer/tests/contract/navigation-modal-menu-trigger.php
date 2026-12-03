@@ -16,7 +16,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationDiscovery;
 
 $failures = 0;
 $passes = 0;
@@ -50,7 +50,7 @@ $document->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_HTML_NOIMPLIED | L
 libxml_clear_errors();
 libxml_use_internal_errors($previous);
 $trigger = (new DOMXPath($document))->query('//*[@id="menu-toggle"]')->item(0);
-$assert($trigger instanceof DOMElement && !NavigationPattern::ownsCapturedSubmenuTrigger($trigger), 'a toggle opening a modal dialog panel is not claimed as a navigation submenu trigger');
+$assert($trigger instanceof DOMElement && !NavigationDiscovery::ownsCapturedSubmenuTrigger($trigger), 'a toggle opening a modal dialog panel is not claimed as a navigation submenu trigger');
 
 // The capture probed the toggle: clicking it opened the drawer as a modal.
 $evidence = array('status' => 'captured',

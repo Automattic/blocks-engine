@@ -4,6 +4,9 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPress;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CapturedPresentationAttributes;
+use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
+use Automattic\BlocksEngine\PhpTransformer\Support\EditorScript;
 
 /** Defines the editable companion block used for captured dialogs. */
 class CapturedDialogBlockContract
@@ -19,7 +22,7 @@ class CapturedDialogBlockContract
      * native dialog's own state and capture evidence, never a source binding.
      * Shared by the projector, the converter and the view script.
      */
-    public const ANCESTOR_ATTRIBUTE_PATTERN = '^(?:class|style|hidden|aria-[a-z0-9-]+|data-(?!blocks-engine-)[a-z0-9_.:-]+)$';
+    public const ANCESTOR_ATTRIBUTE_PATTERN = CapturedPresentationAttributes::PATTERN;
     private const MAX_ANCESTOR_ROWS = 8;
     private const MAX_ANCESTOR_ATTRIBUTES = 32;
     private const MAX_ANCESTOR_VALUE_BYTES = 2048;
@@ -102,34 +105,7 @@ class CapturedDialogBlockContract
             'resting' => array('type' => 'string', 'default' => ''),
             'restingState' => array('type' => 'object', 'default' => array()),
         );
-        $editor = <<<'JS'
-( function( blocks, blockEditor, element, data ) {
-    var createElement = element.createElement;
-    var InnerBlocks = blockEditor.InnerBlocks;
-    var useBlockProps = blockEditor.useBlockProps;
-    var useSelect = data.useSelect;
-    function styleObject( value ) { if ( ! value ) return undefined; return String( value ).split( ';' ).reduce( function( output, declaration ) { var separator = declaration.indexOf( ':' ); if ( separator < 1 ) return output; var name = declaration.slice( 0, separator ).trim(); var property = name.indexOf( '--' ) === 0 ? name : name.replace( /-([a-z])/g, function( _, letter ) { return letter.toUpperCase(); } ); output[ property ] = declaration.slice( separator + 1 ).trim(); return output; }, {} ); }
-    function dialogProps( attrs ) {
-        return { id: attrs.dialogId || undefined, className: attrs.className || undefined, style: styleObject( attrs.sourceStyle ), '__DIALOG_ANCESTOR_UNVERIFIED__': attrs.ancestorUnverified || undefined, 'data-blocks-engine-presentation': attrs.presentation || undefined, 'data-blocks-engine-placement': attrs.placement || undefined, 'aria-label': attrs.ariaLabel || undefined, 'aria-labelledby': attrs.ariaLabelledby || undefined, 'aria-describedby': attrs.ariaDescribedby || undefined, 'data-blocks-engine-triggers': ( attrs.triggerIds || [] ).join( ' ' ) || undefined, 'data-blocks-engine-closers': ( attrs.closerIds || [] ).join( ' ' ) || undefined, 'data-blocks-engine-gallery-selection': attrs.gallerySelection && attrs.gallerySelection.length ? JSON.stringify( attrs.gallerySelection ) : undefined, 'data-blocks-engine-ancestor-state': attrs.ancestorState && attrs.ancestorState.length ? JSON.stringify( attrs.ancestorState ) : undefined, 'data-blocks-engine-resting': attrs.resting || undefined, 'data-blocks-engine-resting-state': attrs.restingState && attrs.restingState.closed ? JSON.stringify( attrs.restingState ) : undefined };
-    }
-    blocks.registerBlockType( '__BLOCK_NAME__', {
-        attributes: __ATTRIBUTES__,
-        supports: { html: false, customClassName: false },
-        // List View and the toolbar name the dialog by its accessible label;
-        // without one the editor falls back to the block title.
-        __experimentalLabel: function( attributes ) { return attributes.ariaLabel || undefined; },
-        // At rest the dialog takes no canvas space. Its inner blocks stay
-        // mounted (so List View still lists them) and show while the dialog
-        // or anything inside it is selected.
-        edit: function( props ) {
-            var clientId = props.clientId;
-            var editing = useSelect( function( select ) { var store = select( 'core/block-editor' ); return store.isBlockSelected( clientId ) || store.hasSelectedInnerBlock( clientId, true ); }, [ clientId ] ) || !! props.isSelected;
-            return createElement( 'div', useBlockProps( { className: 'blocks-engine-captured-dialog-editor' } ), createElement( 'div', editing ? null : { hidden: true, style: { display: 'none' } }, createElement( InnerBlocks ) ) );
-        },
-        save: function( props ) { return createElement( props.attributes.tagName === 'div' && props.attributes.presentation === 'dropdown' ? 'div' : 'dialog', dialogProps( props.attributes ), props.attributes.addCloseButton ? createElement( 'button', { type: 'button', 'data-blocks-engine-dialog-close': 'true', 'aria-label': 'Close' }, 'Close' ) : null, createElement( InnerBlocks.Content ) ); }
-    } );
-} )( window.wp.blocks, window.wp.blockEditor, window.wp.element, window.wp.data );
-JS;
+        $editor = EditorAsset::load('captured-dialog/index.js');
         $view = <<<'JS'
 ( function() {
     // Replay the source-proven ancestor changes recorded for this control (for
@@ -294,12 +270,14 @@ JS;
         // that trigger. Anything else keeps the modal contract.
         var dropdown = 'dropdown' === dialog.getAttribute( 'data-blocks-engine-presentation' );
         var opener = null;
+        var returningFocus = false;
         // A dropdown adopted in place from an existing source panel is that
         // panel. Closed, it keeps its resting class and style, so authored
         // CSS decides whether it shows; open, it takes the class and style
         // the source gave it open, as the capture runtime did.
         var resting = JSON.parse( dialog.getAttribute( 'data-blocks-engine-resting-state' ) || 'null' );
         var panel = resting && resting.closed && resting.opened ? dialog : null;
+        function isOverflowTrigger( trigger ) { return panel && trigger.matches( 'li' ) && ! trigger.contains( dialog ); }
         // Core navigation repeats the source wrapper classes and anchor on its
         // inner list. Each copy is subject to the same authored closed rule.
         var panels = panel ? [ panel ] : [];
@@ -321,7 +299,11 @@ JS;
             if ( 'Escape' !== event.key || ! dialog.hasAttribute( 'open' ) ) return;
             event.preventDefault();
             close();
-            if ( opener ) control( opener ).focus();
+            if ( opener ) {
+                returningFocus = true;
+                control( opener ).focus();
+                returningFocus = false;
+            }
         } );
         if ( dropdown ) window.addEventListener( 'resize', function() {
             if ( dialog.hasAttribute( 'open' ) && opener && ! control( opener ).getClientRects().length ) close();
@@ -331,6 +313,29 @@ JS;
             event.preventDefault();
             control( trigger ).click();
         } ); } );
+        function openDropdown( trigger ) {
+            opener = trigger;
+            applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
+            if ( 'under-header' === dialog.getAttribute( 'data-blocks-engine-placement' ) ) placeDropdown( dialog, trigger );
+            if ( panel ) replayPanels( resting.closed, resting.opened );
+            if ( dialog.show ) dialog.show(); else dialog.setAttribute( 'open', '' );
+            expanded( true );
+        }
+        // A resting dropdown bound to a list item is an overflow menu. Keep
+        // it open while the pointer or keyboard focus is in either surface.
+        if ( dropdown && panel ) triggers.forEach( function( trigger ) {
+            if ( ! isOverflowTrigger( trigger ) ) return;
+            function reveal() { if ( ! returningFocus && ! dialog.hasAttribute( 'open' ) ) openDropdown( trigger ); }
+            function dismiss() {
+                if ( opener === trigger && dialog.hasAttribute( 'open' ) && ! trigger.matches( ':hover,:focus-within' ) && ! dialog.matches( ':hover,:focus-within' ) ) close();
+            }
+            trigger.addEventListener( 'mouseenter', reveal );
+            trigger.addEventListener( 'focusin', reveal );
+            [ trigger, dialog ].forEach( function( node ) {
+                node.addEventListener( 'mouseleave', function() { setTimeout( dismiss, 0 ); } );
+                node.addEventListener( 'focusout', function() { setTimeout( dismiss, 0 ); } );
+            } );
+        } );
         var selection = JSON.parse( dialog.getAttribute( 'data-blocks-engine-gallery-selection' ) || '[]' );
         triggers.forEach( function( trigger ) { trigger.addEventListener( 'click', function( event ) {
             var binding = selection.find( function( item ) { return item.triggerId === trigger.id; } );
@@ -346,13 +351,8 @@ JS;
             }
             event.preventDefault();
             if ( dropdown ) {
-                if ( dialog.hasAttribute( 'open' ) ) { close(); return; }
-                opener = trigger;
-                applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
-                if ( 'under-header' === dialog.getAttribute( 'data-blocks-engine-placement' ) ) placeDropdown( dialog, trigger );
-                if ( panel ) replayPanels( resting.closed, resting.opened );
-                if ( dialog.show ) dialog.show(); else dialog.setAttribute( 'open', '' );
-                expanded( true );
+                if ( ! dialog.hasAttribute( 'open' ) ) openDropdown( trigger );
+                else if ( ! isOverflowTrigger( trigger ) ) close();
                 return;
             }
             if ( ! dialog.open ) applyBindings( dialog, bindings[ triggers.indexOf( trigger ) ] );
@@ -413,7 +413,9 @@ JS;
             ),
             'assets' => array(
                 'style.css' => $style,
-                'index.js' => str_replace(array('__BLOCK_NAME__', '__ATTRIBUTES__', '__DIALOG_ANCESTOR_UNVERIFIED__'), array($blockName, json_encode($attributes, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED), $editor),
+                'index.js' => EditorScript::bind($editor, $blockName, $attributes, array(
+                    '__DIALOG_ANCESTOR_UNVERIFIED__' => CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED,
+                )),
             ),
             'view_js' => str_replace(array('__ANCESTOR_ATTRIBUTE_PATTERN__', '__DIALOG_TRIGGER_STATE__', '__DIALOG_CAPTURE_CLOSE__'), array(self::ANCESTOR_ATTRIBUTE_PATTERN, CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_CLOSE), $view),
             'script_dependencies' => array('index.js' => array('wp-blocks', 'wp-block-editor', 'wp-element', 'wp-data')),

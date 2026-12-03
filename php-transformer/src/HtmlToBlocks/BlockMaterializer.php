@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAn
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\TransformationProvenanceState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute;
 
 /** Records source ownership and builds the final canonical block representation. */
 final class BlockMaterializer
@@ -54,10 +55,16 @@ final class BlockMaterializer
                     $runtimeAttributes[$evidenceAttribute] = $sourceFacts->sourceElement->getAttribute($evidenceAttribute);
                 }
             }
+            // Keep the observation with native className for chrome comparison only.
+            if ($sourceFacts->sourceElement->hasAttribute(CaptureEvidence::RUNTIME_STATE_CLASSES)) {
+                $runtimeAttributes[CaptureEvidence::RUNTIME_STATE_CLASSES] = $sourceFacts->sourceElement->getAttribute(CaptureEvidence::RUNTIME_STATE_CLASSES);
+            }
+            $interactionAttributes = SourceAttribute::interactionAttributes($sourceFacts->sourceElement);
+            $runtimeAttributes = ($interactionAttributes ?? array()) + $runtimeAttributes;
             if ($sourceFacts->sourceElement->hasAttribute(CaptureEvidence::VIEWPORT_ENTRANCE)) {
                 $entrance = json_decode($sourceFacts->sourceElement->getAttribute(CaptureEvidence::VIEWPORT_ENTRANCE), true);
                 foreach (array_keys($entrance['attributes'] ?? array()) as $attribute) {
-                    if (\Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute::isFoldRuntimeAttribute($attribute)
+                    if (SourceAttribute::isFoldRuntimeAttribute($attribute, $interactionAttributes)
                         && $sourceFacts->sourceElement->hasAttribute($attribute)) {
                         $runtimeAttributes[$attribute] = $sourceFacts->sourceElement->getAttribute($attribute);
                     }

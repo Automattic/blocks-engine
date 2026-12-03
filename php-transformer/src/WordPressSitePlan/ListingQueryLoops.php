@@ -58,11 +58,12 @@ final class ListingQueryLoops
     /**
      * @param array<int,array<string,mixed>> $pages
      * @param array<string,list<string>> $foldedListingRoutes Captured numbered routes by owning source.
+     * @param array<string,list<string>> $foldedListingMarkup Captured numbered pages' markup by owning source.
      * @param bool $postChromeSettled Whether shared shells and article chrome
      *        have been factored out, so post content is final.
      * @return array<int,array<string,mixed>>
      */
-    public function materialize(array $pages, array $runtimeDeclarations = array(), array $taxonomyEntities = array(), bool $postChromeSettled = false, array $foldedListingRoutes = array()): array
+    public function materialize(array $pages, array $runtimeDeclarations = array(), array $taxonomyEntities = array(), bool $postChromeSettled = false, array $foldedListingRoutes = array(), array $foldedListingMarkup = array()): array
     {
         $postsByParent = array();
         $postsByArchive = array();
@@ -99,6 +100,12 @@ final class ListingQueryLoops
                 continue;
             }
             $posts = $postsByArchive[$page['source_path']] ?? ($postsByParent[$sectionRoute ?? $page['route']['path']] ?? array());
+            // A listing can page through posts that live in another folder
+            // (`/journal/` listing `/notes/...`). It lists every post when it
+            // and its numbered captures show each post exactly once.
+            if (array() === $posts && null === $sectionRoute && is_string($page['canonical_block_markup'] ?? null) && array() !== ($foldedListingMarkup[$page['source_path']] ?? array())) {
+                $posts = $this->pagedPostsListing($page['canonical_block_markup'], $foldedListingMarkup[$page['source_path']], array_merge(...array_values($postsByParent)));
+            }
             if (count($posts) < (isset($postsByArchive[$page['source_path']]) ? 1 : 2) || !is_string($page['canonical_block_markup'] ?? null) || (null === $sectionRoute && str_contains($page['canonical_block_markup'], '<!-- wp:query'))) {
                 continue;
             }
@@ -194,6 +201,30 @@ final class ListingQueryLoops
         foreach ($pages as &$page) if (isset($postMeta[$page['source_path']])) $page['metadata']['post_meta'] = ($page['metadata']['post_meta'] ?? array()) + $postMeta[$page['source_path']];
         unset($page);
         return $pages;
+    }
+
+    /**
+     * All posts when a listing and its numbered captures, a full page each but
+     * the last, show every post exactly once; else none.
+     *
+     * @param list<string> $captures
+     * @param array<int,array<string,mixed>> $posts
+     * @return array<int,array<string,mixed>>
+     */
+    private function pagedPostsListing(string $markup, array $captures, array $posts): array
+    {
+        $listed = array();
+        foreach (array_merge(array($markup), $captures) as $pageMarkup) {
+            $cards = $this->cardRanges(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($pageMarkup), $posts, 1);
+            if (null === $cards) return array();
+            $listed[] = array_column($cards, 'route');
+        }
+        $perPage = count($listed[0]);
+        $routes = array_merge(...$listed);
+        $sizes = array_map('count', $listed);
+        sort($sizes);
+        if ($perPage < 2 || count($routes) !== count($posts) || count(array_unique($routes)) !== count($posts) || $sizes[0] !== count($posts) - $perPage * (count($listed) - 1) || max($sizes) !== $perPage) return array();
+        return $posts;
     }
 
     /**
@@ -538,6 +569,10 @@ final class ListingQueryLoops
             return $this->fullArticleTemplate($documentIndex, $cards);
         }
         $template = UnreferencedEngineClasses::without($transformed['markup'], self::perCardPlacement($markup, $cards));
+        // An id that some card lacks names the template card's own instance
+        // (a per-card menu button); the loop repeats the template per post.
+        $cardIds = array_map(static fn(array $card): array => self::instanceIds(substr($markup, $card['offset'], $card['length'])), $cards);
+        $template = self::withoutInstanceIds($template, array_diff(self::instanceIds(substr($markup, $first['offset'], $first['length'])), array_intersect(...$cardIds)));
         $gaps = array();
         for ($index = 1; $index < count($cards); ++$index) {
             $gaps[] = substr($markup, $cards[$index - 1]['offset'] + $cards[$index - 1]['length'], $cards[$index]['offset'] - ($cards[$index - 1]['offset'] + $cards[$index - 1]['length']));
@@ -682,7 +717,15 @@ final class ListingQueryLoops
                     continue;
                 }
                 $leaf = $row[$index]['markup'];
-                if ('paragraph' !== PostBlocks::sourceBlockName($leaf) || !preg_match('~<p\\b([^>]*)>([^<]*)</p>~s', $leaf, $match)) {
+                $postIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex((string) ($cards[$cardIndex]['post']['canonical_block_markup'] ?? ''));
+                // A metadata line ("May 2 · 3 min read") keeps its inline
+                // markup when each of its parts repeats a line of the post.
+                if ('paragraph' !== PostBlocks::sourceBlockName($leaf) || !preg_match('~<p\\b([^>]*)>(.*)</p>~s', $leaf, $match)) {
+                    if ($optional) return null;
+                    continue 2;
+                }
+                $metadataLine = str_contains($match[2], '<');
+                if ($metadataLine && !ListingFieldProjection::isPostMetadataLine($leaf, self::leafTexts($postIndex))) {
                     if ($optional) return null;
                     continue 2;
                 }
@@ -691,17 +734,17 @@ final class ListingQueryLoops
                     if ($optional) return null;
                     continue 2;
                 }
-                $postIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex((string) ($cards[$cardIndex]['post']['canonical_block_markup'] ?? ''));
                 $kind = $this->classifyCardBlock($leaf, $cards[$cardIndex]['post'], $cards[$cardIndex]['route'], $postIndex);
                 if (!in_array($kind, array('unbound', 'chrome', 'body'), true)) {
                     if ($optional) return null;
                     continue 2;
                 }
                 // Do not turn an actual article paragraph into listing metadata.
-                // Once the card's body is its post-content slot, a leaf outside
-                // it is card chrome even where the unfactored post document
-                // still renders the same line (its labels or byline).
+                // When the article is already slotted, matching text outside
+                // it can be chrome, even if the post document repeats that line.
                 foreach ($slotted[$cardIndex] ? array() : $postIndex->ranges() as $bodyRange) {
+                    // A metadata line may repeat the post's metadata row as a whole.
+                    if ($metadataLine && array() !== $postIndex->children($bodyRange)) continue;
                     $body = substr($postIndex->markup, $bodyRange['offset'], $bodyRange['length']);
                     if ('' !== $text && $text === ListingExcerptProjection::text($body)) {
                         if ($optional) return null;
@@ -827,6 +870,10 @@ final class ListingQueryLoops
         $titled = array();
         foreach ($cards as $cardIndex => $card) {
             $postIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($card['post']['canonical_block_markup']);
+            $paragraphs = array();
+            foreach ($postIndex->ranges() as $postRange) {
+                if (array() === $postIndex->children($postRange)) $paragraphs[] = ListingExcerptProjection::text(substr($postIndex->markup, $postRange['offset'], $postRange['length']));
+            }
             $slice = substr($markup, $card['offset'], $card['length']);
             $index = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($slice);
             foreach ($index->ranges() as $range) {
@@ -837,14 +884,17 @@ final class ListingQueryLoops
                 if ('paragraph' !== PostBlocks::sourceBlockName($leaf)) continue;
                 // A card that shows its description already has its excerpt.
                 if (ListingExcerptProjection::matches($leaf, $card['post'])) return null;
+                // Unlinked prose cut from the post's own text is its summary,
+                // even when its first declared description differs.
+                $cut = array() === $anchors && ListingExcerptProjection::isCutSummary($text, $card['post'], $paragraphs);
                 // The prose is the link itself, not text under a linked wrapper.
-                if ('' === $text || 1 !== preg_match('/<p\b[^>]*>\s*<a\b[^>]*>.*<\/a>\s*<\/p>/s', $leaf) || array_filter($anchors, static fn(array $anchor): bool => !self::hrefMatchesRoute($anchor['href'], $card['route']))) continue;
+                if (!$cut && ('' === $text || 1 !== preg_match('/<p\b[^>]*>\s*<a\b[^>]*>.*<\/a>\s*<\/p>/s', $leaf) || array_filter($anchors, static fn(array $anchor): bool => !self::hrefMatchesRoute($anchor['href'], $card['route'])))) continue;
                 $parent = $index->parent($range);
                 $slot = null === $parent ? '' : (string) (PostBlocks::sourceAttributes(substr($slice, $parent['offset'], $parent['length']))['className'] ?? '');
                 $kind = $this->classifyCardBlock($leaf, $card['post'], $card['route'], $postIndex, $sharedText);
                 if ('title' === $kind) $titled[$slot] = true;
                 // An excerpt may repeat a whole body paragraph verbatim.
-                if (in_array($kind, array('unbound', 'body'), true)) $slots[$slot][$cardIndex][] = $text;
+                if ($cut || in_array($kind, array('unbound', 'body'), true)) $slots[$slot][$cardIndex][] = $text;
             }
         }
         $slots = array_filter(array_diff_key($slots, $titled), static fn(array $texts): bool => count($texts) === count($cards) && !array_filter($texts, static fn(array $found): bool => 1 !== count($found)));
@@ -1069,13 +1119,75 @@ final class ListingQueryLoops
         return array_fill_keys(array_merge(...array_values($placements)), true);
     }
 
+    /**
+     * Visible texts of the post's leaf blocks.
+     *
+     * @return array<string,true>
+     */
+    private static function leafTexts(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $postIndex): array
+    {
+        $texts = array();
+        foreach ($postIndex->ranges() as $range) {
+            if (array() === $postIndex->children($range)) $texts[ListingExcerptProjection::text(substr($postIndex->markup, $range['offset'], $range['length']))] = true;
+        }
+        unset($texts['']);
+        return $texts;
+    }
+
     /** Visible text identifies a card leaf; a textless leaf is identified by its markup. */
     private static function leafIdentity(string $leaf): string
     {
         $text = ListingExcerptProjection::text($leaf);
-        // Capture geometry is positional state, not textless card identity.
-        if ('' === $text) $leaf = preg_replace('/\s*be-inline-geometry-[0-9a-f]+/', '', $leaf) ?? $leaf;
+        // Capture geometry is positional state, and an element id names one
+        // instance (each card's own menu button); neither is card identity.
+        if ('' === $text) {
+            $leaf = preg_replace('/\s*be-inline-geometry-[0-9a-f]+/', '', $leaf) ?? $leaf;
+            $leaf = self::withoutInstanceIds($leaf, self::instanceIds($leaf));
+        }
         return '' !== $text ? $text : "\0" . $leaf;
+    }
+
+    /**
+     * Element ids a block declares: HTML `id` attributes, its block `id` or
+     * `anchor` attribute, and the authored id a capture keeps as a responsive
+     * fragment beside a variant-specific id.
+     *
+     * @return list<string>
+     */
+    private static function instanceIds(string $markup): array
+    {
+        $fragment = preg_quote(\Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence::RESPONSIVE_FRAGMENT, '/');
+        preg_match_all('/\s(?:id|' . $fragment . ')=(?:"|\\\\u0022)([^"\\\\]+)(?:"|\\\\u0022)|"name":"' . $fragment . '","value":"([^"\\\\]+)"/', $markup, $html);
+        preg_match_all('/"(?:id|anchor)":("(?:[^"\\\\]|\\\\.)+")/', $markup, $block);
+        return array_values(array_unique(array_merge(array_filter(array_merge($html[1], $html[2])), array_filter(array_map(static fn(string $json): mixed => json_decode($json), $block[1]), 'is_string'))));
+    }
+
+    /**
+     * Drop the given ids and every attribute that refers to one of them (a
+     * capture fragment, `aria-controls`), in block attributes and in HTML.
+     *
+     * @param array<string> $ids
+     */
+    private static function withoutInstanceIds(string $markup, array $ids): string
+    {
+        if (array() === $ids) return $markup;
+        $quoted = implode('|', array_map(static fn(string $id): string => preg_quote($id, '/'), $ids));
+        $html = static fn(string $value): string => preg_replace('/\s[A-Za-z][\w:.-]*="(?:' . $quoted . ')"/', '', $value) ?? $value;
+        $walk = static function (array $attrs) use (&$walk, $html, $ids): array {
+            $list = array_is_list($attrs);
+            foreach ($attrs as $key => $value) {
+                if (is_string($value) && in_array($value, $ids, true)) unset($attrs[$key]);
+                elseif (is_array($value) && in_array($value['value'] ?? null, $ids, true)) unset($attrs[$key]);
+                elseif (is_array($value)) $attrs[$key] = $walk($value);
+                elseif (is_string($value)) $attrs[$key] = $html($value);
+            }
+            return $list ? array_values($attrs) : $attrs;
+        };
+        $markup = preg_replace_callback('/<!--\s*wp:(\S+)\s+(\{.*?\})\s*(\/?)-->/s', static function (array $match) use ($walk): string {
+            $attrs = json_decode($match[2], true);
+            return is_array($attrs) ? '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($walk($attrs)) . ' ' . $match[3] . '-->' : $match[0];
+        }, $markup) ?? $markup;
+        return implode('', array_map(static fn(string $piece): string => str_starts_with($piece, '<!--') ? $piece : $html($piece), preg_split('/(<!--.*?-->)/s', $markup, -1, PREG_SPLIT_DELIM_CAPTURE) ?: array($markup)));
     }
 
     /** @param array<string,mixed> $attrs */

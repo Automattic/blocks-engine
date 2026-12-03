@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ClassPublisher;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\InlineSvgImageRuntime;
@@ -99,13 +100,17 @@ foreach (array_keys($classTokens($publishedContent)) as $token) {
 preg_match_all('/\.(-?[A-Za-z_][A-Za-z0-9_-]*)/', (string) preg_replace('/\{[^{}]*\}/', '{}', $publishedCss), $selectorClasses);
 foreach ($selectorClasses[1] as $class) $assert(1 !== preg_match('/(?:^|-)[a-f0-9]{8,}(?:-|$)/', $class), 'Shipped CSS selects no digest class: ' . $class);
 
-// Every renamed class is theme-namespaced, and every one content carries is
-// still selected by what the theme delivers.
+// Published class hooks are theme-namespaced; specificity shims are only
+// used in selectors. Anything carried by markup is still selected.
 $delivered = $publishedCss . "\n" . $bootstrap($published);
 $carried = $classTokens($publishedContent);
 foreach ($map as $engine => $name) {
     $assert(1 === preg_match($engineIdent, $engine), 'The map is keyed by engine classes.');
-    $assert(str_starts_with($name, 'acme-') && 1 !== preg_match('/[a-f0-9]{8,}/', $name), 'A published name is theme-namespaced and readable: ' . $name);
+    if (EngineMarker::isSpecificityShim($engine)) {
+        $assert(!isset($carried[$name]), 'A specificity shim is not a markup hook: ' . $name);
+        continue;
+    }
+    $assert(str_starts_with($name, 'acme-') && 1 !== preg_match('/[a-f0-9]{8,}/', $name), 'A published class hook is theme-namespaced and readable: ' . $name);
     if (isset($carried[$name])) $assert(1 === preg_match('/\.' . preg_quote($name, '/') . '(?![A-Za-z0-9_-])/', $delivered), 'Delivered CSS still selects ' . $name . '.');
 }
 $assert(isset($carried['hero']) && in_array('acme-paragraph', $map, true), 'Source classes stay and engine classes are named from their evidence.');
@@ -286,6 +291,17 @@ foreach (array('pages', 'template_parts') as $group) foreach ($guardInternal[$gr
     }
 }
 
+// Theme slugs can be as long as a page title. Keep the prefix paid in each
+// selector bounded without losing the theme namespace or changing the guard.
+$longNamespace = 'acme-seasonal-recipes-and-kitchen-stories';
+$longPublished = $compile($guardArtifact + array('class_namespace' => $longNamespace));
+$longArms = $authoredArms($stylesheets($longPublished));
+$assert(2 === count($longArms) && 1 === count($longArms[0][2]), 'The long namespace still publishes a single guard prefix.');
+$shortPrefix = $longArms[0][2][0];
+$assert(str_starts_with($shortPrefix, 'acme-') && strlen($shortPrefix) <= 17, 'Long theme slugs must not be repeated verbatim in selectors: ' . $shortPrefix);
+$assert($stylesheets($guardPublished) === str_replace($shortPrefix, 'acme-', $stylesheets($longPublished)), 'Only the namespace changes in delivered CSS, including attribute guards.');
+$assert($content($guardPublished) === str_replace($shortPrefix, 'acme-', $content($longPublished)), 'The shortened names agree with the markup and saved block attributes.');
+
 // Publishing reads which classes the shipped CSS names as CSS lexes it. An
 // escaped quote outside a string (`[data-state=\{\"open\"\}]`) opens no
 // string, so the quote-free rules after it are still selectors. Read as a
@@ -310,6 +326,23 @@ $assert(1 === preg_match('/"className":"([^"]*)","metadata":\{"blocksEngineRunti
 // pay a specificity shim (`:where(.x):not(.c)` is `.x`); either selects.
 $gridded = array_filter(explode(' ', $row[1]), static fn (string $class): bool => 1 === preg_match('/\.' . preg_quote($class, '/') . '(?![\w-])[^{}]*\{[^}]*display:grid/', $escapedCss));
 $assert(array() !== $gridded, 'A class the grid container carries selects its display:grid rule: ' . $row[1]);
+
+// Inline SVG artwork is stored in a block attribute, so its class lists open
+// with the JSON escape `"`. A marker placed first in such a list is
+// renamed with the CSS that selects it; left behind, the `<text>` lost the
+// rule that hid its fill.
+$artwork = $compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<!doctype html><html><head><title>Greens</title><style>'
+    . '@font-face{font-family:"Brand Display";src:url(data:font/woff2;base64,AAAA) format("woff2")}'
+    . '.headline{position:relative;width:600px;height:260px}.ink text{fill:#000;dominant-baseline:text-before-edge}[data-mask-state=true] text{fill-opacity:0}'
+    . '</style></head><body><main><h1>Fresh Greens</h1><div class="headline" data-mask-state="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 260" class="ink">'
+    . '<defs><clipPath id="clip-a"><text x="0" y="0em" style="font-size:110px;font-family:\'Brand Display\'">FRESH</text><text x="0" y="1em" style="font-size:110px;font-family:\'Brand Display\'">GREENS</text></clipPath></defs>'
+    . '<rect clip-path="url(#clip-a)" width="600" height="260" fill="#2a7"/></svg></div><p>Seasonal recipes.</p></main></body></html>')) + array('class_namespace' => 'acme'));
+$artworkContent = $content($artwork);
+$assert(str_contains($artworkContent, 'wp:custom/svg-artwork {"svg":'), 'The headline ships as SVG artwork held in a block attribute.');
+$assert(1 === preg_match('/\\\\u003ctext [^>]*?class=\\\\u0022(acme-[a-z0-9-]+)\\\\u0022/', $artworkContent, $textClass), 'The SVG text carries its published marker.');
+$assert(1 === preg_match('/\.' . preg_quote($textClass[1] ?? 'missing', '/') . '(?![\w-])[^{}]*\{fill-opacity:0\}/', $stylesheets($artwork)), 'The published marker selects the masked fill rule.');
+preg_match_all(\Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker::EMITTED_IDENT, $artworkContent, $artworkLeft);
+$assert(array() === $artworkLeft[0], 'No engine class is left inside the SVG attribute: ' . implode(', ', array_unique($artworkLeft[0])));
 
 $bootstrapMethod = new ReflectionMethod(ClassPublisher::class, 'publishedBootstrap');
 $runtimeFixture = $bootstrapMethod->invoke(null, "<?php\nfunction folded_runtime_probe( \$class ) { return str_starts_with( \$class, 'be-inline-geometry-' ); }\n", array('be-inline-geometry-example' => 'fold-hook', 'blocks-engine-example' => 'fold-hook'), 'fold-test');

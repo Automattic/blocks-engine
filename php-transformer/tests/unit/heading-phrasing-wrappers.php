@@ -9,12 +9,20 @@ $cases = array(
     'linked text' => array('<h2><div><a href="/x">Check</a> out</div></h2>', false, false),
     'centered text' => array('<h3 style="text-align:center"><div>Check out</div></h3>', true, false),
     'nested inline control' => array('<h2 id="a_l" style="text-align:center"><div class="w"><div class="c"><div role="presentation" aria-label="Copy heading link"><a href="#a" aria-label="Copy heading link" role="button">#<svg width="22" height="22" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg></a></div></div><span>Check out</span></div></h2>', true, false),
+    // Rich-text editors wrap a heading's text in a paragraph. Browsers keep
+    // the paragraph inside the heading; it must stay one heading that keeps
+    // its class and takes the paragraph's alignment.
+    'editor paragraph' => array('<h2 class="role-title"><p style="text-align:center"><span style="font-weight:var(--role-weight)">Check out</span></p></h2>', true, false),
+    // A span with plain paint is lifted onto the paragraph block; the
+    // heading must keep that size and color, as the paragraph did.
+    'editor paragraph with span paint' => array('<h2 class="role-title"><p style="text-align:center"><span style="color:#123456;font-size:4.5em">Check out</span></p></h2>', true, false),
+    'editor paragraph with link' => array('<h3><p><a href="/x">Check</a> out</p></h3>', false, false),
     'real block content' => array('<h2><div><img src="red.png" alt="Red square" width="40" height="40"></div><div><p>Check out</p></div></h2>', false, true),
 );
 $failures = array();
 foreach ( $cases as $label => $case ) {
     [$source, $centered, $container] = $case;
-    $result = (new HtmlTransformer())->transform('<!doctype html><html><head><style>.c{position:absolute;opacity:0}</style></head><body><main>' . $source . '<p>Body.</p></main></body></html>')->toArray();
+    $result = (new HtmlTransformer())->transform('<!doctype html><html><head><style>.c{position:absolute;opacity:0}.role-title{--role-weight:700}</style></head><body><main>' . $source . '<p>Body.</p></main></body></html>')->toArray();
     $markup = (string) $result['serialized_blocks'];
     $blocks = $result['blocks'][0]['innerBlocks'] ?? array();
     // The heading must be at the source level, not synthesized inside a group.
@@ -32,8 +40,10 @@ foreach ( $cases as $label => $case ) {
             && 'Check out' === trim(preg_replace('/\s+/', ' ', str_replace('#', '', strip_tags($content))) ?? '')
             && ! str_contains($content, '<div')
             && (! $centered || str_contains($markup, 'has-text-align-center'))
+            && (! str_contains($source, 'role-title') || str_contains((string) ($block['attrs']['className'] ?? ''), 'role-title'))
             && (! str_contains($source, 'href="/x"') || str_contains($content, '<a href="/x">Check</a>'))
-            && (! str_contains($source, 'role="button"') || str_contains($content, 'href="#a"'));
+            && (! str_contains($source, 'role="button"') || str_contains($content, 'href="#a"'))
+            && (! str_contains($source, 'font-size:4.5em') || 1 === preg_match('/<h2 [^>]*style="[^"]*color:#123456[^"]*font-size:4\.5em/', $markup));
     }
     if ( ! $valid || str_contains($markup, '<!-- wp:html') || 'pass' !== ($result['source_reports']['wp_block_validity']['status'] ?? '') ) {
         $failures[] = $label . ': ' . $markup;

@@ -5,6 +5,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
@@ -30,6 +32,82 @@ final class NavigationStyleProjector
         private readonly StyleResolver $styleResolver
     ) {
     }
+
+    /** @return list<DOMElement> */
+    public function overlayPanelBoxes(DOMElement $navigation): array
+    {
+        $boxes = array_merge($this->session->navigationProjectionState()->currentPanelBoxes($navigation), $this->collapsedPanelChain($navigation));
+        for ($node = $navigation; $node instanceof DOMElement && !in_array(strtolower($node->tagName), array('header', 'body'), true); $node = $node->parentNode) {
+            $values = $this->styleResolver->authorViewport->collapsed($node, array('position', 'visibility', 'opacity'));
+            if (in_array($values['position'] ?? '', array('fixed', 'absolute'), true) && ('hidden' === ($values['visibility'] ?? '') || '0' === ($values['opacity'] ?? ''))) {
+                for ($inner = $navigation; $inner instanceof DOMElement; $inner = $inner->parentNode) {
+                    array_unshift($boxes, $inner);
+                    if ($inner->isSameNode($node)) break;
+                }
+                break;
+            }
+        }
+        $result = array();
+        foreach ($boxes as $box) {
+            $result[] = $box;
+            foreach ($box->childNodes as $child) {
+                if (!$child instanceof DOMElement || $child->childElementCount > 0 || '' !== trim($child->textContent ?? '')) continue;
+                $values = $this->styleResolver->cascade->collapsedViewportDeclarations($child, array('position', 'inset', 'top', 'right', 'bottom', 'left'));
+                if ('absolute' !== ($values['position'] ?? '')) continue;
+                $full = in_array($values['inset'] ?? '', array('0', '0px'), true);
+                if (!$full) {
+                    $full = true;
+                    foreach (array('top', 'right', 'bottom', 'left') as $side) $full = $full && in_array($values[$side] ?? '', array('0', '0px'), true);
+                }
+                if ($full) $result[] = $child;
+            }
+        }
+        return $result;
+    }
+
+    /**
+     * The collapsed out-of-flow parent (if any), navigation itself and the
+     * single-wrapper chain beneath it down to its list, outer first.
+     * Siblings such as the toggle control or a brand anchor do not break the
+     * chain; two candidate wrappers at one level make the panel ambiguous.
+     *
+     * @return list<DOMElement>
+     */
+    public function collapsedPanelChain(DOMElement $navigation): array
+    {
+        $chain = array( $navigation );
+        // A collapsed out-of-flow wrapper is discarded when navigation moves
+        // into the burger slot. Its gutter and alignment belong to the overlay.
+        $parent = $navigation->parentNode;
+        if ( $parent instanceof DOMElement ) {
+            $values = $this->styleResolver->cascade->collapsedViewportDeclarations($parent, array('position', 'visibility', 'max-height'));
+            if ( in_array(CssValueInspector::withoutImportant($values['position'] ?? ''), array('absolute', 'fixed'), true)
+                && ('hidden' === CssValueInspector::withoutImportant($values['visibility'] ?? '') || in_array(CssValueInspector::withoutImportant($values['max-height'] ?? ''), array('0', '0px'), true)) ) {
+                array_unshift($chain, $parent);
+            }
+        }
+        $node = $navigation;
+        for ( $depth = 0; $depth < 4 && ! in_array(strtolower($node->tagName), array( 'ul', 'ol' ), true); ++$depth ) {
+            $wrapper = null;
+            foreach ( $node->childNodes as $child ) {
+                if ( ! $child instanceof DOMElement || ! in_array(strtolower($child->tagName), array( 'div', 'ul', 'ol' ), true) ) {
+                    continue;
+                }
+                if ( null !== $wrapper ) {
+                    return $chain;
+                }
+                $wrapper = $child;
+            }
+            if ( ! $wrapper instanceof DOMElement ) {
+                break;
+            }
+            $chain[] = $wrapper;
+            $node = $wrapper;
+        }
+
+        return $chain;
+    }
+
     /**
      * Colour repairs for a "direct" (not promoted to a list) navigation —
      * tagged {@see CascadeLayer::DIRECT_NAVIGATION_REPAIR}.
@@ -466,11 +544,10 @@ final class NavigationStyleProjector
      * Restate an authored id target on the deterministic anchor class.
      *
      * The editor replaces a block wrapper's id with its own client id, so a
-     * rule that addresses a component by id matches nothing there. Mesh
-     * builders write those rules with `[id="…"]` at least as often as with
-     * `#…` — on a Wix export every child placement is the attribute spelling —
-     * so projecting only the `#` form left the container a grid while its
-     * children lost `grid-area` and stacked in source order.
+     * rule that addresses a component by id matches nothing there. A mesh
+     * grid can address every child placement with `[id="…"]` instead of `#…`.
+     * Projecting only the `#` form leaves the container a grid while its
+     * children lose `grid-area` and stack in source order.
      *
      * A `#…` target also carries id specificity, and a bare class does not, so
      * the restated rule loses to any author rule with more classes than it —
@@ -1527,9 +1604,9 @@ final class NavigationStyleProjector
      * The source `<li>` whose collapsed chain a navigation anchor's classes
      * land on.
      *
-     * A mesh menu nests its anchor inside wrapper elements — Wix's stylable
-     * menu renders `li > div > a` — and the collapse hoists every chain
-     * element's classes onto the one rendered item. The anchor's own class is
+     * A mesh menu can nest its anchor inside wrapper elements (`li > div > a`).
+     * The collapse hoists every chain element's classes onto the one rendered
+     * item. The anchor's own class is
      * among them, so the item reset is needed exactly as it is for a direct
      * `li > a`; requiring a direct parent left the second box in place for
      * every mesh menu.
@@ -2262,20 +2339,43 @@ final class NavigationStyleProjector
     public function sourceMobileNavigationOverlayBackground(): string
     {
         $background = '';
+        $capturePrefix = preg_quote(CaptureEvidence::ATTRIBUTE_PREFIX, '/');
+        $captureScope = '/\[\s*' . $capturePrefix . '[^\]]*\]|\.' . $capturePrefix . '[a-z0-9_-]+/i';
         foreach ( array_merge($this->session->sourceStyleResolutionState()->staticRules(), $this->session->sourceStyleResolutionState()->conditionalRules()) as $rule ) {
-            $selector = strtolower((string) ($rule['selector'] ?? ''));
+            // The capture scopes each device document's rules with its own
+            // attribute or class (`[...-device-document="mobile"]`). That
+            // scope names the phone document, not a menu panel, so it must
+            // not satisfy the panel vocabulary below.
+            $selector = strtolower((string) preg_replace($captureScope, '', (string) ($rule['selector'] ?? '')));
             if ( ! str_contains($selector, 'nav') || ! preg_match('/(?:^|[^a-z0-9])(?:mobile|drawer|offcanvas|overlay|menu-panel|nav-panel)(?:[^a-z0-9]|$)/', $selector) ) {
                 continue;
             }
 
             $declarations = ArrayField::array($rule, 'declarations');
             $candidate = trim((string) ($declarations['background-color'] ?? $declarations['background'] ?? ''));
-            if ( '' !== $candidate && ! in_array(strtolower($candidate), array( 'none', 'transparent', 'inherit', 'initial', 'unset' ), true) ) {
+            if ( '' !== $candidate && ! in_array(strtolower($candidate), array( 'none', 'transparent', 'inherit', 'initial', 'unset' ), true)
+                && self::backgroundNamesPaint($candidate) ) {
                 $background = $candidate;
             }
         }
 
         return $background;
+    }
+
+    /**
+     * Whether a background value paints something. A reset such as
+     * `background:0 0` only names a position, so it leaves the panel
+     * transparent and is no overlay paint.
+     */
+    private static function backgroundNamesPaint(string $value): bool
+    {
+        foreach ( CssValueSplitter::splitTopLevelWhitespace(CssValueInspector::withoutImportant($value)) as $token ) {
+            if ( null !== CssColor::parse($token) || preg_match('/var\(|^(?:(?:repeating-)?(?:linear|radial|conic)-gradient|url|image-set)\(/i', $token) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

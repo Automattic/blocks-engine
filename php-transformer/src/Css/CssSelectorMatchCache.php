@@ -75,6 +75,18 @@ final class CssSelectorMatchCache
     /** @var array<string, array<string, string|null>> */
     private array $attributes = array();
 
+    /**
+     * One copy of each attribute value and class token list. Routes that
+     * repeat the same chrome repeat its attribute values exactly, so their
+     * elements share one string and one list instead of a copy each.
+     *
+     * @var array<string, string>
+     */
+    private array $attributeValues = array();
+
+    /** @var array<string, list<string>> Class attribute value to its token list. */
+    private array $classTokenLists = array();
+
     /** @var array<string, list<string>> */
     private array $attributeNames = array();
 
@@ -240,7 +252,8 @@ final class CssSelectorMatchCache
         }
 
         ++$this->classTokenBuilds;
-        return $this->classTokens[$key] = preg_split('/[\x09\x0A\x0C\x0D\x20]+/', trim($this->attribute($element, 'class') ?? '')) ?: array();
+        $class = trim($this->attribute($element, 'class') ?? '');
+        return $this->classTokens[$key] = $this->classTokenLists[$class] ??= preg_split('/[\x09\x0A\x0C\x0D\x20]+/', $class) ?: array();
     }
 
     public function attribute(DOMElement $element, string $name): ?string
@@ -251,7 +264,11 @@ final class CssSelectorMatchCache
         }
 
         ++$this->attributeReads;
-        return $this->attributes[$key][$name] = $element->hasAttribute($name) ? $element->getAttribute($name) : null;
+        if ( ! $element->hasAttribute($name) ) {
+            return $this->attributes[$key][$name] = null;
+        }
+        $value = $element->getAttribute($name);
+        return $this->attributes[$key][$name] = $this->attributeValues[$value] ??= $value;
     }
 
     /** @return list<string> */
@@ -521,6 +538,8 @@ final class CssSelectorMatchCache
     {
         $this->classTokens = array();
         $this->attributes = array();
+        $this->attributeValues = array();
+        $this->classTokenLists = array();
         $this->attributeNames = array();
         $this->matchRows = array();
         $this->matchRowBases = array();
@@ -739,6 +758,18 @@ final class CssSelectorMatchCache
     private function signatureId(string $signature): int
     {
         return $this->signatureIds[$signature] ??= count($this->signatureIds) + 1;
+    }
+
+    /**
+     * Give an element a caller-owned key instead of its node-path key. The
+     * caller must keep the wrapper alive for this cache revision and never
+     * mutate its document, so the key always names the same native node. A
+     * deep page's node path costs about a kilobyte per element; a short id
+     * costs a few bytes.
+     */
+    public function bindElementKey(DOMElement $element, string $key): void
+    {
+        $this->connectedElementKeys[$element] = $key;
     }
 
     /** Element identity within this cache revision, shared by per-element style memos. */

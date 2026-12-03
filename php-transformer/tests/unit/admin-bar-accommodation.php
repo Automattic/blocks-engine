@@ -16,10 +16,12 @@ $assert = static function (bool $condition, string $message) use (&$failures, &$
 
 $build = static fn (string $css): string => (new AdminBarAccommodation())->supportCss($css);
 $fixed = $build('.opaque-shell{position:fixed;top:0}');
-$assert('body.admin-bar .opaque-shell{top:calc((0px) + var(--wp-admin--admin-bar--height, 32px))!important}' === $fixed, 'fixed opaque selector receives a logged-in offset');
+$assert('body.admin-bar .opaque-shell{top:calc((0px) + var(--wp-admin--admin-bar--height, 32px))!important}' . "\n"
+    . '@media screen and (max-width: 600px){body.admin-bar .opaque-shell{top:0!important}}' === $fixed, 'fixed opaque selector receives a logged-in offset and mobile reset');
 
 $sticky = $build('.toc{position:sticky;top:calc(var(--header-height) + 1rem)}');
-$assert('body.admin-bar .toc{top:calc((calc(var(--header-height) + 1rem)) + var(--wp-admin--admin-bar--height, 32px))!important}' === $sticky, 'sticky calc top expression is preserved');
+$assert('body.admin-bar .toc{top:calc((calc(var(--header-height) + 1rem)) + var(--wp-admin--admin-bar--height, 32px))!important}' . "\n"
+    . '@media screen and (max-width: 600px){body.admin-bar .toc{top:calc(var(--header-height) + 1rem)!important}}' === $sticky, 'sticky calc top expression is preserved');
 
 $complex = $build('@media (max-width: 700px){:is(.header, [data-layer="a,b"]){position:fixed;top:12px!important;content:";{}"}}');
 $assert(str_contains($complex, 'body.admin-bar :is(.header, [data-layer="a,b"]){top:calc((12px) + var(--wp-admin--admin-bar--height, 32px))!important}'), 'nested syntax and opaque selector bytes remain usable');
@@ -28,11 +30,11 @@ $ordinary = $build('.card{position:relative;top:12px}.overlay{position:fixed;bot
 $assert('' === $ordinary, 'ordinary, bottom-anchored, and auto-top rules remain unaffected');
 
 $duplicates = $build('.x{position:fixed;top:0}.x{position:fixed;top:0}');
-$assert(1 === substr_count($duplicates, 'body.admin-bar .x{'), 'duplicate authored rules emit one bounded override');
+$assert(1 === substr_count($duplicates, 'body.admin-bar .x{top:calc('), 'duplicate authored rules emit one bounded override');
 
 $many = '';
 for ($index = 0; $index < 101; ++$index) $many .= '.x' . $index . '{position:fixed;top:0}';
-$assert(100 === substr_count($build($many), 'body.admin-bar .x'), 'accommodation caps generated overrides');
+$assert(100 === substr_count($build($many), ' + var(--wp-admin--admin-bar--height, 32px)'), 'accommodation caps generated overrides');
 
 // Each emitted selector must still reach the header once body carries `admin-bar`
 // (Automattic/blocks-engine#6803): a leading body compound gains the class, and a

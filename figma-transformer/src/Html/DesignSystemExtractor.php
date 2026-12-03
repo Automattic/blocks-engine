@@ -616,7 +616,7 @@ final class DesignSystemExtractor
         }
 
         // Fall back to the simpler color carriers the normalizer may leave in
-        // place, mirroring StaticHtmlEmitter::backgroundColor.
+        // place, mirroring StaticHtmlVectorEvidence::backgroundColor.
         return $this->color($node['backgroundColor'] ?? $node['background'] ?? $node['fill'] ?? null);
     }
 

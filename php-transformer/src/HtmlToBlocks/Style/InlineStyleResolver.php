@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\CssUrlRewriter;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -540,9 +541,20 @@ final class InlineStyleResolver
         // Keyframes are not ordinary selector consumers. Preserve their
         // variables and entrance motion parameters (including on folded text
         // children), not unrelated capture layout variables.
-        if ($element->hasAttribute(\Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence::VIEWPORT_ENTRANCE)) {
-            foreach ($declarations as $property => $value) {
-                if (preg_match('/^--motion-/i', $property)) $required[$property] = true;
+        if ($element->hasAttribute(CaptureEvidence::VIEWPORT_ENTRANCE)) {
+            $entrance = json_decode($element->getAttribute(CaptureEvidence::VIEWPORT_ENTRANCE), true);
+            if (is_array($entrance) && array_key_exists('customProperties', $entrance)) {
+                $named = array();
+                foreach (is_array($entrance['customProperties']) ? $entrance['customProperties'] : array() as $property) {
+                    if (is_string($property) && str_starts_with($property, '--')) $named[$property] = true;
+                }
+                foreach ($declarations as $property => $value) {
+                    if (isset($named[$authoredNames[$property] ?? $property])) $required[$property] = true;
+                }
+            } else {
+                foreach ($declarations as $property => $value) {
+                    if (preg_match('/^--motion-/i', $property)) $required[$property] = true;
+                }
             }
             $required = $this->inlineCustomPropertiesRequired(
                 $declarations,

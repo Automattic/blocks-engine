@@ -56,7 +56,26 @@ final class CssSelectorListCompactor
      */
     public static function mergeMarkerLists(string $prelude): string
     {
-        if ( ! str_contains($prelude, ',') || ! preg_match(self::PAGE_MARKER, $prelude) ) {
+        return self::mergeWhereLists($prelude, false);
+    }
+
+    /**
+     * Route pruning can leave arms differing only in a projected role or
+     * carrier guard, e.g. `.x:where(.richtext.subject),.x:where(.group.subject)`.
+     * Spell their common selector once. Unlike page markers, these lists need
+     * not be expanded again: this runs only on the final delivery copy.
+     */
+    public static function mergeClassWhereListsInStylesheet(string $css): string
+    {
+        if ( ! str_contains($css, ':where(') || ! str_contains($css, ',') ) {
+            return $css;
+        }
+        return (new CssStylesheetTransformer())->transformStyleRules($css, static fn(string $prelude, string $body): string => self::mergeWhereLists($prelude, true) . '{' . $body . '}');
+    }
+
+    private static function mergeWhereLists(string $prelude, bool $anyClass): string
+    {
+        if ( ! str_contains($prelude, ',') || ! ($anyClass ? str_contains($prelude, ':where(') : preg_match(self::PAGE_MARKER, $prelude)) ) {
             return $prelude;
         }
         $arms = CssStylesheetTransformer::splitSelectorList($prelude);
@@ -69,7 +88,7 @@ final class CssSelectorListCompactor
             $arm = trim($arm);
             $key = "\1" . $index;
             $markers = array();
-            $list = self::markerList($arm);
+            $list = self::whereList($arm, $anyClass);
             if ( null !== $list ) {
                 [$kind, $prefix, $markers, $suffix] = $list;
                 $key = $kind . "\0" . $prefix . "\0" . $suffix;
@@ -102,22 +121,21 @@ final class CssSelectorListCompactor
     private const RICHTEXT_CARRIER = '(?:mark\[style\*="--blocks-engine-richtext-marker:blocks-engine-richtext-[a-f0-9]{12}-[0-9]+;"\]|mark\[style\$="--blocks-engine-richtext-marker:blocks-engine-richtext-[a-f0-9]{12}-[0-9]+"\]|span\[data-blocks-engine-richtext-marker="blocks-engine-richtext-[a-f0-9]{12}-[0-9]+"\])';
 
     /**
-     * The first top-level `:where()` of an arm listing only page-local
-     * markers of one kind, as [kind, prefix, markers, suffix]. An arm whose
-     * only quotes are RichText carriers lists those carriers; any other arm
-     * lists marker classes, read with its strings blanked so that neither a
-     * parenthesis nor a marker inside an attribute value (`[style*="…"]`)
-     * counts as selector structure.
+     * The first eligible top-level `:where()` of an arm, as [kind, prefix,
+     * alternatives, suffix]. Read class lists with strings blanked so that
+     * neither a parenthesis nor a class inside a quoted attribute value
+     * counts as selector structure. RichText carrier lists stay separate
+     * from class lists.
      *
      * @return array{0:string,1:string,2:list<string>,3:string}|null
      */
-    private static function markerList(string $arm): ?array
+    private static function whereList(string $arm, bool $anyClass): ?array
     {
         if ( str_contains($arm, '/*') || str_contains($arm, '\\') ) {
             return null;
         }
         $kind = 'c';
-        $pattern = self::MARKER_WHERE;
+        $pattern = $anyClass ? self::CLASS_WHERE : self::MARKER_WHERE;
         $structure = $arm;
         if ( false !== strpbrk($arm, '"\'') ) {
             if ( false === strpbrk((string) preg_replace('/' . self::RICHTEXT_CARRIER . '/', '', $arm), '"\'') ) {
@@ -135,7 +153,7 @@ final class CssSelectorListCompactor
         }
         foreach ( $matches[0] as $index => [$text, $offset] ) {
             $before = substr($structure, 0, $offset);
-            if ( substr_count($before, '(') !== substr_count($before, ')') ) {
+            if ( substr_count($before, '(') !== substr_count($before, ')') || ($anyClass && preg_match(self::PSEUDO_ELEMENT, $before)) ) {
                 continue;
             }
             return array($kind, substr($arm, 0, $offset), explode(',', $matches[1][ $index ][0]), substr($arm, $offset + strlen($text)));
@@ -170,6 +188,9 @@ final class CssSelectorListCompactor
         }
         return '' === $quote ? $blank : null;
     }
+
+    /** A `:where()` listing only compounds of plain classes. */
+    private const CLASS_WHERE = '/:where\(((?:\.(?:-?[a-zA-Z_]|--)[a-zA-Z0-9_-]*)+(?:,(?:\.(?:-?[a-zA-Z_]|--)[a-zA-Z0-9_-]*)+)*)\)/';
 
     /** A `:where()` whose arguments are page-local marker classes only. */
     private const MARKER_WHERE = '/:where\(((?:\.blocks-engine-[a-z-]+-[a-f0-9]{12}-[0-9]+,)*\.blocks-engine-[a-z-]+-[a-f0-9]{12}-[0-9]+)\)/';
@@ -389,11 +410,11 @@ final class CssSelectorListCompactor
      * zero-specificity restrictions (`.btn:not(:where(.role))`,
      * `:where(.marker)` beside `*`), and folding repeated declaration blocks
      * puts the restatement in one list with the original. Removing every
-     * top-level `:where(…)` and `:not(:where(…))` from such an arm only
-     * widens what it matches and leaves its specificity unchanged, so when
-     * that relaxed arm is itself in the list, every element the restricted
-     * arm matches is matched by the other arm with the same weight, in the
-     * same rule: the rule applies exactly as before. Validity is unchanged
+     * top-level `:where(…)` and `:not(:where(…))` from such an arm, or
+     * removing just one of them, only widens what it matches and leaves its
+     * specificity unchanged. When a relaxed arm is itself in the list, it
+     * matches every element the restricted arm matches at the same weight,
+     * so the rule applies exactly as before. Validity is unchanged
      * too, since `:where()` is forgiving. Arms with comments, escapes,
      * namespaces or nesting are left alone.
      */
@@ -415,10 +436,10 @@ final class CssSelectorListCompactor
         }
         $kept = array();
         foreach ( $arms as $arm ) {
-            $relaxed = self::relaxedArm(trim($arm));
-            $relaxed = null === $relaxed ? null : self::canonicalArm($relaxed);
-            if ( null !== $relaxed && isset($present[ $relaxed ]) && $relaxed !== self::canonicalArm(trim($arm)) ) {
-                continue;
+            foreach ( array_slice(self::coveringForms($arm), 1) as $broader ) {
+                if ( isset($present[ $broader ]) ) {
+                    continue 2;
+                }
             }
             $kept[] = $arm;
         }
@@ -435,9 +456,10 @@ final class CssSelectorListCompactor
     /**
      * The canonical spellings of the arms that match at least every element
      * $arm matches with the same specificity: $arm itself, then $arm without
-     * its top-level zero-weight `:where(…)` and `:not(:where(…))`
-     * restrictions (see withoutSubsumedArms()). Empty when the arm cannot be
-     * read safely.
+     * all or one of its top-level zero-weight restrictions. Route variants
+     * often still share a guard: `.x:where(:root *)` covers
+     * `.x:not(:where(.role)):where(:root *)` without covering the root.
+     * Empty when the arm cannot be read safely.
      *
      * @return list<string>
      */
@@ -448,13 +470,39 @@ final class CssSelectorListCompactor
         if ( null === $canonical ) {
             return array();
         }
-        $relaxed = self::relaxedArm($arm);
-        $relaxed = null === $relaxed ? null : self::canonicalArm($relaxed);
-        return null === $relaxed || $relaxed === $canonical ? array( $canonical ) : array( $canonical, $relaxed );
+        if ( false === stripos($arm, ':where(') ) {
+            return array($canonical);
+        }
+        $guards = array();
+        $relaxed = self::relaxedArm($arm, $guards);
+        if ( null === $relaxed || array() === $guards ) {
+            return array($canonical);
+        }
+        $forms = array($canonical, self::canonicalArm($relaxed) ?? $canonical);
+        // Bounded linear work in the arm length, rather than enumerating
+        // all subsets of restrictions.
+        if ( count($guards) > 1 && count($guards) <= 8 ) {
+            $ends = " \t\n\r\f>+~";
+            foreach ( $guards as [$start, $length] ) {
+                $before = 0 === $start ? '' : $arm[ $start - 1 ];
+                $after = $arm[ $start + $length ] ?? '';
+                $atEnd = '' === $after || str_contains($ends, $after);
+                $wholeCompound = ('' === $before || str_contains($ends, $before)) && $atEnd;
+                $form = self::canonicalArm(substr_replace($arm, $wholeCompound ? '*' : '', $start, $length));
+                if ( null !== $form ) {
+                    $forms[] = $form;
+                }
+            }
+        }
+        return array_values(array_unique($forms));
     }
 
-    /** The arm without its top-level `:where(…)` and `:not(:where(…))`, or null when it cannot be read safely. */
-    private static function relaxedArm(string $arm): ?string
+    /**
+     * The arm without top-level zero-weight guards, and their byte spans.
+     *
+     * @param list<array{int, int}> $guards
+     */
+    private static function relaxedArm(string $arm, array &$guards): ?string
     {
         if ( '' === $arm || str_contains($arm, '/*') || false !== strpbrk($arm, '\\|&') ) {
             return null;
@@ -488,10 +536,16 @@ final class CssSelectorListCompactor
                     $piece = null !== $close && $close === $inner + 1 ? $close : null;
                 }
                 if ( null !== $piece ) {
+                    // Do not join tokens across a guard in malformed syntax,
+                    // for example `.foo:where(.bar)baz` becoming `.foobaz`.
+                    if ( isset($arm[ $piece + 1 ]) && ! str_contains(".#:[ \t\n\r\f>+~", $arm[ $piece + 1 ]) ) {
+                        return null;
+                    }
                     // A compound left without a simple selector is `*`.
                     if ( '' === $out || false !== strpos(" \t\n\r\f>+~", substr($out, -1)) ) {
                         $out .= '*';
                     }
+                    $guards[] = array($i, $piece - $i + 1);
                     $i = $piece;
                     continue;
                 }

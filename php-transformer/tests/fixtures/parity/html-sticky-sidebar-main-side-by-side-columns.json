@@ -61,6 +61,11 @@
       "path": "serialized_blocks",
       "assert": "contains",
       "value": "<!-- wp:column {\"className\":\"sidebar"
+    },
+    {
+      "path": "assets.1.content",
+      "assert": "contains",
+      "value": "@media screen and (max-width: 600px){body.admin-bar .sidebar{top:1rem!important}}"
     }
   ]
 }

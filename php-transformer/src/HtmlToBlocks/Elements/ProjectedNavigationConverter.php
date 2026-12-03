@@ -14,6 +14,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationOpenerPresentation;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -27,6 +28,7 @@ final class ProjectedNavigationConverter implements ElementConverter
     public function __construct(
         private readonly NavigationToggleSuppressor $navigationToggleSuppressor,
         private readonly StyleResolver $styleResolver,
+        private readonly NavigationStyleProjector $navigationStyles,
         private readonly HtmlTransformerSession $session,
         private readonly PatternTreeConverter $tree,
         private readonly SourceBlockCreator $createBlock,
@@ -112,7 +114,7 @@ final class ProjectedNavigationConverter implements ElementConverter
                     $this->responsiveNavigationToggleMarker($projectedNavigation),
                     $this->responsiveNavigationOverlayMarker($projectedNavigation)
                 );
-                $block['attrs']['overlayMenu'] = $this->navigationToggleSuppressor->projectedOverlayMenu($element);
+                $block['attrs']['overlayMenu'] = $this->session->navigationProjectionState()->model($projectedNavigation)?->projectedOverlayModes[$element->getNodePath()] ?? 'mobile';
                 $block['attrs'] = array_replace_recursive($block['attrs'], $this->responsiveNavigationOverlayAttributes($projectedNavigation));
                 $block['attrs'] = $this->withSourceOpener($block['attrs'], $projectedNavigation);
                 $this->session->authorSelectorProjectionState()->projectNavigationListIntoOverlay($projectedNavigation);
@@ -156,8 +158,10 @@ final class ProjectedNavigationConverter implements ElementConverter
      */
     private function convertMirrorControl(DOMElement $control, DOMElement $navigation, array &$fallbacks): ConversionOutcome
     {
-        $panel = $this->navigationToggleSuppressor->mirrorPanel($control);
-        $this->navigationToggleSuppressor->setBuildingMirror(true);
+        $model = $this->session->navigationProjectionState()->model($navigation);
+        $slot = $model?->mirrorSlots[$control->getNodePath()] ?? null;
+        $panel = $slot['panel'] ?? null;
+        $this->session->navigationProjectionState()->setBuildingMirror(true);
         try {
             $block = $this->tree->patterns($navigation, $fallbacks, array(NavigationPattern::class));
             if ( null === $block || 'core/navigation' !== ($block['blockName'] ?? '') ) {
@@ -170,13 +174,13 @@ final class ProjectedNavigationConverter implements ElementConverter
                 null === $panel ? $this->mirrorRowPaintMarker($control, $navigation) : $this->responsiveNavigationOverlayMarker($panel),
                 null === $panel ? '' : $this->mirrorPanelLinkMarker($panel)
             );
-            $block['attrs']['overlayMenu'] = 'always';
+            $block['attrs']['overlayMenu'] = $model?->projectedOverlayModes[$control->getNodePath()] ?? 'always';
             $block['attrs'] = array_replace(
                 $block['attrs'],
                 null === $panel ? array() : array_intersect_key($this->responsiveNavigationOverlayAttributes($panel), array_flip(array('customOverlayBackgroundColor', 'customOverlayTextColor')))
             );
             $block['attrs'] = $this->withSourceOpener($block['attrs'], $navigation);
-            $boundary = $this->navigationToggleSuppressor->sourceCollapseBreakpoint($navigation, $control);
+            $boundary = $slot['breakpoint'] ?? null;
             if (null !== $boundary) {
                 $marker = 'blocks-engine-navigation-toggle-slot-' . substr(hash('sha256', (string) $boundary), 0, 12);
                 // The source nav's identity belongs only to the inline occurrence.
@@ -190,7 +194,7 @@ final class ProjectedNavigationConverter implements ElementConverter
             }
             $block['attrs']['metadata'][NavigationOpenerPresentation::METADATA_KEY]['className'] = SourceDom::attr($control, 'class');
         } finally {
-            $this->navigationToggleSuppressor->setBuildingMirror(false);
+            $this->session->navigationProjectionState()->setBuildingMirror(false);
         }
         $this->supersedeRuntimeSelectorsForControl($control);
 
@@ -328,7 +332,7 @@ final class ProjectedNavigationConverter implements ElementConverter
 
     public function responsiveNavigationToggleMarker(DOMElement $navigation): string
     {
-        $toggle = $this->navigationToggleSuppressor->navigationToggleControl($navigation);
+        $toggle = $this->session->navigationProjectionState()->currentToggle($navigation)?->opener;
         if ( ! $toggle instanceof DOMElement ) {
             return '';
         }
@@ -419,7 +423,7 @@ final class ProjectedNavigationConverter implements ElementConverter
             return '';
         }
 
-        $always = 'always' === $this->navigationToggleSuppressor->projectedOverlayMenu($toggle);
+        $always = 'always' === ($this->session->navigationProjectionState()->model($navigation)?->projectedOverlayModes[$toggle->getNodePath()] ?? 'mobile');
         $display = strtolower(CssValueInspector::withoutImportant(trim((string) ($sourceDeclarations['display'] ?? ''))));
         $extra = '';
         $openDeclarations = $declarations;
@@ -430,7 +434,7 @@ final class ProjectedNavigationConverter implements ElementConverter
         $placement = $always ? array() : $this->nativeNavigationTogglePlacement($toggle, $navigation);
         // Follow the source collapse boundary rather than Core's 600px switch;
         // these boundaries also participate in the generated marker hash.
-        $collapseBoundary = $always ? '' : $this->sourceCollapseBoundary($navigation, $toggle);
+        $collapseBoundary = $always ? '' : $this->sourceCollapseBoundary($this->session->navigationProjectionState()->currentCollapseBreakpoint($navigation));
         $absentAbove = $always ? '' : $this->sourceAbsentAboveBoundary($navigation, $toggle);
         $bindsPanel = ! $this->navigationToggleSuppressor->isMirrorControl($toggle)
             && ! $this->navigationToggleSuppressor->isHashAnchorMenuProjection($toggle)
@@ -613,7 +617,7 @@ final class ProjectedNavigationConverter implements ElementConverter
     /** @param array<string,mixed> $attrs @return array<string,mixed> */
     public function withSourceOpener(array $attrs, DOMElement $navigation): array
     {
-        $toggle = $this->navigationToggleSuppressor->navigationToggleControl($navigation);
+        $toggle = $this->session->navigationProjectionState()->currentToggle($navigation)?->opener;
         if (!$toggle instanceof DOMElement) return $attrs;
         $source = (new NavigationOpenerPresentation($this->styleResolver, $this->svgMarkup))->source($toggle);
         if (null !== $source) $attrs['metadata'][NavigationOpenerPresentation::METADATA_KEY] = isset($source['text'])
@@ -632,7 +636,7 @@ final class ProjectedNavigationConverter implements ElementConverter
     public function responsiveNavigationOverlayAttributes(DOMElement $navigation): array
     {
         $attrs = array();
-        $panels = $this->overlayPanelBoxes($navigation);
+        $panels = $this->navigationStyles->overlayPanelBoxes($navigation);
         foreach ( $panels as $panel ) {
             $values = $this->styleResolver->authorViewport->collapsed($panel, array('background', 'background-color', 'color', 'text-align', 'align-items', 'flex-direction'), self::openStateClasses($panel));
             $background = '';
@@ -698,37 +702,6 @@ final class ProjectedNavigationConverter implements ElementConverter
         return $classes;
     }
 
-    private function overlayPanelBoxes(DOMElement $navigation): array
-    {
-        $boxes = array_merge($this->navigationToggleSuppressor->controlledPanelBoxes($navigation), $this->collapsedPanelChain($navigation));
-        for ($node = $navigation; $node instanceof DOMElement && !in_array(strtolower($node->tagName), array('header', 'body'), true); $node = $node->parentNode) {
-            $values = $this->styleResolver->authorViewport->collapsed($node, array('position', 'visibility', 'opacity'));
-            if (in_array($values['position'] ?? '', array('fixed', 'absolute'), true) && ('hidden' === ($values['visibility'] ?? '') || '0' === ($values['opacity'] ?? ''))) {
-                for ($inner = $navigation; $inner instanceof DOMElement; $inner = $inner->parentNode) {
-                    array_unshift($boxes, $inner);
-                    if ($inner->isSameNode($node)) break;
-                }
-                break;
-            }
-        }
-        $result = array();
-        foreach ($boxes as $box) {
-            $result[] = $box;
-            foreach ($box->childNodes as $child) {
-                if (!$child instanceof DOMElement || $child->childElementCount > 0 || '' !== trim($child->textContent ?? '')) continue;
-                $values = $this->styleResolver->cascade->collapsedViewportDeclarations($child, array('position', 'inset', 'top', 'right', 'bottom', 'left'));
-                if ('absolute' !== ($values['position'] ?? '')) continue;
-                $full = in_array($values['inset'] ?? '', array('0', '0px'), true);
-                if (!$full) {
-                    $full = true;
-                    foreach (array('top', 'right', 'bottom', 'left') as $side) $full = $full && in_array($values[$side] ?? '', array('0', '0px'), true);
-                }
-                if ($full) $result[] = $child;
-            }
-        }
-        return $result;
-    }
-
     /** Carry panel paint and content-box repairs onto Core's default open overlay. */
     public function responsiveNavigationOverlayMarker(DOMElement $navigation): string
     {
@@ -736,7 +709,7 @@ final class ProjectedNavigationConverter implements ElementConverter
         $background = $attrs['customOverlayBackgroundColor'] ?? '';
         $color = $attrs['customOverlayTextColor'] ?? '';
         $listPadding = array();
-        $chain = $this->collapsedPanelChain($navigation);
+        $chain = $this->navigationStyles->collapsedPanelChain($navigation);
         foreach ($chain[0]->hasAttribute(CaptureEvidence::fluidIgnorePaddingAttribute()) ? array() : $this->styleResolver->cascade->collapsedViewportDeclarations($chain[0], array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left')) as $property => $value) {
             $value = $this->styleResolver->customProperties->resolve(CssValueInspector::withoutImportant($value), $chain[0]);
             if ('' !== trim($value) && !preg_match('/[{}<>;]|var\(|url\(/i', $value)) {
@@ -783,7 +756,7 @@ final class ProjectedNavigationConverter implements ElementConverter
         $header = $navigation->parentNode;
         while ($header instanceof DOMElement && 'header' !== strtolower($header->tagName)) $header = $header->parentNode;
         if (!$header instanceof DOMElement) return '';
-        foreach ($this->overlayPanelBoxes($navigation) as $box) {
+        foreach ($this->navigationStyles->overlayPanelBoxes($navigation) as $box) {
             if (!$box->hasAttribute(CaptureEvidence::fluidIgnorePaddingAttribute())) continue;
             $position = $this->styleResolver->authorViewport->collapsed($box, array('position'));
             if ('fixed' !== ($position['position'] ?? '')) continue;
@@ -815,7 +788,7 @@ final class ProjectedNavigationConverter implements ElementConverter
             // wrapper. Let the overlay's cross-axis alignment flow through the
             // entire item chain, including childless top-level links.
             . $open . ' .wp-block-navigation-item,' . $open . ' .wp-block-navigation-item *{align-self:auto!important;align-items:inherit!important}';
-        foreach ($this->overlayPanelBoxes($navigation) as $box) {
+        foreach ($this->navigationStyles->overlayPanelBoxes($navigation) as $box) {
             $values = $this->styleResolver->authorViewport->collapsed($box, array('flex-direction', 'justify-content'));
             if (str_starts_with($values['flex-direction'] ?? '', 'column') && 'center' === ($values['justify-content'] ?? '')) {
                 $rule .= $open . ' .wp-block-navigation__responsive-container-content{min-height:100dvh!important;justify-content:center!important;align-items:' . $align . '!important;padding-block:0!important}'
@@ -826,49 +799,6 @@ final class ProjectedNavigationConverter implements ElementConverter
         $this->session->generatedSupportStylesheetState()->registerNativeNavigationOverlay($marker, $rule);
 
         return $marker;
-    }
-
-    /**
-     * The collapsed out-of-flow parent (if any), navigation itself and the
-     * single-wrapper chain beneath it down to its list, outer first.
-     * Siblings such as the toggle control or a brand anchor do not break the
-     * chain; two candidate wrappers at one level make the panel ambiguous.
-     *
-     * @return list<DOMElement>
-     */
-    private function collapsedPanelChain(DOMElement $navigation): array
-    {
-        $chain = array( $navigation );
-        // A collapsed out-of-flow wrapper is discarded when navigation moves
-        // into the burger slot. Its gutter and alignment belong to the overlay.
-        $parent = $navigation->parentNode;
-        if ( $parent instanceof DOMElement ) {
-            $values = $this->styleResolver->cascade->collapsedViewportDeclarations($parent, array('position', 'visibility', 'max-height'));
-            if ( in_array(CssValueInspector::withoutImportant($values['position'] ?? ''), array('absolute', 'fixed'), true)
-                && ('hidden' === CssValueInspector::withoutImportant($values['visibility'] ?? '') || in_array(CssValueInspector::withoutImportant($values['max-height'] ?? ''), array('0', '0px'), true)) ) {
-                array_unshift($chain, $parent);
-            }
-        }
-        $node = $navigation;
-        for ( $depth = 0; $depth < 4 && ! in_array(strtolower($node->tagName), array( 'ul', 'ol' ), true); ++$depth ) {
-            $wrapper = null;
-            foreach ( $node->childNodes as $child ) {
-                if ( ! $child instanceof DOMElement || ! in_array(strtolower($child->tagName), array( 'div', 'ul', 'ol' ), true) ) {
-                    continue;
-                }
-                if ( null !== $wrapper ) {
-                    return $chain;
-                }
-                $wrapper = $child;
-            }
-            if ( ! $wrapper instanceof DOMElement ) {
-                break;
-            }
-            $chain[] = $wrapper;
-            $node = $wrapper;
-        }
-
-        return $chain;
     }
 
     /**
@@ -952,9 +882,8 @@ final class ProjectedNavigationConverter implements ElementConverter
      * At or below core's breakpoint the native behavior already matches the
      * source, so nothing is restated and the output is unchanged.
      */
-    private function sourceCollapseBoundary(DOMElement $navigation, DOMElement $toggle): string
+    private function sourceCollapseBoundary(?float $boundary): string
     {
-        $boundary = $this->navigationToggleSuppressor->sourceCollapseBreakpoint($navigation, $toggle);
         if ( null === $boundary || $boundary <= self::CORE_OVERLAY_BREAKPOINT ) {
             return '';
         }
@@ -978,7 +907,7 @@ final class ProjectedNavigationConverter implements ElementConverter
             || ! $this->navigationToggleSuppressor->isHiddenAtDefaultViewport($navigation) ) {
             return '';
         }
-        $boundary = $this->navigationToggleSuppressor->sourceCollapseBreakpoint($navigation, $toggle);
+        $boundary = $this->session->navigationProjectionState()->currentCollapseBreakpoint($navigation);
         if ( null === $boundary ) {
             return '';
         }
@@ -1039,7 +968,7 @@ final class ProjectedNavigationConverter implements ElementConverter
      */
     private function collapsePanelVisibilityRule(string $host, DOMElement $navigation, bool $always = false): string
     {
-        $chain = $this->collapsedPanelChain($navigation);
+        $chain = $this->navigationStyles->collapsedPanelChain($navigation);
         // The innermost wrapper that keeps rendered content beside the chain
         // is the one the projection keeps around the navigation block; outer
         // wrappers never parent it directly.
@@ -1126,7 +1055,7 @@ final class ProjectedNavigationConverter implements ElementConverter
         $fixed = null;
         $panel = null;
         $width = '';
-        foreach ($this->collapsedPanelChain($navigation) as $candidatePanel) {
+        foreach ($this->navigationStyles->collapsedPanelChain($navigation) as $candidatePanel) {
             $values = $this->portableCollapsedPlacement($candidatePanel, array('width'));
             if (preg_match('/^(?:[1-9][0-9]*(?:\.[0-9]+)?)(?:px|rem|em|vw)$/D', $values['width'] ?? '')) {
                 $panel = $candidatePanel;
@@ -1693,7 +1622,7 @@ final class ProjectedNavigationConverter implements ElementConverter
 
     private function nativeNavigationToggleHeaderOffset(DOMElement $navigation): string
     {
-        $toggle = $this->navigationToggleSuppressor->navigationToggleControl($navigation);
+        $toggle = $this->session->navigationProjectionState()->currentToggle($navigation)?->opener;
         if ( ! $toggle instanceof DOMElement ) {
             return '60px';
         }

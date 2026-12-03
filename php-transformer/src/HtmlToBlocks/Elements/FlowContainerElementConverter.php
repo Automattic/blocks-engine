@@ -24,13 +24,12 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\SocialLinksPatt
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\SpacerPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\TabsPattern;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use DOMElement;
 
 /** Converts flow containers through their ordered runtime, pattern, layout, and child strategies. */
 final class FlowContainerElementConverter implements ElementConverter
 {
-    private readonly NavigationPattern $navigationPattern;
-
     /** @var \WeakMap<\DOMDocument, array<string, true>> */
     private \WeakMap $controllerIds;
 
@@ -57,10 +56,10 @@ final class FlowContainerElementConverter implements ElementConverter
         private readonly AuthoredMarqueeRecognizer $marquees,
         private readonly AuthoredCarouselBlockGenerator $carousels,
         private readonly EmptyVisualSpacerLowering $emptyVisualSpacers,
-        private readonly ?PositionedImageFrameLowering $imageFrames = null
+        private readonly ?PositionedImageFrameLowering $imageFrames,
+        private readonly NavigationPattern $navigationPattern
     )
     {
-        $this->navigationPattern = new NavigationPattern($this->createBlock);
         $this->controllerIds = new \WeakMap();
     }
 
@@ -202,9 +201,14 @@ final class FlowContainerElementConverter implements ElementConverter
             $this->session->rememberNativeTabControls($element);
             return ConversionOutcome::handled($block);
         }
-        $block = $this->context->recognizePatterns($element, $fallbacks, array( SpacerPattern::class ));
-        if ( null !== $block ) {
-            return ConversionOutcome::handled($block);
+        if ( 'div' === $tagName && 0 === SourceDom::childElementCount($element) && '' === trim($element->textContent)
+            && ! $this->runtimeIslands->isRuntimeDomTarget($element)
+            && ! $this->hasDeclaredController($element)
+        ) {
+            $block = $this->context->recognizePatterns($element, $fallbacks, array( SpacerPattern::class ));
+            if ( null !== $block ) {
+                return ConversionOutcome::handled($block);
+            }
         }
         if ( SocialLinksPattern::hasSocialRowCandidate($element) ) {
             $block = $this->context->recognizePatterns($element, $fallbacks, array( SocialLinksPattern::class ));
@@ -473,7 +477,8 @@ final class FlowContainerElementConverter implements ElementConverter
             return false;
         }
         if ( $this->isRepeatedLinkItemCluster($element)
-            || $this->navigationPattern->ownsToggledPanelList($element, $this->context->patternContext()->navigationContext()) ) {
+            || MenuVocabulary::isHeaderLinkRun($element)
+            || $this->navigationPattern->discovery->ownsToggledPanelList($element, $this->context->patternContext()->navigationContext()) ) {
             return false;
         }
 
@@ -668,8 +673,8 @@ final class FlowContainerElementConverter implements ElementConverter
     private function navigationClaim(DOMElement $element, array &$fallbacks): ?ConversionOutcome
     {
         if ( $this->shouldDeferNavigationPatternToChildren($element)
-            || ( ! $this->navigationPattern->claimsBeforeAuthorOwnedLayout($element)
-                && ! $this->navigationPattern->ownsToggledPanelList($element, $this->context->patternContext()->navigationContext()) )
+            || ( ! $this->navigationPattern->discovery->claimsBeforeAuthorOwnedLayout($element)
+                && ! $this->navigationPattern->discovery->ownsToggledPanelList($element, $this->context->patternContext()->navigationContext()) )
         ) {
             return null;
         }

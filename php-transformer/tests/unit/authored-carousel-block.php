@@ -358,6 +358,20 @@ $assert(
     'captured slideshow states with test-id controls become an editable authored carousel without losing slide copy'
 );
 
+$capturedSlideshow = (new HtmlTransformer())->transform(
+    '<div data-blocks-engine-capture-gallery><button data-blocks-engine-capture-gallery-direction="-1" aria-label="Zurück"></button>'
+    . '<button data-testid="prevButton" data-blocks-engine-capture-gallery-direction="1" aria-label="Weiter"></button>'
+    . '<div><article data-blocks-engine-capture-captured-slide="0"><img src="first.jpg" alt="First"></article>'
+    . '<article data-blocks-engine-capture-captured-slide="1"><img src="second.jpg" alt="Second"></article></div></div>'
+)->toArray()['blocks'][0] ?? array();
+$assert(
+    'custom/authored-carousel' === ($capturedSlideshow['blockName'] ?? null)
+        && 'slideshow' === ($capturedSlideshow['attrs']['presentation'] ?? null)
+        && true === ($capturedSlideshow['attrs']['wrap'] ?? null)
+        && 2 === count($capturedSlideshow['innerBlocks'] ?? array()),
+    'capture markers identify an otherwise unnamed slideshow and take precedence over a stale control test ID'
+);
+
 $boundaryItems = '';
 for ( $index = 1; $index <= 6; $index++ ) {
     $boundaryItems .= '<div data-hook="group-view" aria-hidden="false"><div data-idx="' . ($index - 1) . '" data-hook="item-container"><img src="award-' . $index . '.jpg" alt="Award ' . $index . '"></div></div>';

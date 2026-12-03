@@ -77,7 +77,7 @@ final class StaticHtmlVisualStyleResolver
         return $this->styleDeclarationBuilder->effectStyles($node, $type);
     }
 
-    private function nodeShouldEmitCssBackground(string $type, ?float $zeroHeightVectorFallbackHeight, bool $rendersInlineVectorSvg): bool
+    public function nodeShouldEmitCssBackground(string $type, ?float $zeroHeightVectorFallbackHeight, bool $rendersInlineVectorSvg): bool
     {
         if ( 'TEXT' === $type || ('LINE' === $type && $rendersInlineVectorSvg) ) {
             return false;

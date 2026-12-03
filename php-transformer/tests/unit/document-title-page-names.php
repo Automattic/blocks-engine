@@ -212,6 +212,35 @@ foreach ( array('members', 'index') as $signal ) {
     $assert('Three | Workshop' === ($named['other/three/index.html'] ?? null), 'another section does not corroborate branding', json_encode($named));
 }
 
+// Bare document titles ("About", no site-name segment) that the site's own
+// links use as labels name their pages ahead of a marketing heading. The
+// home twin and the linked page keep the label, invisible characters never
+// reach a title, and a page-footer region (a `footer` class) is chrome.
+$shell = static fn (string $main): string => '<div class="header"><a href="/home.html">Example Org</a><ul><li><a href="/home.html">Home</a></li><li><a href="/about.html">About</a></li><li><a href="/awards.html">Awards</a></li><li><a href="/contact.html">Contact</a></li></ul></div>'
+    . '<div class="content">' . $main . '</div><div id="page-footer" class="page-footer footer"><h6>Copyright Example Org. All rights reserved.</h6></div>';
+$bare = static fn (string $title, string $main): string => '<!doctype html><html><head><title>' . $title . '</title></head><body>' . $shell($main) . '</body></html>';
+$named = $titles(array(
+    'index.html' => $bare('Home', "<h5>Grounded in experience</h5><h1>\u{200B}Building stronger teams.</h1>"),
+    'home.html' => $bare('Home', "<h5>Grounded in experience</h5><h1>\u{200B}Building stronger teams.</h1>"),
+    'about.html' => $bare('About', '<h1>about our founder</h1><p>Body.</p>'),
+    'contact.html' => $bare('Contact', "<h1>LET'S CONNECT</h1><p>Body.</p>"),
+    'awards.html' => $bare('Awards', '<h2>What others are saying</h2><h1>AWARDS &amp; IMPACT</h1>'),
+    'awards-2.html' => $bare('Awards', '<p>Body.</p>'),
+    'story.html' => $bare('Our story', '<h1>Meet the team</h1>'),
+));
+foreach ( array(
+    'index.html' => 'Home',
+    'home.html' => 'Home',
+    'about.html' => 'About',
+    'contact.html' => 'Contact',
+    'awards.html' => 'Awards',
+    'awards-2.html' => 'Awards 2',
+    'story.html' => 'Meet the team',
+) as $path => $expected ) {
+    $assert($expected === ($named[$path] ?? null), "link-label document title $path", json_encode($named, JSON_UNESCAPED_UNICODE));
+}
+$assert(!preg_match('/\x{200B}/u', implode('', $named)), 'titles carry no zero-width characters', json_encode($named));
+
 if ( $failures > 0 ) {
     fwrite(STDERR, "document title page names: {$failures} failed, {$passes} passed\n");
     exit(1);

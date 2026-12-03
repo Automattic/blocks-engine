@@ -198,7 +198,7 @@ $assert(null !== $boundBlock && 'npm install blocks' === ($boundBlock['attrs']['
 $generator = new CopyToClipboardBlockGenerator();
 $attrs = array(
     'label' => 'Copy',
-    'copyText' => 'Hello & friends',
+    'copyText' => "It's for you & friends",
     'style' => 'font-size:10px;letter-spacing:.1em',
     'copiedAnnouncement' => 'Copied',
 );

@@ -350,10 +350,7 @@ final class RuntimeDeclarations
             unset($declarations[$index]['payload_hash'], $declarations[$index]['content_hash']);
         }
         $bounded = self::withinByteLimits($declarations, $integrity);
-        $referenced = array();
-        foreach ($bounded['declarations'] as $declaration) if (RuntimeEntityManifest::SCHEMA === ($declaration['payload']['schema'] ?? null)) foreach ($declaration['payload']['entities'] as $reference) $referenced[is_array($reference) ? (string) ($reference['content_hash'] ?? '') : ''] = true;
-        $records = array_intersect_key($records, $referenced);
-        return array('declarations' => self::normalizeList($bounded['declarations']), 'records' => array(), 'entity_records' => RuntimeEntityManifest::normalizeRecords(array_values($records)), 'diagnostics' => $bounded['diagnostics']);
+        return array('declarations' => self::normalizeList($bounded['declarations']), 'records' => array(), 'entity_records' => RuntimeEntityManifest::normalizeRecords(RuntimeEntityManifest::referencedRecords($bounded['declarations'], array_values($records))), 'diagnostics' => $bounded['diagnostics']);
     }
 
     /**

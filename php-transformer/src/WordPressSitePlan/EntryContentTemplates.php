@@ -89,7 +89,7 @@ final class EntryContentTemplates
                     $replacement = PostBlocks::title($slice);
                     $title = $text;
                 }
-            } elseif ($range['offset'] > $post['offset'] && $range['offset'] < $contentOffset && ctype_digit($anchor) && '' === trim(strip_tags($slice)) && array() === $index->children($range)) {
+            } elseif ($range['offset'] > $post['offset'] && $range['offset'] < $contentOffset && 1 === preg_match('/\A[0-9]+\z/', $anchor) && '' === trim(strip_tags($slice)) && array() === $index->children($range)) {
                 $field = 'bookmark';
             } elseif ($range['offset'] > $contentOffset) {
                 foreach (array('post-footer', 'comments', 'blog-pager', 'feed-links') as $role) {

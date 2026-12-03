@@ -36,15 +36,11 @@ $result = (new ArtifactCompiler())->compile(array(
 $plan = $result['source_reports']['wordpress_site_plan'];
 $theme = array();
 $css = '';
-$markup = '';
 foreach ($plan['writes'] as $write) {
     if ('theme.json' === $write['target_path']) {
         $theme = json_decode((string) $write['payload']['data'], true, 512, JSON_THROW_ON_ERROR);
     } elseif (str_ends_with($write['target_path'], '.css')) {
         $css .= (string) $write['payload']['data'];
-    } elseif (str_starts_with($write['target_path'], 'parts/')) {
-        // The section is shared by every route, so it lands in a part.
-        $markup .= (string) $write['payload']['data'];
     }
 }
 
@@ -53,17 +49,22 @@ foreach ($plan['writes'] as $write) {
 // radius and padding, as `.btn-social` beat `.btn` in the source.
 $assert('100%' === ($theme['styles']['elements']['button']['border']['radius'] ?? null), 'fixture promotes the round look to the button element');
 $assert(1 === preg_match('/blocks-engine-control-[^{}]*\{[^}]*border-radius:var\(--bs-btn-border-radius\)/', $css), 'fixture projects the square .btn radius onto the controls');
-$assert(9 === preg_match_all('/<!-- wp:button (\{.*?\}) -->/', $markup, $buttons), 'every icon link is a native button');
-foreach ($buttons[1] as $json) {
-    $style = json_decode($json, true, 512, JSON_THROW_ON_ERROR)['style'] ?? array();
-    $assert('100%' === ($style['border']['radius'] ?? null), 'icon link keeps its round radius over the projected .btn rule');
-    $assert(array('top' => '0', 'right' => '0', 'bottom' => '0', 'left' => '0') === ($style['spacing']['padding'] ?? null), 'icon link keeps its zero padding over the projected .btn rule');
-}
+// The three routes are copies of one source document, not independent
+// evidence that the team section is shared chrome.
+$assert(3 === count($plan['pages']), 'all three routes are published');
+foreach ($plan['pages'] as $page) {
+    $markup = $page['canonical_block_markup'];
+    $assert(9 === preg_match_all('/<!-- wp:button (\{.*?\}) -->/', $markup, $buttons), 'every icon link stays on its page as a native button');
+    foreach ($buttons[1] as $json) {
+        $style = json_decode($json, true, 512, JSON_THROW_ON_ERROR)['style'] ?? array();
+        $assert('100%' === ($style['border']['radius'] ?? null), 'icon link keeps its round radius over the projected .btn rule');
+        $assert(array('top' => '0', 'right' => '0', 'bottom' => '0', 'left' => '0') === ($style['spacing']['padding'] ?? null), 'icon link keeps its zero padding over the projected .btn rule');
+    }
 
-// Inline icon links that the source separated by whitespace keep that space,
-// even though the photo, name and role before them are block-level.
-$assert(6 === substr_count($markup, '<!-- /wp:buttons --> <!-- wp:buttons'), 'adjacent icon links keep the source space between them');
-$assert(!str_contains($markup, '</p><!-- /wp:paragraph --> <!--'), 'no space is invented after a block-level sibling');
+    // Preserve whitespace between inline links, not after block-level siblings.
+    $assert(6 === substr_count($markup, '<!-- /wp:buttons --> <!-- wp:buttons'), 'adjacent icon links keep the source space between them');
+    $assert(!str_contains($markup, '</p><!-- /wp:paragraph --> <!--'), 'no space is invented after a block-level sibling');
+}
 
 // The importer sideloads materialized SVGs into its media library, keeping
 // only the content-addressed file name. The guard that keeps author `img`

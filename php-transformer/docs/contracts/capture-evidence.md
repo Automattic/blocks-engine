@@ -42,13 +42,14 @@ markup. Hidden semantic slides remain slides rather than expanded dialogs.
 
 Two audiences read this vocabulary:
 
-- **Consumed by Blocks Engine**: every section below except the last. The
-  transformer reads (and, where marked, emits) these names.
-- **Published for downstream importers**: the last section. Blocks Engine
-  never reads these names; it publishes them so importers such as Static Site
-  Importer and every producer share one spelling. They are flagged in
-  `CaptureEvidence::PUBLISHED_FOR_DOWNSTREAM`, and the contract test fails if
-  the transformer starts reading one without moving it to a consumed section.
+- **Consumed by Blocks Engine**: the transformer reads (and, where marked,
+  emits) these names.
+- **Published for downstream importers**: Blocks Engine does not currently read
+  these names. It publishes them so producers and importers such as Static Site
+  Importer share one spelling, including for signals published ahead of engine
+  reader support. They are flagged in `CaptureEvidence::PUBLISHED_FOR_DOWNSTREAM`,
+  and the contract test fails if the transformer starts reading one without
+  moving it to a consumed section.
 
 ### Prefixes
 
@@ -127,12 +128,13 @@ Two audiences read this vocabulary:
 | `data-blocks-engine-capture-listbox-trigger` | attribute on `<button>` | binding key | Opens a captured listbox. |
 | `data-blocks-engine-capture-listbox-panel` | attribute | binding key | The option panel; equals its trigger's key. |
 
-### Galleries
+### Slideshows and galleries
 
 See [Captured image galleries](../captured-galleries.md).
 
 | Name | Kind | Value | Meaning |
 | ---- | ---- | ----- | ------- |
+| `data-blocks-engine-capture-captured-slide` | attribute | integer | Index of an observed slideshow slide. |
 | `data-blocks-engine-capture-gallery` | attribute (flag) | ignored | A captured gallery root. |
 | `data-blocks-engine-capture-gallery-sequence` | attribute | JSON frame sequence | The observed frame cycle. |
 | `data-blocks-engine-capture-gallery-slot` | attribute | integer | Image slot offset relative to the current frame. |
@@ -180,18 +182,36 @@ See [Native control state](../native-control-state.md).
 | `data-blocks-engine-capture-native-control-state` | attribute | JSON, version 1 | Observed native control state facts. Never reaches output. |
 | `data-blocks-engine-capture-native-control-runtime` | attribute (flag) on `<script>` | ignored | The capture's native control helper. |
 
+Published choice bindings replay `class`, `style`, `hidden`, `aria-*`,
+non-engine `data-*`, and the control state attributes `disabled`, `checked`,
+`selected`, and `tabindex`. Values are strings to set or `null` to remove.
+
 ### Presentation and diagnostics
 
 | Name | Kind | Value | Meaning |
 | ---- | ---- | ----- | ------- |
 | `data-blocks-engine-capture-glyph-color` | attribute | `#rrggbb` (any case) | Rendered glyph colour of an icon; read and removed. See [Social icon glyph colour](../glyph-color.md). |
+| `data-blocks-engine-capture-runtime-state-classes` | attribute | non-empty, space-separated list of case-sensitive HTML class tokens | Classes a script added after load. Chrome identity ignores only the named tokens on that element; rendered classes are unchanged. Without the observation, document chrome comparison keeps the legacy slide-state and unreferenced runtime-id heuristics. |
+| `data-blocks-engine-capture-interaction-host` | attribute on a host element | space-separated list of source `data-*` attribute names, or empty | SVG beneath the marked host stays editable as an inline image. When the host lowers or folds onto a Group, its named source hooks and their existing values carry onto the surviving root. Without the marker the transformer keeps its legacy motion-host and interaction-attribute checks. |
+| `data-blocks-engine-capture-original-src` | attribute on `<img>` | absolute or capture-relative URL, like `src` | The original media URL, not the displayed rendition. Preferred over inferring an original from the legacy fill URL when replaying a centered cover crop for a box whose shape can change. The signal describes `src`, not other responsive candidates. |
 | `data-blocks-engine-capture-current-src` | attribute on a `<picture>`'s `<img>` | absolute or capture-relative URL, like `src` | The rendition the browser rendered at the capture viewport, recorded in device-only document copies. It resolves the picture's source selection: the picture lowers to native `core/image` with that rendition (resolved through the normal asset path) instead of raw responsive media. Without it, art-directed pictures are unchanged. Never emitted. |
 | `data-blocks-engine-capture-anchor-unresolved` | attribute | text | An anchor the capture could not resolve; ignored when comparing render-equivalent markup. |
 | `data-blocks-engine-capture-anchor-target` | attribute | fragment | On an empty placeholder: the fragment a route's link scrolls to. Inside route chrome it moves to just before the chrome landmark, so it stays with that route rather than the shared part. |
-| `data-blocks-engine-capture-viewport-entrance` | attribute | JSON | Recorded entrance states of an element the source reveals as it scrolls into view; layout shells carrying it are labelled "Scroll reveal". Shared source-shell identity ignores this evidence and attributes matching its recorded `after` states. The emitted shared part prefers a member with observed entrance evidence and retains it for replay. Native leaf blocks carry the evidence in render metadata so their saved markup remains Gutenberg-valid. One engine-owned front-end runtime replays the capture activator's attribute poses, observer options and repeat semantics; it is not loaded in the editor. Saved markup stays in its final state without JavaScript, with reduced motion, or without IntersectionObserver. |
+| `data-blocks-engine-capture-viewport-entrance` | attribute | JSON object; optional `customProperties` array of CSS custom property name strings | Recorded entrance states of an element the source reveals as it scrolls into view; layout shells carrying it are labelled "Scroll reveal". Shared source-shell identity ignores this evidence and attributes matching its recorded `after` states. The emitted shared part prefers a member with observed entrance evidence and retains it for replay. Native leaf blocks carry the evidence in render metadata so their saved markup remains Gutenberg-valid. One engine-owned front-end runtime replays the capture activator's attribute poses, observer options and repeat semantics; it is not loaded in the editor. Saved markup stays in its final state without JavaScript, with reduced motion, or without IntersectionObserver. |
 | `data-blocks-engine-capture-viewport-entrances` | attribute | presence | Marks the capture's own entrance activator `<script>`. It addresses entrance evidence, not source behavior, so runtime-selector analysis excludes it. |
 | `data-blocks-engine-capture-runtime-owner` | attribute | region id | On the root of a runtime-owned region: the id of its record in the `runtime-owned-regions` source evidence. The compiler hands that region to its site owner before form discovery and DOM conversion. |
 | `data-blocks-engine-capture-source-evidence` | attribute on JSON `<script>` | sidecar name | Names the inline capture evidence the script carries (`runtime-owned-regions`). |
+
+Viewport entrance poses replay `class`, `style`, `hidden`, `aria-*`, and
+non-engine `data-*` only. Both `before` and `after` must be strings or `null`.
+
+The optional `customProperties` field lists exact, case-sensitive CSS custom
+property names, including their leading `--` (for example,
+`"customProperties": ["--reveal-offset", "--reveal-duration"]`). List the
+properties the entrance needs to retain inline, not their values or a prefix to
+match. The declarations remain in the element's `style` or its recorded style
+poses. When the field is absent, the transformer still preserves legacy
+`--motion-` properties. An empty list does not activate that fallback.
 
 ### Component replay
 
@@ -303,6 +323,10 @@ What the native replacement reproduces:
   content states as editable blocks. The native wrapper shows opened content
   while open and restores closed content, class and style on close. Reused
   non-dropdown inline panels still retain the capture runtime as noted above.
+- **WordPress re-import.** The transformer intentionally recognizes its own
+  WordPress output vocabulary, such as `wp-site-blocks` and
+  `wp-block-template-part`, when importing that markup again. These are not
+  capture signals.
 - **Gallery helper.** Frame galleries become native carousels. A src-swap
   gallery (`data-blocks-engine-capture-gallery-sequence` with
   `data-blocks-engine-capture-gallery-slot` images) becomes a native src-swap
@@ -394,7 +418,8 @@ it the same way, and the author rules for those tokens stay in the theme CSS.
 
 ### Published for downstream importers
 
-Blocks Engine does not read these names. Downstream importers do.
+Blocks Engine does not read these names. They are available to downstream
+importers or published for producers ahead of engine reader support.
 
 | Name | Kind | Value | Meaning |
 | ---- | ---- | ----- | ------- |

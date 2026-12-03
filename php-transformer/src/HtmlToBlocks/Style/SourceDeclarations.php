@@ -52,6 +52,20 @@ final class SourceDeclarations
     }
 
     /**
+     * A source declaration list ready to be carried as a `style` attribute.
+     *
+     * WordPress runs carried styles through safecss_filter_attr(), which
+     * deletes tabs and line breaks rather than turning them into spaces. A
+     * value split only by them (`border:2px<TAB>solid<TAB>#223`) would render
+     * as `border:2pxsolid#223` and be dropped. Any whitespace run that holds
+     * one becomes a single space; plain spaces are kept as authored.
+     */
+    public static function attributeText(string $style): string
+    {
+        return preg_replace('/[ ]*[\t\n\r\f][\t\n\r\f ]*/', ' ', $style) ?? $style;
+    }
+
+    /**
      * The element's own `style` attribute as declarations, read the same way
      * as {@see self::parse()}.
      *

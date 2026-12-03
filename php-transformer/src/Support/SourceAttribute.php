@@ -3,6 +3,9 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\Support;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use DOMElement;
+
 /** Source selector identity and the passive attributes an owned DOM host may carry. */
 final class SourceAttribute
 {
@@ -21,12 +24,26 @@ final class SourceAttribute
     /** Hooks transferred when a semantic wrapper folds onto a Group root.
      * Builder-only data attributes are not part of the rendered runtime contract.
      */
-    public static function isFoldRuntimeAttribute(string $name): bool
+    public static function isFoldRuntimeAttribute(string $name, ?array $interactionAttributes): bool
     {
         return 'tabindex' === $name
-            || str_starts_with($name, 'data-interact-')
+            || (null === $interactionAttributes ? str_starts_with($name, 'data-interact-') : isset($interactionAttributes[$name]))
             || (str_starts_with($name, 'data-blocks-engine-')
                 && \Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::NODE_ATTRIBUTE !== $name);
+    }
+
+    /** @return array<string, string>|null Null means the host signal is absent. */
+    public static function interactionAttributes(DOMElement $host): ?array
+    {
+        if (!$host->hasAttribute(CaptureEvidence::INTERACTION_HOST)) return null;
+        $attributes = array();
+        foreach (preg_split('/[\t\n\f\r ]+/', $host->getAttribute(CaptureEvidence::INTERACTION_HOST), -1, PREG_SPLIT_NO_EMPTY) ?: array() as $name) {
+            if (!preg_match('/^data-[a-z0-9_.:-]+$/D', $name) || str_starts_with($name, 'data-wp-')
+                || str_starts_with($name, 'data-blocks-engine-') || self::isDeclaredEventAttribute($name)
+                || !$host->hasAttribute($name)) continue;
+            $attributes[$name] = $host->getAttribute($name);
+        }
+        return $attributes;
     }
 
     public static function isDeclaredEventAttribute(string $name): bool

@@ -34,8 +34,9 @@ foreach (array(3, 6) as $count) {
     $replay = $registry($bootstrap, 'blocks_engine_presentation_replay');
     $scopes = $registry($bootstrap, 'blocks_engine_presentation_scopes');
     echo $count . ' routes: ' . count($plan['assets']) . ' assets, ' . strlen(json_encode($plan, JSON_THROW_ON_ERROR)) . ' plan bytes, ' . strlen($bootstrap) . ' bootstrap bytes, ' . substr_count($bootstrap, 'wp_enqueue_style(') . ' enqueue lines, ' . substr_count($bootstrap, "'target_path' =>") . ' presentation files, ' . count($replay) . " replay entries\n";
-    $work = new ReflectionProperty(ArtifactCompiler::class, 'authorStylesheetProjectionCount');
-    if (1 !== $work->getValue($compiler)) throw new RuntimeException('Shared stylesheet was projected more than once.');
+    $stylesheets = (new ReflectionProperty($compiler, 'stylesheets'))->getValue($compiler);
+    $work = new ReflectionProperty($stylesheets, 'authorStylesheetProjectionCount');
+    if (1 !== $work->getValue($stylesheets)) throw new RuntimeException('Shared stylesheet was projected more than once.');
     $inline = array_filter($css, static fn(array $asset): bool => str_starts_with($asset['source_path'], 'inline/'));
     if ($count !== count($inline)) throw new RuntimeException('Expected one shared inline asset and one delta per non-primary owner.');
     $deltas = array_filter($inline, static fn(array $asset): bool => isset($asset['stylesheet_parent']));

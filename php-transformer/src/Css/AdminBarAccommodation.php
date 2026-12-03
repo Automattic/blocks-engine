@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\Css;
 
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
+
 /** Builds logged-in-only offsets for authored viewport-anchored layers. */
 final class AdminBarAccommodation
 {
@@ -16,20 +18,8 @@ final class AdminBarAccommodation
                 return;
             }
 
-            $declarations = CssRuleAnalyzer::declarations($body, array('position', 'top'));
-            $values = array();
-            foreach ($declarations as $declaration) {
-                $important = self::isImportant($declaration['value']);
-                if (!isset($values[$declaration['name']]) || $important || !$values[$declaration['name']]['important']) {
-                    $values[$declaration['name']] = array('value' => self::withoutImportant($declaration['value']), 'important' => $important);
-                }
-            }
-            if (!in_array(strtolower($values['position']['value'] ?? ''), array('fixed', 'sticky'), true)) {
-                return;
-            }
-
-            $top = trim($values['top']['value'] ?? '');
-            if ('' === $top || 'auto' === strtolower($top)) {
+            [$positioned, $top] = self::positionAndTop($body);
+            if (!$positioned || '' === $top || 'auto' === strtolower($top)) {
                 return;
             }
 
@@ -50,10 +40,104 @@ final class AdminBarAccommodation
             }
         });
 
+        return self::renderRules($rules);
+    }
+
+    /**
+     * Pair standalone position and top classes across delivered stylesheets,
+     * but only when both tokens occur on the same element. Like the importer,
+     * collect utility candidates across CSS groups without carrying their wrappers.
+     *
+     * @param iterable<string> $stylesheets
+     * @param iterable<string> $markup
+     */
+    public function splitUtilityCss(iterable $stylesheets, iterable $markup): string
+    {
+        $positions = array();
+        $tops = array();
+        $directTops = array();
+        $transformer = new CssStylesheetTransformer();
+        foreach ($stylesheets as $stylesheet) {
+            $transformer->visitStyleRules($stylesheet, static function (string $prelude, string $body) use (&$positions, &$tops, &$directTops): void {
+                [$positioned, $top] = self::positionAndTop($body);
+                if (!$positioned && '' === $top) {
+                    return;
+                }
+                foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
+                    if (1 !== preg_match('/^\.([a-zA-Z_][a-zA-Z0-9_-]*)$/D', trim($selector), $match)) {
+                        continue;
+                    }
+                    if ($positioned) {
+                        $positions[$match[1]] = true;
+                    }
+                    if ('' !== $top) {
+                        $tops[$match[1]] = $top;
+                        if ($positioned) {
+                            $directTops[$match[1]][$top] = true;
+                        }
+                    }
+                }
+            });
+        }
+        // As in the importer, use the last top value for each class and
+        // leave keyword and negative tops alone when pairing utilities.
+        $tops = array_filter($tops, static fn (string $top): bool => 0 === preg_match('/[;{}]|^-|^(?:auto|inherit|initial|revert|unset)$/i', $top));
+        if (array() === $positions || array() === $tops) {
+            return '';
+        }
+
+        $rules = array();
+        foreach ($markup as $document) {
+            foreach (HtmlMarkupParser::htmlMarkupNodes($document) as $node) {
+                $classList = $node['attributes']['class'] ?? '';
+                if ('' === $classList) {
+                    continue;
+                }
+                $classes = array_fill_keys(preg_split('/\s+/', html_entity_decode($classList, ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?: array(), true);
+                $elementTopClasses = array_keys(array_intersect_key($classes, $tops));
+                foreach (array_keys(array_intersect_key($classes, $positions)) as $position) {
+                    foreach ($elementTopClasses as $topClass) {
+                        $top = $tops[$topClass];
+                        if ($position === $topClass && isset($directTops[$position][$top])) {
+                            continue; // The direct rule already accommodates this class and top.
+                        }
+                        $selector = '.' . $position . '.' . $topClass;
+                        $rules[$selector] = array('selector' => $selector, 'top' => $top, 'ancestors' => array());
+                        if (count($rules) >= self::MAX_RULES) {
+                            return self::renderRules($rules);
+                        }
+                    }
+                }
+            }
+        }
+
+        return self::renderRules($rules);
+    }
+
+    /** @return array{bool, string} Whether the position is fixed/sticky, and the authored top. */
+    private static function positionAndTop(string $body): array
+    {
+        $values = array();
+        foreach (CssRuleAnalyzer::declarations($body, array('position', 'top')) as $declaration) {
+            $important = self::isImportant($declaration['value']);
+            if (!isset($values[$declaration['name']]) || $important || !$values[$declaration['name']]['important']) {
+                $values[$declaration['name']] = array('value' => self::withoutImportant($declaration['value']), 'important' => $important);
+            }
+        }
+
+        return array(in_array(strtolower($values['position']['value'] ?? ''), array('fixed', 'sticky'), true), $values['top']['value'] ?? '');
+    }
+
+    /** @param array<string, array{selector: string, top: string, ancestors: list<string>}> $rules */
+    private static function renderRules(array $rules): string
+    {
         $css = array();
         foreach ($rules as $rule) {
-            $top = '0' === trim($rule['top']) || '+0' === trim($rule['top']) || '-0' === trim($rule['top']) ? '0px' : $rule['top'];
-            $ruleCss = self::adminBarSelector($rule['selector']) . '{top:calc((' . $top . ') + var(--wp-admin--admin-bar--height, 32px))!important}';
+            $top = in_array($rule['top'], array('0', '+0', '-0'), true) ? '0px' : $rule['top'];
+            $selector = self::adminBarSelector($rule['selector']);
+            // Core makes the admin bar absolute at this breakpoint; restore the authored inset.
+            $ruleCss = $selector . '{top:calc((' . $top . ') + var(--wp-admin--admin-bar--height, 32px))!important}'
+                . "\n" . '@media screen and (max-width: 600px){' . $selector . '{top:' . $rule['top'] . '!important}}';
             foreach (array_reverse($rule['ancestors']) as $ancestor) {
                 $ruleCss = $ancestor . '{' . $ruleCss . '}';
             }

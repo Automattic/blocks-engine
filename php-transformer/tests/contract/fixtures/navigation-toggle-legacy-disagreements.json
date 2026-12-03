@@ -1,0 +1,115 @@
+{
+    "contract/fixtures/drill-down-navigation-folder.html": {
+        "/html/body/header/div[1]/div[1]/div[1]/nav/div/button": "converter, parity",
+        "/html/body/header/div[1]/div[1]/div[2]/button": "suppressor",
+        "/html/body/header/div[1]/div[2]/div[1]/nav/div/button": "converter, parity",
+        "/html/body/header/div[1]/div[2]/div[2]/button": "suppressor"
+    },
+    "contract/fixtures/hidden-navigation-owned-folder.html": {
+        "/html/body/header/div[1]/div[1]/div[1]/nav/div/button": "converter, parity",
+        "/html/body/header/div[1]/div[1]/div[2]/button": "suppressor",
+        "/html/body/header/div[1]/div[2]/div[1]/nav/div/button": "converter, parity",
+        "/html/body/header/div[1]/div[2]/div[2]/button": "suppressor"
+    },
+    "contract/fixtures/retained-label-shell-sectioned/about.html": {
+        "/html/body/div/header/nav/ul[1]/li[1]/label/input": "converter",
+        "/html/body/div/header/nav/ul[1]/li[2]/label/input": "converter",
+        "/html/body/div/header/nav/ul[2]/li/label/input": "converter"
+    },
+    "contract/fixtures/retained-label-shell-sectioned/index.html": {
+        "/html/body/div/header/nav/ul[1]/li[1]/label/input": "converter",
+        "/html/body/div/header/nav/ul[1]/li[2]/label/input": "converter",
+        "/html/body/div/header/nav/ul[2]/li/label/input": "converter"
+    },
+    "contract/fixtures/retained-label-shell-sectioned/work.html": {
+        "/html/body/div/header/nav/ul[1]/li[1]/label/input": "converter",
+        "/html/body/div/header/nav/ul[1]/li[2]/label/input": "converter",
+        "/html/body/div/header/nav/ul[2]/li/label/input": "converter"
+    },
+    "contract/fixtures/retained-label-shell/about.html": {
+        "/html/body/div/header/nav/ul/li[1]/label/input": "converter",
+        "/html/body/div/header/nav/ul/li[2]/label/input": "converter",
+        "/html/body/div/header/nav/ul/li[3]/label/input": "converter"
+    },
+    "contract/fixtures/retained-label-shell/index.html": {
+        "/html/body/div/header/nav/ul/li[1]/label/input": "converter",
+        "/html/body/div/header/nav/ul/li[2]/label/input": "converter",
+        "/html/body/div/header/nav/ul/li[3]/label/input": "converter"
+    },
+    "contract/fixtures/retained-label-shell/work.html": {
+        "/html/body/div/header/nav/ul/li[1]/label/input": "converter",
+        "/html/body/div/header/nav/ul/li[2]/label/input": "converter",
+        "/html/body/div/header/nav/ul/li[3]/label/input": "converter"
+    },
+    "fixtures/breakdance-header-search.html": {
+        "/html/body/div/div[4]/button": "converter, parity"
+    },
+    "fixtures/capture-device-marker-native-blocks.html": {
+        "/html/body/div/div/div[1]/button[1]": "converter, parity",
+        "/html/body/div/div/div[1]/button[2]": "converter, parity"
+    },
+    "fixtures/component-capture.html": {
+        "/html/body/main/button[1]": "converter, parity",
+        "/html/body/main/button[2]": "converter, parity",
+        "/html/body/main/section[1]/div[1]/button[1]": "converter, parity",
+        "/html/body/main/section[1]/div[1]/button[2]": "converter, parity",
+        "/html/body/main/button[3]": "converter, parity"
+    },
+    "fixtures/core-navigation-capture.html": {
+        "/html/body/header/nav/button[2]": "converter, parity"
+    },
+    "fixtures/css-painted-toggle.html": {
+        "/html/body/header/button": "converter, parity"
+    },
+    "fixtures/document-scoped-drawer.html": {
+        "/html/body/div[2]/div/menu/button": "suppressor"
+    },
+    "fixtures/header-panel-state/about/index.html": {
+        "/html/body/nav/div[2]/a[2]": "suppressor"
+    },
+    "fixtures/header-panel-state/index.html": {
+        "/html/body/nav/div[2]/a[2]": "suppressor"
+    },
+    "fixtures/layered-navigation-display.html": {
+        "/html/body/header/div/button": "converter, parity"
+    },
+    "fixtures/navigation-toggle-row-swap.html": {
+        "/html/body/header/div[1]/a[2]": "suppressor"
+    },
+    "fixtures/parity/html-inline-button-in-paragraph-runtime-handler-fallback.json": {
+        "/html/body/main/p/button": "converter, parity"
+    },
+    "fixtures/parity/html-interaction-candidates-report.json": {
+        "/html/body/main/section[1]/h2/button": "converter, parity",
+        "/html/body/main/div[1]/button": "converter, parity",
+        "/html/body/main/button": "converter, parity"
+    },
+    "fixtures/parity/html-nav-collapsed-css-toggle.json": {
+        "/html/body/div/label": "suppressor"
+    },
+    "fixtures/parity/html-nav-toggle-class-union.json": {
+        "/html/head/header/button": "suppressor"
+    },
+    "fixtures/parity/html-nav-toggle-desktop-visible-placement.json": {
+        "/html/head/header/button": "suppressor"
+    },
+    "fixtures/parity/html-table-cell-responsive-navigation-host.json": {
+        "/html/body/div/div/label": "suppressor"
+    },
+    "fixtures/rma-nested-mobile-navigation.html": {
+        "/html/body/nav/div/details/div/div/div/nav/ul/li[1]/div/button": "converter, parity"
+    },
+    "fixtures/viewport-hidden-wix-mobile-document.html": {
+        "/html/body/div/div/div/div[3]/div/header/div[2]/div[2]/div/div/nav/button": "converter, suppressor"
+    },
+    "fixtures/wordpress-submenu-header/parts/navigation-panel.html": {
+        "/html/body/div/div/div/div/ul/li[4]/button": "converter, parity"
+    },
+    "fixtures/wordpress-submenu-header/parts/navigation.html": {
+        "/html/body/nav/button[1]": "converter, parity",
+        "/html/body/nav/button[2]": "converter, parity"
+    },
+    "unit/fixtures/landmark-custom-element-gallery.html": {
+        "/html/body/main/media-gallery/slider-component/ul/li/div/button": "converter, parity"
+    }
+}

@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\StaticSite\FontMaterialization\CssFon
 use Automattic\BlocksEngine\PhpTransformer\StaticSite\FontMaterialization\FontMaterializationPlanBuilder;
 use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleRecognizer;
 use Closure;
 use DOMElement;
 
@@ -38,12 +39,14 @@ final class CompilationValidation
         private readonly Runtime $runtime,
         private readonly HtmlTransformerSession $session,
         CssFontAnalysisCache $cssFontAnalysis,
+        NavigationToggleRecognizer $toggleRecognizer,
         private readonly ?Closure $isDisplayNoneAtEveryViewport = null
     ) {
         $this->diagnosticsCollector = new DiagnosticsCollector();
         $this->semanticParity = new SemanticParityReporter(
             $this->runtime,
-            new TypographyParityAnalyzer(new FontMaterializationPlanBuilder($cssFontAnalysis))
+            new TypographyParityAnalyzer(new FontMaterializationPlanBuilder($cssFontAnalysis)),
+            $toggleRecognizer
         );
         $this->contentRoundTrip = new ContentRoundTripReporter();
         $this->sourceMediaRetention = new SourceMediaRetentionReporter();
@@ -74,7 +77,7 @@ final class CompilationValidation
         // its own `alt` text is not absent, so every loss counter stayed at zero
         // while the page lost its pictures.
         $timer->start('transform.validation.media_retention');
-        $sourceMediaRetentionReport = $this->sourceMediaRetention->evaluate(
+        $sourceMediaRetentionReport = $this->sourceMediaRetention->report(
             $html,
             $serializedBlocks,
             array_map(
@@ -84,7 +87,7 @@ final class CompilationValidation
                     static fn (mixed $asset): bool => is_array($asset) && 'css' === ( $asset['kind'] ?? '' )
                 )
             )
-        )->report();
+        );
         $timer->start('transform.validation.dead_selectors');
         $deadProjectedSelectorHaystack = $serializedBlocks;
         foreach ( $shellArtifacts as $shellArtifact ) {

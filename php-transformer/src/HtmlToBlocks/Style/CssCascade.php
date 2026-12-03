@@ -87,8 +87,8 @@ final class CssCascade
     /**
      * Whether a support test declares a custom property. A custom property
      * accepts any token sequence, so every browser that evaluates `@supports`
-     * also supports `(--name: value)`. Squarespace gates its whole site-width
-     * system behind `@supports (--test-custom-property: true)`; reading that
+     * also supports `(--name: value)`. When the site-width definitions sit
+     * inside `@supports (--test-custom-property: true)`, reading that
      * gate as unknown leaves its definitions conditional and resolves every
      * reference to its fallback.
      */

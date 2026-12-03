@@ -178,6 +178,39 @@ final class MenuVocabulary
         return (string) json_encode($items, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     }
 
+    /**
+     * A header's own menu written as a plain run of menu items, outside any
+     * menu landmark: three or more sibling items inside `<header>` or
+     * `role="banner"`, each a wrapper holding one simple internal label link
+     * (`div.item > a`) to a distinct route and nothing else visible. The
+     * header landmark and the item structure stand in for the route state a
+     * current-page run needs. Bare links stay with that current-page run, so
+     * a row of loose links (a brand link beside call-to-action buttons, an
+     * open dropdown panel) keeps its own lowering.
+     */
+    public static function isHeaderLinkRun(DOMElement $element): bool
+    {
+        $routes = array();
+        foreach ($element->childNodes as $child) {
+            if (XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent)) return false;
+            if (!$child instanceof DOMElement) continue;
+            if ('a' === strtolower($child->tagName) || 1 !== $child->getElementsByTagName('a')->length || self::hasVisibleContent($child, true)) return false;
+            $link = $child->getElementsByTagName('a')->item(0);
+            if (!$link instanceof DOMElement || !self::isPlainInternalLabelLink($link)) return false;
+            $route = trim((string) preg_replace('~(?:^|/)index\.html?$~i', '', ArtifactPath::stripQueryAndFragment(trim($link->getAttribute('href')))), '/');
+            if (isset($routes[$route])) return false;
+            $routes[$route] = true;
+        }
+        if (count($routes) < 3) return false;
+        for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
+            // A menu landmark already lowers its runs as navigation.
+            if (self::isMenuLandmark($ancestor)) return false;
+            if (self::isHeaderLandmark($ancestor)) return true;
+            if (in_array(strtolower($ancestor->tagName), array('main', 'article', 'section', 'aside', 'footer'), true)) return false;
+        }
+        return false;
+    }
+
     private static function hasCurrentPageLinkRunShape(DOMElement $element, bool $requireCurrent = true): bool
     {
         $count = 0;
@@ -189,23 +222,29 @@ final class MenuVocabulary
                 if (0 !== $child->getElementsByTagName('a')->length) return false;
                 continue;
             }
-            $href = trim($child->getAttribute('href'));
-            if ('' === $href || str_starts_with($href, '#') || str_starts_with($href, '//') || preg_match('~^[a-z][a-z0-9+.-]*:~i', $href)) return false;
-            $label = trim(preg_replace('/\s+/u', ' ', $child->textContent) ?? '');
-            if ('' === $label || mb_strlen($label) > 80) return false;
-            // A single block label may contain inline text, but never multiple
-            // paragraphs, media or other content-card structure.
-            $blocks = 0;
-            foreach ($child->getElementsByTagName('*') as $part) {
-                $tag = strtolower($part->tagName);
-                if ('p' === $tag) { ++$blocks; continue; }
-                if (!in_array($tag, array('span', 'strong', 'em', 'b', 'i', 'small'), true)) return false;
-            }
-            if ($blocks > 1) return false;
+            if (!self::isPlainInternalLabelLink($child)) return false;
             $current = $current || 'page' === strtolower(trim($child->getAttribute('aria-current'))) || self::containsCurrentStateToken($child->getAttribute('class'));
             ++$count;
         }
         return $count >= 3 && (!$requireCurrent || $current);
+    }
+
+    /** One short text label linking within the site, as a menu item carries. */
+    private static function isPlainInternalLabelLink(DOMElement $link): bool
+    {
+        $href = trim($link->getAttribute('href'));
+        if ('' === $href || str_starts_with($href, '#') || str_starts_with($href, '//') || preg_match('~^[a-z][a-z0-9+.-]*:~i', $href)) return false;
+        $label = trim(preg_replace('/\s+/u', ' ', $link->textContent) ?? '');
+        if ('' === $label || mb_strlen($label) > 80) return false;
+        // A single block label may contain inline text, but never multiple
+        // paragraphs, media or other content-card structure.
+        $blocks = 0;
+        foreach ($link->getElementsByTagName('*') as $part) {
+            $tag = strtolower($part->tagName);
+            if ('p' === $tag) { ++$blocks; continue; }
+            if (!in_array($tag, array('span', 'strong', 'em', 'b', 'i', 'small'), true)) return false;
+        }
+        return $blocks <= 1;
     }
 
     private static function isAtLeadingEdge(DOMElement $element): bool

@@ -91,6 +91,14 @@ $assert($shared === ($stone['route_template'] ?? 'single'), 'posts with the same
 $single = $writes['templates/' . $shared . '.html']['payload']['data'] ?? '';
 foreach (array('post-date', 'post-title', 'post-content') as $block) $assert(str_contains($single, '<!-- wp:' . $block), 'the shared template renders ' . $block);
 $assert(str_contains($single, 'Blog Archive'), 'the sidebar stays in the template');
+$assert(!str_contains($writes['templates/single.html']['payload']['data'] ?? '', 'blocksEngineSingleChrome'), 'captured chrome slots stay out of the generic single lifecycle');
+$frameHooks = array();
+foreach ($plan['theme']['bootstrap_units'] as $unit) {
+    if ('template_frame' === $unit['feature']) $frameHooks[] = $unit['hook'];
+}
+foreach (array('render_block_core/html', 'render_block_core/group') as $hook) {
+    $assert(in_array($hook, $frameHooks, true), 'the shared single chrome renderer is reported under template_frame: ' . $hook);
+}
 $mill = $pages['2025/10/old-mill.html']['route_template'] ?? 'single';
 $assert($mill !== $shared && str_contains($writes['templates/' . $mill . '.html']['payload']['data'] ?? '', 'Mill Archive'), 'a different sidebar keeps its own template');
 foreach (array($north, $stone) as $post) {

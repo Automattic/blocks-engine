@@ -230,7 +230,7 @@ final class LayoutIntentClassifier
             return $this->isFooterChromeCandidate($node, $depth, $parentNode) ? self::CHROME_GROUP_ROLE_FOOTER : null;
         }
 
-        if ( (str_contains($name, 'nav') || str_contains($name, 'menu')) && ! $this->isMenuItemName($name) ) {
+        if ( (str_contains($name, 'nav') || str_contains($name, 'menu')) && ! StaticHtmlNodeInspector::isMenuItemName($name) ) {
             return $this->isNavigationContainer($children) ? self::CHROME_GROUP_ROLE_NAVIGATION : null;
         }
 
@@ -1729,7 +1729,7 @@ final class LayoutIntentClassifier
 
         $textCount = 0;
         foreach ( $children as $child ) {
-            if ( 'TEXT' === strtoupper((string) ($child['type'] ?? '')) || $this->isMenuItemName(strtolower((string) ($child['name'] ?? ''))) ) {
+            if ( 'TEXT' === strtoupper((string) ($child['type'] ?? '')) || StaticHtmlNodeInspector::isMenuItemName(strtolower((string) ($child['name'] ?? ''))) ) {
                 $textCount++;
             }
         }
@@ -1741,11 +1741,6 @@ final class LayoutIntentClassifier
     {
         $matches = preg_match_all('/\b(home|about|services|reviews|faq|contact|news|blog|appointments?|handouts?)\b/', $text);
         return false !== $matches && $matches >= 3;
-    }
-
-    private function isMenuItemName(string $lowerName): bool
-    {
-        return 1 === preg_match('/\b(menu|nav(?:igation)?)\s*item\b|\bitem\s*(menu|nav(?:igation)?)\b/', $lowerName);
     }
 
     /**
@@ -2224,25 +2219,11 @@ final class LayoutIntentClassifier
         }
 
         $characters = isset($text['characters']) && is_scalar($text['characters']) ? (string) $text['characters'] : (string) ($node['characters'] ?? $node['text'] ?? '');
-        if ( $this->isUnresolvedComponentPlaceholderText($node, $characters) ) {
+        if ( StaticHtmlNodeInspector::isUnresolvedComponentPlaceholderText($node, $characters) ) {
             return '';
         }
 
         return htmlspecialchars($characters, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-    }
-
-    /**
-     * @param array<string, mixed> $node
-     */
-    private function isUnresolvedComponentPlaceholderText(array $node, string $characters): bool
-    {
-        $placeholder = strtolower(trim($characters));
-        if ( ! in_array($placeholder, array('button label', 'label'), true) ) {
-            return false;
-        }
-
-        $id = (string) ($node['id'] ?? '');
-        return str_contains($id, '/') || isset($node['figma_component_source_id']);
     }
 
     private function nodeAssetPath(array $node): ?string

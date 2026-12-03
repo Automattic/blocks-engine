@@ -81,7 +81,7 @@ foreach ($manifestDeclarations as &$declaration) {
     $declaration = array('kind' => $declaration['kind'], 'type' => $declaration['type'], 'source_path' => $declaration['source_path'], 'payload' => $manifest['payload']);
 }
 unset($declaration);
-$assert(isset($manifest) && 2 === count($manifest['records']), 'Both pages declare a form entity to store as a manifest record.');
+$assert(isset($manifest) && 2 === count($manifest['payload']['entities']), 'Both pages declare a form entity to store as a manifest record.');
 $manifestInput['source_reports']['compiled_site']['runtime_declarations'] = RuntimeDeclarations::normalizeList($manifestDeclarations);
 $manifestInput['source_reports']['compiled_site']['runtime_entity_records'] = $manifest['records'];
 $manifestPlan = (new WordPressSitePlan())->fromCompilerResult($manifestInput);
@@ -131,10 +131,10 @@ $manifestSvgPlan = (new WordPressSitePlan())->fromCompilerResult($svgManifestInp
 $inlineSvgEntity = array_values(array_filter($entities($inlineSvgPlan), static fn (array $entity): bool => 'form' === ($entity['bindings'][0]['role'] ?? null)))[0];
 $manifestSvgDeclaration = current(array_filter($manifestSvgPlan['runtime_declarations'], static fn (array $declaration): bool => 'forms' === ($declaration['type'] ?? null)));
 $manifestSvgEntity = RuntimeEntityManifest::resolve($manifestSvgDeclaration['payload'], $manifestSvgPlan['runtime_entity_records'])[0];
-$assert(str_contains($svgManifest['records'][0]['entity']['bindings'][0]['search_block_markup'], 'materialized-svg/inline-svg-'), 'The compiler materializes the inline SVG into a generated local asset inside the form anchor.');
+$assert(str_contains(RuntimeEntityManifest::resolve(RuntimeDeclarations::canonical($svgManifest['payload']), $svgManifest['records'])[0]['bindings'][0]['search_block_markup'], 'materialized-svg/inline-svg-'), 'The compiler materializes the inline SVG into a generated local asset inside the form anchor.');
 $resolvedSvg = (new WordPressSitePlanResolver())->resolve($manifestSvgPlan, array('theme_uri' => 'https://example.test/wp-content/themes/captured'));
 $assert($inlineSvgEntity === $manifestSvgEntity && str_contains($manifestSvgEntity['bindings'][0]['search_block_markup'], WordPressSitePlan::TOKEN_PREFIX), 'Inline and manifest forms receive identical canonical asset, position, and anchor projection.');
-$assert($svgManifest['records'][0]['content_hash'] !== $manifestSvgPlan['runtime_entity_records'][0]['content_hash'], 'Projection recomputes the entity record hash and its declaration reference.');
+$assert($svgManifest['payload']['entities'] !== $manifestSvgDeclaration['payload']['entities'], 'Projection recomputes the entity record hash and its declaration reference.');
 $resolvedSvgBinding = $resolvedSvg['runtime_entity_resolution'][0]['entities'][0]['bindings'][0];
 $assert($resolvedSvgBinding['search_block_markup'] === substr($resolvedSvg['pages'][0]['resolved_block_markup'], $resolvedSvgBinding['position']['offset'], $resolvedSvgBinding['position']['length']) && str_contains($resolvedSvgBinding['search_block_markup'], 'https://example.test/wp-content/themes/captured/'), 'The manifest binding resolves to the exact complete form block with the generated asset destination and correct offsets.');
 $svgShared = $svgCompiler->prepareShared($svgArtifact);
@@ -143,11 +143,10 @@ $stagedSvgResolved = (new WordPressSitePlanResolver())->resolve($stagedSvgPlan, 
 $stagedSvgEntity = array_values(array_filter($entities($stagedSvgResolved), static fn (array $entity): bool => 'form' === ($entity['bindings'][0]['role'] ?? null)))[0];
 $assert($stagedSvgPlan['pages'][0]['canonical_block_markup'] === $inlineSvgPlan['pages'][0]['canonical_block_markup'] && RuntimeDeclarations::hash($stagedSvgEntity['bindings'][0]) === RuntimeDeclarations::hash($resolvedSvgBinding), 'Staged and whole compilation retain the same page and exact resolved generated-SVG binding.');
 $staleSvgInput = $svgManifestInput;
-foreach ($staleSvgInput['source_reports']['compiled_site']['runtime_entity_records'] as &$record) {
-    $record['entity']['bindings'][0]['search_block_markup'] = str_replace('Send', 'Stale', $record['entity']['bindings'][0]['search_block_markup']);
-}
-unset($record);
-$staleManifest = RuntimeEntityManifest::fromEntities('generic/forms/v1', array_column($staleSvgInput['source_reports']['compiled_site']['runtime_entity_records'], 'entity'));
+$staleEntities = RuntimeEntityManifest::resolve(RuntimeDeclarations::canonical($svgManifest['payload']), $svgManifest['records']);
+foreach ($staleEntities as &$staleEntity) $staleEntity['bindings'][0]['search_block_markup'] = str_replace('Send', 'Stale', $staleEntity['bindings'][0]['search_block_markup']);
+unset($staleEntity);
+$staleManifest = RuntimeEntityManifest::fromEntities('generic/forms/v1', $staleEntities);
 $staleSvgInput['source_reports']['compiled_site']['runtime_entity_records'] = $staleManifest['records'];
 foreach ($staleSvgInput['source_reports']['compiled_site']['runtime_declarations'] as &$declaration) if ('forms' === ($declaration['type'] ?? null)) {
     $declaration['payload'] = $staleManifest['payload'];

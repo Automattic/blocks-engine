@@ -5,8 +5,10 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorListCompactor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSpecificityShimCompactor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
 
 /**
  * Route-variant projection gates a shared stylesheet's rules with root
@@ -93,6 +95,12 @@ final class RouteStylesheetDeliveries
     private const CLASS_SPELLING = '/(?<!\\\\)\.((?:[\w-]|\\\\[^0-9a-fA-F\s])++)(?![\w\\\\-])/';
     /** A copy saving less than this costs more theme bytes than visitors gain. */
     private const MIN_SAVED_BYTES = 4096;
+    /**
+     * The theme CSS a route can load before its weight matters: the import
+     * loop's per-route `theme_css_weight` limit (90 KB). A route under it
+     * with the whole shared sheet gains nothing a copy is written for.
+     */
+    private const ROUTE_CSS_BUDGET_BYTES = 92160;
 
     /**
      * @param list<array<string,mixed>> $assets
@@ -103,7 +111,7 @@ final class RouteStylesheetDeliveries
      * @param array<string,string> $templateParts Per document source path, the markup of the template parts its template renders that not every document renders (see {@see self::templatePartMarkups()}).
      * @return list<array<string,mixed>>
      */
-    public static function specialize(array $assets, array $documentsBySource, ?string $shared = null, array $owned = array(), ?string $sharedRecords = null, array $templateParts = array()): array
+    public static function specialize(array $assets, array $documentsBySource, ?string $shared = null, array $owned = array(), ?string $sharedRecords = null, array $templateParts = array(), ?StepTimer $timer = null): array
     {
         // Template parts render inside the body like a document's own markup:
         // their classes are never on a document root.
@@ -138,7 +146,7 @@ final class RouteStylesheetDeliveries
             $authored = null === $carried ? array() : self::authoredClasses($asset['content'], $carried);
             if (array() !== $named || array() !== $authored) $sheets[$index] = array($named, $authored);
         }
-        $guarded = null === $carried || null === $sharedRecords || !str_ends_with((string) $shared, $sharedRecords) ? array() : self::excludedGuardArms($assets, $sheets, $documentsBySource, $carried, substr((string) $shared, 0, strlen((string) $shared) - strlen($sharedRecords)), $sharedRecords, $entities, $templateParts);
+        $guarded = null === $carried || null === $sharedRecords || !str_ends_with((string) $shared, $sharedRecords) ? array() : self::excludedGuardArms($assets, $sheets, $documentsBySource, $carried, substr((string) $shared, 0, strlen((string) $shared) - strlen($sharedRecords)), $sharedRecords, $entities, $templateParts, $timer);
         $copies = array();
         foreach ($assets as $index => &$asset) {
             if (!isset($sheets[$index])) continue;
@@ -161,13 +169,17 @@ final class RouteStylesheetDeliveries
                     // A set lookup, not an alternation: a framework sheet's
                     // uncarried classes outgrow PCRE's pattern size.
                     $set = array_fill_keys($required, true);
-                    $content = array() === $required ? $asset['content'] : AbsentCarrierSelectors::withoutArmsRequiring($asset['content'], static fn(string $text): bool => preg_match_all(self::CLASS_SPELLING, $text, $found) > 0 && array() !== array_intersect_key(array_flip($found[1]), $set));
+                    $content = array() === $required ? $asset['content'] : AbsentCarrierSelectors::withoutArmsRequiring($asset['content'], static fn(string $text): bool => preg_match_all(self::CLASS_SPELLING, $text, $found) > 0 && array() !== array_intersect_key(array_flip($found[1]), $set), true);
                     $content = self::withoutArmsRequiringApart($content, $apart, $spelled ?? array());
                     $content = self::withoutArms($content, $excluded);
                     $content = self::withoutSatisfiedRootGuards(self::withoutDecidedRootGates(self::withoutArmsExcludingRoot($content, $present), $present, $absent), $rootTokens);
+                    // Extra selector compaction belongs to the route copy, not
+                    // to shared assets such as the navigation compatibility sheet.
+                    $content = CssSpecificityShimCompactor::stylesheet($content, mixedArms: true);
                     // Written-out gates can leave two route variants of one
                     // source rule spelling the same arm: ship it once.
                     $content = (new CssStylesheetTransformer())->withoutRestatedArms(CssSelectorListCompactor::withoutSubsumedArmsInStylesheet($content));
+                    $content = CssSelectorListCompactor::mergeClassWhereListsInStylesheet($content);
                     $byAbsent[$key] = strlen($asset['content']) - strlen($content) < self::MIN_SAVED_BYTES || '' === trim($content) ? null : self::copy($asset, $content, $targets, $copies);
                 }
                 if (null === $byAbsent[$key]) continue;
@@ -187,8 +199,8 @@ final class RouteStylesheetDeliveries
      * Per stylesheet and document whose markup is known, the sorted guarded
      * arms the document's own values exclude ({@see ExcludedGuardArms}). A
      * document's markup is indexed once and read against every sheet
-     * delivered to it before the next document's is indexed, so one index
-     * is held at a time; a sheet's arms are read once for every document.
+     * delivered to it before the next document's is indexed. The common
+     * markup's index is shared; each sheet's arms are read once.
      *
      * @param list<array<string,mixed>> $assets
      * @param array<int,mixed> $sheets The assets a copy can be specialized for, by index.
@@ -199,7 +211,7 @@ final class RouteStylesheetDeliveries
      * @param array<string,string> $templateParts
      * @return array<int,array<string,array<string,true>>>
      */
-    private static function excludedGuardArms(array $assets, array $sheets, array $documentsBySource, array $carried, string $common, string $records, array $entities, array $templateParts): array
+    private static function excludedGuardArms(array $assets, array $sheets, array $documentsBySource, array $carried, string $common, string $records, array $entities, array $templateParts, ?StepTimer $timer): array
     {
         $bySource = array();
         foreach ($sheets as $index => $_) {
@@ -210,8 +222,14 @@ final class RouteStylesheetDeliveries
         }
         $generated = static fn(string $class): bool => 1 === preg_match(self::GENERATED_CLASS, $class) && !EngineMarker::isSelectorHook($class);
         $guarded = $arms = $reliable = array();
+        $sharedIndex = null;
+        $done = 0;
+        $total = count($bySource);
+        if ($total > 0) $timer?->progress('compose.site_plan.asset_writes.route_guards', 0, $total);
         foreach ($bySource as $source => $indexes) {
-            $document = new ExcludedGuardArms((string) $documentsBySource[$source]['canonical_block_markup'] . "\n" . ($templateParts[$source] ?? '') . "\n" . $common);
+            $markup = (string) $documentsBySource[$source]['canonical_block_markup'] . "\n" . ($templateParts[$source] ?? '') . "\n";
+            if (count($bySource) > 1 && '' !== $common) $sharedIndex ??= new ExcludedGuardArms($common);
+            $document = null === $sharedIndex ? new ExcludedGuardArms($markup . $common) : new ExcludedGuardArms($markup, $sharedIndex);
             $loose = self::tokens($records . "\n" . json_encode($documentsBySource[$source]['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n" . ($entities[$source] ?? ''));
             foreach ($indexes as $index => $_) {
                 $content = (string) $assets[$index]['content'];
@@ -219,6 +237,7 @@ final class RouteStylesheetDeliveries
                 ksort($excluded, SORT_STRING);
                 $guarded[$index][(string) $source] = $excluded;
             }
+            $timer?->progress('compose.site_plan.asset_writes.route_guards', ++$done, $total);
         }
         return $guarded;
     }
@@ -350,6 +369,45 @@ final class RouteStylesheetDeliveries
         $chain = array_merge($chain, 'page' === $type ? array('page-' . $slug, 'page') : array('single-' . $type . '-' . $slug, 'single-' . $type, 'single'), array('singular', 'index'));
         foreach ($chain as $candidate) if (isset($templates[$candidate])) return $candidate;
         return null;
+    }
+
+    /**
+     * The assets without the route copies of a sheet that buy nothing: every
+     * route the copies serve stays within {@see ROUTE_CSS_BUDGET_BYTES} when
+     * it loads the whole shared sheet instead, and the copies together add
+     * more theme bytes than they save across those routes (each counted
+     * once). Each such route loads the shared sheet again, as the frame
+     * fallback already does, so a small site ships one sheet rather than one
+     * near-full copy per route.
+     *
+     * @param list<array<string,mixed>> $assets
+     * @param list<array<string,mixed>> $pages
+     * @param list<array<string,mixed>> $rootDocuments
+     * @return list<array<string,mixed>>
+     */
+    public static function withoutUnneededCopies(array $assets, array $pages, array $rootDocuments = array()): array
+    {
+        $bytes = array();
+        foreach ($assets as $asset) $bytes[(string) ($asset['target_path'] ?? '')] = is_string($asset['content'] ?? null) ? strlen($asset['content']) : (int) ($asset['size_bytes'] ?? 0);
+        $plan = array('assets' => $assets, 'pages' => $pages, 'theme' => array('document_roots' => $rootDocuments));
+        $weights = $dropped = array();
+        foreach ($assets as $index => $asset) {
+            if (empty($asset[self::FIELD])) continue;
+            $shared = $bytes[(string) $asset['target_path']];
+            $copies = array_unique(array_values($asset[self::FIELD]));
+            $saved = 0;
+            foreach ($asset[self::FIELD] as $copy) $saved += $shared - $bytes[$copy];
+            if ($saved > array_sum(array_map(static fn(string $copy): int => $bytes[$copy], $copies))) continue;
+            foreach ($asset[self::FIELD] as $source => $copy) {
+                $weights[$source] ??= array_sum(array_map(static fn(array $sheet): int => 'editor' === $sheet['stylesheet_target'] ? 0 : $bytes[$sheet['target_path']] ?? 0, ThemeBootstrap::documentStylesheets($plan, (string) $source)));
+                if ($weights[$source] - $bytes[$copy] + $shared > self::ROUTE_CSS_BUDGET_BYTES) continue 2;
+            }
+            foreach ($asset[self::FIELD] as $source => $copy) $weights[$source] += $shared - $bytes[$copy];
+            $dropped += array_fill_keys($copies, true);
+            unset($assets[$index][self::FIELD]);
+        }
+        if (array() === $dropped) return $assets;
+        return array_values(array_filter($assets, static fn(array $asset): bool => !isset($dropped[(string) ($asset['target_path'] ?? '')])));
     }
 
     /**

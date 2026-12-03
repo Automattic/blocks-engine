@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleRecognizer;
 use DOMElement;
 
 final class PatternRecognizerRegistry
@@ -12,7 +13,9 @@ final class PatternRecognizerRegistry
         \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator $createBlock,
         \Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime $runtime,
         \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier $sourceElementClassifier,
-        \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterialization $richTextMaterializer
+        \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterialization $richTextMaterializer,
+        NavigationToggleRecognizer $toggleRecognizer = new NavigationToggleRecognizer(),
+        ?NavigationPattern $navigation = null
     ): self
     {
         $buttons = new ButtonsPattern($createBlock);
@@ -38,7 +41,7 @@ final class PatternRecognizerRegistry
             new AccordionPattern($createBlock),
             new TabsPattern($createBlock),
             new SocialLinksPattern($createBlock),
-            new NavigationPattern($createBlock),
+            $navigation ?? new NavigationPattern($createBlock, $toggleRecognizer),
         ));
     }
 

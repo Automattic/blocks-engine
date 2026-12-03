@@ -41,7 +41,7 @@ final class CssPositioningResolver
             $constraints['horizontal'] = 'CENTER';
             $constraints['vertical'] = 'CENTER';
         }
-        if ( null !== $node && $this->hasComponentCloneGeometry($node) && 'local' === ($box['coordinate_space'] ?? null) && 'absolute' !== ($layout['positioning'] ?? null) ) {
+        if ( null !== $node && StaticHtmlNodeInspector::hasComponentCloneGeometry($node) && 'local' === ($box['coordinate_space'] ?? null) && 'absolute' !== ($layout['positioning'] ?? null) ) {
             unset($constraints['horizontal'], $constraints['vertical']);
         }
 
@@ -75,7 +75,7 @@ final class CssPositioningResolver
             $left = $this->componentSourceCloneScalarOffset($node, $box, $parentBox, 'x', $left);
             $top = $this->componentSourceCloneScalarOffset($node, $box, $parentBox, 'y', $top);
         }
-        if ( null !== $node && $this->hasComponentCloneGeometry($node) ) {
+        if ( null !== $node && StaticHtmlNodeInspector::hasComponentCloneGeometry($node) ) {
             $left = $this->componentCloneSourceOffset($node, $box, $parentBox, 'x', $left);
             $top = $this->componentCloneSourceOffset($node, $box, $parentBox, 'y', $top);
         }
@@ -144,25 +144,6 @@ final class CssPositioningResolver
     {
         $children = $node['children'] ?? array();
         return is_array($children) && array_is_list($children) ? $children : array();
-    }
-
-    /**
-     * @param array<string, mixed> $node
-     */
-    private function hasComponentCloneGeometry(array $node): bool
-    {
-        if ( true === ($node['_component_source_clone_geometry'] ?? false) ) {
-            return true;
-        }
-
-        foreach ( array('box', 'figma_box') as $boxKey ) {
-            $box = is_array($node[$boxKey] ?? null) ? $node[$boxKey] : array();
-            if ( 'component_source_clone' === ($box['geometry_semantics'] ?? null) ) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

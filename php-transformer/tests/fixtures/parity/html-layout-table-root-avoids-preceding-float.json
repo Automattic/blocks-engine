@@ -48,6 +48,11 @@
       "attrs": {
         "className": "blocks-engine-layout-table-columns"
       }
+    },
+    {
+      "path": "blocks.0.innerBlocks.1.innerBlocks.0.innerBlocks.0.innerBlocks.0",
+      "name": "core/spacer",
+      "attrs": { "height": "25px" }
     }
   ]
 }

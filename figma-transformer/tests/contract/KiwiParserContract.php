@@ -224,8 +224,8 @@ function blocks_engine_figma_transformer_run_kiwi_parser_contract(callable $asse
     $assert(24 === ($assetPreflightResult['source_reports']['figma']['archive']['metrics']['total_asset_bytes'] ?? null), 'asset-preflight-total-asset-bytes');
     $assert(false === ($assetPreflightResult['source_reports']['figma']['archive']['metrics']['asset_content_included'] ?? null), 'asset-preflight-content-omitted-metric');
     $assert(! array_key_exists('content', $assetPreflightResult['source_reports']['figma']['assets'][0] ?? array()), 'asset-preflight-source-asset-content-omitted');
-    $assert('assets/oversized-a.bin' === ($assetPreflightResult['assets'][0]['path'] ?? null), 'asset-preflight-referenced-asset-lazily-hydrated');
-    $assert(12 === strlen((string) ($assetPreflightResult['files'][2]['content'] ?? '')), 'asset-preflight-lazy-asset-content-emitted');
+    $assert(empty($assetPreflightResult['assets']), 'asset-preflight-referenced-asset-over-budget-not-emitted');
+    $assert(in_array('archive_asset_content_omitted', $assetPreflightDiagnosticCodes, true), 'asset-preflight-referenced-asset-reported-omitted');
 
     $canvasPreflightFixture = SyntheticFigKiwiFixtureBuilder::figArchive(
         SyntheticFigKiwiFixtureBuilder::canvas(array(SyntheticFigKiwiFixtureBuilder::jsonZlibChunk(SyntheticFigKiwiFixtureBuilder::nodeChangesPayload('Canvas Preflight'))))
@@ -2278,41 +2278,6 @@ function blocks_engine_figma_transformer_kiwi_dev_status_message_fixture(): stri
 }
 
 /**
- * Encode a float using Kiwi's varFloat format (the inverse of
- * {@see FigKiwiByteReader::readVarFloat()}): rotate the IEEE-754 bits left by 9
- * so the sign/exponent land in the low byte, and collapse exact 0.0 to one byte.
- */
-function blocks_engine_figma_transformer_kiwi_varfloat(float $value): string
-{
-    $bits = unpack('V', pack('f', $value));
-    $raw = is_array($bits) ? (int) $bits[1] : 0;
-    if ( 0 === $raw ) {
-        return chr(0);
-    }
-
-    $rotated = ( ( $raw << 9 ) & 0xffffffff ) | ( ( $raw >> 23 ) & 0x1ff );
-    return pack('V', $rotated);
-}
-
-/**
- * Encode a float in the Kiwi "compressed float" form that
- * {@see FigKiwiByteReader::readVarFloat()} consumes: a single 0 byte for zero,
- * otherwise the IEEE-754 bits rotated right by 23 and emitted little-endian.
- */
-function blocks_engine_figma_transformer_kiwi_float(float $value): string
-{
-    if ( 0.0 === $value ) {
-        return chr(0);
-    }
-
-    $bits = unpack('V', pack('f', $value));
-    $ieee = is_array($bits) ? (int) $bits[1] : 0;
-    // Inverse of the decoder's rotate-left-by-23 so the round trip reproduces $value.
-    $rotated = ( ( $ieee << 9 ) & 0xffffffff ) | ( ( $ieee >> 23 ) & 0x1ff );
-    return pack('V', $rotated);
-}
-
-/**
  * Kiwi schema defining a StrokeAlign enum plus a NodeChange/Message pair that
  * carries `strokeWeight` (float), `strokeAlign` (enum) and `dashPattern`
  * (float[]). Proves the field-policy extension (#328) reads stroke geometry
@@ -2462,126 +2427,6 @@ function blocks_engine_figma_transformer_kiwi_component_prop_message_fixture(): 
 
     return $v(1) . $str('DOCUMENT')
         . $v(2) . $v(1) . $node
-        . $v(0);
-}
-
-/**
- * Kiwi schema (version-106 shape) that defines the prototype-link surface (#328):
- * a `Hyperlink` struct plus the `PrototypeInteraction`/`PrototypeAction` graph
- * hanging off `NodeChange`, with the real Figma `ConnectionType`/`NavigationType`
- * enums. Proves the field-policy additions read links through the REAL decoder.
- */
-function blocks_engine_figma_transformer_kiwi_link_schema_fixture(): string
-{
-    $field = 'blocks_engine_figma_transformer_kiwi_schema_field';
-    $str = 'blocks_engine_figma_transformer_kiwi_string';
-    $varint = 'blocks_engine_figma_transformer_wire_varint';
-
-    return $varint(10)
-        // def0: STRUCT GUID { sessionID, localID }
-        . $str('GUID') . chr(1) . $varint(2)
-        . $field('sessionID', -4, false, 1)
-        . $field('localID', -4, false, 2)
-        // def1: ENUM InteractionType { ON_CLICK = 0 }
-        . $str('InteractionType') . chr(0) . $varint(1)
-        . $field('ON_CLICK', 0, false, 0)
-        // def2: ENUM ConnectionType { NONE = 0, INTERNAL_NODE = 1, URL = 2 }
-        . $str('ConnectionType') . chr(0) . $varint(3)
-        . $field('NONE', 0, false, 0)
-        . $field('INTERNAL_NODE', 0, false, 1)
-        . $field('URL', 0, false, 2)
-        // def3: ENUM NavigationType { NAVIGATE = 0, OVERLAY = 1, SWAP = 2 }
-        . $str('NavigationType') . chr(0) . $varint(3)
-        . $field('NAVIGATE', 0, false, 0)
-        . $field('OVERLAY', 0, false, 1)
-        . $field('SWAP', 0, false, 2)
-        // def4: MESSAGE PrototypeEvent { interactionType }
-        . $str('PrototypeEvent') . chr(2) . $varint(1)
-        . $field('interactionType', 1, false, 1)
-        // def5: MESSAGE PrototypeAction { transitionNodeID, connectionType, connectionURL, navigationType, overlay/swap/open-url metadata }
-        . $str('PrototypeAction') . chr(2) . $varint(9)
-        . $field('transitionNodeID', 0, false, 1)
-        . $field('connectionType', 2, false, 7)
-        . $field('connectionURL', -6, false, 8)
-        . $field('navigationType', 3, false, 10)
-        . $field('overlayPositionType', -6, false, 11)
-        . $field('preserveScrollPosition', -1, false, 12)
-        . $field('openUrlInNewTab', -1, false, 13)
-        . $field('urlTarget', -6, false, 14)
-        . $field('resetScrollPosition', -1, false, 15)
-        // def6: MESSAGE PrototypeInteraction { event, actions[] }
-        . $str('PrototypeInteraction') . chr(2) . $varint(2)
-        . $field('event', 4, false, 2)
-        . $field('actions', 5, true, 3)
-        // def7: MESSAGE Hyperlink { url, guid }
-        . $str('Hyperlink') . chr(2) . $varint(2)
-        . $field('url', -6, false, 1)
-        . $field('guid', 0, false, 2)
-        // def8: MESSAGE NodeChange { type, name, hyperlink, prototypeInteractions[] }
-        . $str('NodeChange') . chr(2) . $varint(4)
-        . $field('type', -6, false, 1)
-        . $field('name', -6, false, 2)
-        . $field('hyperlink', 7, false, 4)
-        . $field('prototypeInteractions', 6, true, 5)
-        // def9: MESSAGE Message { type, nodeChanges[] }
-        . $str('Message') . chr(2) . $varint(2)
-        . $field('type', -6, false, 1)
-        . $field('nodeChanges', 8, true, 2);
-}
-
-/**
- * Kiwi message for {@see blocks_engine_figma_transformer_kiwi_link_schema_fixture()}:
- * a TEXT NodeChange with a URL `hyperlink`, and a FRAME NodeChange with an
- * ON_CLICK `prototypeInteractions` entry whose actions carry a URL connection
- * and a node-navigation connection (GUID destination).
- */
-function blocks_engine_figma_transformer_kiwi_link_message_fixture(): string
-{
-    $str = 'blocks_engine_figma_transformer_kiwi_string';
-    $v = 'blocks_engine_figma_transformer_wire_varint';
-
-    // Hyperlink { url = "https://example.com/about" }
-    $hyperlink = $v(1) . $str('https://example.com/about') . $v(0);
-
-    // PrototypeEvent { interactionType = ON_CLICK (0) }
-    $event = $v(1) . $v(0) . $v(0);
-
-    // PrototypeAction { connectionType = URL (2), connectionURL, openUrlInNewTab, urlTarget }
-    $actionUrl = $v(7) . $v(2)
-        . $v(8) . $str('https://example.com/cta')
-        . $v(13) . chr(1)
-        . $v(14) . $str('NEW_TAB')
-        . $v(0);
-
-    // PrototypeAction { transitionNodeID = GUID{7,42}, connectionType = INTERNAL_NODE (1), navigationType = OVERLAY (1), overlayPositionType }
-    $actionNode = $v(1) . $v(7) . $v(42) // GUID struct body (sessionID, localID; structs carry no terminator)
-        . $v(7) . $v(1)
-        . $v(10) . $v(1)
-        . $v(11) . $str('CENTER')
-        . $v(12) . chr(1)
-        . $v(15) . chr(1)
-        . $v(0);
-
-    // PrototypeInteraction { event, actions = [actionUrl, actionNode] }
-    $interaction = $v(2) . $event
-        . $v(3) . $v(2) . $actionUrl . $actionNode
-        . $v(0);
-
-    // NodeChange A: TEXT { hyperlink }
-    $nodeA = $v(1) . $str('TEXT')
-        . $v(2) . $str('External link')
-        . $v(4) . $hyperlink
-        . $v(0);
-
-    // NodeChange B: FRAME { prototypeInteractions = [interaction] }
-    $nodeB = $v(1) . $str('FRAME')
-        . $v(2) . $str('CTA')
-        . $v(5) . $v(1) . $interaction
-        . $v(0);
-
-    // Message { type = "DOCUMENT", nodeChanges = [nodeA, nodeB] }
-    return $v(1) . $str('DOCUMENT')
-        . $v(2) . $v(2) . $nodeA . $nodeB
         . $v(0);
 }
 

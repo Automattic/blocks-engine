@@ -193,7 +193,7 @@ final class ImageBoxResolver
     /**
      * Re-express a cover crop's captured pixel offsets for every viewport.
      *
-     * A crop runtime (Squarespace's `content-fill`) sizes the image to cover
+     * A crop runtime sizes the image to cover
      * its clipping frame with viewport units (`height:max(449px, 66.64vw)`)
      * and writes the offset that centres the focal point as pixels measured
      * at the capture width (`top:-226.312px`). Those pixels are only right at

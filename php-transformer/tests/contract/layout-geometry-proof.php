@@ -65,6 +65,13 @@ $viewport = $proof; $viewport['nodes'][1]['boxes'][1]['simulated']['width'] -= 2
 $viewportResult = $compile($viewport);
 $assert('core/group' === (($viewportResult['blocks'][0]['blockName'] ?? null)), 'Viewport geometry disagreement retains the wrapper.');
 
+// A copy hidden at every measured width (a phone-only header measured at
+// desktop) has 0x0 boxes there, so the proof compares nothing.
+$unrendered = $proof;
+foreach (array(0, 1) as $node) foreach (array(0, 1) as $viewport) $unrendered['nodes'][$node]['boxes'][$viewport]['source'] = $unrendered['nodes'][$node]['boxes'][$viewport]['simulated'] = array('x' => 0, 'y' => 0, 'width' => 0, 'height' => 0);
+$unrenderedResult = $compile($unrendered);
+$assert('core/group' === ($unrenderedResult['blocks'][0]['blockName'] ?? null) && array() === ($unrenderedResult['source_reports']['layout_geometry_proof'] ?? array()), 'A target with no box at any measured viewport retains the wrapper.');
+
 $unsafeCss = $proof; $unsafeCss['reductions'][0]['corrective_css']['declarations'][0]['value'] = '80%;color:red';
 $unsafeCssResult = $compile($unsafeCss);
 $assert('core/group' === (($unsafeCssResult['blocks'][0]['blockName'] ?? null)), 'Unsafe corrective CSS retains the wrapper.');

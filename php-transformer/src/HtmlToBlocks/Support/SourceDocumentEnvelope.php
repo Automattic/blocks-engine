@@ -6,7 +6,9 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use DOMDocument;
 use DOMElement;
+use DOMXPath;
 
 /**
  * Reads the source document envelope: the <body> fragment to convert, its
@@ -14,6 +16,8 @@ use DOMElement;
  */
 final class SourceDocumentEnvelope
 {
+    private const HEADING_PARAGRAPH_MARKER = 'data-blocks-engine-heading-paragraph';
+
     public function __construct(
         private readonly StyleResolver $styleResolver
     ) {
@@ -36,6 +40,76 @@ final class SourceDocumentEnvelope
             static fn (array $matches): string => '<pre' . $matches[1] . '>' . htmlspecialchars($matches[2], ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</pre>',
             $html
         ) ?? $html;
+    }
+
+    /**
+     * Browsers keep a `<p>` inside an open heading (`<h2><p>Title</p></h2>`,
+     * as rich-text editors write headings), but libxml's HTML 4 parser closes
+     * the heading at the `<p>` start tag and leaves an empty heading beside a
+     * paragraph. Carry such paragraphs through the parser as marked `<div>`s;
+     * restoreHeadingParagraphs() turns them back into `<p>` in the parsed tree.
+     */
+    public function protectHeadingParagraphs(string $html): string
+    {
+        if ( ! preg_match('/<h[1-6][\s>]/i', $html) || ! preg_match('/<p[\s>]/i', $html) ) {
+            return $html;
+        }
+        $heading = null;
+        $paragraphOpen = false;
+
+        return preg_replace_callback(
+            '/<!--.*?-->|<(script|style|textarea|title|xmp)\b[^>]*>.*?<\/\1\s*>|<(\/?)(h[1-6]|p)\b([^>]*)>/is',
+            static function (array $match) use (&$heading, &$paragraphOpen): string {
+                if ( ! isset($match[3]) || '' === $match[3] ) {
+                    return $match[0];
+                }
+                $closing = '/' === $match[2];
+                $tag = strtolower($match[3]);
+                if ( 'p' !== $tag ) {
+                    // Any heading tag ends the paragraph in the open heading;
+                    // a new heading also ends that heading, as in HTML.
+                    $prefix = $paragraphOpen ? '</div>' . ( $closing ? '' : '</' . $heading . '>' ) : '';
+                    $heading = $closing ? null : $tag;
+                    $paragraphOpen = false;
+                    return $prefix . $match[0];
+                }
+                if ( null === $heading ) {
+                    return $match[0];
+                }
+                if ( $closing ) {
+                    $wasOpen = $paragraphOpen;
+                    $paragraphOpen = false;
+                    return $wasOpen ? '</div>' : $match[0];
+                }
+                // A new paragraph start closes the open one, as in HTML.
+                $prefix = $paragraphOpen ? '</div>' : '';
+                $paragraphOpen = true;
+                return $prefix . '<div ' . self::HEADING_PARAGRAPH_MARKER . $match[4] . '>';
+            },
+            $html
+        ) ?? $html;
+    }
+
+    /** Turn the marked `<div>`s from protectHeadingParagraphs() back into `<p>` elements. */
+    public static function restoreHeadingParagraphs(DOMDocument $document): void
+    {
+        $xpath = new DOMXPath($document);
+        $marked = $xpath->query('//div[@' . self::HEADING_PARAGRAPH_MARKER . ']');
+        foreach ( false === $marked ? array() : iterator_to_array($marked) as $div ) {
+            if ( ! $div instanceof DOMElement || null === $div->parentNode ) {
+                continue;
+            }
+            $paragraph = $document->createElement('p');
+            foreach ( iterator_to_array($div->attributes) as $attribute ) {
+                if ( self::HEADING_PARAGRAPH_MARKER !== $attribute->name ) {
+                    $paragraph->setAttribute($attribute->name, $attribute->value);
+                }
+            }
+            while ( null !== $div->firstChild ) {
+                $paragraph->appendChild($div->firstChild);
+            }
+            $div->parentNode->replaceChild($paragraph, $div);
+        }
     }
 
     /** Whether the source is a whole document rather than a fragment of one. */

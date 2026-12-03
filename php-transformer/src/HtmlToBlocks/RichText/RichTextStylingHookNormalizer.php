@@ -507,7 +507,7 @@ final class RichTextStylingHookNormalizer
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
      */
-    public function hoistContentWrappingSpans(string $name, array $attrs): array
+    public function hoistContentWrappingSpans(string $name, array $attrs, ?DOMElement $sourceElement = null): array
     {
         $richTextAttribute = 'core/file' === $name ? 'fileName' : 'content';
         if ( ! in_array($name, array( 'core/file', 'core/paragraph', 'core/heading', 'core/list-item' ), true) ) {
@@ -530,6 +530,7 @@ final class RichTextStylingHookNormalizer
 
         $hoistedClasses      = '';
         $hoistedDeclarations = array();
+        $hoistedFontSizes    = array();
 
         // Peel a single styling-hook span wrapping the whole content, hoisting it
         // onto the block. A source identity needs to remain on the inline node so
@@ -549,6 +550,17 @@ final class RichTextStylingHookNormalizer
                 if ( in_array($size, array( 'inherit', 'unset' ), true)
                     || 1 === preg_match('/^(?:100(?:\.0+)?%|1(?:\.0+)?em)$/', $size) ) {
                     unset($wrapperDeclarations['font-size']);
+                }
+                if ( isset($wrapperDeclarations['font-size']) ) {
+                    // The host's own font still sets a strut in the source
+                    // line box. When the size on the host would change that
+                    // line box (and where the text sits in it), the size stays
+                    // on the inline content instead.
+                    if ( $sourceElement instanceof DOMElement && '' === SourceDom::attr($wrapper, 'class') && ! isset($wrapperDeclarations['line-height'])
+                        && $this->styleResolver->typography()->contentSizeChangesLineBox($sourceElement, array( ...$hoistedFontSizes, $size )) ) {
+                        break;
+                    }
+                    $hoistedFontSizes[] = $size;
                 }
                 $hoistedDeclarations = array_merge($hoistedDeclarations, $wrapperDeclarations);
             }

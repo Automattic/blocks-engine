@@ -26,6 +26,13 @@ $reset = '.wp-site-blocks .wp-block-post-content .frame,.editor-styles-wrapper .
 $scrolling = array_fill(0, 100, $asset('.frame{height:100%}.content{height:100%}.frame{overflow-y:auto}'));
 if (!str_contains($context(SharedChromeStylesheets::projectDetachedPaintOrder($scrolling, $parts, $pages)), $reset)) throw new RuntimeException('A scrolling detached ancestor must be opened.');
 
+// A generic ancestor-context class may find the scrolling candidate, but
+// only the class unique to the matched frame may name it in the reset.
+$genericPages = array(array('source_path' => 'index.html', 'canonical_block_markup' => '<div class="frame actual-scroll"><main class="frame">Content</main><aside class="frame">Aside</aside></div>'));
+$genericReset = str_replace('.frame', '.actual-scroll', $reset);
+$css = $context(SharedChromeStylesheets::projectDetachedPaintOrder(array($asset('.actual-scroll{height:100vh;overflow-y:auto}')), $parts, $genericPages));
+if (!str_contains($css, $genericReset) || str_contains($css, '.wp-block-post-content .frame')) throw new RuntimeException('A scroll frame discovered through a generic class must still use its unique reset hook.');
+
 $clipped = array_fill(0, 100, $asset('.frame{height:100%}.scroll-frame-unread-height{height:100vh}'));
 if (str_contains($context(SharedChromeStylesheets::projectDetachedPaintOrder($clipped, $parts, $pages)), 'overflow-y:visible')) throw new RuntimeException('Without a scroll container no frame is opened.');
 $parse = new ReflectionMethod(CssSelectorMatcher::class, 'parse');
