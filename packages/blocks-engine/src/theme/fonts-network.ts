@@ -1,3 +1,4 @@
+import { quoteCssString } from './css-values.js';
 import { parseFontFaces, type ParsedFontFace } from './font-faces.js';
 import type { AssetFile } from './types.js';
 
@@ -201,8 +202,8 @@ function fontFilename(face: ParsedFontFace, url: URL): string {
 function fontFaceCss(face: ParsedFontFace, src: string): string {
   const lines = [
     '@font-face {',
-    `  font-family: ${cssString(face.family)};`,
-    `  src: url(${cssString(src)})${face.format ? ` format(${cssString(face.format)})` : ''};`,
+    `  font-family: ${quoteCssString(face.family)};`,
+    `  src: url(${quoteCssString(src)})${face.format ? ` format(${quoteCssString(face.format)})` : ''};`,
   ];
 
   if (face.weight) {
@@ -214,10 +215,6 @@ function fontFaceCss(face: ParsedFontFace, src: string): string {
 
   lines.push('}');
   return lines.join('\n');
-}
-
-function cssString(value: string): string {
-  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
 function sanitizedUrlBasename(url: URL): string | null {

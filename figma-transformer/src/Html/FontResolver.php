@@ -206,7 +206,17 @@ final class FontResolver
             return $generic;
         }
 
-        return '"' . str_replace(array('\\', '"'), array('\\\\', '\\"'), $family) . '", ' . $generic;
+        // Escape rule delimiters as well: downstream readers scan declaration boundaries.
+        $escaped = preg_replace_callback(
+            '/[\x00-\x1f\x7f<>;{}"\\\\]|\xc2[\x80-\x9f]/',
+            static fn (array $match): string => match ( $match[0] ) {
+                '"', '\\' => '\\' . $match[0],
+                default => sprintf('\\%x ', ord(substr($match[0], -1))),
+            },
+            $family
+        );
+
+        return '"' . $escaped . '", ' . $generic;
     }
 
     private function genericFor(string $family): string

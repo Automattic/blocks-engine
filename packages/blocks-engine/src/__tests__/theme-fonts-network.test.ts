@@ -83,6 +83,18 @@ describe('selfHostFonts', () => {
     expect(result.localizedCss).not.toContain(gstaticFontUrl);
   });
 
+  it.each([
+    ['line break', 'Specimen\nSans', String.raw`Specimen\a Sans`],
+    ['angle brackets', 'Specimen <Sans>', String.raw`Specimen \3c Sans\3e `],
+    ['quote and backslash', 'Specimen "Sans"\\', String.raw`Specimen \"Sans\"\\`],
+  ])('quotes a localized font family containing %s', async (_label, family, escaped) => {
+    const { fetchImpl } = routeFetch({ [gstaticFontUrl]: bytesResponse(new Uint8Array([1, 2, 3])) });
+    const result = await selfHostFonts([], [{ family, src: gstaticFontUrl, format: 'woff2', weight: '400', style: 'normal' }], {
+      themeSlug: 'fixture-theme', fetchImpl,
+    });
+    expect(result.localizedCss).toContain(`font-family: "${escaped}";`);
+  });
+
   it('rejects SSRF and file font sources without fetching them', async () => {
     const metadataUrl = 'http://169.254.169.254/latest/meta-data/font.woff2';
     const fileUrl = 'file:///tmp/private-font.woff2';

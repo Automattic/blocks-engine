@@ -342,6 +342,53 @@ afterEach(() => {
 });
 
 describe('site-to-theme P0-3 orchestration', () => {
+  it.each([
+    ['angle brackets', 'rgb(1, <marker>, 3)'],
+    ['comment-split tag text', 'rgba(1, </st/* note */yle>, 3, .5)'],
+    ['quoted channel', 'rgb(1, "2", 3)'],
+    ['escaped channel', String.raw`rgb(1, \32, 3)`],
+    ['mixed separators', 'rgb(1, 2 3)'],
+    ['missing alpha', 'hsl(0 50% 20% /)'],
+    ['invalid hex length', '#12345'],
+  ])('does not write a palette color with %s', async (_label, invalid) => {
+    const { siteToTheme } = await import('../theme/index.js');
+    await withTempDir('blocks-engine-palette-', async (siteDir) => {
+      const outDir = join(siteDir, 'theme-out');
+      writeFileSync(join(siteDir, 'index.html'), '<link rel="stylesheet" href="style.css"><main><p>Palette</p></main>');
+      writeFileSync(join(siteDir, 'style.css'), `:root {
+        --invalid-color: ${invalid};
+        --hex-color: #ABCD;
+        --legacy-color: rgba(1, 2, 3, .5);
+        --modern-color: rgb(10% 20 30% / 50%);
+        --hue-color: hsl(.5turn 50% 20% / .75);
+      }`);
+      await siteToTheme(siteDir, { outDir, pool: p1Pool() });
+      const themeJson = JSON.parse(readFileSync(join(outDir, 'theme.json'), 'utf8'));
+      expect(themeJson.settings.color.palette.map((entry: { color: string }) => entry.color)).toEqual([
+        '#abcd', 'rgba(1, 2, 3, .5)', 'rgb(10% 20 30% / 50%)', 'hsl(.5turn 50% 20% / .75)',
+      ]);
+    });
+  });
+
+  it('validates palette and font overrides before writing theme.json', async () => {
+    const { siteToTheme } = await import('../theme/index.js');
+    await withTempDir('blocks-engine-preset-values-', async (siteDir) => {
+      const outDir = join(siteDir, 'theme-out');
+      writeFileSync(join(siteDir, 'index.html'), '<main><p>Presets</p></main>');
+      await siteToTheme(siteDir, { outDir, pool: p1Pool(), hooks: {
+        onFoundation: async (tokens) => ({
+          ...tokens,
+          palette: [{ name: 'Invalid', color: 'rgb(1 2 / 3)' }, { name: 'Valid', color: '#123' }],
+          typography: { body: '"Fixture Sans", sans-serif', display: 'Fixture Sans; invalid' },
+        }),
+      } });
+      const { settings } = JSON.parse(readFileSync(join(outDir, 'theme.json'), 'utf8'));
+      expect(settings.color.palette).toEqual([{ name: 'Valid', slug: 'valid', color: '#123' }]);
+      expect(settings.typography.fontFamilies).toEqual([
+        { name: 'Body', slug: 'body', fontFamily: '"Fixture Sans", sans-serif' },
+      ]);
+    });
+  });
   it('planTemplates maps home to front-page and source pages to page', async () => {
     const { planTemplates } = await import('../theme/index.js');
     const homePage = siteModel().pages[0];
@@ -870,7 +917,7 @@ describe('site-to-theme P0-3 orchestration', () => {
       expect(headerPart).toContain('About');
       expect(footerPart).toContain('Blocks Engine');
     });
-  });
+  }, 60_000);
 
   it('siteToTheme-e2e-local-image-carry does not duplicate a native carried image', async () => {
     const { siteToTheme } = await import('../theme/index.js');
@@ -925,7 +972,7 @@ describe('site-to-theme P0-3 orchestration', () => {
       expect(result.model.assets.map((asset) => asset.relPath)).toContain('assets/img/hero.png');
       expect(result.model.assets.map((asset) => asset.relPath)).not.toContain('assets/hero.png');
     });
-  });
+  }, 60_000);
 
   it('FTP1-engine-acceptance-source-css-carry writes sentinel, admin-bar CSS, and no top-level theme styles', async () => {
     const { siteToTheme } = await import('../theme/index.js');

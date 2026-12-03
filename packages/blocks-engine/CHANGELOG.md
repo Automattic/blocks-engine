@@ -4,6 +4,11 @@ All notable changes to `@automattic/blocks-engine` will be documented in this fi
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+- Validate palette colors and font family stacks before writing `theme.json`, and escape CSS strings for localized font faces.
+
 ## [0.3.6] - 2026-11-14
 
 ### Fixed
