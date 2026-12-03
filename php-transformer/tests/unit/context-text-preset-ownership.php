@@ -11,6 +11,7 @@ body{color:#222;background:#fff;font-family:Arial,sans-serif}
 @media(max-width:600px){.responsive p{color:red}}
 #content :where(.rich-copy,.dynamic-copy,.state-copy){--copy-color:var(--copy-ink);color:var(--copy-color);font-size:var(--copy-size)}
 #content{--copy-ink:#694f23;--copy-size:16px}
+#content > .literal-copy{color:#694f23}
 #content .state-copy:hover{--copy-ink:red}
 @media(max-width:600px){#content{--copy-size:14px}#content .dynamic-copy{--copy-ink:red}}
 </style></head><body><main><div class="banner"><p>Context paint</p><h2>Heading paint</h2></div>
@@ -19,7 +20,8 @@ body{color:#222;background:#fff;font-family:Arial,sans-serif}
 <div class="responsive"><p>Responsive paint</p></div><p class="serif">Serif</p>
 <section id="content"><div class="rich-copy"><p>Inherited copy</p><p>More copy</p></div>
 <div class="dynamic-copy"><p>Dynamic copy</p><p>More dynamic copy</p></div>
-<div class="state-copy"><p>State copy</p><p>More state copy</p></div></section></main></body></html>';
+<div class="state-copy"><p>State copy</p><p>More state copy</p></div>
+<div class="literal-copy"><p>Literal copy</p><p>More literal copy</p></div></section></main></body></html>';
 $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
 $plan = $result['source_reports']['wordpress_site_plan'];
 $markup = implode("\n", array_column(array_merge($plan['pages'], $plan['template_parts']), 'canonical_block_markup'));
@@ -48,10 +50,10 @@ foreach ($plan['writes'] as $write) {
     $theme = json_decode($write['payload']['data'], true, 512, JSON_THROW_ON_ERROR);
     $palette = array_column($theme['settings']['color']['palette'] ?? array(), 'color', 'slug');
 }
-foreach (array('rich-copy' => true, 'dynamic-copy' => false, 'state-copy' => false) as $class => $ownsColor) {
+foreach (array('rich-copy' => true, 'dynamic-copy' => false, 'state-copy' => false, 'literal-copy' => false) as $class => $ownsColor) {
     if (!preg_match('/<!-- wp:group (\{[^<]*\}) --><div\b(?=[^>]*\b' . $class . '\b)([^>]*)>/', $markup, $match)) throw new RuntimeException('Copy group stays native.');
     $attrs = json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
-    if ($ownsColor !== (isset($attrs['textColor']) || isset($attrs['style']['color']['text']))) throw new RuntimeException('Only static context color belongs to the copy group: ' . $class);
+    if ($ownsColor !== (isset($attrs['textColor']) || isset($attrs['style']['color']['text']))) throw new RuntimeException('Only static contextual theme-token color belongs to the copy group: ' . $class);
     if ($ownsColor !== str_contains($match[2], 'has-text-color')) throw new RuntimeException('The saved group must expose its native color ownership.');
     if ($ownsColor) {
         $value = $palette[$attrs['textColor'] ?? ''] ?? $attrs['style']['color']['text'] ?? '';

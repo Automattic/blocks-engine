@@ -181,10 +181,10 @@ final class GeneratedBlockStyleProjector
      */
     private function withContextTextPaint(string $name, array $attrs, DOMElement $sourceElement): array
     {
-        // A group can be the source's own colour boundary: its paragraphs
-        // inherit from it, not from a surrounding block. Put that colour on
-        // the group rather than duplicating it on every descendant. For
-        // headings and groups, keep typography under its existing ownership.
+        // A group can be the source's own colour boundary when it binds a
+        // theme token: its paragraphs inherit from it, not from a surrounding
+        // block. Put that token's colour on the group rather than duplicating
+        // it on every descendant. Keep group typography in the stylesheet.
         // A RichText mark already owns its paint; do not duplicate it on the
         // generated paragraph around it.
         $marker = SourceDom::attr($sourceElement, 'data-blocks-engine-richtext-marker');
@@ -200,9 +200,12 @@ final class GeneratedBlockStyleProjector
         if ( ! $group && $this->hasAuthorClass($sourceElement) ) {
             return $attrs;
         }
-        // Check the resting declarations before looking for variants.
+        // For groups, promote bindings to custom properties only. Literal
+        // contextual color stays with its author selector. Check this before
+        // looking up the origin or matching conditional and state rules.
         $resting = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($sourceElement));
-        if ( ! isset($resting['color']) && ( ! $paragraph || ! isset($resting['font-family']) ) ) {
+        if ( ( $group && ! str_contains($resting['color'] ?? '', 'var(') )
+            || ( ! isset($resting['color']) && ( ! $paragraph || ! isset($resting['font-family']) ) ) ) {
             return $attrs;
         }
         // Only a context selector's paint: a class recipe is the site plan's.
