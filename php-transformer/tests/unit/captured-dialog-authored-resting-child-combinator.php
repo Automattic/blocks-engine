@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+// Run separately: the WordPress hook and escaping stubs below are global.
 require_once __DIR__ . '/../fixtures/captured-components.php';
 
 /**
