@@ -689,7 +689,7 @@ final class DesignSystem
         uksort($sizes, static fn(string $a, string $b): int => (float) $a <=> (float) $b);
         foreach ($sizes as $px => $value) {
             // Kebab-case splits letters from digits (see fontSizes()).
-            $base = self::presetSlug('size-' . rtrim((string) $px, 'px'));
+            $base = self::normalizePresetSlug('size-' . rtrim((string) $px, 'px'));
             $slug = $base;
             for ($suffix = 2; isset($used[$slug]); $suffix++) $slug = $base . '-' . $suffix;
             $used[$slug] = true;
@@ -698,7 +698,7 @@ final class DesignSystem
         uksort($fluid, static fn(string $a, string $b): int => ($fluid[$a][1] <=> $fluid[$b][1]) ?: ($fluid[$a][0] <=> $fluid[$b][0]) ?: strcmp($a, $b));
         foreach ($fluid as $value => [$min, $max]) {
             $range = CssLength::format($min) === CssLength::format($max) ? rtrim(CssLength::format($max), 'px') : rtrim(CssLength::format($min), 'px') . '-' . rtrim(CssLength::format($max), 'px');
-            $base = self::presetSlug('fluid-' . $range);
+            $base = self::normalizePresetSlug('fluid-' . $range);
             $slug = $base;
             for ($suffix = 2; isset($used[$slug]); $suffix++) $slug = $base . '-' . $suffix;
             $used[$slug] = true;
@@ -715,7 +715,7 @@ final class DesignSystem
             uksort($choices, static fn(string $a, string $b): int => ($choices[$b] <=> $choices[$a]) ?: strcmp($a, $b));
             $stack = (string) array_key_first($choices);
             $name = self::familyName($stack);
-            $base = self::presetSlug($name);
+            $base = self::normalizePresetSlug($name);
             if ('' === $base) $base = 'family';
             $slug = $base;
             for ($suffix = 2; isset($used[$slug]); $suffix++) $slug = $base . '-' . $suffix;
@@ -1577,7 +1577,7 @@ final class DesignSystem
             }
         }
         $token = static fn(string $slug, string $color, int $weight): array => array(
-            'slug' => self::presetSlug($slug),
+            'slug' => self::normalizePresetSlug($slug),
             'name' => self::colorName($color),
             'color' => $color,
             'role' => preg_replace('/-\d+$/', '', $slug) ?? $slug,
@@ -1780,7 +1780,7 @@ final class DesignSystem
         $sizes = array();
         foreach ($clusters as $index => $cluster) {
             $step = $index - $medium;
-            $slug = self::presetSlug(0 === $step ? 'medium' : ((abs($step) > 1 ? str_repeat('x', abs($step) - 1) . '-' : '') . ($step < 0 ? 'small' : 'large')));
+            $slug = self::normalizePresetSlug(0 === $step ? 'medium' : ((abs($step) > 1 ? str_repeat('x', abs($step) - 1) . '-' : '') . ($step < 0 ? 'small' : 'large')));
             $sizes[] = array('slug' => $slug, 'name' => ucwords(str_replace('-', ' ', (string) preg_replace_callback('/^x+(?=-)/', static fn(array $m): string => strtoupper($m[0]), $slug))), 'size' => self::lengthText($cluster['px'], $rootPx), 'px' => $cluster['px'], 'weight' => $cluster['weight']);
         }
         // Do not re-cluster or rename the established scale: existing source
@@ -1793,7 +1793,7 @@ final class DesignSystem
             // digits: "heading-28px" would save as has-heading-28px-font-size
             // and re-render as has-heading-28-px-font-size, so the editor
             // rejects the block. Keep the bare number, decimals dashed.
-            $slug = self::presetSlug('heading-' . rtrim((string) $px, 'px'));
+            $slug = self::normalizePresetSlug('heading-' . rtrim((string) $px, 'px'));
             $sizes[] = array('slug' => $slug, 'name' => self::sizeName((float) $px, $rootPx), 'size' => self::lengthText((float) $px, $rootPx), 'px' => (float) $px, 'weight' => $weight);
         }
         return $sizes;
@@ -1821,7 +1821,7 @@ final class DesignSystem
             uksort($choices, static fn(string $a, string $b): int => ($choices[$b] <=> $choices[$a]) ?: strcmp($a, $b));
             $value = (string) (array_key_first($choices) ?? CssLength::format($cluster['px']));
             if (!$sharedRoot && CssLength::rootRelative($value)) $value = CssLength::format($cluster['px']);
-            $slug = self::presetSlug((string) (($index + 2) * 10));
+            $slug = self::normalizePresetSlug((string) (($index + 2) * 10));
             $steps[] = array('slug' => $slug, 'name' => self::spacingName($cluster['px']) . ' (' . $value . ')', 'size' => $value, 'px' => $cluster['px'], 'weight' => $cluster['weight']);
         }
         return $steps;
@@ -1858,7 +1858,7 @@ final class DesignSystem
      * Lowercase first to preserve established name slugs, then separate both
      * letter/digit boundaries (including those inside opaque font identifiers).
      */
-    private static function presetSlug(string $value): string
+    private static function normalizePresetSlug(string $value): string
     {
         $slug = trim((string) preg_replace('/[^a-z0-9]+/', '-', strtolower($value)), '-');
         return (string) preg_replace('/(?<=[a-z])(?=[0-9])|(?<=[0-9])(?=[a-z])/', '-', $slug);
@@ -1902,7 +1902,7 @@ final class DesignSystem
             $name = self::familyName($stack);
             $slug = $roles[$key] ?? null;
             if (null === $slug) {
-                $base = self::presetSlug($name);
+                $base = self::normalizePresetSlug($name);
                 $slug = '' === $base ? 'family' : $base;
                 for ($suffix = 2; isset($used[$slug]); $suffix++) $slug = $base . '-' . $suffix;
             }

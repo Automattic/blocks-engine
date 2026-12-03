@@ -117,7 +117,8 @@ final class PresetValues
     {
         $px = $this->lengthPx($value);
         if (null === $px) return null;
-        foreach ($this->system->fontSizes as $size) if (0 !== $size['weight'] && abs($size['px'] - $px) < 0.01 && $size['slug'] === $this->fontSizeSlug($value)) return $size['slug'];
+        $slug = $this->system->fontSizeSlug($value, $this->rootPx);
+        foreach ($this->system->fontSizes as $size) if (0 !== $size['weight'] && abs($size['px'] - $px) < 0.01 && $size['slug'] === $slug) return $size['slug'];
         return null;
     }
 
@@ -126,18 +127,6 @@ final class PresetValues
     {
         if (null === $this->rootPx && CssLength::rootRelative($value)) return null;
         return CssLength::toPx($value, $this->rootPx ?? $this->system->rootPx);
-    }
-
-    private function fontSizeSlug(string $value): ?string
-    {
-        if (null === $this->rootPx && CssLength::rootRelative($value)) return null;
-        return $this->system->fontSizeSlug($value, $this->rootPx);
-    }
-
-    public function spacingSlug(string $value): ?string
-    {
-        if (null === $this->rootPx && CssLength::rootRelative($value)) return null;
-        return $this->system->spacingSlug($value, $this->rootPx);
     }
 
     public function exactFontFamilySlug(string $value): ?string
@@ -159,7 +148,7 @@ final class PresetValues
      *
      * @param 'color'|'font-size'|'font-family'|'spacing' $kind
      */
-    public function presetSlug(string $kind, ?string $literal, ?string $observation, ?string &$reason = null): ?string
+    public function matchBindingPresetSlug(string $kind, ?string $literal, ?string $observation, ?string &$reason = null): ?string
     {
         $reason = null;
         if (null !== $observation && str_starts_with($observation, '!')) {
@@ -171,7 +160,7 @@ final class PresetValues
         if (null !== $literal) {
             $resolved = $this->resolve($literal);
             if ($this->comparable($kind, $resolved)) {
-                if (null !== $resting && $this->slug($kind, $resolved) !== $this->slug($kind, $resting)) {
+                if (null !== $resting && $this->matchValuePresetSlug($kind, $resolved) !== $this->matchValuePresetSlug($kind, $resting)) {
                     $reason = 'inconsistent_source';
                     return null;
                 }
@@ -182,13 +171,13 @@ final class PresetValues
             }
         }
         if (null === $resting) return null;
-        $slug = $this->slug($kind, $resting);
+        $slug = $this->matchValuePresetSlug($kind, $resting);
         if (null === $slug) {
             $reason = self::unboundReason($kind, $resting);
             return null;
         }
         foreach (array_slice($values, 1) as $variant) {
-            if ($this->slug($kind, $variant) === $slug) continue;
+            if ($this->matchValuePresetSlug($kind, $variant) === $slug) continue;
             $reason = 'breakpoint_variant';
             return null;
         }
@@ -223,18 +212,24 @@ final class PresetValues
         };
     }
 
-    public function slug(string $kind, string $value): ?string
+    /** Match one CSS value to an existing preset, without resolving variables or checking observations. */
+    public function matchValuePresetSlug(string $kind, string $value): ?string
     {
         if (!$this->comparable($kind, $value)) return null;
-        return match ($kind) {
-            'color' => $this->system->colorSlug($value),
-            // A block's text or inline background colour may also name a
-            // near shade's derived token (DesignSystem::withBlockNearShades()).
-            'block-color' => $this->system->colorSlug($value) ?? $this->system->blockNearShadeSlug($value),
-            'font-size' => $this->fontSizeSlug($value),
-            'font-family' => $this->system->fontFamilySlug($value),
-            default => $this->spacingSlug($value),
-        };
+        switch ($kind) {
+            case 'color':
+                return $this->system->colorSlug($value);
+            case 'block-color':
+                // A block's text or inline background colour may also name a
+                // near shade's derived token (DesignSystem::withBlockNearShades()).
+                return $this->system->colorSlug($value) ?? $this->system->blockNearShadeSlug($value);
+            case 'font-family':
+                return $this->system->fontFamilySlug($value);
+            default:
+                // A binding cannot substitute the site root for an unknown document root.
+                if (null === $this->rootPx && CssLength::rootRelative($value)) return null;
+                return 'font-size' === $kind ? $this->system->fontSizeSlug($value, $this->rootPx) : $this->system->spacingSlug($value, $this->rootPx);
+        }
     }
 
     /**
@@ -285,7 +280,8 @@ final class PresetValues
         }
     }
 
-    public static function declarations(string $style): array
+    /** @return list<array{0:string,1:string}> Declaration pairs in source order, including repeated properties. */
+    public static function declarationPairs(string $style): array
     {
         return array_map(static fn (array $declaration): array => array($declaration['name'], $declaration['value']), CssRuleAnalyzer::declarationList($style));
     }

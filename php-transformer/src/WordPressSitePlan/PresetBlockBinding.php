@@ -94,7 +94,7 @@ final class PresetBlockBinding
         }
         [$tagStart, $tagEnd, $html] = $tag;
         $classes = (string) PresetMarkup::attribute($html, 'class');
-        $declarations = PresetValues::declarations((string) PresetMarkup::attribute($html, 'style'));
+        $declarations = PresetValues::declarationPairs((string) PresetMarkup::attribute($html, 'style'));
         $tokens = $this->cascade->tagTokens($html, $classes . ' ' . (is_string($attributes->className ?? null) ? $attributes->className : ''), true);
         $supports = self::CLASS_SUPPORTS[$name] ?? array();
         $isLink = in_array($name, self::LINK_BLOCKS, true);
@@ -153,7 +153,7 @@ final class PresetBlockBinding
                 // adding a preset class, this preserves its cascade slot and
                 // does not assume anything about the block's class supports.
                 if (!is_string($literal)) continue;
-                $slug = $this->system->blockColorSlug($this->values->resolve($literal)) ?? $this->values->presetSlug($kind, $literal, null, $reason);
+                $slug = $this->system->blockColorSlug($this->values->resolve($literal)) ?? $this->values->matchBindingPresetSlug($kind, $literal, null, $reason);
                 if (null !== $slug && $this->cascade->safe($property, $tokens, array(), true, false, $reason, true) && $this->values->inlinePreset($style->color, $key, 'color', $slug, $d->declarations, $property, $literal)) ++$d->bound;
                 else $this->tally->refuse($reason ?? 'unsupported_block');
                 continue;
@@ -174,7 +174,7 @@ final class PresetBlockBinding
             $added = array($flagClass, sprintf($presetClass, '%s'));
             $observation = $observed[$observedProperty] ?? null;
             $resolvedInline = 'text' === $key && is_string($literal) && str_contains($literal, 'var(') && null !== CssColor::parse($this->values->resolve($literal));
-            $inlineOnly = $resolvedInline && null === $this->values->presetSlug($kind, $literal, $observation);
+            $inlineOnly = $resolvedInline && null === $this->values->matchBindingPresetSlug($kind, $literal, $observation);
             if (is_string($literal) && (null !== CssColor::parse($literal) || $inlineOnly)) {
                 // A proven inline colour belongs to this block, not every
                 // element sharing its author classes. Ordinary breakpoint
@@ -183,7 +183,7 @@ final class PresetBlockBinding
                 // below proves that the literal really is serialized inline.
                 $observation = null;
             }
-            $slug = $this->values->presetSlug($kind, $literal, $observation, $reason);
+            $slug = $this->values->matchBindingPresetSlug($kind, $literal, $observation, $reason);
             if (null === $slug && is_string($literal) && PresetValues::paintsNothing($literal)) {
                 // A zero-alpha colour (a computed `rgba(255, 255, 255, 0)`)
                 // is no design value: it is the `transparent` keyword in
@@ -206,7 +206,7 @@ final class PresetBlockBinding
                 continue;
             }
             $safe = null !== $slug && $this->cascade->safe($property, $tokens, array_map(static fn(string $class): string => sprintf($class, $slug), $added), false, false, $reason);
-            if (!$safe && is_string($literal) && ($this->rendersThroughClass($name, $property, $literal, $tokens, $classes) || ('state_variant' === $reason && $this->rendersThroughElement($name, $key, $slug ?? $this->values->slug('color', $this->values->resolve($literal)) ?? '', $property, $tokens)))) {
+            if (!$safe && is_string($literal) && ($this->rendersThroughClass($name, $property, $literal, $tokens, $classes) || ('state_variant' === $reason && $this->rendersThroughElement($name, $key, $slug ?? $this->values->matchValuePresetSlug('color', $this->values->resolve($literal)) ?? '', $property, $tokens)))) {
                 // A preset class would mask the hover colour; the button
                 // element or author class renders this value with its state, so the
                 // literal only duplicated it.
@@ -276,7 +276,7 @@ final class PresetBlockBinding
         // as its text and background, including tagName: button.
         $border = $style->border->color ?? null;
         if ($isLink && !isset($attributes->borderColor) && is_string($border) && !str_starts_with($border, 'var:')) {
-            $slug = $this->values->presetSlug('color', $border, null, $reason);
+            $slug = $this->values->matchBindingPresetSlug('color', $border, null, $reason);
             $added = null === $slug ? array() : array('has-border-color', 'has-' . $slug . '-border-color');
             if (null !== $slug && $this->cascade->safe('border-color', $tokens, $added, false, false, $reason)) {
                 if (PresetValues::removeDeclaration($d->declarations, 'border-color', $border)) {
@@ -309,7 +309,7 @@ final class PresetBlockBinding
                     continue;
                 }
             }
-            $slug = $this->values->presetSlug('color', $literal, null);
+            $slug = $this->values->matchBindingPresetSlug('color', $literal, null);
             if (null !== $slug && $this->values->inlinePreset($group, 'color', 'color', $slug, $d->declarations, $property, $literal)) ++$d->bound;
         }
     }
@@ -358,7 +358,7 @@ final class PresetBlockBinding
                 // are not interchangeable with an important preset class.
                 if ('fontFamily' === $key && null === $literal) {
                     $family = $observed[$property] ?? null;
-                    $slug = $this->values->presetSlug($property, null, $family);
+                    $slug = $this->values->matchBindingPresetSlug($property, null, $family);
                     if (null !== $slug && is_string($family) && $this->values->presetHoldsFamily($slug, $family)
                         && $this->cascade->safe($property, $tokens, array(sprintf($presetClass, $slug)), false, false, $familyReason, false, true)) {
                         $attributes->{$attribute} = $slug;
@@ -367,7 +367,7 @@ final class PresetBlockBinding
                     }
                     continue;
                 }
-                $slug = is_string($literal) && !str_starts_with($literal, 'var:') ? ('fontSize' === $key ? $this->values->exactFontSizeSlug($this->values->resolve($literal)) : $this->values->presetSlug($property, $literal, null)) : null;
+                $slug = is_string($literal) && !str_starts_with($literal, 'var:') ? ('fontSize' === $key ? $this->values->exactFontSizeSlug($this->values->resolve($literal)) : $this->values->matchBindingPresetSlug($property, $literal, null)) : null;
                 if (null !== $slug && $this->cascade->safe($property, $tokens, array(), true, false, $inlineReason, true) && $this->values->inlinePreset($style->typography, $key, $property, $slug, $d->declarations, $property, $literal)) ++$d->bound;
                 continue;
             }
@@ -380,7 +380,7 @@ final class PresetBlockBinding
             $literal = $style->typography->{$key} ?? null;
             if (is_string($literal) && str_starts_with($literal, 'var:')) continue;
             if (!is_string($literal) && !in_array($key, $supports, true)) continue;
-            $slug = $this->values->presetSlug($property, $literal, $observed[$property] ?? null);
+            $slug = $this->values->matchBindingPresetSlug($property, $literal, $observed[$property] ?? null);
             if (null === $slug) {
                 // Class observations may vary across media or elements. An
                 // existing inline size can still name an exact preset without
@@ -425,7 +425,7 @@ final class PresetBlockBinding
                     $value = $sides->{$side} ?? null;
                     if (!is_string($value) || str_starts_with($value, 'var:')) continue;
                     $property = $box . '-' . $side;
-                    $slug = $this->values->presetSlug('spacing', $value, 'padding' === $box ? ($observed[$property] ?? null) : null);
+                    $slug = $this->values->matchBindingPresetSlug('spacing', $value, 'padding' === $box ? ($observed[$property] ?? null) : null);
                     if (null === $slug || !$this->cascade->safe($property, $tokens, array(), true) || !PresetValues::replaceDeclaration($d->declarations, $property, $value, 'var(--wp--preset--spacing--' . $slug . ')')) continue;
                     $sides->{$side} = 'var:preset|spacing|' . $slug;
                     ++$d->bound;
@@ -436,7 +436,7 @@ final class PresetBlockBinding
                 $padding = new \stdClass();
                 foreach (PresetValues::SPACING_SIDES as $side) {
                     $property = 'padding-' . $side;
-                    $slug = $this->values->presetSlug('spacing', null, $observed[$property] ?? null);
+                    $slug = $this->values->matchBindingPresetSlug('spacing', null, $observed[$property] ?? null);
                     if (null === $slug || array() !== array_filter($d->declarations, static fn(array $declaration): bool => str_starts_with($declaration[0], 'padding')) || !$this->cascade->safe($property, $tokens, array(), true, true)) continue;
                     $padding->{$side} = 'var:preset|spacing|' . $slug;
                 }
@@ -452,7 +452,7 @@ final class PresetBlockBinding
         }
         $gap = $style->spacing->blockGap ?? null;
         if (!$isLink && is_string($gap) && !str_starts_with($gap, 'var:')) {
-            $slug = $this->values->presetSlug('spacing', $gap, null);
+            $slug = $this->values->matchBindingPresetSlug('spacing', $gap, null);
             if (null !== $slug && $this->cascade->safe('gap', $tokens, array(), true)) {
                 $style->spacing->blockGap = 'var:preset|spacing|' . $slug;
                 ++$d->bound;
@@ -548,7 +548,7 @@ final class PresetBlockBinding
                 foreach ($properties[$candidate] ?? array() as $value) {
                     // The same resolver and token lookup as bindStylesheet():
                     // only a rule that will read this exact preset is evidence.
-                    if ($this->values->slug('color', $this->values->resolve($value)) !== $slug) return false;
+                    if ($this->values->matchValuePresetSlug('color', $this->values->resolve($value)) !== $slug) return false;
                     $throughClass = true;
                 }
             }
@@ -628,7 +628,7 @@ final class PresetBlockBinding
         $overridden = array();
         foreach ($devices as $deviceStyle) {
             if (!is_string($deviceStyle)) continue;
-            $device = array_column(PresetValues::declarations($deviceStyle), 1, 0);
+            $device = array_column(PresetValues::declarationPairs($deviceStyle), 1, 0);
             foreach (array_keys($base + $device) as $property) {
                 if (($base[$property] ?? null) !== ($device[$property] ?? null)) $overridden[$property] = true;
             }
