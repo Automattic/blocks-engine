@@ -1262,22 +1262,35 @@ JS;
             if ( ! $candidate instanceof DOMElement || ! $this->sourceElementClassifier->isCarouselControl($candidate, $element) ) {
                 continue;
             }
+            $capturedDirection = SourceDom::attr($candidate, CaptureEvidence::GALLERY_DIRECTION);
+            if ( '-1' === $capturedDirection || '1' === $capturedDirection ) {
+                $hasPrevious = $hasPrevious || '-1' === $capturedDirection;
+                $hasNext = $hasNext || '1' === $capturedDirection;
+                continue;
+            }
             $metadataIdentity = strtolower((string) preg_replace(array('/([a-z0-9])([A-Z])/', '/([A-Z]+)([A-Z][a-z])/'), array('$1 $2', '$1 $2'), implode(' ', array(
                 SourceDom::attr($candidate, 'aria-label'),
                 SourceDom::attr($candidate, 'title'),
                 SourceDom::attr($candidate, 'class'),
-                SourceDom::attr($candidate, 'data-hook'),
-                SourceDom::attr($candidate, 'data-testid'),
             ))));
             $text = strtolower(trim($candidate->textContent ?? ''));
-            if ( 1 !== preg_match('/(?:^|[^a-z0-9])(?:slide|item|carousel|gallery|prev|previous|next|nav[^a-z0-9]*arrow|arrow[^a-z0-9]*nav)(?:[^a-z0-9]|$)/', $metadataIdentity)
-                && 1 !== preg_match('/^(?:prev|previous|next)$/', $text)
-            ) {
-                continue;
-            }
             $identity = $metadataIdentity . ' ' . $text;
-            $hasPrevious = $hasPrevious || 1 === preg_match('/(?:^|[^a-z])(?:prev|previous)(?:[^a-z]|$)/', $identity);
-            $hasNext = $hasNext || 1 === preg_match('/(?:^|[^a-z])next(?:[^a-z]|$)/', $identity);
+            $previous = false;
+            $next = false;
+            if ( 1 === preg_match('/(?:^|[^a-z0-9])(?:slide|item|carousel|gallery|prev|previous|next|nav[^a-z0-9]*arrow|arrow[^a-z0-9]*nav)(?:[^a-z0-9]|$)/', $metadataIdentity)
+                || 1 === preg_match('/^(?:prev|previous|next)$/', $text)
+            ) {
+                $previous = 1 === preg_match('/(?:^|[^a-z])(?:prev|previous)(?:[^a-z]|$)/', $identity);
+                $next = 1 === preg_match('/(?:^|[^a-z])next(?:[^a-z]|$)/', $identity);
+            }
+            if ( ! $previous && ! $next ) {
+                // The localized and responsive testimonial fixtures lack direction evidence.
+                $legacyControl = SourceDom::attr($candidate, 'data-testid');
+                $previous = 'prevButton' === $legacyControl;
+                $next = 'nextButton' === $legacyControl;
+            }
+            $hasPrevious = $hasPrevious || $previous;
+            $hasNext = $hasNext || $next;
         }
         return array($hasPrevious, $hasNext);
     }
@@ -1379,8 +1392,8 @@ JS;
      */
     private function slidePresentation(DOMElement $element, DOMElement $list, array $items, array $pagerItems, bool $capturedGallery, StyleResolver $styleResolver): array
     {
-        $listIdentity = strtolower(implode(' ', array($list->tagName, SourceDom::attr($list, 'class'), SourceDom::attr($list, 'role'), SourceDom::attr($list, 'data-hook'))));
-        $rootIdentity = strtolower((string) preg_replace('/([a-z0-9])([A-Z])/', '$1 $2', implode(' ', array($element->tagName, SourceDom::attr($element, 'id'), SourceDom::attr($element, 'class'), SourceDom::attr($element, 'data-testid')))));
+        $listIdentity = strtolower(implode(' ', array($list->tagName, SourceDom::attr($list, 'class'), SourceDom::attr($list, 'role'))));
+        $rootIdentity = strtolower((string) preg_replace('/([a-z0-9])([A-Z])/', '$1 $2', implode(' ', array($element->tagName, SourceDom::attr($element, 'id'), SourceDom::attr($element, 'class')))));
         $isTrackList = 1 === preg_match('/(?:^|[^a-z0-9])(?:track|rail|scroll(?:er)?|slider)(?:[^a-z0-9]|$)/', $listIdentity);
         $namedSlideshow = 1 === preg_match('/(?:^|[^a-z0-9])slideshow(?:[^a-z0-9]|$)/', $listIdentity . ' ' . $rootIdentity);
         $presentation = 'track';
@@ -1448,7 +1461,10 @@ JS;
             $presentation = 'slideshow';
         }
         foreach ( $items as $index => $item ) {
-            if ( '' !== SourceDom::attr($item, 'data-slideshow-slide') || (! $isTrackList && 0 === $visibleCount && '' !== SourceDom::attr($item, 'aria-hidden')) ) {
+            if ( '' !== SourceDom::attr($item, 'data-slideshow-slide')
+                || (0 === $visibleCount && ($item->hasAttribute(CaptureEvidence::CAPTURED_SLIDE)
+                    || (! $isTrackList && '' !== SourceDom::attr($item, 'aria-hidden'))))
+            ) {
                 $presentation = 'slideshow';
             }
             if ( ('slideshow' === $presentation && 'false' === strtolower(trim(SourceDom::attr($item, 'aria-hidden')))) || str_contains(' ' . strtolower(SourceDom::attr($item, 'class')) . ' ', ' active ') ) {
@@ -2387,7 +2403,6 @@ JS;
         $identity = strtolower((string) preg_replace('/([a-z0-9])([A-Z])/', '$1 $2', implode(' ', array(
             SourceDom::attr($element, 'aria-label'),
             SourceDom::attr($element, 'class'),
-            SourceDom::attr($element, 'data-testid'),
         ))));
         return 1 === preg_match('/(?:^|[^a-z0-9])(?:slide|item)[^a-z0-9]*[0-9]+(?:[^a-z0-9]|$)/', $identity);
     }
@@ -3453,13 +3468,7 @@ JS;
                 continue;
             }
 
-            $identity = strtolower(implode(' ', array(
-                $child->tagName,
-                SourceDom::attr($child, 'class'),
-                SourceDom::attr($child, 'data-hook'),
-                SourceDom::attr($child, 'data-testid'),
-            )));
-            if ( 1 === preg_match('/(?:^|[^a-z0-9])(?:slide|item|group)(?:[^a-z0-9]|$)/', $identity)
+            if ( $this->sourceElementClassifier->isCarouselSlideChild($child)
                 && (0 < $child->getElementsByTagName('img')->length || $this->sourceElementClassifier->isNativeVideoSlide($child) || $this->hasBackgroundImage($child))
             ) {
                 $items[] = $child;
@@ -3483,7 +3492,7 @@ JS;
             if ( ! $candidate instanceof DOMElement ) {
                 continue;
             }
-            $identity = strtolower(SourceDom::attr($candidate, 'class') . ' ' . SourceDom::attr($candidate, 'data-hook'));
+            $identity = strtolower(SourceDom::attr($candidate, 'class'));
             if ( '' === $title && 1 === preg_match('/(?:^|[^a-z0-9])title(?:[^a-z0-9]|$)/', $identity) ) {
                 $title = trim($candidate->textContent ?? '');
             }

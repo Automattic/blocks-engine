@@ -544,11 +544,10 @@ final class NavigationStyleProjector
      * Restate an authored id target on the deterministic anchor class.
      *
      * The editor replaces a block wrapper's id with its own client id, so a
-     * rule that addresses a component by id matches nothing there. Mesh
-     * builders write those rules with `[id="…"]` at least as often as with
-     * `#…` — on a Wix export every child placement is the attribute spelling —
-     * so projecting only the `#` form left the container a grid while its
-     * children lost `grid-area` and stacked in source order.
+     * rule that addresses a component by id matches nothing there. A mesh
+     * grid can address every child placement with `[id="…"]` instead of `#…`.
+     * Projecting only the `#` form leaves the container a grid while its
+     * children lose `grid-area` and stack in source order.
      *
      * A `#…` target also carries id specificity, and a bare class does not, so
      * the restated rule loses to any author rule with more classes than it —
@@ -1605,9 +1604,9 @@ final class NavigationStyleProjector
      * The source `<li>` whose collapsed chain a navigation anchor's classes
      * land on.
      *
-     * A mesh menu nests its anchor inside wrapper elements — Wix's stylable
-     * menu renders `li > div > a` — and the collapse hoists every chain
-     * element's classes onto the one rendered item. The anchor's own class is
+     * A mesh menu can nest its anchor inside wrapper elements (`li > div > a`).
+     * The collapse hoists every chain element's classes onto the one rendered
+     * item. The anchor's own class is
      * among them, so the item reset is needed exactly as it is for a direct
      * `li > a`; requiring a direct parent left the second box in place for
      * every mesh menu.

@@ -183,7 +183,10 @@ final class CaptureEvidence
     /** Listbox binding key on the captured option panel; equals its trigger's key. */
     public const LISTBOX_PANEL = 'data-blocks-engine-capture-listbox-panel';
 
-    // Galleries.
+    // Slideshows and galleries.
+
+    /** Index of an observed slideshow slide. */
+    public const CAPTURED_SLIDE = 'data-blocks-engine-capture-captured-slide';
 
     /** Presence marks a captured gallery root. */
     public const GALLERY = 'data-blocks-engine-capture-gallery';

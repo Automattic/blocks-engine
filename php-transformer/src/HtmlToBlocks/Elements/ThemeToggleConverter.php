@@ -339,7 +339,7 @@ final class ThemeToggleConverter implements ElementConverter
     /** @return array<string, mixed>|null */
     public function block(DOMElement $element): ?array
     {
-        $identity = strtolower(trim(SourceDom::attr($element, 'class') . ' ' . SourceDom::attr($element, 'data-testid')));
+        $identity = strtolower(trim(SourceDom::attr($element, 'class')));
         $combinedCss = $this->session->authorStyleAnalysis()->combinedCss();
         if ( 1 !== preg_match('/(?:^|[^a-z0-9])theme[-_ ]?toggle(?:[^a-z0-9]|$)/', $identity)
             || 'toggle theme' !== strtolower(trim(SourceDom::attr($element, 'aria-label')))

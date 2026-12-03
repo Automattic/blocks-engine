@@ -43,6 +43,11 @@ $ambiguous = (new HtmlTransformer())->transform('<html class="dark"><body><butto
 $assert('custom/theme-toggle' !== ($ambiguous['blocks'][0]['blockName'] ?? null), 'a selector-identical button with an unrecognized single icon remains a core button rather than inventing a theme action');
 $ordinary = (new HtmlTransformer())->transform('<html class="dark"><body><button aria-label="Toggle theme">Light Mode</button></body></html>', array('static_css' => $css))->toArray();
 $assert('custom/theme-toggle' !== ($ordinary['blocks'][0]['blockName'] ?? null), 'ordinary accessible buttons remain on core/button lowering');
+$testIdOnly = (new HtmlTransformer())->transform(
+    str_replace('class="theme-toggle-btn"', 'data-testid="theme-toggle-btn"', $source),
+    array('static_css' => $css)
+)->toArray();
+$assert('custom/theme-toggle' !== ($testIdOnly['blocks'][0]['blockName'] ?? null), 'a test ID cannot supply the button identity for theme-toggle promotion');
 $lightRootSource = str_replace(array('<html class="dark"', 'Light Mode'), array('<html class="light"', 'Dark Mode'), $source);
 $lightRoot = (new HtmlTransformer())->transform($lightRootSource, array('static_css' => $css))->toArray();
 $assert('light' === ($lightRoot['blocks'][0]['attrs']['defaultTheme'] ?? null) && 'Light Mode' === ($lightRoot['blocks'][0]['attrs']['lightLabel'] ?? null) && str_contains((string) ($lightRoot['serialized_blocks'] ?? ''), '>Dark Mode</span>'), 'the default theme and its current action label are read from the captured root class rather than forced dark');

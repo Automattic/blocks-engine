@@ -59,7 +59,7 @@ final class SvgDefinitionClips
         if (!SourceDom::isDefinitionsOnlySvg($svg)) {
             return array();
         }
-        // A stylesheet-positioned carrier (Squarespace's section dividers) takes
+        // A stylesheet-positioned carrier for a section divider takes
         // no space at any size, so dropping it is exact while it is never hidden:
         // browsers ignore clips inside a display:none SVG.
         $positioned = !$inert && null !== $styles

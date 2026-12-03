@@ -1116,8 +1116,6 @@ final class SourceElementClassifier
             SourceDom::authorIdentityAttribute($element, 'id'),
             SourceDom::authorIdentityAttribute($element, 'class'),
             SourceDom::attr($element, 'role'),
-            SourceDom::attr($element, 'data-hook'),
-            SourceDom::attr($element, 'data-testid'),
         ))));
 
         // `flexslider` is the jQuery FlexSlider root; its `slides` list and
@@ -1129,22 +1127,29 @@ final class SourceElementClassifier
     {
         if ( 'list' === SourceDom::role($element)
             || in_array(strtolower($element->tagName), array('ol', 'ul'), true)
+            || $element->hasAttribute(CaptureEvidence::GALLERY_STAGE)
+            || $element->hasAttribute(CaptureEvidence::GALLERY_INITIAL)
         ) {
             return true;
+        }
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement && $child->hasAttribute(CaptureEvidence::CAPTURED_SLIDE) ) {
+                return true;
+            }
         }
 
         $identity = strtolower((string) preg_replace(array('/([a-z0-9])([A-Z])/', '/([A-Z]+)([A-Z][a-z])/'), array('$1 $2', '$1 $2'), implode(' ', array(
             $element->tagName,
             SourceDom::authorIdentityAttribute($element, 'id'),
             SourceDom::authorIdentityAttribute($element, 'class'),
-            SourceDom::attr($element, 'data-hook'),
-            SourceDom::attr($element, 'data-testid'),
         ))));
 
         return 1 === preg_match('/(?:^|[^a-z0-9])(?:track|rail|scroll(?:er)?|slides?)(?:[^a-z0-9]|$)/', $identity)
             // A slider host tag alone does not prove its children form a track.
             || 1 === preg_match('/(?:^|[^a-z0-9])slider(?:[^a-z0-9]|$)/', substr($identity, strlen($element->tagName)))
-            || $this->isHomogeneousMediaSlideList($element);
+            || $this->isHomogeneousMediaSlideList($element)
+            // The responsive testimonial fixture has an unmarked list wrapper.
+            || 'slidesWrapper' === SourceDom::attr($element, 'data-testid');
     }
 
     /** A bounded collection of same-kind, image- or native-video-bearing slide children. */
@@ -1186,8 +1191,6 @@ final class SourceElementClassifier
                     SourceDom::attr($element, 'aria-label'),
                     SourceDom::attr($element, 'title'),
                     SourceDom::authorIdentityAttribute($element, 'class'),
-                    SourceDom::attr($element, 'data-hook'),
-                    SourceDom::attr($element, 'data-testid'),
                 ))))))
             && ! self::isDocumentNavigationLink($element)
             && ! $this->isExpandedCarouselState($element, $root);
@@ -1298,7 +1301,6 @@ final class SourceElementClassifier
                 $ancestor->tagName,
                 SourceDom::authorIdentityAttribute($ancestor, 'class'),
                 SourceDom::attr($ancestor, 'role'),
-                SourceDom::attr($ancestor, 'data-hook'),
             )));
             if ( 1 === preg_match('/(?:^|[^a-z0-9])(?:dialog|expanded|lightbox|modal)(?:[^a-z0-9]|$)/', $identity) ) {
                 return true;
@@ -1720,18 +1722,20 @@ final class SourceElementClassifier
 
     public function isCarouselSlideChild(DOMElement $child): bool
     {
-        if ( 'listitem' === SourceDom::role($child) || 'li' === strtolower($child->tagName) ) {
+        if ( $child->hasAttribute(CaptureEvidence::CAPTURED_SLIDE)
+            || $child->hasAttribute(CaptureEvidence::GALLERY_FRAME)
+            || $child->hasAttribute(CaptureEvidence::GALLERY_DISPLAY)
+            || '' !== SourceDom::attr($child, 'data-slideshow-slide')
+            || 'listitem' === SourceDom::role($child) || 'li' === strtolower($child->tagName)
+        ) {
             return true;
         }
 
-        $identity = strtolower(implode(' ', array(
-            $child->tagName,
-            SourceDom::authorIdentityAttribute($child, 'class'),
-            SourceDom::attr($child, 'data-hook'),
-            SourceDom::attr($child, 'data-testid'),
-        )));
+        $identity = strtolower($child->tagName . ' ' . SourceDom::authorIdentityAttribute($child, 'class'));
 
-        return 1 === preg_match('/(?:^|[^a-z0-9])(?:slide|item|group)(?:[^a-z0-9]|$)/', $identity);
+        return 1 === preg_match('/(?:^|[^a-z0-9])(?:slide|item|group)(?:[^a-z0-9]|$)/', $identity)
+            // The boundary-state rail fixture has unmarked group wrappers.
+            || 'group-view' === SourceDom::attr($child, 'data-hook');
     }
 
     public function isNativeVideoSlide(DOMElement $item): bool

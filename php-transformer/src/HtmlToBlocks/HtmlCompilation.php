@@ -1921,9 +1921,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
      * the hook keeps its own Group.
      *
      * A hook stays in the source DOM only so author selectors that key on its
-     * data attributes (for example Wix's
-     * `[data-interact-key="…"] :is(.image):is(#comp)`) still match during
-     * selector preparation. Projection then binds those rules through the
+     * data attributes, such as `[data-interact-key="…"] :is(.image):is(#comp)`,
+     * still match during selector preparation. Projection binds those rules through the
      * matched descendant, never through the hook's block, because the block
      * wrapper drops the data attribute. A hook that is boxless with its styles
      * prepared and wraps exactly one element has no box or rule of its own to

@@ -756,7 +756,7 @@ final class AuthorStyleRuleProjector
             return false;
         }
 
-        // Wix/Squarespace-style page builders commonly gate `display` behind a
+        // Author styles can gate `display` behind a
         // `var(--token, var(--fallback-token))` indirection (an author-facing
         // override hook that resolves to a literal keyword like `grid` once
         // its own custom property is declared on the very same rule). Resolve

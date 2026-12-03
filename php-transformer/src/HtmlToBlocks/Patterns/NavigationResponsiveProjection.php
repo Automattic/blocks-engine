@@ -595,7 +595,7 @@ final class NavigationResponsiveProjection
      * Whether the source list lays out its items as a horizontal row.
      *
      * A `ul`/`ol` holds its items as `li`s. A landmark without a list (a
-     * `<nav>` of `<div>` items, as Squarespace chrome renders) holds them as
+     * `<nav>` of `<div>` items) holds them as
      * its direct element children, which form the same inline row when each
      * is inline or inline-block.
      */

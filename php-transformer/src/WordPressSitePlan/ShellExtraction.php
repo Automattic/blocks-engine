@@ -1597,7 +1597,7 @@ final class ShellExtraction
      * Fold runtime-bound chrome that leads the shared header into the header
      * part.
      *
-     * A wrapper such as Squarespace's `#siteWrapper` holds, in order, a
+     * A site wrapper can hold, in order, a
      * floating cart, the header, `main` and the footer. Everything before the
      * header becomes the template frame opening, where no runtime binding can
      * anchor, so a bound cart link there kept the whole frame (and both shell

@@ -202,10 +202,9 @@ final class Runtime
         // whole group — say the block emits these itself rather than that it
         // has no colour or border. Dropping them left the button's fill to the
         // theme's `styles.elements.button`, because the authored class is
-        // consumed into block attributes and the carrier is the only thing
-        // left holding the value, which is exactly the coupling
-        // Automattic/static-site-importer#1649 asks us to loosen. The carrier
-        // fallback must not duplicate those link-owned values.
+        // consumed into block attributes, leaving only the carrier to hold
+        // the authored value. Keep these values on the link and do not
+        // duplicate them in the carrier fallback.
         $this->filterStyleGroup($style, $fallback, $supports, 'color', array( 'text' => 'text', 'background' => 'background', 'gradient' => 'gradients' ), true, 'core/button' === $blockName);
         $this->filterBorder($style, $fallback, $supports, 'core/button' === $blockName);
         if ( isset($style['shadow']) && ! $this->supportsFeature($supports, 'shadow', 'shadow') ) { $fallback['shadow'] = $style['shadow']; unset($style['shadow']); }
