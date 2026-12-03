@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ClassPublisher;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\InlineSvgImageRuntime;
@@ -99,13 +100,17 @@ foreach (array_keys($classTokens($publishedContent)) as $token) {
 preg_match_all('/\.(-?[A-Za-z_][A-Za-z0-9_-]*)/', (string) preg_replace('/\{[^{}]*\}/', '{}', $publishedCss), $selectorClasses);
 foreach ($selectorClasses[1] as $class) $assert(1 !== preg_match('/(?:^|-)[a-f0-9]{8,}(?:-|$)/', $class), 'Shipped CSS selects no digest class: ' . $class);
 
-// Every renamed class is theme-namespaced, and every one content carries is
-// still selected by what the theme delivers.
+// Published class hooks are theme-namespaced; specificity shims are only
+// used in selectors. Anything carried by markup is still selected.
 $delivered = $publishedCss . "\n" . $bootstrap($published);
 $carried = $classTokens($publishedContent);
 foreach ($map as $engine => $name) {
     $assert(1 === preg_match($engineIdent, $engine), 'The map is keyed by engine classes.');
-    $assert(str_starts_with($name, 'acme-') && 1 !== preg_match('/[a-f0-9]{8,}/', $name), 'A published name is theme-namespaced and readable: ' . $name);
+    if (EngineMarker::isSpecificityShim($engine)) {
+        $assert(!isset($carried[$name]), 'A specificity shim is not a markup hook: ' . $name);
+        continue;
+    }
+    $assert(str_starts_with($name, 'acme-') && 1 !== preg_match('/[a-f0-9]{8,}/', $name), 'A published class hook is theme-namespaced and readable: ' . $name);
     if (isset($carried[$name])) $assert(1 === preg_match('/\.' . preg_quote($name, '/') . '(?![A-Za-z0-9_-])/', $delivered), 'Delivered CSS still selects ' . $name . '.');
 }
 $assert(isset($carried['hero']) && in_array('acme-paragraph', $map, true), 'Source classes stay and engine classes are named from their evidence.');
