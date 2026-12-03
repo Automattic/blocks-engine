@@ -61,4 +61,8 @@ foreach (array(
     }
 }
 
+$mixed = '.utility\\,name,:where(.carrier):not(.be-c-0)';
+$assert($mixed === CssSpecificityShimCompactor::selectorList($mixed), 'Keep mixed selector lists unchanged in shared CSS');
+$assert('.utility\\,name,.carrier' === CssSpecificityShimCompactor::selectorList($mixed, mixedArms: true), 'Compact readable neighbors in a route copy without changing the escaped arm');
+
 echo "specificity-shim-compaction: ok\n";
