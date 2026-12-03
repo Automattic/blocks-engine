@@ -229,6 +229,13 @@ final class NavigationPattern implements PatternRecognizerInterface
             return $this->menuRowBesideControls($element, $context, $presentationAttributes, $innerHtml, $createBlock, $navigationContext);
         }
 
+        // Captured dialog chrome can contribute an HTML block to a real menu,
+        // but is not a menu on its own. Leave the landmark and its dialog to
+        // normal element conversion rather than emitting a navigation without items.
+        if ( array() === array_filter($links, static fn (array $block): bool => 'core/html' !== ($block['blockName'] ?? '')) ) {
+            return null;
+        }
+
         $label = $this->discovery->directSectionLabel($element);
         $listSource = null === $navigationContext->toggleSuppressor()
             ? $this->discovery->navigationListSource($element)
