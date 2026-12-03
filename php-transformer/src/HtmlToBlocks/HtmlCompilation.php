@@ -1950,7 +1950,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         if ( true === $this->chromeJournal?->covers($element) ) {
             return $this->chromeJournal->convert($element, $fallbacks, fn (array &$fallbacks): ?array => $this->convertElement($element, $fallbacks, $captureUnsupported));
         }
-        $hookChild = $this->boxlessWrapperHookChild($element);
+        $interactionHost = $element->hasAttribute(CaptureEvidence::INTERACTION_HOST);
+        $hookChild = $interactionHost ? null : $this->boxlessWrapperHookChild($element);
         if ( null !== $hookChild ) {
             return $this->convertElement($hookChild, $fallbacks, $captureUnsupported);
         }
@@ -1970,7 +1971,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // Unlike transparent flattening, this path retains the host and child
         // boundaries, so descendant motion structure does not make it unsafe.
         if ( str_contains($tagName, '-') && $this->runtimeIslands->isSafeTransparentCustomElement($element, true)
-            && ( in_array($element, $this->retainedCustomWrapperHooks, true)
+            && ( $interactionHost || in_array($element, $this->retainedCustomWrapperHooks, true)
                 || 'contents' === strtolower(trim((string) ($this->styleResolver->structuralPresentationDeclarations($element)['display'] ?? ''))) )
         ) {
             $block = $this->createBlock('core/group', $this->styleResolver->presentationAttributes($element), $this->convertChildren($element, $fallbacks, $captureUnsupported), $element);
@@ -1980,7 +1981,19 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
 
         $outcome = $this->elementConverters->convert($element, $tagName, $fallbacks, $captureUnsupported);
         if ( $outcome->handled ) {
-            return $outcome->block;
+            $block = $outcome->block;
+            // A folded flow wrapper can return its child's Group directly,
+            // bypassing materialization of the source host itself.
+            if ($interactionHost && 'core/group' === ($block['blockName'] ?? null)) {
+                $hooks = \Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute::interactionAttributes($element) ?? array();
+                $attrs = $block['attrs'];
+                $carried = $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] ?? array();
+                if (array_diff_key($hooks, $carried) !== array()) {
+                    $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] = $carried + $hooks;
+                    $block = $this->blockFactory->rebuild($block, $attrs);
+                }
+            }
+            return $block;
         }
 
         // Last disposition before the unsupported gate: a custom element whose

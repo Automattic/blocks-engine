@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\DocumentVariantIds;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\RenderEquivalentMarkup;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 
@@ -37,19 +38,90 @@ final class ChromeIdentity
                 $references[ltrim($value, '#')] = true;
             }
         }
-        $markup = preg_replace_callback('/("(?:anchor|id)"\s*:\s*"|\sid\s*=\s*[\'\"])(yui_\d+_[\w-]+)([\'\"])/', static fn(array $match): string => isset($references[$match[2]]) ? $match[0] : $match[1] . $match[3], $markup) ?? $markup;
+        return self::runtimeStateIdentity($markup, $references);
+    }
+
+    /** Normalize the observation on its own element or block, never on its peers. */
+    private static function runtimeStateIdentity(string $markup, ?array $references = null): string
+    {
+        $attribute = CaptureEvidence::RUNTIME_STATE_CLASSES;
+        $hasEvidence = str_contains($markup, $attribute);
+        if (!$hasEvidence && null === $references) return $markup;
+        $pieces = $hasEvidence
+            ? preg_split('/(<!--.*?-->|<[a-zA-Z](?:[^<>"\']++|"[^"]*"|\'[^\']*\')*>)/s', $markup, -1, PREG_SPLIT_DELIM_CAPTURE) ?: array($markup)
+            : array($markup);
         $suffix = (string) DocumentVariantIds::suffixForClass(CaptureEvidence::MOBILE_DOCUMENT_CLASS);
         // Block attribute JSON escapes hyphens; rendered HTML keeps them literal.
-        $markup = str_replace(str_replace('--', '\\u002d\\u002d', $suffix), $suffix, $markup);
-        $markup = preg_replace('/' . preg_quote($suffix, '/') . '\b/', '', $markup) ?? $markup;
-        $markup = preg_replace_callback('/("(?:className|class)"\s*:\s*"|\bclass=")([^"]*)"/', static function (array $match): string {
-            $classes = array_values(array_filter(preg_split('/\s+/', trim($match[2])) ?: array(), static fn(string $class): bool => !str_starts_with($class, EngineMarker::EDITOR_ANCHOR_PREFIX)));
-            // Squarespace toggles this state after measuring the slide layer.
-            if (in_array('sqs-slide-layer-content', $classes, true)) $classes = array_values(array_diff($classes, array('scroll')));
-            sort($classes, SORT_STRING);
-            return $match[1] . implode(' ', $classes) . '"';
-        }, $markup) ?? $markup;
-        return $markup;
+        $withoutDeviceSuffix = static fn (string $piece): string => preg_replace('/' . preg_quote($suffix, '/') . '\b/', '', str_replace(str_replace('--', '\\u002d\\u002d', $suffix), $suffix, $piece)) ?? $piece;
+        $blockState = null;
+        foreach ($pieces as &$piece) {
+            if (str_starts_with($piece, '<!--') && str_contains($piece, 'wp:')) $blockState = null;
+            if (str_contains($piece, $attribute) || null !== $blockState) {
+                if (preg_match('/^<!--\s*wp:(\S+)\s+(\{.*\})\s*(\/?)-->$/s', $piece, $block)) {
+                    $attrs = json_decode($block[2], true);
+                    if (is_array($attrs) && self::stripRuntimeStateFromBlock($attrs, $blockState)) {
+                        if ('/' === $block[3]) $blockState = null;
+                        if (null !== $references && isset($attrs['className']) && is_string($attrs['className'])) $attrs['className'] = self::documentClassIdentity($attrs['className'], false);
+                        $encoded = BlockAttributes::encode($attrs);
+                        $piece = '<!-- wp:' . $block[1] . ('' === $encoded ? '' : ' ' . $encoded) . ' ' . ($block[3] ? '/' : '') . '-->';
+                        if (null !== $references) $piece = $withoutDeviceSuffix($piece);
+                        continue;
+                    }
+                } elseif (preg_match('/^<([a-zA-Z][^\s\/>]*)/', $piece, $tag)) {
+                    $attrs = HtmlTagScanner::attributes($piece);
+                    if (is_string($blockState)) $attrs[$attribute] ??= $blockState;
+                    $blockState = null;
+                    if (isset($attrs[$attribute])) {
+                        self::stripRuntimeStateFromBlock($attrs);
+                        if (null !== $references && isset($attrs['class'])) {
+                            $attrs['class'] = self::documentClassIdentity($attrs['class'], false);
+                        }
+                        $piece = '<' . $tag[1] . HtmlSerialization::attributes($attrs, array_keys($attrs)) . (str_ends_with($piece, '/>') ? '/>' : '>');
+                        if (null !== $references) $piece = $withoutDeviceSuffix($piece);
+                        continue;
+                    }
+                }
+            }
+            if (null === $references) continue;
+            $piece = preg_replace_callback('/("(?:anchor|id)"\s*:\s*"|\sid\s*=\s*[\'\"])(yui_\d+_[\w-]+)([\'\"])/', static fn(array $match): string => isset($references[$match[2]]) ? $match[0] : $match[1] . $match[3], $piece) ?? $piece;
+            $piece = $withoutDeviceSuffix($piece);
+            $piece = preg_replace_callback('/("(?:className|class)"\s*:\s*"|\bclass=")([^"]*)"/', static fn(array $match): string => $match[1] . self::documentClassIdentity($match[2], true) . '"', $piece) ?? $piece;
+        }
+        return implode('', $pieces);
+    }
+
+    private static function documentClassIdentity(string $value, bool $legacy): string
+    {
+        $classes = array_filter(preg_split('/\s+/', trim($value)) ?: array(), static fn(string $class): bool => !str_starts_with($class, EngineMarker::EDITOR_ANCHOR_PREFIX));
+        if ($legacy && in_array('sqs-slide-layer-content', $classes, true)) $classes = array_diff($classes, array('scroll'));
+        sort($classes, SORT_STRING);
+        return implode(' ', $classes);
+    }
+
+    /** Remove capture evidence and its listed tokens from serialized attribute maps. */
+    private static function stripRuntimeStateFromBlock(array &$attrs, ?string &$blockState = null): bool
+    {
+        $name = CaptureEvidence::RUNTIME_STATE_CLASSES;
+        $state = $attrs[$name] ?? $attrs['metadata']['blocksEngineRuntimeAttributes'][$name] ?? null;
+        $changed = is_string($state);
+        if ($changed) {
+            $blockState = $state;
+            unset($attrs[$name], $attrs['metadata']['blocksEngineRuntimeAttributes'][$name]);
+            foreach (array('class', 'className') as $key) {
+                if (!is_string($attrs[$key] ?? null)) continue;
+                $classes = array_diff(
+                    preg_split('/[\t\n\f\r ]+/', $attrs[$key], -1, PREG_SPLIT_NO_EMPTY) ?: array(),
+                    preg_split('/[\t\n\f\r ]+/', $state, -1, PREG_SPLIT_NO_EMPTY) ?: array()
+                );
+                if (array() === $classes) unset($attrs[$key]); else $attrs[$key] = implode(' ', $classes);
+            }
+            if (array() === ($attrs['metadata']['blocksEngineRuntimeAttributes'] ?? null)) unset($attrs['metadata']['blocksEngineRuntimeAttributes']);
+            if (array() === ($attrs['metadata'] ?? null)) unset($attrs['metadata']);
+        }
+        foreach ($attrs as &$value) {
+            if (is_array($value)) $changed = self::stripRuntimeStateFromBlock($value) || $changed;
+        }
+        return $changed;
     }
 
     /**
@@ -102,6 +174,7 @@ final class ChromeIdentity
 
     public static function markup(string $markup): string
     {
+        $markup = self::runtimeStateIdentity($markup);
         $markup = self::dialogPanelStateIdentity($markup);
         $markup = self::nativeWrapperEncoding($markup);
         // Emission-only landmark transport must not prevent producer/capture matching.

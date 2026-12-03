@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontFamily;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
@@ -57,6 +58,21 @@ final class SvgMaterializer implements SvgElementMaterializer
         return null === $attrs ? null : array('src' => $path, 'alt' => $attrs['alt'] ?? '');
     }
 
+    private function hasInteractionHost(DOMElement $element): bool
+    {
+        $legacyHosts = array();
+        for ($host = $element->parentNode; $host instanceof DOMElement; $host = $host->parentNode) {
+            if ($host->hasAttribute(CaptureEvidence::INTERACTION_HOST)) return true;
+            if (str_contains($host->tagName, '-')) $legacyHosts[] = $host;
+        }
+        foreach ($legacyHosts as $host) {
+            foreach ($host->getElementsByTagName('*') as $descendant) {
+                if ($descendant instanceof DOMElement && $descendant->hasAttribute('data-motion-part')) return true;
+            }
+        }
+        return false;
+    }
+
     public function paintsNothing(DOMElement $element): bool
     {
         return (new SvgPaintEmptiness($this->styleResolver))->paintsNothing($element);
@@ -108,25 +124,18 @@ final class SvgMaterializer implements SvgElementMaterializer
 
         // Paint addressed through a retained interaction host must stay in
         // the page cascade, rather than being frozen in an isolated image.
-        for ( $host = $element->parentNode; $host instanceof DOMElement; $host = $host->parentNode ) {
-            if ( ! str_contains($host->tagName, '-') || 0 === $host->getElementsByTagName('*')->length ) {
-                continue;
+        if ($this->hasInteractionHost($element)) {
+            $image = $this->inlineSvgImageBlockFromMarkup($element, $this->materializeSanitizedSvgMarkup($html, $element));
+            if (null !== $image) {
+                // The attachment is Core's editable image. Keep its original
+                // document-context rendering only until that image is replaced.
+                $image['attrs']['metadata']['blocksEngineInlineSvg'] = array(
+                    'svg' => $this->restoreSvgCasing($html),
+                    'src' => $image['attrs']['url'],
+                );
+                return $image;
             }
-            foreach ( $host->getElementsByTagName('*') as $descendant ) {
-                if ( $descendant instanceof DOMElement && $descendant->hasAttribute('data-motion-part') ) {
-                    $image = $this->inlineSvgImageBlockFromMarkup($element, $this->materializeSanitizedSvgMarkup($html, $element));
-                    if (null !== $image) {
-                        // The attachment is Core's editable image. Keep its original
-                        // document-context rendering only until that image is replaced.
-                        $image['attrs']['metadata']['blocksEngineInlineSvg'] = array(
-                            'svg' => $this->restoreSvgCasing($html),
-                            'src' => $image['attrs']['url'],
-                        );
-                        return $image;
-                    }
-                    return $this->svgArtworkBlock($element, $this->restoreSvgCasing($html));
-                }
-            }
+            return $this->svgArtworkBlock($element, $this->restoreSvgCasing($html));
         }
 
         // Standalone images need intrinsic dimensions; inline artwork must
