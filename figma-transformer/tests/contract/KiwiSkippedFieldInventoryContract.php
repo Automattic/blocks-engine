@@ -263,11 +263,3 @@ function blocks_engine_figma_transformer_kiwi_inventory_message_fixture(): strin
         . blocks_engine_figma_transformer_wire_varint(0)
         . blocks_engine_figma_transformer_wire_varint(0);
 }
-
-function blocks_engine_figma_transformer_kiwi_inventory_format_guid(mixed $guid): ?string
-{
-    if ( ! is_array($guid) || ! isset($guid['sessionID'], $guid['localID']) ) {
-        return null;
-    }
-    return (string) $guid['sessionID'] . ':' . (string) $guid['localID'];
-}

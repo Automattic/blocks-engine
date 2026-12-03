@@ -2,6 +2,49 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/../../figma-transformer.php';
+require_once __DIR__ . '/../../scripts/figma-fixture-selection.php';
+require_once __DIR__ . '/SyntheticFigKiwiFixtureBuilder.php';
+
+/**
+ * Run each suite in its own scope so that fixture state cannot leak between suites.
+ *
+ * @param list<string> $failures
+ */
+function blocks_engine_figma_transformer_run_contract_suite(string $suitePath, array &$failures): void
+{
+    $assert = static function (bool $condition, string $message) use (&$failures): void {
+        if ( ! $condition ) {
+            $failures[] = $message;
+        }
+    };
+
+    $fileContent = static function (array $result, string $path): string {
+        return blocks_engine_figma_transformer_contract_file_content($result, $path);
+    };
+    $findVisualNode = static function (array $result, string $id): ?array {
+        return blocks_engine_figma_transformer_contract_find_visual_node($result, $id);
+    };
+
+    $artifactQualitySignalCodes = static function (array $result): array {
+        return blocks_engine_figma_transformer_contract_artifact_quality_signal_codes($result);
+    };
+    $artifactQualitySignal = static function (array $result, string $code): ?array {
+        return blocks_engine_figma_transformer_contract_artifact_quality_signal($result, $code);
+    };
+
+    $vectorCommandBlob = chr(1) . pack('g', 0.0) . pack('g', 0.0)
+        . chr(2) . pack('g', 10.0) . pack('g', 0.0)
+        . chr(2) . pack('g', 10.0) . pack('g', 10.0)
+        . chr(0);
+
+    $externalizedVectorPath = 'M 0.0000 0.0000' . str_repeat(' L 10.000001 10.000001', 12000) . ' Z';
+    $simpleRectNetworkPrefix = hex2bin('0400000004000000000000000000000000000000000000000000000000008043');
+    $simpleRectNetworkBlob = str_pad(false === $simpleRectNetworkPrefix ? '' : $simpleRectNetworkPrefix, 172, "\0");
+
+    require $suitePath;
+}
+
 /**
  * @param array<string, mixed> $scenegraph
  * @param array<string, mixed> $options
@@ -305,4 +348,85 @@ function blocks_engine_figma_transformer_contract_assert_tag_count(callable $ass
     libxml_clear_errors();
 
     $assert($expected === $dom->getElementsByTagName($tag)->length, $message);
+}
+
+function blocks_engine_figma_transformer_kiwi_chunk(string $payload): string
+{
+    return pack('V', strlen($payload)) . $payload;
+}
+
+function blocks_engine_figma_transformer_wire_varint(int $value): string
+{
+    $bytes = '';
+    do {
+        $byte = $value & 0x7f;
+        $value = intdiv($value, 128);
+        if ( $value > 0 ) {
+            $byte |= 0x80;
+        }
+        $bytes .= chr($byte);
+    } while ( $value > 0 );
+
+    return $bytes;
+}
+
+function blocks_engine_figma_transformer_wire_varint_signed(int $value): string
+{
+    return blocks_engine_figma_transformer_wire_varint($value < 0 ? ((~$value) << 1) | 1 : $value << 1);
+}
+
+function blocks_engine_figma_transformer_kiwi_string(string $value): string
+{
+    return $value . "\0";
+}
+
+function blocks_engine_figma_transformer_kiwi_schema_field(string $name, int $type, bool $isArray, int $value): string
+{
+    return blocks_engine_figma_transformer_kiwi_string($name)
+        . blocks_engine_figma_transformer_wire_varint_signed($type)
+        . chr($isArray ? 1 : 0)
+        . blocks_engine_figma_transformer_wire_varint($value);
+}
+
+/**
+ * Encode a float using Kiwi's varFloat format (the inverse of
+ * {@see FigKiwiByteReader::readVarFloat()}): rotate the IEEE-754 bits left by 9
+ * so the sign/exponent land in the low byte, and collapse exact 0.0 to one byte.
+ */
+function blocks_engine_figma_transformer_kiwi_varfloat(float $value): string
+{
+    $bits = unpack('V', pack('f', $value));
+    $raw = is_array($bits) ? (int) $bits[1] : 0;
+    if ( 0 === $raw ) {
+        return chr(0);
+    }
+
+    $rotated = ( ( $raw << 9 ) & 0xffffffff ) | ( ( $raw >> 23 ) & 0x1ff );
+    return pack('V', $rotated);
+}
+
+/**
+ * Encode a float in the Kiwi "compressed float" form that
+ * {@see FigKiwiByteReader::readVarFloat()} consumes: a single 0 byte for zero,
+ * otherwise the IEEE-754 bits rotated right by 23 and emitted little-endian.
+ */
+function blocks_engine_figma_transformer_kiwi_float(float $value): string
+{
+    if ( 0.0 === $value ) {
+        return chr(0);
+    }
+
+    $bits = unpack('V', pack('f', $value));
+    $ieee = is_array($bits) ? (int) $bits[1] : 0;
+    // Inverse of the decoder's rotate-left-by-23 so the round trip reproduces $value.
+    $rotated = ( ( $ieee << 9 ) & 0xffffffff ) | ( ( $ieee >> 23 ) & 0x1ff );
+    return pack('V', $rotated);
+}
+
+function blocks_engine_figma_transformer_kiwi_inventory_format_guid(mixed $guid): ?string
+{
+    if ( ! is_array($guid) || ! isset($guid['sessionID'], $guid['localID']) ) {
+        return null;
+    }
+    return (string) $guid['sessionID'] . ':' . (string) $guid['localID'];
 }
