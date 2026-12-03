@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CapturedPresentationAttributes;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMDocument;
 use DOMElement;
@@ -547,7 +548,12 @@ final class CapturedChoiceGroupProjector
         $walk = function (DOMElement $node, array $path) use (&$walk, &$snapshot): void {
             $key = implode('.', $path);
             $snapshot[$key] = array();
-            foreach ($node->attributes as $attribute) $snapshot[$key][strtolower($attribute->name)] = $attribute->value;
+            foreach ($node->attributes as $attribute) {
+                $name = strtolower($attribute->name);
+                if (CapturedPresentationAttributes::allowsChoice($name, $attribute->value)) {
+                    $snapshot[$key][$name] = $attribute->value;
+                }
+            }
             $elementIndex = 0;
             foreach ($node->childNodes as $child) {
                 if ($child instanceof DOMElement) $walk($child, array_merge($path, array($elementIndex++)));

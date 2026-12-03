@@ -182,6 +182,10 @@ See [Native control state](../native-control-state.md).
 | `data-blocks-engine-capture-native-control-state` | attribute | JSON, version 1 | Observed native control state facts. Never reaches output. |
 | `data-blocks-engine-capture-native-control-runtime` | attribute (flag) on `<script>` | ignored | The capture's native control helper. |
 
+Published choice bindings replay `class`, `style`, `hidden`, `aria-*`,
+non-engine `data-*`, and the control state attributes `disabled`, `checked`,
+`selected`, and `tabindex`. Values are strings to set or `null` to remove.
+
 ### Presentation and diagnostics
 
 | Name | Kind | Value | Meaning |
@@ -197,6 +201,9 @@ See [Native control state](../native-control-state.md).
 | `data-blocks-engine-capture-viewport-entrances` | attribute | presence | Marks the capture's own entrance activator `<script>`. It addresses entrance evidence, not source behavior, so runtime-selector analysis excludes it. |
 | `data-blocks-engine-capture-runtime-owner` | attribute | region id | On the root of a runtime-owned region: the id of its record in the `runtime-owned-regions` source evidence. The compiler hands that region to its site owner before form discovery and DOM conversion. |
 | `data-blocks-engine-capture-source-evidence` | attribute on JSON `<script>` | sidecar name | Names the inline capture evidence the script carries (`runtime-owned-regions`). |
+
+Viewport entrance poses replay `class`, `style`, `hidden`, `aria-*`, and
+non-engine `data-*` only. Both `before` and `after` must be strings or `null`.
 
 The optional `customProperties` field lists exact, case-sensitive CSS custom
 property names, including their leading `--` (for example,

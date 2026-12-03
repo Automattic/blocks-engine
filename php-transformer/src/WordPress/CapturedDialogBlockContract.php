@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPress;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CapturedPresentationAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorScript;
 
@@ -21,7 +22,7 @@ class CapturedDialogBlockContract
      * native dialog's own state and capture evidence, never a source binding.
      * Shared by the projector, the converter and the view script.
      */
-    public const ANCESTOR_ATTRIBUTE_PATTERN = '^(?:class|style|hidden|aria-[a-z0-9-]+|data-(?!blocks-engine-)[a-z0-9_.:-]+)$';
+    public const ANCESTOR_ATTRIBUTE_PATTERN = CapturedPresentationAttributes::PATTERN;
     private const MAX_ANCESTOR_ROWS = 8;
     private const MAX_ANCESTOR_ATTRIBUTES = 32;
     private const MAX_ANCESTOR_VALUE_BYTES = 2048;

@@ -7,6 +7,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedChoiceGroupProjector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 
 $failures = 0;
 $passes = 0;
@@ -20,7 +21,8 @@ $htmlFor = static function (int $selected): string {
     $buttons = '';
     for ($index = 0; $index < 3; ++$index) {
         $fill = $index <= $selected ? 'fill:gold' : 'fill:none';
-        $buttons .= '<button data-blocks-engine-node-id="button-' . $index . '" type="button" data-blocks-engine-capture-choice-index="' . $index . '"><svg data-blocks-engine-node-id="svg-' . $index . '" style="' . $fill . '"><path data-blocks-engine-node-id="path-' . $index . '" d="M1 1"></path></svg></button>';
+        $tabindex = $index === $selected ? '0' : '-1';
+        $buttons .= '<button data-blocks-engine-node-id="button-' . $index . '" type="button" tabindex="' . $tabindex . '" data-blocks-engine-capture-choice-index="' . $index . '"><svg data-blocks-engine-node-id="svg-' . $index . '" style="' . $fill . '"><path data-blocks-engine-node-id="path-' . $index . '" d="M1 1"></path></svg><img src="/rating-' . $selected . '.png"></button>';
     }
     return '<div data-blocks-engine-node-id="group" class="choices"><span data-blocks-engine-node-id="label">Choice controls</span>' . $buttons . '</div>';
 };
@@ -55,6 +57,15 @@ $assert(! str_contains($markup, 'data-blocks-engine-capture-choice-index'), 'cap
 $assert(! str_contains($markup, 'data-blocks-engine-node-id'), 'capture node identity does not ship in encoded replay config or initial markup');
 $assert(str_contains($files[2]['content'], 'data-blocks-engine-node-id'), 'projection leaves the captured sidecar unchanged');
 $assert(str_contains($markup, 'fill:gold') && str_contains($markup, 'fill:none'), 'the initial transition preserves source visual state');
+$configNode = (new DOMXPath(HtmlSerialization::parseFragment($markup)))->query('//*[@data-blocks-engine-choice-config]')->item(0);
+$config = $configNode instanceof DOMElement ? json_decode($configNode->getAttribute('data-blocks-engine-choice-config'), true, flags: JSON_THROW_ON_ERROR) : array();
+$boundNames = array();
+foreach ($config['states'][0]['bindings'] ?? array() as $binding) {
+    foreach ($binding['nodes'] as $node) $boundNames = array_merge($boundNames, array_keys($node['attributes']));
+}
+foreach (array('style' => true, 'tabindex' => true, 'src' => false) as $name => $expected) {
+    $assert($expected === in_array($name, $boundNames, true), 'choice binding eligibility for ' . $name);
+}
 
 // The shared reader also owns nested captured markup, not just choice transitions.
 $shard = '<section DATA-BLOCKS-ENGINE-NODE-ID=shard data-authored="keep"><span data-blocks-engine-node-id=child>Evidence</span></section>';
