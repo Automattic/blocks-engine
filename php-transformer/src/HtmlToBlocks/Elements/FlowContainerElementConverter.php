@@ -478,7 +478,7 @@ final class FlowContainerElementConverter implements ElementConverter
         }
         if ( $this->isRepeatedLinkItemCluster($element)
             || MenuVocabulary::isHeaderLinkRun($element)
-            || $this->navigationPattern->ownsToggledPanelList($element, $this->context->patternContext()->navigationContext()) ) {
+            || $this->navigationPattern->discovery->ownsToggledPanelList($element, $this->context->patternContext()->navigationContext()) ) {
             return false;
         }
 
@@ -673,8 +673,8 @@ final class FlowContainerElementConverter implements ElementConverter
     private function navigationClaim(DOMElement $element, array &$fallbacks): ?ConversionOutcome
     {
         if ( $this->shouldDeferNavigationPatternToChildren($element)
-            || ( ! $this->navigationPattern->claimsBeforeAuthorOwnedLayout($element)
-                && ! $this->navigationPattern->ownsToggledPanelList($element, $this->context->patternContext()->navigationContext()) )
+            || ( ! $this->navigationPattern->discovery->claimsBeforeAuthorOwnedLayout($element)
+                && ! $this->navigationPattern->discovery->ownsToggledPanelList($element, $this->context->patternContext()->navigationContext()) )
         ) {
             return null;
         }
