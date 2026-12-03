@@ -107,7 +107,7 @@ final class ScenegraphIndex
             }
             foreach ( array_reverse(array_keys($trail)) as $child ) {
                 $parent = $nodes[$child]['parent'];
-                $depth = ($depths[$parent] ?? 0) + 1;
+                $depth = (null === $parent ? 0 : ($depths[$parent] ?? 0)) + 1;
                 if ( $depth > self::MAX_DEPTH ) {
                     $nodes[$child]['parent'] = null;
                     $depth = 1;
