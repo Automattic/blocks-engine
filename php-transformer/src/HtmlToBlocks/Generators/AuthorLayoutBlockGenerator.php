@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 
+use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
+
 /** Builds the editable companion block for source CSS-owned layout islands. */
 final class AuthorLayoutBlockGenerator
 {

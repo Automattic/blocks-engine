@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 
+use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\CapturedChoiceGroupScript;
 
 /** Defines the editable companion block for captured choice transitions. */

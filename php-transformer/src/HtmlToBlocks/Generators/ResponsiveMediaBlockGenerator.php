@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 
+use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
+
 /** Builds the bounded companion block for responsive and linked image markup. */
 final class ResponsiveMediaBlockGenerator
 {
