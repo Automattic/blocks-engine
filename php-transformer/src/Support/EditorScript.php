@@ -1,0 +1,37 @@
+<?php
+declare(strict_types=1);
+
+namespace Automattic\BlocksEngine\PhpTransformer\Support;
+
+/** Fills a generated block's editor script template. */
+final class EditorScript
+{
+    /**
+     * Replaces the single-quoted `'__BLOCK_NAME__'` literal, then binds any
+     * attribute schema and extra placeholders in order.
+     *
+     * @param array<string, mixed>  $attributes
+     * @param array<string, string> $placeholders
+     * @param bool $jsonBlockName Preserve legacy JSON quoting and slash escaping in collection-filter assets.
+     */
+    public static function bind(
+        string $script,
+        string $blockName,
+        array $attributes = array(),
+        array $placeholders = array(),
+        int $attributeJsonFlags = JSON_UNESCAPED_SLASHES,
+        bool $jsonBlockName = false
+    ): string {
+        $replacements = array("'__BLOCK_NAME__'" => $jsonBlockName ? json_encode($blockName, JSON_THROW_ON_ERROR) : "'" . $blockName . "'");
+        if ( str_contains($script, '__BLOCK_ATTRIBUTES__') ) {
+            $replacements['__BLOCK_ATTRIBUTES__'] = json_encode($attributes, JSON_THROW_ON_ERROR | $attributeJsonFlags);
+        }
+        $replacements += $placeholders;
+
+        return str_replace(
+            array_keys($replacements),
+            array_values($replacements),
+            $script
+        );
+    }
+}

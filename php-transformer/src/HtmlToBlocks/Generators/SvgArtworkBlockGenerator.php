@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
+use Automattic\BlocksEngine\PhpTransformer\Support\EditorScript;
 
 /** Builds the typed companion block for SVGs that require document context. */
 final class SvgArtworkBlockGenerator
@@ -36,7 +37,7 @@ final class SvgArtworkBlockGenerator
     {
         $script = EditorAsset::load('svg-artwork/index.js');
 
-        return array( 'index.js' => str_replace('__BLOCK_NAME__', $blockName, $script) );
+        return array( 'index.js' => EditorScript::bind($script, $blockName) );
     }
 
 }

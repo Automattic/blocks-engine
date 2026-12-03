@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
+use Automattic\BlocksEngine\PhpTransformer\Support\EditorScript;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ImageLowering;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
@@ -571,7 +572,11 @@ JS;
                 'supports' => array('html' => false, 'customClassName' => false, 'interactivity' => true),
             ),
             'assets' => array(
-                'index.js' => str_replace(array('__BLOCK_NAME__', '__ATTRIBUTES__', '__ROOT_GEOMETRY_PROPERTIES__', '__GEOMETRY_VALUE_PATTERN__', '__SLIDESHOW_CONTROLS_STYLE__'), array($blockName, json_encode($attributes, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), json_encode(self::ROOT_GEOMETRY_PROPERTIES, JSON_THROW_ON_ERROR), json_encode(self::GEOMETRY_VALUE_PATTERN, JSON_THROW_ON_ERROR), json_encode(self::slideshowControlsStyleProperties(), JSON_THROW_ON_ERROR)), $editor),
+                'index.js' => EditorScript::bind($editor, $blockName, $attributes, array(
+                    '__ROOT_GEOMETRY_PROPERTIES__' => json_encode(self::ROOT_GEOMETRY_PROPERTIES, JSON_THROW_ON_ERROR),
+                    '__GEOMETRY_VALUE_PATTERN__' => json_encode(self::GEOMETRY_VALUE_PATTERN, JSON_THROW_ON_ERROR),
+                    '__SLIDESHOW_CONTROLS_STYLE__' => json_encode(self::slideshowControlsStyleProperties(), JSON_THROW_ON_ERROR),
+                )),
                 'style.css' => $style,
                 'editor.css' => self::SLIDESHOW_EDITOR_STYLE,
             ),

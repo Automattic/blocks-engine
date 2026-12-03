@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
+use Automattic\BlocksEngine\PhpTransformer\Support\EditorScript;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
@@ -43,9 +44,10 @@ final class ThemeToggleBlockGenerator
             'selectedMode' => array('type' => 'string', 'default' => 'dark'),
         );
         $editor = EditorAsset::load('theme-toggle/index.js');
-        $editor = str_replace("lightValue: attrs.lightValue || 'light'", "lightValue: null === attrs.lightValue ? 'light' : attrs.lightValue", $editor);
-        $editor = str_replace("lightValue: null === attrs.lightValue ? 'light' : attrs.lightValue, defaultTheme:", "lightValue: null === attrs.lightValue ? 'light' : attrs.lightValue, rootAttributeRemoved: Boolean( attrs.rootAttributeRemoved ), defaultTheme:", $editor);
-        $editor = str_replace('groupProps.style = JSON.parse( attrs.groupStyle )', 'groupProps.style = safeStyle( JSON.parse( attrs.groupStyle ) )', $editor);
+        $editor = EditorScript::bind($editor, $blockName, $attributes, array(
+            "lightValue: attrs.lightValue || 'light', defaultTheme:" => "lightValue: null === attrs.lightValue ? 'light' : attrs.lightValue, rootAttributeRemoved: Boolean( attrs.rootAttributeRemoved ), defaultTheme:",
+            'groupProps.style = JSON.parse( attrs.groupStyle )' => 'groupProps.style = safeStyle( JSON.parse( attrs.groupStyle ) )',
+        ));
         $view = <<<'JS'
 import { getContext, store } from '@wordpress/interactivity';
 
@@ -159,7 +161,7 @@ JS;
                 'attributes' => $attributes,
                 'supports' => array('html' => false, 'customClassName' => false, 'interactivity' => true),
             ),
-            'assets' => array('index.js' => str_replace(array('__BLOCK_NAME__', '__ATTRIBUTES__', 'attrs.lightValue || \'light\''), array($blockName, json_encode($attributes, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), 'undefined === attrs.lightValue ? \'light\' : attrs.lightValue'), $editor)),
+            'assets' => array('index.js' => $editor),
             // The Interactivity store namespace must match the save markup's
             // data-wp-interactive value and the PHP-rendered markup below, or
             // the runtime silently stops binding.

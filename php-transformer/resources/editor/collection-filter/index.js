@@ -108,8 +108,8 @@
         return node( shell, true );
     }
 
-    blocks.registerBlockType( __NAME__, {
-        attributes: __ATTRIBUTES__,
+    blocks.registerBlockType( '__BLOCK_NAME__', {
+        attributes: __BLOCK_ATTRIBUTES__,
         supports: { html: false, customClassName: false, interactivity: true },
         edit: function( props ) {
             var attrs = props.attributes;

@@ -8,7 +8,7 @@
         return { id: attrs.dialogId || undefined, className: attrs.className || undefined, style: styleObject( attrs.sourceStyle ), '__DIALOG_ANCESTOR_UNVERIFIED__': attrs.ancestorUnverified || undefined, 'data-blocks-engine-presentation': attrs.presentation || undefined, 'data-blocks-engine-placement': attrs.placement || undefined, 'aria-label': attrs.ariaLabel || undefined, 'aria-labelledby': attrs.ariaLabelledby || undefined, 'aria-describedby': attrs.ariaDescribedby || undefined, 'data-blocks-engine-triggers': ( attrs.triggerIds || [] ).join( ' ' ) || undefined, 'data-blocks-engine-closers': ( attrs.closerIds || [] ).join( ' ' ) || undefined, 'data-blocks-engine-gallery-selection': attrs.gallerySelection && attrs.gallerySelection.length ? JSON.stringify( attrs.gallerySelection ) : undefined, 'data-blocks-engine-ancestor-state': attrs.ancestorState && attrs.ancestorState.length ? JSON.stringify( attrs.ancestorState ) : undefined, 'data-blocks-engine-resting': attrs.resting || undefined, 'data-blocks-engine-resting-state': attrs.restingState && attrs.restingState.closed ? JSON.stringify( attrs.restingState ) : undefined };
     }
     blocks.registerBlockType( '__BLOCK_NAME__', {
-        attributes: __ATTRIBUTES__,
+        attributes: __BLOCK_ATTRIBUTES__,
         supports: { html: false, customClassName: false },
         // List View and the toolbar name the dialog by its accessible label;
         // without one the editor falls back to the block title.

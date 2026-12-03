@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
+use Automattic\BlocksEngine\PhpTransformer\Support\EditorScript;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
@@ -179,14 +180,20 @@ store( namespace, {
     },
 } );
 JS;
-        $replace = array('__NAME__' => json_encode($name), '__STORE__' => json_encode($store), '__ROLE__' => json_encode($local), '__ATTRIBUTES__' => json_encode($attributes, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), '__STATUS_TEMPLATE__' => CaptureEvidence::STATUS_TEMPLATE);
+        $sharedPlaceholders = array(
+            '__STORE__' => json_encode($store, JSON_THROW_ON_ERROR),
+            '__STATUS_TEMPLATE__' => CaptureEvidence::STATUS_TEMPLATE,
+        );
+        $editor = EditorScript::bind($editor, $name, $attributes, $sharedPlaceholders + array(
+            '__ROLE__' => json_encode($local, JSON_THROW_ON_ERROR),
+        ), jsonBlockName: true);
         $json = array('apiVersion' => 3, 'name' => $name, 'title' => match ($local) { self::ROOT => 'Filtered Collection', self::FIELD => 'Collection Search Field', self::CHOICE => 'Collection Category', self::CHOICES => 'Collection Categories', self::STATUS => 'Collection Status', default => 'Collection Empty State' }, 'category' => 'widgets', 'editorScript' => 'file:./index.js', 'attributes' => $attributes, 'supports' => array('html' => false, 'customClassName' => false, 'interactivity' => true));
-        $definition = array('name' => $local, 'block_json' => $json, 'assets' => array('index.js' => strtr($editor, $replace)), 'script_dependencies' => array('index.js' => array('wp-blocks', 'wp-block-editor', 'wp-components', 'wp-element')));
+        $definition = array('name' => $local, 'block_json' => $json, 'assets' => array('index.js' => $editor), 'script_dependencies' => array('index.js' => array('wp-blocks', 'wp-block-editor', 'wp-components', 'wp-element')));
         if (self::ROOT === $local) {
             $definition['block_json']['viewScriptModule'] = 'file:./view.js';
             $definition['block_json']['style'] = 'file:./style.css';
             $definition['assets']['style.css'] = '.blocks-engine-collection-scope [hidden]{display:none!important}';
-            $definition['view_js'] = strtr($view, $replace);
+            $definition['view_js'] = strtr($view, $sharedPlaceholders);
             $definition['script_dependencies']['view.js'] = array('@wordpress/interactivity');
         }
         return $definition;

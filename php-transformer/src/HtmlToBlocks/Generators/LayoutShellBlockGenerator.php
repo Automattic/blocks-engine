@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
+use Automattic\BlocksEngine\PhpTransformer\Support\EditorScript;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 
 /** Builds a bounded List View carrier for exact source wrapper chains. */
@@ -62,7 +63,11 @@ final class LayoutShellBlockGenerator
                 'attributes' => array('wrappers' => array('type' => 'array', 'default' => array())),
                 'supports' => array('html' => false, 'reusable' => false, 'renaming' => false),
             ),
-            'assets' => array('index.js' => str_replace(array('__BLOCK_NAME__', '__BOOLEAN_ATTRIBUTES__', '__VIEWPORT_ENTRANCE__', '__INNER_BLOCKS_CARRIER_CLASS__'), array($blockName, json_encode(array_fill_keys(self::BOOLEAN_ATTRIBUTES, true), JSON_THROW_ON_ERROR), json_encode(CaptureEvidence::VIEWPORT_ENTRANCE, JSON_THROW_ON_ERROR), json_encode(self::INNER_BLOCKS_CARRIER_CLASS, JSON_THROW_ON_ERROR)), $script)),
+            'assets' => array('index.js' => EditorScript::bind($script, $blockName, placeholders: array(
+                '__BOOLEAN_ATTRIBUTES__' => json_encode(array_fill_keys(self::BOOLEAN_ATTRIBUTES, true), JSON_THROW_ON_ERROR),
+                '__VIEWPORT_ENTRANCE__' => json_encode(CaptureEvidence::VIEWPORT_ENTRANCE, JSON_THROW_ON_ERROR),
+                '__INNER_BLOCKS_CARRIER_CLASS__' => json_encode(self::INNER_BLOCKS_CARRIER_CLASS, JSON_THROW_ON_ERROR),
+            ))),
             'script_dependencies' => array('index.js' => array('wp-blocks', 'wp-block-editor', 'wp-element')),
         );
     }

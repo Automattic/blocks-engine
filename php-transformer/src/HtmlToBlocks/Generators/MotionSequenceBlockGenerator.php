@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
+use Automattic\BlocksEngine\PhpTransformer\Support\EditorScript;
 
 /** An authorable sequence that animates the current text of native blocks. */
 final class MotionSequenceBlockGenerator
@@ -168,7 +169,7 @@ JS;
                 'attributes' => array('steps' => array('type' => 'array', 'default' => array())),
                 'supports' => array('html' => false),
             ),
-            'assets' => array('index.js' => str_replace('__BLOCK_NAME__', $blockName, $editor)),
+            'assets' => array('index.js' => EditorScript::bind($editor, $blockName)),
             'view_js' => $view,
             'script_dependencies' => array('index.js' => array('wp-blocks', 'wp-block-editor', 'wp-components', 'wp-element')),
         );

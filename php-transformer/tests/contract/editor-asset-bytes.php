@@ -166,4 +166,11 @@ foreach ( $cases as $block => [$expected, $assets] ) {
     }
 }
 
-fwrite(STDOUT, "Bound editor asset SHA-256 pins passed.\n");
+foreach ( glob(dirname(__DIR__, 2) . '/resources/editor/*/index.js') ?: array() as $path ) {
+    if ( 1 !== preg_match("/registerBlockType\\(\\s*'__BLOCK_NAME__'\\s*,/", (string) file_get_contents($path)) ) {
+        fwrite(STDERR, "Editor template {$path} must register with the single-quoted block name placeholder.\n");
+        exit(1);
+    }
+}
+
+fwrite(STDOUT, "Editor template placeholders and bound asset SHA-256 pins passed.\n");

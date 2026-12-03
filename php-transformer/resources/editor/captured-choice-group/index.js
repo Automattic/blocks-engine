@@ -2,7 +2,7 @@
     var createElement = element.createElement;
     var InnerBlocks = blockEditor.InnerBlocks;
     blocks.registerBlockType( '__BLOCK_NAME__', {
-        attributes: __ATTRIBUTES__,
+        attributes: __BLOCK_ATTRIBUTES__,
         supports: { html: false, customClassName: false, anchor: true },
         edit: function( props ) {
             var attrs = props.attributes;
