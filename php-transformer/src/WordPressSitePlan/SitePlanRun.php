@@ -524,7 +524,7 @@ final class SitePlanRun
         $droppedDeclarations = $factoredRuntimeDeclarations['diagnostics'];
         // Entity lists factoring moved out of their declarations join the
         // compiled entity manifests' content-addressed store.
-        if (array() !== $factoredRuntimeDeclarations['entity_records']) $runtimeEntityRecords = RuntimeEntityManifest::normalizeRecords(array_values(array_column(array_merge($runtimeEntityRecords, $factoredRuntimeDeclarations['entity_records']), null, 'content_hash')));
+        if (array() !== $factoredRuntimeDeclarations['entity_records']) $runtimeEntityRecords = RuntimeEntityManifest::normalizeRecords(array_merge($runtimeEntityRecords, $factoredRuntimeDeclarations['entity_records']));
         if (array() !== $droppedDeclarations) {
             $runtimeEntityRecords = RuntimeEntityManifest::referencedRecords(RuntimeDeclarations::materialize($runtimeDeclarations, $runtimeRecords), $runtimeEntityRecords);
             $pages = WholePageCandidates::attach(array_map(static function (array $page): array { unset($page['whole_page_candidates']); return $page; }, $pages), RuntimeDeclarations::materialize($runtimeDeclarations, $runtimeRecords), $runtimeEntityRecords);

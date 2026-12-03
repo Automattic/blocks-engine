@@ -303,7 +303,7 @@ final class ClassPublisher
         if (array() !== $factored['diagnostics']) throw new InvalidArgumentException('Re-anchored runtime declarations no longer fit the plan.');
         $plan['runtime_declarations'] = $factored['declarations'];
         $plan['runtime_records'] = $factored['records'];
-        $plan['runtime_entity_records'] = array() === $factored['entity_records'] ? $rebased['records'] : RuntimeEntityManifest::normalizeRecords(array_values(array_column(array_merge($rebased['records'], $factored['entity_records']), null, 'content_hash')));
+        $plan['runtime_entity_records'] = array() === $factored['entity_records'] ? $rebased['records'] : RuntimeEntityManifest::normalizeRecords(array_merge($rebased['records'], $factored['entity_records']));
         return $plan;
     }
 
