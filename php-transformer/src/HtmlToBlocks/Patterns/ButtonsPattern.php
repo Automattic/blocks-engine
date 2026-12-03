@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipatio
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LinkUrlSanitizer;
 use DOMElement;
 use DOMText;
 
@@ -374,7 +375,7 @@ final class ButtonsPattern
 
         return $this->createBlock->createBlock('core/button', array_filter(array_merge($attrs, array(
             'text'       => $text,
-            'url'        => $buttons->attribute($anchor, 'href'),
+            'url'        => LinkUrlSanitizer::sanitize($buttons->attribute($anchor, 'href')),
             'title'      => $title,
             'linkTarget' => $buttons->attribute($anchor, 'target'),
             'rel'        => $buttons->attribute($anchor, 'rel'),

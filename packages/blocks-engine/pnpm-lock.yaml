@@ -17,6 +17,9 @@ importers:
       domhandler:
         specifier: 5.0.3
         version: 5.0.3
+      entities:
+        specifier: 7.0.1
+        version: 7.0.1
       jsdom:
         specifier: 29.0.1
         version: 29.0.1

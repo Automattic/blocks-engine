@@ -206,6 +206,18 @@ $assert($generator->markup($attrs) === $saveMarkup($attrs), 'save() round-trips 
 $unsafe = $generator->markup(array( 'label' => 'Copy', 'copyText' => 'Safe', 'iconHtml' => '<img src="javascript:alert(1)" onload="alert(1)">' ));
 $assert(! str_contains($unsafe, 'javascript:') && ! str_contains($unsafe, 'onload='), 'PHP serialization rejects hostile icon markup');
 
+foreach ( array(
+    '<svg xmlns:xlink="http://www.w3.org/1999/xlink"><a xlink:href="/details"><path d="M0 0h1v1z"/></a></svg>',
+    '<svg><set attributeName="href" to="#details"/><path d="M0 0h1v1z"/></svg>',
+    '<svg><path fill="url(https://example.test/paint.svg#paint)" d="M0 0h1v1z"/></svg>',
+) as $icon ) {
+    $source = '<button type="button" data-clipboard-text="Details">' . $icon . 'Copy</button>';
+    $imported = (new HtmlTransformer())->transform($source)->toArray();
+    $block = $findCopy($imported['blocks']);
+    $assert(null !== $block && '' === ($block['attrs']['iconHtml'] ?? ''), 'conversion drops non-passive SVG icons');
+    $assert(! str_contains($generator->markup(array( 'iconHtml' => $icon )), '<svg'), 'saved markup drops non-passive SVG icons');
+}
+
 $definition = $contract['source_reports']['generated_blocks'][0] ?? array();
 $view = (string) ($definition['view_js'] ?? '');
 $editor = (string) ($definition['assets']['index.js'] ?? '');

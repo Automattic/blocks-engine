@@ -756,8 +756,8 @@ final class SvgMaterializer implements SvgElementMaterializer
             return array();
         }
 
-        $href = trim(SourceDom::attr($parent, 'href'));
-        if ( '' === $href || preg_match('/^\s*javascript\s*:/i', $href) ) {
+        $href = LinkUrlSanitizer::sanitize(SourceDom::attr($parent, 'href'));
+        if ( '' === $href ) {
             return array();
         }
 
