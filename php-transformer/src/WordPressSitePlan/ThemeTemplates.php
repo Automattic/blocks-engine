@@ -353,9 +353,9 @@ final class ThemeTemplates
         if ( array() !== $pages && $separateAuthoredPage && ($authoredMarkup = $markup('page', true)) !== $markup('page') ) $templates[] = $make(self::AUTHORED_PAGE, 'templates/' . self::AUTHORED_PAGE . '.html', $authoredMarkup);
         // Without captured posts, single.html only renders content authored
         // after the import: its title over its content, as the new-page
-        // template already does. One template serves both, so editing it
-        // restyles new posts and pages alike (ThemeBootstrap selects it).
-        if (self::authoredPageShowsTitle($templates) && !$hasCapturedPosts && !$hasCommentForm && !isset($documentChrome['single']) && (!isset($frames['single']) || array() === $frames['single']['shells'])) {
+        // template already does. Keep a framed single lifecycle: its shell
+        // and content layout need not be the same as the authored page's.
+        if (self::authoredPageShowsTitle($templates) && !$hasCapturedPosts && !$hasCommentForm && !isset($documentChrome['single']) && empty($frames['single']['shells'])) {
             $templates = array_values(array_filter($templates, static fn(array $template): bool => 'single' !== $template['slug']));
         }
         foreach ( $pages as $page ) if ( ! empty($page['entrypoint']) ) { $templates[] = $make('front-page', 'templates/front-page.html', $markup('front-page')); break; }
@@ -432,6 +432,49 @@ final class ThemeTemplates
          return $templates;
     }
 
+    /** Share the generated native title without replacing either lifecycle's layout. */
+    public static function shareAuthoredTitle(array &$templates, array &$parts, array $pages): void
+    {
+        if (array_filter($pages, static fn(array $page): bool => 'post' === ($page['post_type'] ?? null))) return;
+        $indexes = array_flip(array_column($templates, 'slug'));
+        if (!isset($indexes['single'], $indexes[self::AUTHORED_PAGE])) return;
+        $owners = array('single', self::AUTHORED_PAGE);
+        $markup = '<!-- wp:post-title {"level":1} /-->';
+        foreach ($owners as $owner) {
+            $template = $templates[$indexes[$owner]];
+            if ('generated_native_lifecycle' !== ($template['source_relation'] ?? null) || 1 !== substr_count($template['canonical_block_markup'], $markup)) return;
+        }
+        $reserved = array_fill_keys(array_column($parts, 'slug'), true);
+        $slug = 'authored-title';
+        for ($i = 2; isset($reserved[$slug]); ++$i) $slug = 'authored-title-' . $i;
+        $source = 'wordpress-site-plan/parts/' . $slug . '.html';
+        $title = 'Content Title';
+        $reference = '<!-- wp:template-part {"slug":"' . $slug . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';
+        foreach ($owners as $owner) {
+            $template =& $templates[$indexes[$owner]];
+            $template['canonical_block_markup'] = str_replace($markup, $reference, $template['canonical_block_markup']);
+            $template['content_hash'] = WordPressSitePlan::contentHash($template['canonical_block_markup']);
+        }
+        unset($template);
+        $parts[] = array(
+            'source_path' => $source,
+            'slug' => $slug,
+            'title' => $title,
+            'post_type' => 'wp_template_part',
+            'parent_source_path' => '',
+            'entrypoint' => false,
+            'area' => 'uncategorized',
+            'tag_name' => 'div',
+            'placement' => array('kind' => 'shared_template_content', 'template_slugs' => $owners),
+            'canonical_block_markup' => $markup,
+            'metadata' => array(),
+            'document_metadata' => array('source_context' => array('source_path' => $source, 'kind' => 'template_part'), 'title' => $title, 'title_declaration' => array('order' => 0, 'placement' => 'head'), 'meta' => array(), 'links' => array(), 'scripts' => array()),
+            'provenance' => array(),
+            'reconciliation_identity' => WordPressSitePlan::identity('template-part', $source, 'parts/' . $slug . '.html'),
+            'content_hash' => WordPressSitePlan::contentHash($markup),
+        );
+    }
+
     /**
      * Prove a template part is placed where its placement says, and nowhere
      * else: every template it binds (its placement's template slugs, the
@@ -445,7 +488,7 @@ final class ThemeTemplates
      */
     public static function assertPartBound(array $part, array $plan, array $overrideTemplateSlugs): void
     {
-        $boundTemplates = array();
+        $boundTemplates = 'shared_template_content' === ($part['placement']['kind'] ?? null) ? $part['placement']['template_slugs'] : array();
         if (in_array($part['placement']['kind'] ?? null, array('entry_shell', 'shared_shell'), true)) {
             $boundTemplates = $part['placement']['template_slugs'] ?? array();
             foreach (array_keys($overrideTemplateSlugs) as $slug) {

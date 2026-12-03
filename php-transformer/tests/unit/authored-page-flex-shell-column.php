@@ -22,7 +22,12 @@ $fail = static function (string $message) use ($templates): never { fwrite(STDER
 if (str_contains($templates['page'] ?? '', 'wp:post-title')) $fail('captured pages keep their content-owned page.html');
 $authored = $templates['authored-page'] ?? $fail('new pages need their own template');
 // 120px from the left and 576px wide at 1440px; 20px insets at 390px.
-foreach (array('<!-- wp:post-title {"level":1} /-->', 'margin-left:clamp(20px,', ',120px)', 'margin-right:clamp(20px,', ',744px)') as $needle) {
+foreach (array('margin-left:clamp(20px,', ',120px)', 'margin-right:clamp(20px,', ',744px)') as $needle) {
     if (!str_contains($authored, $needle)) $fail("new-page template lacks {$needle}");
 }
+// Resolve the shared title at its slot to check the resulting column layout.
+foreach ($compiled['source_reports']['wordpress_site_plan']['template_parts'] as $part) {
+    $authored = preg_replace_callback('/<!-- wp:template-part \{"slug":"' . preg_quote($part['slug'], '/') . '"[^}]*\} \/-->/', static fn(): string => $part['canonical_block_markup'], $authored);
+}
+if (!preg_match('/<div[^>]*margin-left:clamp\([^>]+><!-- wp:post-title \{"level":1\} \/--><!-- wp:post-content /', $authored)) $fail('the native title and body belong inside the prose column');
 echo "authored-page-flex-shell-column: passed\n";
