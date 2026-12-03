@@ -26,7 +26,12 @@ final class ButtonElementConverter implements ElementConverter
     public function convert(DOMElement $element, string $tagName, array &$fallbacks, bool $captureUnsupported = false): ConversionOutcome
     {
         $roleButton = AuthoredButtonBlockGenerator::isRoleButton($element);
-        if ( 'button' !== $tagName && (!$roleButton || (!$this->context->isRuntimeDomTarget($element) && !SourceDom::isBoundCapturedDialogTrigger($element))) ) {
+        // A captured list item may own the binding while its direct child
+        // supplies the focusable control that the dialog runtime operates.
+        $parent = $element->parentNode;
+        $boundItemControl = $roleButton && $parent instanceof DOMElement
+            && 'li' === strtolower($parent->tagName) && SourceDom::isBoundCapturedDialogTrigger($parent);
+        if ( 'button' !== $tagName && (!$roleButton || (!$boundItemControl && !$this->context->isRuntimeDomTarget($element) && !SourceDom::isBoundCapturedDialogTrigger($element))) ) {
             return ConversionOutcome::unhandled();
         }
 

@@ -939,8 +939,14 @@ final class NavigationDiscovery
 
     private function capturedSubmenuTrigger(DOMElement $trigger): bool
     {
-        if ('' === trim($trigger->getAttribute(CaptureEvidence::DIALOG_TRIGGER))) return false;
+        // Lowering recognizes a label control inside the item, not a capture
+        // binding on the item itself (such as an overflow li).
+        if ('' === trim($trigger->getAttribute(CaptureEvidence::DIALOG_TRIGGER))
+            || !in_array(strtolower($trigger->tagName), array('a', 'button'), true)) return false;
         for ($node = $trigger->parentNode, $depth = 0; $depth < 6 && $node instanceof DOMElement; $node = $node->parentNode, ++$depth) {
+            // The list and its landmark are not items. In particular, an
+            // overflow panel beside the list does not belong to its last item.
+            if (in_array(strtolower($node->tagName), array('ul', 'ol', 'nav'), true)) break;
             $button = $this->buttonDropdownItem($node);
             if (null !== $button && $button['button']->isSameNode($trigger)) return true;
             $anchor = $this->primaryNavigationAnchor($node);

@@ -126,6 +126,24 @@ $existingMarkup = (string) ($existingResult['serialized_blocks'] ?? '');
 $assert(!preg_match('/<[^>]+(?:class="[^"]*is-open|data-dropdown-shown="true"|style="[^"]*visibility:\\s*visible)/', $existingMarkup), 'an existing nav dropdown must not emit its opened attributes at rest', $existingMarkup);
 $assert(str_contains($existingMarkup, 'navigation-submenu') && str_contains($existingMarkup, 'Contact') && str_contains($existingMarkup, 'Team'), 'the closed panel retains its native hover/focus submenu and links', $existingMarkup);
 
+// Wix places its overflow panel beside the main list, not inside the More item.
+$overflowHtml = <<<'HTML'
+<html><head><meta charset="utf-8"><style>.I6KBLC{visibility:hidden;height:0}.I6KBLC.ZV7oTb{height:auto}</style></head><body>
+<header><wix-dropdown-menu class="wixui-dropdown-menu" data-dropmode="dropDown"><nav aria-label="Site">
+<ul><li><a href="/">Home</a></li><li><a href="/courses">Courses</a></li>
+<li id="comp-lb7a1wvz__more__" data-index="__more__" data-blocks-engine-capture-dialog-trigger="comp-lb7a1wvzdropWrapper" aria-controls="comp-lb7a1wvzdropWrapper"><div tabindex="0" role="button" aria-haspopup="menu">المزيد</div></li></ul>
+<div class="I6KBLC ZV7oTb data-blocks-engine-capture-dropdown" id="comp-lb7a1wvzdropWrapper" data-dropdown-shown="true" data-blocks-engine-capture-dialog-panel="comp-lb7a1wvzdropWrapper" data-blocks-engine-capture-existing-panel='{"resting":{"style":null,"class":"I6KBLC data-blocks-engine-capture-dropdown","hidden":false},"opened":{"style":"display:block;visibility:visible !important","class":"I6KBLC ZV7oTb data-blocks-engine-capture-dropdown"}}' style="display:block;visibility:visible !important">
+<ul class="NXpZQk wixui-dropdown-menu__submenu"><li><a href="/contact">تواصل معنا</a></li><li><a href="/team">Team</a></li></ul></div>
+</nav></wix-dropdown-menu></header><main><p>Body</p></main></body></html>
+HTML;
+$overflowResult = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(array('path' => 'index.html', 'content' => $overflowHtml))))->toArray();
+$overflowMarkup = (string) ($overflowResult['serialized_blocks'] ?? '');
+$overflowDialog = core_dialog_match($overflowMarkup);
+$assert(!preg_match('/<[^>]+(?:class="[^"]*ZV7oTb|data-dropdown-shown="true"|style="[^"]*visibility:\s*visible)|"className":"[^"]*ZV7oTb/', $overflowMarkup), 'the Wix overflow panel never emits its opened attributes at rest', $overflowMarkup);
+$assert(str_contains($overflowMarkup, '"data-blocks-engine-resting":"authored"') && str_contains($overflowMarkup, '"data-blocks-engine-triggers":"comp-lb7a1wvz__more__"'), 'the Wix overflow panel is adopted at its authored rest and bound to More', $overflowMarkup);
+$assert(str_contains($overflowMarkup, 'id="comp-lb7a1wvz__more__"') && str_contains($overflowMarkup, 'role="button" tabindex="0"'), 'More retains a focusable control within the bound list item', $overflowMarkup);
+$assert(str_contains($overflowDialog[4] ?? '', '"url":"/contact"') && str_contains($overflowDialog[4] ?? '', '"url":"/team"'), 'both overflow destinations belong to the adopted panel', $overflowMarkup);
+
 // Real capture shape: the candidate opener was rejected at the ancestor limit,
 // so there is no verified trigger binding to drive restoration or interaction.
 $unverifiedHtml = <<<'HTML'
@@ -179,6 +197,7 @@ $assert(str_contains($view, 'dialog.show()') && str_contains($view, 'dialog.show
 $fixtureCss = '.top{position:fixed;top:0;left:0;right:0;z-index:50}.bg-transparent{background-color:transparent}.bg-dark{background-color:rgb(2,6,23)}.px-5{padding-left:20px;padding-right:20px}.page-layer{position:fixed;inset:0;z-index:30;pointer-events:none}';
 file_put_contents(sys_get_temp_dir() . '/captured-dialog-dropdown-panel.json', json_encode(array(
     'existingPanel' => $existingProjection['files'][0]['content'],
+    'overflowPanel' => (new \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedDialogProjector())->project(array(array('path' => 'index.html', 'content' => $overflowHtml)))['files'][0]['content'],
     'css' => $css . $fixtureCss,
     'script' => $view,
     'inPlace' => $inPlace,

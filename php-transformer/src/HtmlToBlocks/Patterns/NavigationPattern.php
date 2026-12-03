@@ -152,11 +152,13 @@ final class NavigationPattern implements PatternRecognizerInterface
             return null;
         }
 
-        // A dialog menu's links bound to the served route keep their own
-        // markup: a navigation link has no place for the binding.
+        // A navigation item cannot retain a bound dialog trigger on its li.
+        // Keep the source list in that case, and keep route-bound dialog links
+        // in their own markup as well.
         foreach ( $element->getElementsByTagName('*') as $descendant ) {
             if ( $descendant instanceof DOMElement
-                && (('menu' === strtolower(trim(SourceDom::attr($descendant, 'aria-haspopup')))
+                && (('li' === strtolower($descendant->tagName) && SourceDom::isBoundCapturedDialogTrigger($descendant))
+                    || ('menu' === strtolower(trim(SourceDom::attr($descendant, 'aria-haspopup')))
                         && '' === trim($descendant->textContent ?? '')
                         && (SourceDom::isBoundCapturedDialogTrigger($descendant) || $descendant->hasAttribute(CaptureEvidence::DIALOG_TRIGGER)))
                     || 'details' === strtolower($descendant->tagName)
