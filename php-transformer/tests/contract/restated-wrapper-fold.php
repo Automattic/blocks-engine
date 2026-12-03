@@ -230,4 +230,10 @@ rwf_assert($groups($withoutProof) - 1 === $groups($withReset), 'the proven neutr
 rwf_assert($groups($withMargin) === $groups($withoutProof), 'a reset wrapper must be neutral at every viewport');
 rwf_assert(str_contains($withReset, '<!-- wp:image') && str_contains($withReset, 'href="/details/"'), 'the icon and link must remain editable');
 
+// The reset div is also the previous sibling of a styled node. Folding it
+// would drop that match even though the SVG itself passes the box proof.
+$withSibling = str_replace('</svg></div></div>', '</svg></div><p class="caption">Caption</p></div>', $iconPage);
+$siblingCss = $resetCss . '.icon > div + .caption{color:blue}';
+rwf_assert($compile($withSibling, $siblingCss, $iconNodes)['markup'] === $compile($withSibling, $siblingCss, null)['markup'], 'a reset fold must not change sibling styling');
+
 echo "restated-wrapper-fold: ok\n";
