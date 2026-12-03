@@ -30,8 +30,6 @@ use DOMElement;
 /** Converts flow containers through their ordered runtime, pattern, layout, and child strategies. */
 final class FlowContainerElementConverter implements ElementConverter
 {
-    private readonly NavigationPattern $navigationPattern;
-
     /** @var \WeakMap<\DOMDocument, array<string, true>> */
     private \WeakMap $controllerIds;
 
@@ -58,10 +56,10 @@ final class FlowContainerElementConverter implements ElementConverter
         private readonly AuthoredMarqueeRecognizer $marquees,
         private readonly AuthoredCarouselBlockGenerator $carousels,
         private readonly EmptyVisualSpacerLowering $emptyVisualSpacers,
-        private readonly ?PositionedImageFrameLowering $imageFrames = null
+        private readonly ?PositionedImageFrameLowering $imageFrames,
+        private readonly NavigationPattern $navigationPattern
     )
     {
-        $this->navigationPattern = new NavigationPattern($this->createBlock);
         $this->controllerIds = new \WeakMap();
     }
 

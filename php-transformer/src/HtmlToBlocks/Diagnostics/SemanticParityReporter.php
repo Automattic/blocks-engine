@@ -9,6 +9,8 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\ConversionFindingContract;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\DomHelpersTrait;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleKind;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleRecognizer;
 use DOMElement;
 
 /**
@@ -35,7 +37,8 @@ final class SemanticParityReporter
      */
     public function __construct(
         private readonly Runtime $runtime = new Runtime(),
-        private readonly TypographyParityAnalyzer $typographyParityAnalyzer = new TypographyParityAnalyzer()
+        private readonly TypographyParityAnalyzer $typographyParityAnalyzer = new TypographyParityAnalyzer(),
+        private readonly NavigationToggleRecognizer $toggleRecognizer = new NavigationToggleRecognizer()
     )
     {
     }
@@ -536,7 +539,7 @@ final class SemanticParityReporter
     {
         $hasToggle = false;
         foreach ( $element->getElementsByTagName('button') as $button ) {
-            if ( $button instanceof DOMElement && $this->isSourceMenuToggleControl($button) ) {
+            if ( $this->toggleRecognizer->recognize($button)?->localChrome ) {
                 $hasToggle = true;
                 break;
             }
@@ -582,7 +585,12 @@ final class SemanticParityReporter
             if ( ! $child instanceof DOMElement ) {
                 continue;
             }
-            if ( 'button' === strtolower($child->tagName) && $this->isSourceMenuToggleControl($child) ) {
+            $toggle = $this->toggleRecognizer->recognize($child);
+            // Native disclosures and labels can contain destinations. An
+            // anchor with a real destination is not chrome just because it has a button role.
+            if ( null !== $toggle && NavigationToggleKind::Disclosure !== $toggle->kind
+                && ('a' !== strtolower($child->tagName) || $toggle->placeholderAnchor || $toggle->hashAnchor)
+                && 0 === $child->getElementsByTagName('a')->length ) {
                 $hasToggle = true;
                 continue;
             }
@@ -594,19 +602,6 @@ final class SemanticParityReporter
         }
 
         return true;
-    }
-
-    private function isSourceMenuToggleControl(DOMElement $element): bool
-    {
-        if ( 'button' !== strtolower($element->tagName) ) {
-            return false;
-        }
-
-        if ( $element->hasAttribute('aria-controls') || $element->hasAttribute('aria-expanded') ) {
-            return true;
-        }
-
-        return (bool) preg_match('/(?:^|[^a-z0-9])(?:hamburger|menu|toggle)(?:[^a-z0-9]|$)/', strtolower(SourceDom::attr($element, 'class') . ' ' . SourceDom::attr($element, 'aria-label')));
     }
 
     /**

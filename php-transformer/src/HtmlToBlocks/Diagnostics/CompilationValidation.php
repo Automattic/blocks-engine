@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\StaticSite\FontMaterialization\CssFon
 use Automattic\BlocksEngine\PhpTransformer\StaticSite\FontMaterialization\FontMaterializationPlanBuilder;
 use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleRecognizer;
 use Closure;
 use DOMElement;
 
@@ -38,12 +39,14 @@ final class CompilationValidation
         private readonly Runtime $runtime,
         private readonly HtmlTransformerSession $session,
         CssFontAnalysisCache $cssFontAnalysis,
+        NavigationToggleRecognizer $toggleRecognizer,
         private readonly ?Closure $isDisplayNoneAtEveryViewport = null
     ) {
         $this->diagnosticsCollector = new DiagnosticsCollector();
         $this->semanticParity = new SemanticParityReporter(
             $this->runtime,
-            new TypographyParityAnalyzer(new FontMaterializationPlanBuilder($cssFontAnalysis))
+            new TypographyParityAnalyzer(new FontMaterializationPlanBuilder($cssFontAnalysis)),
+            $toggleRecognizer
         );
         $this->contentRoundTrip = new ContentRoundTripReporter();
         $this->sourceMediaRetention = new SourceMediaRetentionReporter();

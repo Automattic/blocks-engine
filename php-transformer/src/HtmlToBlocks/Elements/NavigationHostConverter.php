@@ -7,7 +7,6 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\AccordionPatter
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\SocialLinksPattern;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 
@@ -22,14 +21,14 @@ final class NavigationHostConverter implements ElementConverter
     public function __construct(
         private readonly PatternTreeConverter $tree,
         private readonly LayoutShellLowering $layoutShells,
-        private readonly SourceBlockCreator $createBlock
+        private readonly NavigationPattern $navigationPattern
     ) {
     }
 
     /** @param array<int, array<string, mixed>> $fallbacks */
     public function convert(DOMElement $element, string $tagName, array &$fallbacks, bool $captureUnsupported = false): ConversionOutcome
     {
-        $landmark = ( new NavigationPattern($this->createBlock) )->hostedNavigationLandmark($element);
+        $landmark = $this->navigationPattern->hostedNavigationLandmark($element);
         if ( ! $landmark instanceof DOMElement ) {
             return ConversionOutcome::unhandled();
         }

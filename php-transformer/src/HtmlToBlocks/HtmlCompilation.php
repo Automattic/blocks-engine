@@ -156,6 +156,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwners
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NonRenderedMetadata;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\HeadMetadataReport;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\SourceProvenance;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressionContext;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\OwnSaveShapeInverter;
@@ -324,6 +325,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
 
     private const CSS_OWNED_LAYOUT_ITEM_CLASS = SourceBlockAttributeProjector::CSS_OWNED_LAYOUT_ITEM_CLASS;
 
+    private readonly NavigationToggleRecognizer $navigationToggleRecognizer;
+
     public function __construct(
         private readonly Runtime $runtime = new Runtime(),
         private readonly HtmlTransformerAnalysisCache $analysisCache = new HtmlTransformerAnalysisCache()
@@ -342,10 +345,12 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->navigationBlockNormalizer = new NavigationBlockNormalizer($this->normalizedNavigationLabel(...));
         $this->reusableComponentRecognizer = new ReusableComponentRecognizer();
         $this->styleResolver = new StyleResolver($this->session, $this->createStyleResolutionContext(), $this->analysisCache);
+        $this->navigationToggleRecognizer = $this->createNavigationToggleRecognizer();
         $this->validation = new Diagnostics\CompilationValidation(
             $this->runtime,
             $this->session,
             $this->analysisCache->cssFontAnalysis,
+            $this->navigationToggleRecognizer,
             $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport(...)
         );
         $this->sourceInterItemSpaces = new SourceInterItemSpaces($this->styleResolver, $this->sourceElementClassifier);
@@ -407,14 +412,15 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->richTextMaterializer,
             $this->runtime
         );
-        $this->patternRecognizers = PatternRecognizerRegistry::createDefault($this, $this->runtime, $this->sourceElementClassifier, $this->richTextMaterializer);
+        $this->patternRecognizers = PatternRecognizerRegistry::createDefault($this, $this->runtime, $this->sourceElementClassifier, $this->richTextMaterializer, $this->navigationToggleRecognizer);
         $this->authoredMarqueeRecognizer = new AuthoredMarqueeRecognizer($this->sourceElementClassifier, $this->richTextMaterializer, $this->runtime, $this->session,
             fn (DOMElement $element, string $className): string => $this->sourceBlockAttributeProjector->sourceProjectionClassName($element, $this->sourceBlockAttributeProjectionContext(), $className)
         );
         $this->patternProbeContext = $this->createProbePatternContext();
         $this->navigationToggleSuppressor = new NavigationToggleSuppressor($this->session,
             $this->createNavigationToggleSuppressionContext(),
-            $this->styleResolver
+            $this->styleResolver,
+            $this->navigationToggleRecognizer
         );
         $this->tableAttributesBuilder = new TableAttributesBuilder($this->styleResolver, $this->navigationToggleSuppressor, $this->session);
         $formControlMetadataBuilder = new FormControlMetadataBuilder(
@@ -837,7 +843,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->authoredMarqueeRecognizer,
             $authoredCarouselGenerator,
             $emptyVisualSpacers,
-            $imageFrames
+            $imageFrames,
+            new Patterns\NavigationPattern($this, $this->navigationToggleRecognizer)
         );
         $mediaDispatchConverter = new MediaDispatchElementConverter(new MediaDispatchElementContext(
             $this,
@@ -940,7 +947,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             new Elements\NavigationElementConverter($this, $this->session, $this->sourceElementClassifier, $this->authorLayoutOwnership, $this->richTextMaterializer, $this->runtime, $this->sourceBlockAttributeProjector, $this->styleResolver, $this),
             $flowContainerConverter,
             new Elements\AuthoredCarouselElementConverter($authoredCarouselGenerator, $this->runtimeIslands, $this->styleResolver, $this, $this),
-            new Elements\NavigationHostConverter($this, $this->layoutShells, $this),
+            new Elements\NavigationHostConverter($this, $this->layoutShells, new Patterns\NavigationPattern($this, $this->navigationToggleRecognizer)),
 
             $this->generatedComponents,
             new Elements\StandaloneFormControlConverter($readableFormControlBlockConverter, $this->formRuntimeIslandRecorder),
@@ -965,12 +972,23 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         );
     }
 
+    private function createNavigationToggleRecognizer(): NavigationToggleRecognizer
+    {
+        // The panel probes run during recognition, after the suppressor is constructed.
+        return new NavigationToggleRecognizer(
+            $this->styleResolver,
+            fn (DOMElement $element): bool => $this->navigationToggleSuppressor->isAssociatedNavigationTarget($element),
+            fn (DOMElement $element): bool => $this->navigationToggleSuppressor->isEquivalentNavigationVariantCandidate($element),
+            fn (DOMElement $element): bool => $this->navigationToggleSuppressor->isHiddenAtDefaultViewport($element)
+        );
+    }
+
     /** Collaborator surface for {@see NavigationToggleSuppressor}. */
     private function createNavigationToggleSuppressionContext(): NavigationToggleSuppressionContext
     {
         return new NavigationToggleSuppressionContext(
             $this->sourceVisibility,
-            PatternRecognizerRegistry::createDefault(new ProbeBlockCreator(), $this->runtime, $this->sourceElementClassifier, $this->richTextMaterializer),
+            PatternRecognizerRegistry::createDefault(new ProbeBlockCreator(), $this->runtime, $this->sourceElementClassifier, $this->richTextMaterializer, $this->navigationToggleRecognizer),
             $this->patternProbeContext
         );
     }

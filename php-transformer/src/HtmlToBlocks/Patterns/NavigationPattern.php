@@ -24,6 +24,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleAttributeMapp
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedMenuDialogFold;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LoweredLinkHost;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleRecognizer;
 use DOMElement;
 
 final class NavigationPattern implements PatternRecognizerInterface
@@ -35,7 +36,8 @@ final class NavigationPattern implements PatternRecognizerInterface
     private ?PatternContext $recognitionContext = null;
 
     public function __construct(
-        private readonly ?\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator $createBlock = null
+        private readonly ?\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator $createBlock = null,
+        private readonly NavigationToggleRecognizer $toggleRecognizer = new NavigationToggleRecognizer()
     ) {
         $this->breadcrumbs = new BreadcrumbTrailRecognizer();
     }
@@ -245,7 +247,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         $copies = 0;
         foreach ( $item->getElementsByTagName('a') as $anchor ) {
             // The script's "More" button opens the copies and goes nowhere itself.
-            if ( ! $this->hasListAncestor($anchor, $item) && $this->isPlaceholderMenuOpener($anchor) ) {
+            if ( ! $this->hasListAncestor($anchor, $item) && ($this->toggleRecognizer->recognize($anchor)?->placeholderAnchor ?? false) ) {
                 continue;
             }
             if ( ! $this->hasListAncestor($anchor, $item) || ! isset($visible[SourceDom::attr($anchor, 'href')]) ) {
@@ -257,16 +259,6 @@ final class NavigationPattern implements PatternRecognizerInterface
     }
 
     /** A link that declares itself a menu control, with no destination of its own. */
-    private function isPlaceholderMenuOpener(DOMElement $anchor): bool
-    {
-        $href = trim(SourceDom::attr($anchor, 'href'));
-        $popup = strtolower(trim(SourceDom::attr($anchor, 'aria-haspopup')));
-        return in_array($href, array( '', '#' ), true)
-            && ( 'button' === strtolower(trim(SourceDom::attr($anchor, 'role')))
-                || $anchor->hasAttribute('aria-expanded')
-                || ! in_array($popup, array( '', 'false' ), true) );
-    }
-
     /** Collapsed menu content is handled by the ordinary submenu recognizer. */
     private function isWithinOwnedSubmenu(DOMElement $element, DOMElement $landmark): bool
     {
@@ -2572,7 +2564,7 @@ final class NavigationPattern implements PatternRecognizerInterface
                     && ! $hasListBackedMenu
                     // The native responsive overlay takes over its source opener,
                     // including script-addressed toggles before the first list.
-                    && ! ( $this->isMenuToggleControl($child)
+                    && ! ( ($this->toggleRecognizer->recognize($child)?->localChrome ?? false)
                         && ! $this->hasCapturedExistingPanel($element)
                         && $navigationContext->holdsNavigationToggle($element, $child)
                         && 'mobile' === $this->overlayMenu($element, $navigationContext) ) ) {
@@ -5224,64 +5216,6 @@ final class NavigationPattern implements PatternRecognizerInterface
         return false;
     }
 
-    private function isMenuToggleControl(DOMElement $element): bool
-    {
-        // A CSS-only menu toggle is a checkbox and the label that targets it.
-        // Neither carries a destination; together they only open the menu.
-        $tagName = strtolower($element->tagName);
-        if ( 'input' === $tagName ) {
-            return $this->isLabelledCheckboxToggle($element);
-        }
-        if ( 'label' === $tagName ) {
-            $target = '' !== trim(SourceDom::attr($element, 'for')) ? $element->ownerDocument?->getElementById(trim(SourceDom::attr($element, 'for'))) : null;
-            return $target instanceof DOMElement && $this->isLabelledCheckboxToggle($target);
-        }
-
-        if ( 'button' !== $tagName ) {
-            return false;
-        }
-
-        if ( $element->hasAttribute('aria-controls') || $element->hasAttribute('aria-expanded') ) {
-            return true;
-        }
-
-        $popup = strtolower(trim(SourceDom::attr($element, 'aria-haspopup')));
-        if ( in_array($popup, array( 'true', 'menu' ), true) ) {
-            return true;
-        }
-
-        foreach ( preg_split('/[^a-z0-9]+/', strtolower(SourceDom::attr($element, 'class') . ' ' . SourceDom::attr($element, 'aria-label'))) ?: array() as $token ) {
-            if ( in_array($token, array( 'hamburger', 'menu', 'toggle' ), true) ) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private function isLabelledCheckboxToggle(DOMElement $input): bool
-    {
-        $id = trim(SourceDom::attr($input, 'id'));
-        if ( 'input' !== strtolower($input->tagName) || 'checkbox' !== strtolower(SourceDom::attr($input, 'type')) ) {
-            return false;
-        }
-        // An enclosing label can bind a submenu checkbox without an id/for pair.
-        // Only the input is runtime chrome; the label still owns its destinations.
-        if ( $input->parentNode instanceof DOMElement && 'label' === strtolower($input->parentNode->tagName) ) {
-            return true;
-        }
-        if ( '' === $id ) {
-            return false;
-        }
-        foreach ( $input->ownerDocument?->getElementsByTagName('label') ?? array() as $label ) {
-            if ( $label instanceof DOMElement && $id === trim(SourceDom::attr($label, 'for')) ) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     /**
      * A list item with no link of its own that only wraps menu-toggle chrome
      * and one nested list is the toggle's container, not a menu item: the
@@ -5298,7 +5232,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             if ( ! $child instanceof DOMElement ) {
                 return null;
             }
-            if ( $this->isMenuToggleControl($child) ) {
+            if ( ($this->toggleRecognizer->recognize($child)?->localChrome ?? false) ) {
                 $hasToggle = true;
                 continue;
             }
@@ -5403,7 +5337,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         if ( self::isFolderHistoryControl($control) && SourceDom::hasAncestorTag($element, array( 'nav' )) ) {
             return true;
         }
-        if ( $this->isMenuToggleControl($element) ) {
+        if ( ($this->toggleRecognizer->recognize($element)?->localChrome ?? false) ) {
             return true;
         }
 
@@ -5636,7 +5570,7 @@ final class NavigationPattern implements PatternRecognizerInterface
     {
         $hasToggle = false;
         foreach ( $element->getElementsByTagName('button') as $button ) {
-            if ( $button instanceof DOMElement && $this->isMenuToggleControl($button) ) {
+            if ( $button instanceof DOMElement && ($this->toggleRecognizer->recognize($button)?->localChrome ?? false) ) {
                 $hasToggle = true;
                 break;
             }
