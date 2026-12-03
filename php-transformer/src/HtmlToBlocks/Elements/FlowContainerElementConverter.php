@@ -203,9 +203,14 @@ final class FlowContainerElementConverter implements ElementConverter
             $this->session->rememberNativeTabControls($element);
             return ConversionOutcome::handled($block);
         }
-        $block = $this->context->recognizePatterns($element, $fallbacks, array( SpacerPattern::class ));
-        if ( null !== $block ) {
-            return ConversionOutcome::handled($block);
+        if ( 'div' === $tagName && 0 === SourceDom::childElementCount($element) && '' === trim($element->textContent)
+            && ! $this->runtimeIslands->isRuntimeDomTarget($element)
+            && ! $this->hasDeclaredController($element)
+        ) {
+            $block = $this->context->recognizePatterns($element, $fallbacks, array( SpacerPattern::class ));
+            if ( null !== $block ) {
+                return ConversionOutcome::handled($block);
+            }
         }
         if ( SocialLinksPattern::hasSocialRowCandidate($element) ) {
             $block = $this->context->recognizePatterns($element, $fallbacks, array( SocialLinksPattern::class ));

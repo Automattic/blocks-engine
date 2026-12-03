@@ -183,6 +183,45 @@ final class PatternContext
         return $this->styles?->resolvedPresentationDeclarations($element) ?? array();
     }
 
+    public function spacerHeightDeclaration(DOMElement $element): string
+    {
+        return $this->presentation->structuralPresentationDeclarations($element)['height']
+            ?? SourceDeclarations::inline($element)['height']
+            ?? '';
+    }
+
+    /** @return array<string, list<string>> */
+    public function spacerAuthoredValues(DOMElement $element): array
+    {
+        return $this->styles?->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, null)
+            ?? array_map(static fn (string $value): array => array( $value ), SourceDeclarations::inline($element));
+    }
+
+    public function spacerHasGeneratedContentOrState(DOMElement $element): bool
+    {
+        if ( null === $this->session ) {
+            return false;
+        }
+        $sourceStyles = $this->session->sourceStyleResolutionState();
+        if ( array() !== $sourceStyles->matchingRevealStateRules($element) ) {
+            return true;
+        }
+        foreach ( $sourceStyles->pseudoElementRules() as $rule ) {
+            if ( $sourceStyles->matches($element, $rule['selector']) ) {
+                return true;
+            }
+        }
+        foreach ( $this->session->authorStyleRuleCandidates($element) as $rule ) {
+            $parsed = $rule['parsed'];
+            if ( isset($parsed['pseudo_state_suffix_span'])
+                && $sourceStyles->selectorMatchCache->matches($element, $rule['selector'], $parsed, true)['matches']
+            ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public function authoredIconColor(DOMElement $element): string
     {
         return $this->styles?->typography()->authoredInheritedPropertyWinner($element, 'color') ?? '';

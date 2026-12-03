@@ -1,15 +1,15 @@
 {
   "schema": "blocks-engine/php-transformer/parity-fixture/v1",
   "name": "html-spacer-pattern-extraction",
-  "description": "Proves SpacerPattern extraction is byte-identical to the inline spacerBlockFromElement/spacerHeightFromStyle path: empty styled fixed-height elements with .spacer or .wp-block-spacer become core/spacer with height attr and stripped style, zero fallbacks.",
+  "description": "Existing empty fixed-height elements with .spacer or .wp-block-spacer still become core/spacer with their native height and no fallbacks.",
   "source_reference": {
     "repo": "php-transformer",
     "path": "tests/fixtures/parity/html-spacer-pattern-extraction.json",
-    "notes": "Locks the core/spacer recognizer output across the inline-to-SpacerPattern extraction."
+    "notes": "Locks the existing spacer output while recognition expands to boxes without a spacer class."
   },
   "legacy_comparison": {
     "skip": true,
-    "reason": "Upstream primitive fixture; the inline and recognizer code paths produce identical output, no downstream legacy callable to compare."
+    "reason": "This upstream primitive fixture has no downstream legacy comparison."
   },
   "operation": "html_transformer.transform",
   "input": {
