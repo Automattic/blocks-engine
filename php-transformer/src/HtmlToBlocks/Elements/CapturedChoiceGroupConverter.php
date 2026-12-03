@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NativeControlSta
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use DOMElement;
 use DOMDocument;
 use DOMXPath;
@@ -79,7 +80,7 @@ final class CapturedChoiceGroupConverter implements ElementConverter
         // Untyped configs keep their exact bytes; decoding would turn `{}` into `[]`.
         if ($typed) $config = json_encode($decoded, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $tagName = strtolower(trim($element->tagName));
-        if (1 !== preg_match('/^[a-z][a-z0-9-]*$/', $tagName)) {
+        if (!in_array($tagName, RenderMetadataVocabulary::GROUP_TAGS, true)) {
             $tagName = 'div';
         }
         // The conversion below resolves each choice's presentation from the

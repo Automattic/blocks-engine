@@ -69,7 +69,7 @@ function replayViewportEntrances() {
                     keep.forEach(([text, priority], property) => drop.get(property)?.join() === [text, priority].join() || element.style.setProperty(property, text, priority));
                 } else if (value === null)
                     element.removeAttribute(name);
-                else
+                else if (typeof value === 'string')
                     element.setAttribute(name, value);
             }
         };

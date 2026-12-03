@@ -44,7 +44,7 @@ class WP_HTML_Tag_Processor
 }
 function wp_json_encode(mixed $value): string { return json_encode($value, JSON_THROW_ON_ERROR); }
 function add_filter(string $hook, callable $callback, int $priority, int $arguments): void { $GLOBALS['buttonEntranceFilter'] = $callback; }
-eval(RuntimeAttributesRuntime::source());
+eval(\Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy::source() . RuntimeAttributesRuntime::source());
 
 $rendered = '';
 preg_match_all('/<!-- wp:(buttons?) (\{.*?\}) -->/s', (string) $result['serialized_blocks'], $blocks, PREG_OFFSET_CAPTURE);

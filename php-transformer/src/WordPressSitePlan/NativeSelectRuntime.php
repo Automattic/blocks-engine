@@ -6,19 +6,26 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 /** Front-end native semantics for editable core option lists. */
 final class NativeSelectRuntime
 {
-    public static function source(): string
+    /** @param list<array<string,mixed>> $documents */
+    public static function source(array $documents): string
     {
-        return <<<'PHP'
-add_filter( 'render_block_core/list', static function ( string $content, array $block ): string {
+        return NativeControlRecords::source($documents, 'core/list', 'blocksEngineSelect', <<<'PHP'
+$blocks_engine_select_records = __CONTROL_RECORDS__;
+add_filter( 'render_block_core/list', static function ( string $content, array $block ) use ( $blocks_engine_select_records, $blocks_engine_attribute ): string {
     $attrs = $block['attrs']['metadata']['blocksEngineSelect'] ?? null;
     if ( ! is_array( $attrs ) ) return $content;
+    $recorded_options = array();
+    foreach ( $block['innerBlocks'] ?? array() as $item ) {
+        if ( 'core/list-item' === ( $item['blockName'] ?? '' ) ) $recorded_options[] = $item['attrs']['metadata']['blocksEngineSelectOption'] ?? array();
+    }
+    if ( ! in_array( array( $attrs, $recorded_options ), $blocks_engine_select_records, true ) ) return $content;
     $html = '<select';
     foreach ( array( 'id', 'name', 'form', 'size', 'ariaLabel', 'placeholder', 'className', 'style' ) as $key ) {
         if ( '' !== (string) ( $attrs[$key] ?? '' ) ) $html .= ' ' . ( array( 'className' => 'class', 'ariaLabel' => 'aria-label' )[$key] ?? $key ) . '="' . esc_attr( $attrs[$key] ) . '"';
     }
     foreach ( array( 'required', 'disabled', 'multiple' ) as $key ) if ( ! empty( $attrs[$key] ) ) $html .= ' ' . $key;
     foreach ( $attrs['dataAttributes'] ?? array() as $name => $value ) {
-        if ( preg_match( '/^data-(?!wp-)[a-z0-9_.:-]+$/D', $name ) && ! str_starts_with( $name, 'data-blocks-engine-' ) ) $html .= ' ' . $name . '="' . esc_attr( $value ) . '"';
+        if ( is_string( $value ) && $blocks_engine_attribute( $name, array(), true ) ) $html .= ' ' . $name . '="' . esc_attr( $value ) . '"';
     }
     $options = ''; $state = array(); $has_state = false; $group = 0;
     foreach ( $block['innerBlocks'] ?? array() as $item ) {
@@ -42,6 +49,6 @@ add_filter( 'render_block_core/list', static function ( string $content, array $
     if ( ! empty( $attrs['label'] ) ) $html = '<label' . ( ! empty( $attrs['labelClassName'] ) ? ' class="' . esc_attr( $attrs['labelClassName'] ) . '"' : '' ) . ( ! empty( $attrs['labelStyle'] ) ? ' style="' . esc_attr( $attrs['labelStyle'] ) . '"' : '' ) . '>' . wp_kses_post( ! empty( $attrs['labelMarkup'] ) ? $attrs['labelMarkup'] : esc_html( $attrs['label'] ) ) . $html . '</label>';
     return $html;
 }, 10, 2 );
-PHP;
+PHP);
     }
 }

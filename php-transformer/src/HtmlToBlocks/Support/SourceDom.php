@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocab
 use Automattic\BlocksEngine\PhpTransformer\Support\DeterministicRowDeduplicator;
 use Automattic\BlocksEngine\PhpTransformer\Support\DocumentVariantIds;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlAttributeName;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Closure;
 use DOMDocument;
 use DOMElement;
@@ -1395,6 +1396,7 @@ final class SourceDom
         if ( $clone instanceof DOMElement ) {
             self::materializeFallbackProjectionMarkers($element, $clone, $tagMarkers, $pathMarkers);
             self::materializeMissingImageSources($clone);
+            self::removeInteractivityAttributes($clone);
             return self::safeFallbackHtmlString(trim($clone->ownerDocument->saveHTML($clone) ?: '') . self::outsideImageMapsHtml($element));
         }
 
@@ -1458,8 +1460,28 @@ final class SourceDom
         }
     }
 
+    /** @internal Strip active source directives from a serialization clone. */
+    public static function removeInteractivityAttributes(DOMElement $root): void
+    {
+        $strip = static function (DOMElement $element): void {
+            foreach (iterator_to_array($element->attributes) as $attribute) {
+                if (str_starts_with(strtolower($attribute->name), 'data-wp-')) $element->removeAttributeNode($attribute);
+            }
+        };
+        $strip($root);
+        foreach ($root->getElementsByTagName('*') as $element) $strip($element);
+    }
+
     public static function safeFallbackHtmlString(string $html): string
     {
+        if (false !== stripos($html, 'data-wp-')) {
+            $document = HtmlSerialization::parseFragment($html);
+            $html = '';
+            foreach ($document->childNodes as $node) {
+                if ($node instanceof DOMElement) self::removeInteractivityAttributes($node);
+                $html .= $document->saveHTML($node);
+            }
+        }
         $html = preg_replace('@<(script|style)[^>]*?>.*?</\\1>@si', '', $html) ?? '';
         $html = preg_replace('@<link\b[^>]*\/?>@si', '', $html) ?? '';
         $html = preg_replace('/\s+' . preg_quote(CaptureEvidence::CURRENT_SOURCE, '/') . '\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $html) ?? '';

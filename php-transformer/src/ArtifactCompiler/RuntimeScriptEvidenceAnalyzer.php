@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\RuntimeSelectorVocabulary;
+use Automattic\BlocksEngine\PhpTransformer\Support\ThemeRootState;
 
 /**
  * Bounded, side-effect-free evidence extraction for one runtime script.
@@ -53,7 +54,9 @@ final class RuntimeScriptEvidenceAnalyzer
         $attributePattern = '/' . $root . '\s*\.\s*(?:setAttribute|removeAttribute)\s*\(\s*(["\'])([A-Za-z_:][A-Za-z0-9_.:-]*)\1(?:\s*,\s*(?:(["\'])([^"\']*)\3|[^)]{1,240}))?\s*\)/';
         if (preg_match_all($attributePattern, $script, $matches, PREG_SET_ORDER)) {
             foreach ($matches as $match) {
-                $attributes[] = array('name' => $match[2], 'value' => $match[4] ?? null);
+                $value = $match[4] ?? null;
+                if (!ThemeRootState::allowsAttribute($match[2]) || (null !== $value && '' !== $value && !ThemeRootState::allowsToken($value))) return null;
+                $attributes[] = array('name' => $match[2], 'value' => $value);
             }
         }
         $rootMutation = $classMutation || array() !== $attributes;

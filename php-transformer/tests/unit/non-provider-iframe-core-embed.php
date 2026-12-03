@@ -34,18 +34,26 @@ $assert('core/embed' === ($block['blockName'] ?? null) && $url === ($block['attr
 $assert(array( 'width' => '701', 'height' => '408' ) === IframeEmbedRendererFixture::frame($block), 'the frame attributes travel in core/embed metadata');
 $assert(array() === ($result['fallbacks'] ?? array()) && ! str_contains($markup, '<!-- wp:html') && 'pass' === ($result['source_reports']['wp_block_validity']['status'] ?? null), 'the core/embed has a valid save shape and no fallback');
 
-// The theme renders the source frame itself, not core's figure, from the block's current URL.
+// The theme renders the source frame itself, not Core's figure, for recorded URLs.
 $assert(
     '<iframe src="https://maps.google.com/maps?ll=40.720896%2C-74.001037&amp;z=12&amp;t=m&amp;hl=en&amp;output=embed" width="701" height="408" style="max-width:100%"></iframe>' === IframeEmbedRendererFixture::render($markup),
     'the frontend renders the bare source iframe'
 );
-$edited = str_replace('https://maps.google.com/maps?ll=40.720896%2C-74.001037\u0026z=12\u0026t=m\u0026hl=en\u0026output=embed', 'https://www.openstreetmap.org/export/embed.html', $markup);
-$assert(str_contains(IframeEmbedRendererFixture::render($edited), 'src="https://www.openstreetmap.org/export/embed.html"'), 'an editor URL change is what the frontend frame loads');
-$unsafe = str_replace('https://maps.google.com/maps?ll=40.720896%2C-74.001037\u0026z=12\u0026t=m\u0026hl=en\u0026output=embed', 'javascript:alert(1)', $markup);
-$assert(! str_contains(IframeEmbedRendererFixture::render($unsafe), '<iframe'), 'only a credential-free https URL renders as a frame');
+IframeEmbedRendererFixture::load($markup);
+$render = IframeEmbedRendererFixture::$filters['render_block_core/embed'];
+foreach (array('https://www.openstreetmap.org/export/embed.html', '/unrecorded/', 'http://example.test/frame') as $unrecorded) {
+    $edited = $block;
+    $edited['attrs']['url'] = $unrecorded;
+    $assert('Core embed' === $render('Core embed', $edited), 'unrecorded URLs leave the Core embed unchanged');
+}
+$edited = $block;
+$edited['attrs']['metadata'][EmbedFrameMetadata::KEY]['allow'] = 'fullscreen';
+$assert(!str_contains($render('Core embed', $edited), 'allow='), 'frontend permissions come from the recorded frame');
+$sandboxed = (new HtmlTransformer())->transform(str_replace('<iframe ', '<iframe sandbox="" ', $source))->toArray();
+$assert(str_contains(IframeEmbedRendererFixture::render($sandboxed['serialized_blocks']), 'sandbox=""'), 'an explicitly empty sandbox survives the import');
+IframeEmbedRendererFixture::load($markup);
 
 // The editor previews the imported URL through the theme's embed handler.
-IframeEmbedRendererFixture::load($markup);
 // Its preview is the recorded source frame, not WordPress's default embed box.
 $assert(
     '<iframe src="https://maps.google.com/maps?ll=40.720896%2C-74.001037&amp;z=12&amp;t=m&amp;hl=en&amp;output=embed" width="701" height="408" style="max-width:100%"></iframe>' === IframeEmbedRendererFixture::handlerHtml($url, array( 'width' => 500, 'height' => 750 )),

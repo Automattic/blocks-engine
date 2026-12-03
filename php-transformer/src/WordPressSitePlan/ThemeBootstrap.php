@@ -785,14 +785,14 @@ PHP;
         }
         self::serve($lines, $served, $units, 'navigation_header_offset');
         if (self::markupContains($documentsWithMenus, 'blocksEngineSelect')) {
-            $lines[] = NativeSelectRuntime::source();
+            $lines[] = NativeSelectRuntime::source($documentsWithMenus);
             $selectStateScript = \Automattic\BlocksEngine\PhpTransformer\WordPress\AuthoredControlStateScript::viewScript();
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-select-state', false, array(), null, true ); wp_enqueue_script( 'blocks-engine-select-state' ); wp_add_inline_script( 'blocks-engine-select-state', " . var_export($selectStateScript, true) . " ); } );";
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-select-wrapper', false ); wp_enqueue_style( 'blocks-engine-select-wrapper' ); wp_add_inline_style( 'blocks-engine-select-wrapper', '.wp-block-group.blocks-engine-authored-select-wrapper{display:contents}' ); } );";
         }
         self::serve($lines, $served, $units, 'native_select');
         if (self::markupContains($documentsWithMenus, 'blocksEngineTextarea')) {
-            $lines[] = NativeTextareaRuntime::source();
+            $lines[] = NativeTextareaRuntime::source($documentsWithMenus);
             if (!self::markupContains($documentsWithMenus, 'blocksEngineSelect')) {
                 $textareaStateScript = \Automattic\BlocksEngine\PhpTransformer\WordPress\AuthoredControlStateScript::viewScript();
                 $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-select-state', false, array(), null, true ); wp_enqueue_script( 'blocks-engine-select-state' ); wp_add_inline_script( 'blocks-engine-select-state', " . var_export($textareaStateScript, true) . " ); } );";
@@ -800,7 +800,7 @@ PHP;
         }
         self::serve($lines, $served, $units, 'native_textarea');
         if (self::markupContains($documentsWithMenus, 'blocksEngineInput')) {
-            $lines[] = NativeInputRuntime::source();
+            $lines[] = NativeInputRuntime::source($documentsWithMenus);
         }
         self::serve($lines, $served, $units, 'native_input');
         $breadcrumbLabels = BreadcrumbLabelRuntime::labels($documents, $pages);
@@ -873,8 +873,10 @@ PHP;
             $lines[] = "}, 10, 2 );";
         }
         self::serve($lines, $served, $units, 'script_attributes');
+        $source = implode('', array_column($units, 'source'));
+        $policy = preg_match('/\$blocks_engine_(?:group_tag|attribute|route_attribute)\b/', $source) ? RenderMetadataPolicy::source() . "\n" : '';
         return array(
-            'source' => "<?php\n" . implode('', array_column($units, 'source')),
+            'source' => "<?php\n" . $policy . $source,
             'units' => array_merge(array(), ...array_column($units, 'report')),
         );
     }

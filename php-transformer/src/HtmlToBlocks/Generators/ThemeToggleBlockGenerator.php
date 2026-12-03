@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
+use Automattic\BlocksEngine\PhpTransformer\Support\ThemeRootState;
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorScript;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -56,10 +57,12 @@ const applyTheme = ( context, dark ) => {
     const attribute = context.rootAttribute || 'class';
     const darkValue = context.darkValue || context.rootClass || 'dark';
     const lightValue = 'undefined' === typeof context.lightValue ? 'light' : context.lightValue;
+    const token = value => typeof value === 'string' && /__THEME_TOKEN__/.test( value ) && ! /\s/.test( value );
+    if ( typeof attribute !== 'string' || ! /__THEME_ATTRIBUTE__/.test( attribute ) || /\s/.test( attribute ) || ! token( darkValue ) || ( lightValue !== '' && ! token( lightValue ) ) ) return;
     if ( 'class' === attribute ) {
         root.classList.toggle( darkValue, dark );
         if ( lightValue ) root.classList.toggle( lightValue, ! dark );
-    } else if ( /^[a-zA-Z_:][a-zA-Z0-9:._-]*$/.test( attribute ) ) {
+    } else {
         if ( ! dark && context.rootAttributeRemoved && ! lightValue ) root.removeAttribute( attribute );
         else root.setAttribute( attribute, dark ? darkValue : lightValue );
     }
@@ -165,7 +168,7 @@ JS;
             // The Interactivity store namespace must match the save markup's
             // data-wp-interactive value and the PHP-rendered markup below, or
             // the runtime silently stops binding.
-            'view_js' => str_replace('__BLOCK_NAME__', $blockName, $view),
+            'view_js' => strtr($view, array('__BLOCK_NAME__' => $blockName, '__THEME_TOKEN__' => ThemeRootState::TOKEN, '__THEME_ATTRIBUTE__' => ThemeRootState::ATTRIBUTE)),
             'script_dependencies' => array('index.js' => array('wp-blocks', 'wp-block-editor', 'wp-element'), 'view.js' => array('@wordpress/interactivity')),
         );
     }

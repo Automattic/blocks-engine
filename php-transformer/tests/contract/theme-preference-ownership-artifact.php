@@ -69,6 +69,17 @@ $find = static function (array $blocks) use (&$find): array {
     }
     return array();
 };
+foreach (array(array('attribute' => 'onload'), array('attribute' => 'style'), array('attribute' => 'href'), array('attribute' => 'DATA-WP-CONTEXT'), array('dark_value' => 'two tokens'), array('light_value' => 'two tokens')) as $rootChange) {
+    $rejected = false;
+    $declaration = $ownership;
+    $declaration['root'] = $rootChange + $declaration['root'];
+    try {
+        ThemePreferenceOwnership::normalizePayload(array('schema' => ThemePreferenceOwnership::DECLARATION_SCHEMA, 'ownership' => $declaration), $sourcePath);
+    } catch (InvalidArgumentException $error) {
+        $rejected = str_contains($error->getMessage(), 'invalid root contract');
+    }
+    $assert($rejected, 'Theme preference declarations reject active root attributes and non-token values.');
+}
 $whole = (new ArtifactCompiler())->compile($artifact);
 $wholeBlock = $find($whole->blocks);
 $assert('custom/theme-toggle' === ($wholeBlock['blockName'] ?? null)
