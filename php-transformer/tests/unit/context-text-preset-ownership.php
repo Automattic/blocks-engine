@@ -20,10 +20,12 @@ body{color:#222;background:#fff;font-family:Arial,sans-serif}
 <div class="variant"><p>State paint</p></div>
 <div class="gallery"><div class="caption"><div class="caption-heading">Classed paint</div></div></div>
 <div class="responsive"><p>Responsive paint</p></div><p class="serif">Serif</p>
-<section id="copy"><div id="static-copy" class="copy"><p>Inherited paint</p><p>More inherited paint</p></div>
+<section id="copy"><div id="static-copy" class="copy"><p><strong>Inherited</strong> paint</p><p>More inherited paint</p></div>
 <div id="responsive-copy" class="responsive-ink"><p>Responsive ink</p><p>More responsive ink</p></div>
 <div id="hover-copy" class="hover-ink"><p>Hover ink</p><p>More hover ink</p></div>
-<div id="padded-copy" class="padded"><p>Padded copy</p><p>More padded copy</p></div></section></main></body></html>';
+<div id="padded-copy" class="padded"><p>Padded copy</p><p>More padded copy</p></div>
+<div id="linked-copy" class="copy"><p>Read <strong><a href="/details/">the details</a></strong>.</p></div>
+</section></main></body></html>';
 $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
 $plan = $result['source_reports']['wordpress_site_plan'];
 $markup = implode("\n", array_column(array_merge($plan['pages'], $plan['template_parts']), 'canonical_block_markup'));
@@ -44,14 +46,14 @@ if (str_contains($match[1], 'font-family')) throw new RuntimeException('Context 
 if (!preg_match('/<h2\b([^>]*)>Heading paint<\/h2>/', $markup, $match)) throw new RuntimeException('Context heading stays native.');
 if (!str_contains($match[1], 'has-text-color')) throw new RuntimeException('Classless context heading colour must be owned by native block colour support.');
 if (str_contains($match[1], 'font-family')) throw new RuntimeException('Context heading font must follow the Global Styles heading element.');
-foreach (array('static-copy', 'responsive-copy', 'hover-copy', 'padded-copy') as $anchor) {
+foreach (array('static-copy', 'responsive-copy', 'hover-copy', 'padded-copy', 'linked-copy') as $anchor) {
     if (!preg_match('/<!-- wp:group (\{[^<>]*?"anchor":"' . $anchor . '"[^<>]*?\}) -->/', $markup, $match)) {
         throw new RuntimeException("{$anchor} must remain a native group.");
     }
     $group = json_decode($match[1], true, flags: JSON_THROW_ON_ERROR);
     $ownsColor = isset($group['textColor']) || isset($group['style']['color']['text']);
     if (('static-copy' === $anchor) !== $ownsColor) {
-        throw new RuntimeException("{$anchor}: only the static ink from the responsive text recipe belongs on the group.");
+        throw new RuntimeException("{$anchor}: only the static ink from the responsive text recipe of a prose-only group belongs on the group.");
     }
     if ('static-copy' === $anchor) {
         $slug = $group['textColor'] ?? '';

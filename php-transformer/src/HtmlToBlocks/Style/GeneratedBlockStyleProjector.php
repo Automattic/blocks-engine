@@ -254,8 +254,8 @@ final class GeneratedBlockStyleProjector
     }
 
     /**
-     * Own inherited text colour on the group that supplies it, not on each
-     * paragraph or link that inherits it. Keep the author rule as a fallback:
+     * Own inherited text colour on the prose group that supplies it, not on
+     * each paragraph that inherits it. Keep the author rule as a fallback:
      * that selector can also reach other elements and carry responsive typography.
      *
      * @param array<string, mixed> $attrs
@@ -273,6 +273,19 @@ final class GeneratedBlockStyleProjector
                 return $attrs;
             }
             if ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent) ) {
+                return $attrs;
+            }
+        }
+        // A paragraph can contain interactive or embedded content. Group
+        // colour support changes the scope of WordPress's link colour rules,
+        // and currentColor can also paint media. Restrict the handoff to
+        // prose and its inline formatting, regardless of nesting depth.
+        $proseTags = array(
+            'p', 'span', 'br', 'wbr', 'strong', 'b', 'em', 'i', 'u', 's',
+            'del', 'ins', 'small', 'sub', 'sup', 'mark', 'abbr', 'cite', 'code',
+        );
+        foreach ( $element->getElementsByTagName('*') as $descendant ) {
+            if ( ! in_array(strtolower($descendant->tagName), $proseTags, true) ) {
                 return $attrs;
             }
         }
