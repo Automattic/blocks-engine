@@ -17,6 +17,8 @@ $assert = static function (bool $ok, string $message): void {
 // (issue #6145, theme_css_weight).
 $css = '.lead{font-size:20px;line-height:1.6;color:#123456}';
 $css .= '.lead:not(:where(.dish-39,.photo-39,.always-skip)){letter-spacing:.07em}';
+// Surviving projected-style alternatives can share one zero-weight list.
+$css .= '.lead:where(.common.alpha),.lead:where(.common.beta){--guarded:1}';
 $menu = $gallery = '';
 for ($i = 0; $i < 40; ++$i) {
     $css .= '.dish-' . $i . '{padding:' . $i . 'px;border:1px solid #c9a24d;letter-spacing:' . ($i / 100) . 'px}.dish-' . $i . ':hover{background-color:#f1e8d0;box-shadow:0 0 0 4px #f6efe0}';
@@ -24,7 +26,7 @@ for ($i = 0; $i < 40; ++$i) {
     $menu .= '<p class="dish-' . $i . '">Dish ' . $i . '</p>';
     $gallery .= '<p class="photo-' . $i . '">Photo ' . $i . '</p>';
 }
-$page = static fn(string $title, string $main): string => '<!doctype html><html><head><title>' . $title . '</title><link rel="stylesheet" href="/style.css"></head><body><nav><a href="/index.html">Home</a> <a href="/menu/index.html">Menu</a> <a href="/gallery/index.html">Gallery</a></nav><main>' . $main . '<p class="lead always-skip">Skip</p></main></body></html>';
+$page = static fn(string $title, string $main): string => '<!doctype html><html><head><title>' . $title . '</title><link rel="stylesheet" href="/style.css"></head><body><nav><a href="/index.html">Home</a> <a href="/menu/index.html">Menu</a> <a href="/gallery/index.html">Gallery</a></nav><main>' . $main . '<p class="lead always-skip">Skip</p><p class="lead common alpha">Alpha</p><p class="lead common beta">Beta</p></main></body></html>';
 $files = array(
     'index.html' => $page('Home', '<p class="lead">Welcome</p>'),
     'menu/index.html' => $page('Menu', '<p class="lead">Menu</p>' . $menu),
@@ -70,11 +72,12 @@ foreach ($plan['pages'] as $document) {
         }
     }
     $assert(str_contains($loaded, '.lead:not(:where(') && str_contains($loaded, '.always-skip'), $source . ': keep the zero-weight exclusion that can still match');
+    $assert(str_contains($loaded, '.lead:where(.common.alpha,.common.beta){--guarded:1}'), $source . ': share the selector outside equivalent zero-weight alternatives');
     $assert(strlen($loaded) < strlen($shared['content']), $source . ': the route loads fewer bytes than the shared sheet');
 
     // Same cascade on this route for its own content.
     $dom = new DOMDocument();
-    $dom->loadHTML('<html><body><main><p class="lead">Text</p><p class="lead always-skip">Skip</p>' . ('dish-' === $own[$source] ? $menu : ('photo-' === $own[$source] ? $gallery : '')) . '</main></body></html>');
+    $dom->loadHTML('<html><body><main><p class="lead">Text</p><p class="lead always-skip">Skip</p><p class="lead common alpha">Alpha</p><p class="lead common beta">Beta</p>' . ('dish-' === $own[$source] ? $menu : ('photo-' === $own[$source] ? $gallery : '')) . '</main></body></html>');
     foreach ($document['document_metadata']['root_attributes'] ?? array() as $name => $value) $dom->documentElement->setAttribute($name, $value);
     foreach ($dom->getElementsByTagName('p') as $item) {
         $assert($armsMatching($shared['content'], $item) === $armsMatching($loaded, $item), $source . ': the route matches what the shared sheet matches on .' . $item->getAttribute('class'));

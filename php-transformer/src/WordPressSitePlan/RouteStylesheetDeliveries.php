@@ -179,6 +179,7 @@ final class RouteStylesheetDeliveries
                     // Written-out gates can leave two route variants of one
                     // source rule spelling the same arm: ship it once.
                     $content = (new CssStylesheetTransformer())->withoutRestatedArms(CssSelectorListCompactor::withoutSubsumedArmsInStylesheet($content));
+                    $content = CssSelectorListCompactor::mergeClassWhereListsInStylesheet($content);
                     $byAbsent[$key] = strlen($asset['content']) - strlen($content) < self::MIN_SAVED_BYTES || '' === trim($content) ? null : self::copy($asset, $content, $targets, $copies);
                 }
                 if (null === $byAbsent[$key]) continue;

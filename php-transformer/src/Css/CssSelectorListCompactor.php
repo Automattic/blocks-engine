@@ -56,7 +56,26 @@ final class CssSelectorListCompactor
      */
     public static function mergeMarkerLists(string $prelude): string
     {
-        if ( ! str_contains($prelude, ',') || ! preg_match(self::PAGE_MARKER, $prelude) ) {
+        return self::mergeWhereLists($prelude, false);
+    }
+
+    /**
+     * Route pruning can leave arms differing only in a projected role or
+     * carrier guard, e.g. `.x:where(.richtext.subject),.x:where(.group.subject)`.
+     * Spell their common selector once. Unlike page markers, these lists need
+     * not be expanded again: this runs only on the final delivery copy.
+     */
+    public static function mergeClassWhereListsInStylesheet(string $css): string
+    {
+        if ( ! str_contains($css, ':where(') || ! str_contains($css, ',') ) {
+            return $css;
+        }
+        return (new CssStylesheetTransformer())->transformStyleRules($css, static fn(string $prelude, string $body): string => self::mergeWhereLists($prelude, true) . '{' . $body . '}');
+    }
+
+    private static function mergeWhereLists(string $prelude, bool $anyClass): string
+    {
+        if ( ! str_contains($prelude, ',') || ! ($anyClass ? str_contains($prelude, ':where(') : preg_match(self::PAGE_MARKER, $prelude)) ) {
             return $prelude;
         }
         $arms = CssStylesheetTransformer::splitSelectorList($prelude);
@@ -69,7 +88,7 @@ final class CssSelectorListCompactor
             $arm = trim($arm);
             $key = "\1" . $index;
             $markers = array();
-            $list = self::markerList($arm);
+            $list = self::whereList($arm, $anyClass);
             if ( null !== $list ) {
                 [$kind, $prefix, $markers, $suffix] = $list;
                 $key = $kind . "\0" . $prefix . "\0" . $suffix;
@@ -102,22 +121,21 @@ final class CssSelectorListCompactor
     private const RICHTEXT_CARRIER = '(?:mark\[style\*="--blocks-engine-richtext-marker:blocks-engine-richtext-[a-f0-9]{12}-[0-9]+;"\]|mark\[style\$="--blocks-engine-richtext-marker:blocks-engine-richtext-[a-f0-9]{12}-[0-9]+"\]|span\[data-blocks-engine-richtext-marker="blocks-engine-richtext-[a-f0-9]{12}-[0-9]+"\])';
 
     /**
-     * The first top-level `:where()` of an arm listing only page-local
-     * markers of one kind, as [kind, prefix, markers, suffix]. An arm whose
-     * only quotes are RichText carriers lists those carriers; any other arm
-     * lists marker classes, read with its strings blanked so that neither a
-     * parenthesis nor a marker inside an attribute value (`[style*="…"]`)
-     * counts as selector structure.
+     * The first eligible top-level `:where()` of an arm, as [kind, prefix,
+     * alternatives, suffix]. Read class lists with strings blanked so that
+     * neither a parenthesis nor a class inside a quoted attribute value
+     * counts as selector structure. RichText carrier lists stay separate
+     * from class lists.
      *
      * @return array{0:string,1:string,2:list<string>,3:string}|null
      */
-    private static function markerList(string $arm): ?array
+    private static function whereList(string $arm, bool $anyClass): ?array
     {
         if ( str_contains($arm, '/*') || str_contains($arm, '\\') ) {
             return null;
         }
         $kind = 'c';
-        $pattern = self::MARKER_WHERE;
+        $pattern = $anyClass ? self::CLASS_WHERE : self::MARKER_WHERE;
         $structure = $arm;
         if ( false !== strpbrk($arm, '"\'') ) {
             if ( false === strpbrk((string) preg_replace('/' . self::RICHTEXT_CARRIER . '/', '', $arm), '"\'') ) {
@@ -135,7 +153,7 @@ final class CssSelectorListCompactor
         }
         foreach ( $matches[0] as $index => [$text, $offset] ) {
             $before = substr($structure, 0, $offset);
-            if ( substr_count($before, '(') !== substr_count($before, ')') ) {
+            if ( substr_count($before, '(') !== substr_count($before, ')') || ($anyClass && preg_match(self::PSEUDO_ELEMENT, $before)) ) {
                 continue;
             }
             return array($kind, substr($arm, 0, $offset), explode(',', $matches[1][ $index ][0]), substr($arm, $offset + strlen($text)));
@@ -170,6 +188,9 @@ final class CssSelectorListCompactor
         }
         return '' === $quote ? $blank : null;
     }
+
+    /** A `:where()` listing only compounds of plain classes. */
+    private const CLASS_WHERE = '/:where\(((?:\.(?:-?[a-zA-Z_]|--)[a-zA-Z0-9_-]*)+(?:,(?:\.(?:-?[a-zA-Z_]|--)[a-zA-Z0-9_-]*)+)*)\)/';
 
     /** A `:where()` whose arguments are page-local marker classes only. */
     private const MARKER_WHERE = '/:where\(((?:\.blocks-engine-[a-z-]+-[a-f0-9]{12}-[0-9]+,)*\.blocks-engine-[a-z-]+-[a-f0-9]{12}-[0-9]+)\)/';
