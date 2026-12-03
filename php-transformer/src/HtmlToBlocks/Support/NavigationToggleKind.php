@@ -9,4 +9,5 @@ enum NavigationToggleKind: string
     case Button = 'button';
     case Disclosure = 'details-summary';
     case Glyph = 'glyph';
+    case JumpSelect = 'jump-select';
 }

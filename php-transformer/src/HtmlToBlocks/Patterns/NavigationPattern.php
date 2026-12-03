@@ -25,6 +25,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedMenuDial
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LoweredLinkHost;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleRecognizer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressor;
 use DOMElement;
 
 final class NavigationPattern implements PatternRecognizerInterface
@@ -288,6 +289,179 @@ final class NavigationPattern implements PatternRecognizerInterface
         return false;
     }
 
+    public function buildModel(DOMElement $root, NavigationPatternContext $context): NavigationModel
+    {
+        $state = $context->session()->navigationProjectionState();
+        $evidence = $context->toggleSuppressor();
+        [ $recognition, $mirrorRecognition ] = $evidence?->associatedToggles($root) ?? array(null, null);
+        $toggle = $recognition?->opener;
+        $mirrorToggle = $mirrorRecognition?->opener;
+        $modes = array();
+        $mirrorSlots = array();
+        $panel = null;
+        $boxes = $this->controlledPanelBoxes($root, $toggle);
+        $mirrorBoxes = $toggle === $mirrorToggle ? $boxes : $this->controlledPanelBoxes($root, $mirrorToggle);
+        if ( $evidence instanceof NavigationToggleSuppressor ) {
+            $controls = $state->controlsForRoot($root);
+            foreach ( $controls as $path => $control ) {
+                if ( $state->isMirrorControl($control) ) {
+                    $mirrorSlots[$path] = array(
+                        'panel' => $state->mirrorPanel($control),
+                        'breakpoint' => $evidence->collapseBoundary($root, $control),
+                    );
+                }
+            }
+            foreach ( array($toggle, $mirrorToggle) as $control ) {
+                if ( null !== $control ) {
+                    $controls[$control->getNodePath()] = $control;
+                }
+            }
+            foreach ( $controls as $path => $control ) {
+                $modes[$path] = $this->projectedOverlayMode($control, $context, $evidence);
+            }
+            $panel = $state->foldForRow($root)?->dialog ?? $state->projectedPanelForRoot($root) ?? ($boxes[0] ?? null);
+        }
+        // The inline location follows the first mirror slot in source order.
+        $mirrorBreakpoint = $mirrorSlots[array_key_first($mirrorSlots)]['breakpoint'] ?? null;
+        $expanded = null === $mirrorBreakpoint ? $evidence?->expandedMobileNavigation($root) : null;
+        $mirrorExpanded = array() === $mirrorSlots ? $expanded : $evidence?->expandedMobileNavigation($root, true);
+        $equivalent = $evidence?->hasEquivalentSourceNavigationVariant($root) ?? false;
+        $rows = in_array(strtolower($root->tagName), array('ul', 'ol'), true) ? array($root) : array();
+        $items = array();
+        foreach ( $root->getElementsByTagName('*') as $child ) {
+            $tag = strtolower($child->tagName);
+            if ( 'ul' === $tag || 'ol' === $tag ) {
+                $rows[] = $child;
+            } elseif ( 'a' === $tag && SourceDom::navigatesToDestination($child) ) {
+                $items[] = $child;
+            }
+        }
+        $overlayMode = $this->resolveOverlayMode($root, $toggle, null !== $mirrorBreakpoint || null !== $expanded, $equivalent, $context);
+        $mirrorOverlayMode = array() === $mirrorSlots
+            ? $overlayMode
+            : $this->resolveOverlayMode($root, $mirrorToggle, null !== $mirrorExpanded, $equivalent, $context);
+        return new NavigationModel(
+            $root,
+            $this->navigationListSource($root),
+            array() === $rows ? array($root) : $rows,
+            $items,
+            $recognition,
+            $mirrorRecognition,
+            $panel,
+            $mirrorSlots,
+            $boxes,
+            $mirrorBoxes,
+            $overlayMode,
+            $mirrorOverlayMode,
+            $modes,
+            null === $toggle ? null : $evidence?->collapseBoundary($root, $toggle),
+            null === $mirrorToggle ? null : $evidence?->collapseBoundary($root, $mirrorToggle),
+            $mirrorBreakpoint,
+            $equivalent,
+            $this->isInsideCapturedDisclosurePanel($root) || $this->isMenuPanelContent($root) || $this->isInsideCapturedDialog($root),
+            $expanded,
+            $mirrorExpanded
+        );
+    }
+
+    /** @return 'never'|'mobile' */
+    private function resolveOverlayMode(DOMElement $element, ?DOMElement $toggle, bool $staysInline, bool $equivalent, NavigationPatternContext $context): string
+    {
+        if ( $staysInline ) {
+            return 'never';
+        }
+        $overlay = $equivalent || null !== $toggle ? 'mobile' : 'never';
+
+        // A script that addresses both the menu and its toggle keeps that
+        // toggle and opens the menu itself. Core's overlay would add a second
+        // toggle and hide the links where the script never looks.
+        $runtime = $context->runtimeIslands();
+        if ( 'mobile' === $overlay && ($runtime?->isRuntimeDomTarget($element) ?? false)
+            && null !== $toggle && $runtime->isRuntimeDomTarget($toggle) ) {
+            return 'never';
+        }
+        return $overlay;
+    }
+
+    /**
+     * Overlay mode for a projected control. A hash-anchor hamburger whose
+     * associated menu is hidden at the default viewport stays `always`. When
+     * the default stylesheet hides that hamburger and leaves an equivalent
+     * inline list visible, Core's mobile overlay keeps the desktop links.
+     *
+     * @return 'mobile'|'always'
+     */
+    private function projectedOverlayMode(DOMElement $control, NavigationPatternContext $context, NavigationToggleSuppressor $evidence): string
+    {
+        // The toggle's row already decides where this copy shows.
+        if ( $context->session()->navigationProjectionState()->isMirrorControl($control) ) {
+            return 'always';
+        }
+        // The hamburger of an absorbed menu dialog is hidden at the wide
+        // reference viewport, so the navigation that takes it over shows its
+        // own button only on narrow screens.
+        if ( $context->session()->navigationProjectionState()->foldForTrigger($control) instanceof CapturedMenuDialogFold ) {
+            return 'mobile';
+        }
+        // A captured dialog trigger the source shows at the reference viewport
+        // opens its menu at every width. One the source hides there (a
+        // mobile-only hamburger beside a desktop menu) falls through to the
+        // responsive checks below.
+        if ( $control->hasAttribute(CaptureEvidence::DIALOG_TRIGGER) && ! $evidence->isHiddenAtDefaultViewport($control) ) {
+            return 'always';
+        }
+        if ( ! self::ownsCapturedSubmenuTrigger($control)
+            && 'dialog' === strtolower(trim(SourceDom::attr($control, 'aria-haspopup')))
+            && ! $evidence->isHiddenAtDefaultViewport($control)
+            && ! $evidence->hasDefaultViewportVisibleNavigationTwin($control)
+        ) {
+            return 'always';
+        }
+        // The enclosing document branch already owns its viewport visibility.
+        // A control visible throughout that branch must keep its opener above
+        // Core's fixed mobile breakpoint as well.
+        if ( null !== SourceDom::documentVariantRoot($control) && ! $evidence->isHiddenAtDefaultViewport($control) ) {
+            return 'always';
+        }
+        if ( ! $evidence->isHashAnchorMenuProjection($control) ) {
+            return 'mobile';
+        }
+
+        return $evidence->isHiddenAtDefaultViewport($control) && $evidence->hasDefaultViewportVisibleNavigationTwin($control)
+            ? 'mobile'
+            : 'always';
+    }
+
+    /**
+     * The panel boxes a toggle's controlled target draws around a navigation
+     * the control projects: the target itself and each wrapper down to (not
+     * including) the navigation, outer first. Core's overlay replaces that
+     * whole surface, so its paint belongs to the overlay.
+     *
+     * @return list<DOMElement>
+     */
+    private function controlledPanelBoxes(DOMElement $navigation, ?DOMElement $toggle): array
+    {
+        if ( ! $toggle instanceof DOMElement ) {
+            return array();
+        }
+        foreach ( SourceDom::tokens(SourceDom::attr($toggle, 'aria-controls')) as $controlledId ) {
+            $panel = '' === trim($controlledId) ? null : NavigationToggleRecognizer::elementWithId($toggle, ltrim(trim($controlledId), '#'));
+            if ( ! $panel instanceof DOMElement || $panel->isSameNode($navigation) || ! SourceDom::elementContains($panel, $navigation) ) {
+                continue;
+            }
+            $boxes = array();
+            for ( $node = $navigation->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+                array_unshift($boxes, $node);
+                if ( $node->isSameNode($panel) ) {
+                    return $boxes;
+                }
+            }
+        }
+
+        return array();
+    }
+
     public function recognize(DOMElement $element, PatternContext $context): ?PatternRecognitionResult
     {
         $navigationContext = $context->navigationContext();
@@ -394,7 +568,9 @@ final class NavigationPattern implements PatternRecognizerInterface
             && null !== SourceDom::documentVariantRoot($element)
             && $this->hasOnlyNestedListDestinations($element)
             && ! $this->isInsideCapturedDialogPanel($element)
-            && 'never' === $navigationContext->overlayMenu($element) ) {
+            && ( null === $navigationContext->toggleSuppressor()
+                || '' !== $navigationContext->toggleSuppressor()->inlineMirrorMarker($element)
+                || 'never' === $navigationContext->session()->navigationProjectionState()->currentOverlayMode($element) ) ) {
             // A layout wrapper owns the occurrence's containing box, not the
             // list. Keep it around the recursively converted native menu.
             return null;
@@ -476,7 +652,9 @@ final class NavigationPattern implements PatternRecognizerInterface
         }
 
         $label = $this->directSectionLabel($element);
-        $listSource = $this->navigationListSource($element);
+        $listSource = null === $navigationContext->toggleSuppressor()
+            ? $this->navigationListSource($element)
+            : $navigationContext->session()->navigationProjectionState()->model($element)?->listSource;
         $splitLandmarkOwnership = $this->shouldSplitLandmarkOwnership($element, $listSource, $navigationContext);
         // Under split ownership core/navigation stands in for the list
         // and a core/group keeps the wrapper; the list is then the element whose
@@ -719,11 +897,15 @@ final class NavigationPattern implements PatternRecognizerInterface
 
     private function overlayMenu(DOMElement $element, ?NavigationPatternContext $context): string
     {
-        if ( $this->isInsideCapturedDisclosurePanel($element) || $this->isMenuPanelContent($element) || $this->isInsideCapturedDialog($element) ) {
+        if ( null === $context?->toggleSuppressor() ) {
             return 'never';
         }
-
-        return $context?->overlayMenu($element) ?? 'never';
+        $state = $context->session()->navigationProjectionState();
+        if ( $state->model($element)?->keepsSourcePanel ?? false ) {
+            return 'never';
+        }
+        $context->toggleSuppressor()->inlineMirrorMarker($element);
+        return $state->currentOverlayMode($element);
     }
 
     /**
@@ -1359,9 +1541,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         if ( $trailingResponsive ) {
             // The source hides this whole row on phones. Once its toggle is
             // owned by the inner navigation, expose the row but not the CTA.
-            $toggleSuppressor = $navigationContext->toggleSuppressor();
-            $toggle = $toggleSuppressor?->navigationToggleControl($row);
-            $boundary = $toggle instanceof DOMElement ? $toggleSuppressor->sourceCollapseBreakpoint($row, $toggle) : null;
+            $boundary = $navigationContext->session()->navigationProjectionState()->currentCollapseBreakpoint($row);
             $below = null === $boundary || $boundary <= 600 ? 599 : (int) floor($boundary);
             $rule = '@media(max-width:' . $below . 'px){.wp-block-group.%s{display:flex!important}.wp-block-group.%s>.' . self::MENU_FOLD_HIDE_CLASS . '{display:none!important}}';
             $foldMarker = 'blocks-engine-menu-fold-' . substr(hash('sha256', $rule), 0, 12);
@@ -1418,7 +1598,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         // The open overlay is the dialog's panel, so its paint comes from the dialog.
         $attrs = $this->withResponsiveOverlayMarker($attrs, $fold->dialog, $navigationContext);
 
-        $boundary = $navigationContext->toggleSuppressor()?->sourceCollapseBreakpoint($row, $fold->triggers[0]);
+        $boundary = $navigationContext->session()->navigationProjectionState()->currentCollapseBreakpoint($row);
         $below = null === $boundary || $boundary <= 600 ? 599 : (int) floor($boundary);
         $display = 'flex';
         $declaredDisplay = CssValueInspector::declared(SourceDeclarations::parse($navigationContext->resolvedStyle($row)), 'display');
@@ -4230,7 +4410,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         // A menu kept open inside its own source panel (overlay "never") still
         // renders that panel as a shell around the navigation.
         if ( $this->containsNode($element, $toggle) || 'never' === $this->overlayMenu($element, $context)
-            || 'always' !== ($context->toggleSuppressor()?->projectedOverlayMenu($toggle) ?? 'never') ) {
+            || 'always' !== ($context->session()->navigationProjectionState()->model($element)?->projectedOverlayModes[$toggle->getNodePath()] ?? 'never') ) {
             return false;
         }
         for ( $node = $element; $node instanceof DOMElement && ! $this->containsNode($node, $toggle); $node = $node->parentNode ) {
@@ -4245,7 +4425,7 @@ final class NavigationPattern implements PatternRecognizerInterface
     private function navigationContainerAttributes(DOMElement $element, callable $presentationAttributes, ?NavigationPatternContext $navigationContext = null): array
     {
         $attrs = $this->withoutCoreNavigationClasses($presentationAttributes($element));
-        $toggle = $navigationContext?->toggleSuppressor()?->navigationToggleControl($element);
+        $toggle = null === $navigationContext?->toggleSuppressor() ? null : $navigationContext->session()->navigationProjectionState()->currentToggle($element)?->opener;
         if ( $toggle instanceof DOMElement && null !== $navigationContext && $this->isHiddenPanelBehind($element, $toggle, $navigationContext) ) {
             // The element is the hidden panel an outside opener reveals: the
             // navigation root renders that opener, so the panel's resting box
@@ -5904,7 +6084,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             || ! in_array(strtolower($node->tagName), array( 'ul', 'ol' ), true) || ! $this->hasNavigationSignal($node) ) {
             return array();
         }
-        $toggle = $navigationContext->toggleSuppressor()?->navigationToggleControl($element);
+        $toggle = null === $navigationContext->toggleSuppressor() ? null : $navigationContext->session()->navigationProjectionState()->currentToggle($element)?->opener;
         if ( ! $toggle instanceof DOMElement ) {
             return array();
         }

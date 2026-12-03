@@ -32,6 +32,82 @@ final class NavigationStyleProjector
         private readonly StyleResolver $styleResolver
     ) {
     }
+
+    /** @return list<DOMElement> */
+    public function overlayPanelBoxes(DOMElement $navigation): array
+    {
+        $boxes = array_merge($this->session->navigationProjectionState()->currentPanelBoxes($navigation), $this->collapsedPanelChain($navigation));
+        for ($node = $navigation; $node instanceof DOMElement && !in_array(strtolower($node->tagName), array('header', 'body'), true); $node = $node->parentNode) {
+            $values = $this->styleResolver->authorViewport->collapsed($node, array('position', 'visibility', 'opacity'));
+            if (in_array($values['position'] ?? '', array('fixed', 'absolute'), true) && ('hidden' === ($values['visibility'] ?? '') || '0' === ($values['opacity'] ?? ''))) {
+                for ($inner = $navigation; $inner instanceof DOMElement; $inner = $inner->parentNode) {
+                    array_unshift($boxes, $inner);
+                    if ($inner->isSameNode($node)) break;
+                }
+                break;
+            }
+        }
+        $result = array();
+        foreach ($boxes as $box) {
+            $result[] = $box;
+            foreach ($box->childNodes as $child) {
+                if (!$child instanceof DOMElement || $child->childElementCount > 0 || '' !== trim($child->textContent ?? '')) continue;
+                $values = $this->styleResolver->cascade->collapsedViewportDeclarations($child, array('position', 'inset', 'top', 'right', 'bottom', 'left'));
+                if ('absolute' !== ($values['position'] ?? '')) continue;
+                $full = in_array($values['inset'] ?? '', array('0', '0px'), true);
+                if (!$full) {
+                    $full = true;
+                    foreach (array('top', 'right', 'bottom', 'left') as $side) $full = $full && in_array($values[$side] ?? '', array('0', '0px'), true);
+                }
+                if ($full) $result[] = $child;
+            }
+        }
+        return $result;
+    }
+
+    /**
+     * The collapsed out-of-flow parent (if any), navigation itself and the
+     * single-wrapper chain beneath it down to its list, outer first.
+     * Siblings such as the toggle control or a brand anchor do not break the
+     * chain; two candidate wrappers at one level make the panel ambiguous.
+     *
+     * @return list<DOMElement>
+     */
+    public function collapsedPanelChain(DOMElement $navigation): array
+    {
+        $chain = array( $navigation );
+        // A collapsed out-of-flow wrapper is discarded when navigation moves
+        // into the burger slot. Its gutter and alignment belong to the overlay.
+        $parent = $navigation->parentNode;
+        if ( $parent instanceof DOMElement ) {
+            $values = $this->styleResolver->cascade->collapsedViewportDeclarations($parent, array('position', 'visibility', 'max-height'));
+            if ( in_array(CssValueInspector::withoutImportant($values['position'] ?? ''), array('absolute', 'fixed'), true)
+                && ('hidden' === CssValueInspector::withoutImportant($values['visibility'] ?? '') || in_array(CssValueInspector::withoutImportant($values['max-height'] ?? ''), array('0', '0px'), true)) ) {
+                array_unshift($chain, $parent);
+            }
+        }
+        $node = $navigation;
+        for ( $depth = 0; $depth < 4 && ! in_array(strtolower($node->tagName), array( 'ul', 'ol' ), true); ++$depth ) {
+            $wrapper = null;
+            foreach ( $node->childNodes as $child ) {
+                if ( ! $child instanceof DOMElement || ! in_array(strtolower($child->tagName), array( 'div', 'ul', 'ol' ), true) ) {
+                    continue;
+                }
+                if ( null !== $wrapper ) {
+                    return $chain;
+                }
+                $wrapper = $child;
+            }
+            if ( ! $wrapper instanceof DOMElement ) {
+                break;
+            }
+            $chain[] = $wrapper;
+            $node = $wrapper;
+        }
+
+        return $chain;
+    }
+
     /**
      * Colour repairs for a "direct" (not promoted to a list) navigation —
      * tagged {@see CascadeLayer::DIRECT_NAVIGATION_REPAIR}.

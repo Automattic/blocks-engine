@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
 $assert = static function (bool $condition, string $message): void {
@@ -23,7 +24,28 @@ $list = '<nav role="navigation"><ul><li><a href="/">Home</a></li><li><a href="/a
 $page = static fn(string $css, string $body): string => '<!doctype html><html><head><title>t</title><style>' . $css . '</style></head><body><header>' . $body . '</header><main><p>after</p></main></body></html>';
 
 // The reduced page: the phone row holds the toggle, the desktop row the links.
-$fixture = $transform(file_get_contents(dirname(__DIR__) . '/fixtures/navigation-toggle-row-swap.html'));
+$compilation = new HtmlCompilation();
+$fixture = $compilation->transform(file_get_contents(dirname(__DIR__) . '/fixtures/navigation-toggle-row-swap.html'))->toArray();
+$state = (new ReflectionProperty(HtmlCompilation::class, 'session'))->getValue($compilation)->navigationProjectionState();
+$models = (new ReflectionProperty($state, 'models'))->getValue($state);
+$root = null;
+foreach ($models as $candidate) {
+    if ('nav' === $candidate->tagName && array() !== $models[$candidate]->mirrorSlots) {
+        $root = $candidate;
+        break;
+    }
+}
+$assert($root instanceof DOMElement, 'Conversion builds a model for the shared navigation root.');
+$model = $state->model($root);
+$assert($model->landmark === $root && 1 === count($model->rows) && 3 === count($model->items), 'The model inventories the source menu once.');
+$assert(null === $model->toggle && 'never' === $model->overlayMode, 'The inline occurrence does not own the mirror opener.');
+$slot = $model->mirrorSlots[array_key_first($model->mirrorSlots)];
+$assert(1023.0 === $model->mirrorBreakpoint && 'site-menu' === $slot['panel']?->getAttribute('id'), 'The model retains the authored row switch and panel.');
+$state->setBuildingMirror(true);
+$assert($model === $state->model($root), 'The mirror uses the same immutable model as the inline occurrence.');
+$assert('site-menu-opener' === $state->currentToggle($root)?->opener?->getAttribute('id'), 'The mirror occurrence reads its own recognized opener.');
+$assert('always' === $model->projectedOverlayModes[$model->mirrorToggle->opener->getNodePath()], 'The mirror opener always opens an overlay in its slot.');
+$state->setBuildingMirror(false);
 $markup = $fixture['serialized_blocks'];
 $assert(array('always', 'never') === $modes($markup), 'The phone row gets an overlay and the desktop row keeps its links inline.');
 $assert(!str_contains($markup, 'aria-label="Open site menu"'), 'The source toggle would open nothing, so it must not stay beside the overlay.');

@@ -47,7 +47,7 @@ $styles = new StyleResolverFixture($nav);
 $context = new NavigationPatternContext($styles->styleResolver, $styles->session);
 
 $assert(null === $context->runtimeIslands(), 'probe context has no runtime-island analyzer');
-$assert('never' === $context->overlayMenu($nav), 'null toggle suppressor overlay is never');
+$assert(null === $styles->session->navigationProjectionState()->model($nav), 'probe context does not build a navigation model');
 $assert(null === $context->navigationStyleProjector(), 'probe context has no style projector');
 $assert(null === $context->projectedNavigation(), 'probe context has no projected navigation converter');
 $assert('' === $context->linkIconMarker($anchor), 'null svg materializer yields no link icon');

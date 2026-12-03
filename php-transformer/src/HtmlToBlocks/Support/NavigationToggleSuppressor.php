@@ -80,6 +80,8 @@ final class NavigationToggleSuppressor
     /** Source markup changed after selector analysis, so memoized recognitions are stale. */
     public function forgetCoreNavigationRecognitions(): void
     {
+        $this->session->navigationProjectionState()->forgetModels();
+        $this->collapseBoundaries = new SplObjectStorage();
         $this->toggleCandidates = new SplObjectStorage();
         $this->navigationToggles = new SplObjectStorage();
         $this->coreNavigationRecognitions = new SplObjectStorage();
@@ -116,6 +118,7 @@ final class NavigationToggleSuppressor
             $this->toggleRecognizer->labelsByFor = $previous;
             // Relationships and mirror ownership have now settled. Reads
             // made while collecting them must not survive into conversion.
+            $this->session->navigationProjectionState()->forgetModels();
             $this->navigationToggles = new SplObjectStorage();
         }
     }
@@ -257,7 +260,7 @@ final class NavigationToggleSuppressor
                 && $this->hiddenBelowSharedAncestor($found[0], $scope, StyleResolver::MOBILE_REFERENCE_WIDTH)
                 && ! $this->isOutOfFlowNavigationPanel($control)
                 && ! $this->isOutOfFlowNavigationPanel($found[0])
-                && null !== $this->sourceCollapseBreakpoint($found[0], $control)
+                && null !== $this->collapseBoundary($found[0], $control)
                 && $this->rowHoldsOtherContent($control, $scope)
                 ? $found[0]
                 : null;
@@ -375,20 +378,9 @@ final class NavigationToggleSuppressor
     }
 
     /** The captured panel this toggle's navigation replaces. */
-    public function mirrorPanel(DOMElement $control): ?DOMElement
-    {
-        return $this->session->navigationProjectionState()->mirrorPanel($control);
-    }
-
-    /** Whether this toggle gets its own navigation beside links that stay in their row. */
     public function isMirrorControl(DOMElement $control): bool
     {
         return $this->session->navigationProjectionState()->isMirrorControl($control);
-    }
-
-    public function setBuildingMirror(bool $building): void
-    {
-        $this->session->navigationProjectionState()->setBuildingMirror($building);
     }
 
     /** A collapsed panel cannot host the replacement opener in the header row. */
@@ -431,7 +423,7 @@ final class NavigationToggleSuppressor
             return;
         }
 
-        $this->session->navigationProjectionState()->projectTarget($control, $navigation);
+        $this->session->navigationProjectionState()->projectTarget($control, $navigation, $target);
         $this->session->navigationProjectionState()->suppress($target);
         $this->session->navigationProjectionState()->suppress($navigation);
         $this->suppressCaptureCloseHelpers($target);
@@ -854,37 +846,6 @@ final class NavigationToggleSuppressor
         return $this->session->navigationProjectionState()->targetForControl($control);
     }
 
-    /**
-     * The panel boxes a toggle's controlled target draws around a navigation
-     * the control projects: the target itself and each wrapper down to (not
-     * including) the navigation, outer first. Core's overlay replaces that
-     * whole surface, so its paint belongs to the overlay.
-     *
-     * @return list<DOMElement>
-     */
-    public function controlledPanelBoxes(DOMElement $navigation): array
-    {
-        $toggle = $this->navigationToggleControl($navigation);
-        if ( ! $toggle instanceof DOMElement ) {
-            return array();
-        }
-        foreach ( SourceDom::tokens(SourceDom::attr($toggle, 'aria-controls')) as $controlledId ) {
-            $panel = '' === trim($controlledId) ? null : NavigationToggleRecognizer::elementWithId($toggle, ltrim(trim($controlledId), '#'));
-            if ( ! $panel instanceof DOMElement || $panel->isSameNode($navigation) || ! SourceDom::elementContains($panel, $navigation) ) {
-                continue;
-            }
-            $boxes = array();
-            for ( $node = $navigation->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
-                array_unshift($boxes, $node);
-                if ( $node->isSameNode($panel) ) {
-                    return $boxes;
-                }
-            }
-        }
-
-        return array();
-    }
-
     public function isImplicitDialogNavigationControl(DOMElement $control): bool
     {
         return $this->session->navigationProjectionState()->isImplicitDialogControl($control);
@@ -939,7 +900,7 @@ final class NavigationToggleSuppressor
                 || ! $this->ownsCoreNavigation($candidate) ) {
                 continue;
             }
-            $toggle = $this->navigationToggleControl($candidate);
+            $toggle = $this->session->navigationProjectionState()->currentToggle($candidate)?->opener;
             if ( ! $toggle instanceof DOMElement || ! $toggle->isSameNode($control) ) {
                 continue;
             }
@@ -1327,35 +1288,17 @@ final class NavigationToggleSuppressor
         return false;
     }
 
-    /**
-     * Preserve a responsive overlay only when the source declares equivalent
-     * desktop/mobile menus or an associated hamburger control.
-     */
     /** Keep the inline native occurrence out of the collapsed layout. */
     public function inlineMirrorMarker(DOMElement $navigation): string
     {
         $state = $this->session->navigationProjectionState();
-        $control = $state->mirrorControlForNavigation($navigation);
-        if ($state->isBuildingMirror() || null === $control) return '';
-        $boundary = $this->sourceCollapseBreakpoint($navigation, $control);
+        if ($state->isBuildingMirror()) return '';
+        $boundary = $state->model($navigation)?->mirrorBreakpoint;
         if (null === $boundary) return '';
         $marker = 'blocks-engine-navigation-inline-slot-' . substr(hash('sha256', (string) $boundary), 0, 12);
         $this->session->generatedSupportStylesheetState()->registerNativeNavigationToggle($marker,
             '@media(max-width:' . $boundary . 'px){.wp-block-navigation.' . $marker . ':not(.wp-block-navigation__container){display:none!important}}');
         return $marker;
-    }
-
-    public function navigationOverlayMenu(DOMElement $navigation): string
-    {
-        if ('' !== $this->inlineMirrorMarker($navigation)) return 'never';
-        if ( null !== $this->expandedMobileNavigation($navigation) ) {
-            return 'never';
-        }
-        if ( $this->hasEquivalentSourceNavigationVariant($navigation) ) {
-            return 'mobile';
-        }
-
-        return $this->navigationToggleControl($navigation) instanceof DOMElement ? 'mobile' : 'never';
     }
 
     /**
@@ -1403,7 +1346,7 @@ final class NavigationToggleSuppressor
             if ( $values !== $targets ) {
                 continue;
             }
-            $boundary = $this->sourceCollapseBreakpoint($navigation, $select);
+            $boundary = $this->collapseBoundary($navigation, $select);
             if ( null === $boundary ) {
                 continue;
             }
@@ -1441,65 +1384,73 @@ final class NavigationToggleSuppressor
     public function releaseCapturedMenuFold(CapturedMenuDialogFold $fold): void
     {
         $this->session->navigationProjectionState()->releaseFold($fold);
+        $this->session->navigationProjectionState()->forgetModels();
         $this->navigationToggles = new SplObjectStorage();
     }
 
     /** @var SplObjectStorage<DOMDocument, list<DOMElement>> */
     private SplObjectStorage $toggleCandidates;
 
-    /** @var SplObjectStorage<DOMElement, array<int, DOMElement|null>> */
+    /** @var SplObjectStorage<DOMElement, array{?NavigationToggleRecognition, ?NavigationToggleRecognition}> */
     private SplObjectStorage $navigationToggles;
 
-    public function navigationToggleControl(DOMElement $navigation): ?DOMElement
+    /** @return array{?NavigationToggleRecognition, ?NavigationToggleRecognition} Inline and mirror opener. */
+    public function associatedToggles(DOMElement $navigation): array
     {
-        $mode = (int) $this->session->navigationProjectionState()->isBuildingMirror();
-        $entries = $this->navigationToggles[$navigation] ?? array();
-        if (array_key_exists($mode, $entries)) return $entries[$mode];
-        $entries[$mode] = $this->lookupNavigationToggleControl($navigation);
-        $this->navigationToggles[$navigation] = $entries;
-        return $entries[$mode];
+        if ( ! $this->navigationToggles->contains($navigation) ) {
+            $this->navigationToggles[$navigation] = $this->scanAssociatedToggles($navigation);
+        }
+        return $this->navigationToggles[$navigation];
     }
 
-    private function lookupNavigationToggleControl(DOMElement $navigation): ?DOMElement
+    /** @return array{?NavigationToggleRecognition, ?NavigationToggleRecognition} */
+    private function scanAssociatedToggles(DOMElement $navigation): array
     {
         // This read-only scan may inspect every checkbox. Share one label index
         // for the scan, but do not retain it across possible source mutations.
         $previous = $this->toggleRecognizer->labelsByFor;
         $this->toggleRecognizer->labelsByFor ??= new \WeakMap();
         try {
-            return $this->findNavigationToggleControl($navigation);
+            return $this->findAssociatedToggles($navigation);
         } finally {
             $this->toggleRecognizer->labelsByFor = $previous;
         }
     }
 
-    private function findNavigationToggleControl(DOMElement $navigation): ?DOMElement
+    /** @return array{?NavigationToggleRecognition, ?NavigationToggleRecognition} */
+    private function findAssociatedToggles(DOMElement $navigation): array
     {
         $fold = $this->session->navigationProjectionState()->foldForRow($navigation);
         if ( $fold instanceof CapturedMenuDialogFold ) {
-            return $fold->triggers[0];
+            $trigger = $fold->triggers[0];
+            $recognition = $this->toggleRecognizer->associatedOpener($trigger, $this->toggleRecognizer->recognize($trigger));
+            return array($recognition, $recognition);
         }
 
         $alternate = $this->alternateNavigationSelect($navigation);
         if ( $alternate instanceof DOMElement ) {
-            return $alternate;
+            $recognition = $this->toggleRecognizer->associatedOpener($alternate, null);
+            return array($recognition, $recognition);
         }
 
         $document = $navigation->ownerDocument;
         if ( ! $document instanceof DOMDocument ) {
-            return null;
+            return array(null, null);
         }
 
+        $mirror = null;
         $navigationVariantRoot = SourceDom::documentVariantRoot($navigation);
         foreach ( $this->candidateToggleControls($document) as $toggle ) {
             // Prefer the authored collapse target to an unrelated captured dialog.
             if ( $toggle instanceof DOMElement && $this->authoredCollapseControlsNavigation($toggle, $navigation) ) {
-                return $this->toggleRecognizer->recognize($toggle)?->opener ?? $toggle;
+                $recognition = $this->toggleRecognizer->recognize($toggle);
+                $recognition = null !== $recognition?->opener ? $recognition : $this->toggleRecognizer->associatedOpener($toggle, $recognition);
+                return array($recognition, $mirror ?? $recognition);
             }
             if ( ! $toggle instanceof DOMElement
                 || SourceDom::documentVariantRoot($toggle) !== $navigationVariantRoot
                 || $this->isCapturedDialogControl($toggle)
-                || null === ($opener = $this->toggleRecognizer->recognize($toggle)?->opener)
+                || null === ($recognition = $this->toggleRecognizer->recognize($toggle))?->opener
             ) {
                 continue;
             }
@@ -1508,9 +1459,11 @@ final class NavigationToggleSuppressor
             if ( $projectedTarget instanceof DOMElement ) {
                 // A mirror toggle belongs to the copy in its own slot, not to
                 // the links that stay inline in their row.
-                if ( $projectedTarget->isSameNode($navigation)
-                    && ( ! $this->isMirrorControl($toggle) || $this->session->navigationProjectionState()->isBuildingMirror() ) ) {
-                    return $opener;
+                if ( $projectedTarget->isSameNode($navigation) ) {
+                    if ( ! $this->isMirrorControl($toggle) ) {
+                        return array($recognition, $mirror ?? $recognition);
+                    }
+                    $mirror ??= $recognition;
                 }
                 continue;
             }
@@ -1524,7 +1477,7 @@ final class NavigationToggleSuppressor
             }
 
             if ( SourceDom::elementContains($navigation, $toggle) ) {
-                return $opener;
+                return array($recognition, $mirror ?? $recognition);
             }
 
             foreach ( SourceDom::tokens(SourceDom::attr($toggle, 'aria-controls')) as $controlledId ) {
@@ -1532,13 +1485,13 @@ final class NavigationToggleSuppressor
                 if ( $target instanceof DOMElement
                     && (SourceDom::elementContains($target, $navigation) || SourceDom::elementContains($navigation, $target))
                 ) {
-                    return $opener;
+                    return array($recognition, $mirror ?? $recognition);
                 }
             }
 
             for ( $container = $toggle->parentNode; $container instanceof DOMElement && 'body' !== strtolower($container->tagName); $container = $container->parentNode ) {
                 if ( SourceDom::elementContains($container, $navigation) && $this->isUniqueNavigationInScope($container, $navigation) ) {
-                    return $opener;
+                    return array($recognition, $mirror ?? $recognition);
                 }
             }
 
@@ -1546,11 +1499,11 @@ final class NavigationToggleSuppressor
             if ( 'body' !== strtolower($scope->tagName)
                 && SourceDom::elementContains($scope, $navigation)
                 && $this->isUniqueNavigationInScope($scope, $navigation) ) {
-                return $opener;
+                return array($recognition, $mirror ?? $recognition);
             }
         }
 
-        return null;
+        return array(null, $mirror);
     }
 
     /** @return list<DOMElement> Stable control candidates in source order. */
@@ -1622,13 +1575,7 @@ final class NavigationToggleSuppressor
             || SourceDom::elementContains($navigation, $candidate);
     }
 
-    /** Whether the source shows an equivalent copy of this menu at other widths. */
-    public function hasEquivalentNavigationVariant(DOMElement $navigation): bool
-    {
-        return '' === $this->inlineMirrorMarker($navigation) && $this->hasEquivalentSourceNavigationVariant($navigation);
-    }
-
-    private function hasEquivalentSourceNavigationVariant(DOMElement $navigation): bool
+    public function hasEquivalentSourceNavigationVariant(DOMElement $navigation): bool
     {
         return null !== $this->equivalentSourceNavigationVariant($navigation);
     }
@@ -1638,15 +1585,15 @@ final class NavigationToggleSuppressor
      *
      * @return array{source: DOMElement, breakpoint: float}|null
      */
-    public function expandedMobileNavigation(DOMElement $navigation): ?array
+    public function expandedMobileNavigation(DOMElement $navigation, bool $mirror = false): ?array
     {
         $candidate = $this->equivalentSourceNavigationVariant($navigation);
-        if ( ! $candidate instanceof DOMElement || $this->navigationToggleControl($navigation) instanceof DOMElement
-            || $this->navigationToggleControl($candidate) instanceof DOMElement
+        if ( ! $candidate instanceof DOMElement || null !== $this->associatedToggles($navigation)[(int) $mirror]
+            || null !== $this->associatedToggles($candidate)[(int) $mirror]
             || ! in_array(strtolower($candidate->tagName), array('ul', 'ol'), true) ) {
             return null;
         }
-        $boundary = $this->sourceCollapseBreakpoint($navigation, $candidate);
+        $boundary = $this->collapseBoundary($navigation, $candidate);
         if ( null === $boundary ) return null;
         for ( $node = $candidate; $node instanceof DOMElement; $node = $node->parentNode ) {
             $values = $this->styleResolver->authorViewport->atViewport($node, array('display', 'visibility', 'opacity'), $boundary);
@@ -1894,51 +1841,17 @@ final class NavigationToggleSuppressor
         return ! $this->isMirrorControl($element) && ($this->toggleRecognizer->recognize($element)?->hashAnchor ?? false);
     }
 
-    /**
-     * Overlay mode for a projected control. A hash-anchor hamburger whose
-     * associated menu is hidden at the default viewport stays `always`. When
-     * the default stylesheet hides that hamburger and leaves an equivalent
-     * inline list visible, Core's mobile overlay keeps the desktop links.
-     */
-    public function projectedOverlayMenu(DOMElement $control): string
-    {
-        // The toggle's row already decides where this copy shows.
-        if ( $this->isMirrorControl($control) ) {
-            return 'always';
-        }
-        // The hamburger of an absorbed menu dialog is hidden at the wide
-        // reference viewport, so the navigation that takes it over shows its
-        // own button only on narrow screens.
-        if ( $this->session->navigationProjectionState()->foldForTrigger($control) instanceof CapturedMenuDialogFold ) {
-            return 'mobile';
-        }
-        // A captured dialog trigger the source shows at the reference viewport
-        // opens its menu at every width. One the source hides there (a
-        // mobile-only hamburger beside a desktop menu) falls through to the
-        // responsive checks below.
-        if ( $control->hasAttribute(CaptureEvidence::DIALOG_TRIGGER) && ! $this->isHiddenAtDefaultViewport($control) ) {
-            return 'always';
-        }
-        if ( ! NavigationPattern::ownsCapturedSubmenuTrigger($control)
-            && 'dialog' === strtolower(trim(SourceDom::attr($control, 'aria-haspopup')))
-            && ! $this->isHiddenAtDefaultViewport($control)
-            && ! $this->hasDefaultViewportVisibleNavigationTwin($control)
-        ) {
-            return 'always';
-        }
-        // The enclosing document branch already owns its viewport visibility.
-        // A control visible throughout that branch must keep its opener above
-        // Core's fixed mobile breakpoint as well.
-        if ( null !== SourceDom::documentVariantRoot($control) && ! $this->isHiddenAtDefaultViewport($control) ) {
-            return 'always';
-        }
-        if ( ! $this->isHashAnchorMenuProjection($control) ) {
-            return 'mobile';
-        }
+    /** @var SplObjectStorage<DOMElement, SplObjectStorage<DOMElement, float|null>> */
+    private SplObjectStorage $collapseBoundaries;
 
-        return $this->isHiddenAtDefaultViewport($control) && $this->hasDefaultViewportVisibleNavigationTwin($control)
-            ? 'mobile'
-            : 'always';
+    public function collapseBoundary(DOMElement $navigation, DOMElement $toggle): ?float
+    {
+        $boundaries = $this->collapseBoundaries[$navigation] ?? new SplObjectStorage();
+        if ( ! $boundaries->contains($toggle) ) {
+            $boundaries[$toggle] = $this->measureCollapseBoundary($navigation, $toggle);
+            $this->collapseBoundaries[$navigation] = $boundaries;
+        }
+        return $boundaries[$toggle];
     }
 
     /**
@@ -1973,7 +1886,7 @@ final class NavigationToggleSuppressor
      * `prefers-*`-only hide names no width and leaves the result null, as
      * does a menu hidden or shown at every width.
      */
-    public function sourceCollapseBreakpoint(DOMElement $navigation, DOMElement $toggle): ?float
+    private function measureCollapseBoundary(DOMElement $navigation, DOMElement $toggle): ?float
     {
         $menuLinks = array();
         foreach ( $navigation->getElementsByTagName('a') as $anchor ) {
@@ -2117,7 +2030,7 @@ final class NavigationToggleSuppressor
         return $found;
     }
 
-    private function hasDefaultViewportVisibleNavigationTwin(DOMElement $control): bool
+    public function hasDefaultViewportVisibleNavigationTwin(DOMElement $control): bool
     {
         $navigation = $this->projectedNavigationTargetForControl($control);
         if ( ! $navigation instanceof DOMElement ) {

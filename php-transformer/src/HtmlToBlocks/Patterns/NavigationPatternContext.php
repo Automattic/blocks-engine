@@ -1711,7 +1711,7 @@ final class NavigationPatternContext
     /** Whether the element is, or contains, the toggle recognized for this navigation. */
     public function holdsNavigationToggle(DOMElement $navigation, DOMElement $element): bool
     {
-        $toggle = $this->navigationToggleSuppressor?->navigationToggleControl($navigation);
+        $toggle = null === $this->navigationToggleSuppressor ? null : $this->session->navigationProjectionState()->currentToggle($navigation)?->opener;
         return $toggle instanceof DOMElement && SourceDom::elementContains($element, $toggle);
     }
 
@@ -1792,23 +1792,6 @@ final class NavigationPatternContext
         return is_numeric($opacity) && 0.0 === (float) $opacity;
     }
 
-    public function overlayMenu(DOMElement $element): string
-    {
-        $overlayMenu = $this->navigationToggleSuppressor?->navigationOverlayMenu($element) ?? 'never';
-
-        // A script that addresses both the menu and its toggle keeps that
-        // toggle and opens the menu itself. Core's overlay would add a second
-        // toggle and hide the links where the script never looks.
-        if ( 'mobile' === $overlayMenu && ($this->runtimeIslands?->isRuntimeDomTarget($element) ?? false) ) {
-            $toggle = $this->navigationToggleSuppressor?->navigationToggleControl($element);
-            if ( $toggle instanceof DOMElement && ($this->runtimeIslands?->isRuntimeDomTarget($toggle) ?? false) ) {
-                return 'never';
-            }
-        }
-
-        return $overlayMenu;
-    }
-
     /**
      * A menu shown at the reference viewport whose source also shows an
      * equivalent copy elsewhere: its navigation serves both widths, so the
@@ -1817,15 +1800,19 @@ final class NavigationPatternContext
      */
     public function mergedDeviceNavigationMarker(DOMElement $element, DOMElement $navigationSource): string
     {
-        if ( $this->isHiddenAtReferenceViewport($element)
-            || ! ( $this->navigationToggleSuppressor?->hasEquivalentNavigationVariant($element) ?? false ) ) {
+        if ( $this->isHiddenAtReferenceViewport($element) || null === $this->navigationToggleSuppressor ) {
+            return '';
+        }
+        $state = $this->session->navigationProjectionState();
+        $model = $state->model($element);
+        if ( null === $model || '' !== $this->navigationToggleSuppressor->inlineMirrorMarker($element) || ! $model->hasEquivalentVariant ) {
             return '';
         }
         $projections = $this->session->authorSelectorProjectionState();
         $projections->markMergedDeviceNavigationSource($element);
         $projections->markMergedDeviceNavigationSource($navigationSource);
 
-        $expanded = $this->navigationToggleSuppressor?->expandedMobileNavigation($element);
+        $expanded = $state->isBuildingMirror() ? $model->mirrorExpandedMobile : $model->expandedMobile;
         if ( null !== $expanded ) {
             $marker = $projections->ensureSemanticMarker($navigationSource->getNodePath() ?? '');
             $host = '.wp-block-navigation.' . $marker;
