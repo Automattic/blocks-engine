@@ -236,8 +236,8 @@ final class CssStylesheetTransformer
 
     /**
      * The stylesheet without each selector arm a later rule in the same
-     * conditional groups restates: the later rule has that arm, or the arm
-     * relaxed of its zero-weight `:where(…)`/`:not(:where(…))` restrictions
+     * conditional groups restates: the later rule has that arm, or a form
+     * of it with one or all of its zero-weight restrictions removed
      * ({@see CssSelectorListCompactor::coveringForms()}), and repeats every
      * declaration of the earlier rule. For any element the dropped arm
      * matches, the later rule matches with the same specificity, later in
