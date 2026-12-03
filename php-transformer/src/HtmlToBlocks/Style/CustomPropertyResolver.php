@@ -125,8 +125,9 @@ final class CustomPropertyResolver
      * variable's fallback. Use an opaque paint token rather than choosing an
      * arbitrary winner across mutually exclusive conditions. Static references
      * (including their dependencies and fallbacks) still expand normally.
+     * When proving paint can move into a block, include interaction states too.
      */
-    public function resolvePossiblePaint(string $value, DOMElement $element): string
+    public function resolvePossiblePaint(string $value, DOMElement $element, bool $includeInteractionStates = false): string
     {
         if ( ! str_contains($value, 'var(') ) {
             return $value;
@@ -138,6 +139,15 @@ final class CustomPropertyResolver
                 foreach ( $rule['cascadedDeclarations'] ?? array() as $name => $declared ) {
                     if ( str_starts_with((string) $name, '--') ) {
                         $customProperties[(string) $name] = 'blocks-engine-possible-paint';
+                    }
+                }
+            }
+            if ( $includeInteractionStates ) {
+                foreach ( $this->session->sourceStyleResolutionState()->matchingRevealStateRules($node) as $rule ) {
+                    foreach ( array_keys($rule['declarations'] ?? array()) as $name ) {
+                        if ( str_starts_with((string) $name, '--') ) {
+                            $customProperties[(string) $name] = 'blocks-engine-possible-paint';
+                        }
                     }
                 }
             }

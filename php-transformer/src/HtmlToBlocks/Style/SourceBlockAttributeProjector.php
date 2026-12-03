@@ -180,6 +180,11 @@ final class SourceBlockAttributeProjector
         $attrs = $this->withLayoutCarrierClasses($name, $attrs, $innerBlocks, $sourceElement, $facts, $context);
 
         $attrs = $this->projectButtonAttributes($name, $attrs, $sourceElement, $logicalSourceElement, $facts, $context);
+        // The wrapper, not each paragraph, supplies their shared foreground.
+        if ( 'core/group' === $name && array() !== $innerBlocks
+            && array() === array_filter($innerBlocks, static fn (array $child): bool => 'core/paragraph' !== ($child['blockName'] ?? null)) ) {
+            $attrs = $this->generatedStyleProjector->withGroupContextColor($attrs, $sourceElement);
+        }
         $attrs = $this->generatedStyleProjector->applyDeclaredBlockSupport(
             $name,
             $attrs,

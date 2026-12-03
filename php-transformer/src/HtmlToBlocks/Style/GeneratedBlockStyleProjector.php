@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonStyleResolver;
@@ -248,6 +249,42 @@ final class GeneratedBlockStyleProjector
             } elseif ( 'font-family' === $property && isset($mapped['style']['typography']['fontFamily']) ) {
                 $attrs['style']['typography']['fontFamily'] = $mapped['style']['typography']['fontFamily'];
             }
+        }
+        return $attrs;
+    }
+
+    /**
+     * Own inherited text colour on the group that supplies it, not on each
+     * paragraph or link that inherits it. Keep the author rule as a fallback:
+     * that selector can also reach other elements and carry responsive typography.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    public function withGroupContextColor(array $attrs, DOMElement $element): array
+    {
+        if ( isset($attrs['textColor']) || isset($attrs['style']['color']['text']) || '' === trim($element->textContent) ) {
+            return $attrs;
+        }
+        $resolver = $this->styleResolver;
+        $resting = SourceDeclarations::parse($resolver->specificityResolvedPresentationStyle($element));
+        $color = $resting['color'] ?? '';
+        if ( ! str_contains($color, 'var(') || CssValueInspector::isImportant($color)
+            || '!context' !== ($resolver->staticRecipeOrigins($element)['color'] ?? null)
+            || $resolver->hasStateStyleFamily($element, 'color')
+            || $resolver->conditionalStyle()->hasConditionalStyleFamily($element, 'color') ) {
+            return $attrs;
+        }
+        // Check dependencies of the colour value itself. Rule-wide references
+        // would also see unrelated variables, such as a responsive font size.
+        $resolved = $resolver->customProperties->resolve($color, $element);
+        if ( null === CssColor::parse($resolved)
+            || $resolved !== $resolver->customProperties->resolvePossiblePaint($color, $element, includeInteractionStates: true) ) {
+            return $attrs;
+        }
+        $mapped = $resolver->styleAttributeMapper()->map(array( 'color' => $resolved ));
+        if ( isset($mapped['style']['color']['text']) ) {
+            $attrs['style']['color']['text'] = $mapped['style']['color']['text'];
         }
         return $attrs;
     }
