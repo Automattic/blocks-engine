@@ -33,7 +33,8 @@ $assert(! is_a(HtmlResultComposer::class, HtmlTransformer::class, true), 'compos
 
 $composer = new HtmlResultComposer();
 $cache = new CssSelectorMatchCache();
-$startedAt = hrtime(true);
+// A placeholder for the required start timestamp; duration is not under test.
+$startedAt = 0;
 $html = '<p>broken';
 $provenance = array(array('source_format' => 'html', 'input_bytes' => strlen($html), 'transformer' => HtmlTransformer::class));
 $context = array('strict' => false, 'allow_fallbacks' => true);

@@ -6,6 +6,8 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PostChrome;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 $assert = static function (bool $condition, string $message, mixed $context = null): void { if (!$condition) { fwrite(STDERR, "FAIL: {$message}\n" . (null === $context ? '' : json_encode($context, JSON_UNESCAPED_SLASHES) . "\n")); exit(1); } };
@@ -38,29 +40,21 @@ $site = static function (int $posts, int $widgets): array {
     }
     return $files;
 };
-$compile = static fn(array $files): array => (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray();
-// Plan-only wall clock, best of two runs, so compilation cost stays out.
-$timed = static function (array $result): array {
-    $best = INF;
-    for ($run = 0; $run < 2; ++$run) {
-        $start = hrtime(true);
-        $plan = (new WordPressSitePlan())->fromCompilerResult($result);
-        $best = min($best, (hrtime(true) - $start) / 1e9);
-    }
-    return array($plan, $best);
+$plan = static function (array $files): array {
+    $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray();
+    return (new WordPressSitePlan())->fromCompilerResult($result);
 };
 
-$posts = 24;
+$posts = 5;
 $few = 2;
-$many = 16;
-[$fewPlan, $fewSeconds] = $timed($compile($site($posts, $few)));
-[$manyPlan, $manySeconds] = $timed($compile($site($posts, $many)));
+$many = 6;
 
 // Output: every widget section becomes a related query in the single
 // template, and each post keeps only its body.
-foreach (array($few => $fewPlan, $many => $manyPlan) as $widgets => $plan) {
-    $pages = array_column($plan['pages'], null, 'source_path');
-    $templates = array_column($plan['templates'], null, 'slug');
+foreach (array($few, $many) as $widgets) {
+    $output = $plan($site($posts, $widgets));
+    $pages = array_column($output['pages'], null, 'source_path');
+    $templates = array_column($output['templates'], null, 'slug');
     $single = $templates['single']['canonical_block_markup'] ?? '';
     $assert(1 === substr_count($single, '<!-- wp:post-content /-->'), "{$widgets} widgets: single template renders post content once", $single);
     $assert($widgets === preg_match_all('~<h2 class="wp-block-heading">Widget (\d+)</h2><!-- /wp:heading --><!-- wp:list --><ul class="wp-block-list"><!-- wp:query \{"queryId":1,"query":\{"perPage":3,[^}]*\},"className":"blocks-engine-listing-query"\} -->~', $single, $matches), "{$widgets} widgets: each widget is a related query", $single);
@@ -74,10 +68,24 @@ foreach (array($few => $fewPlan, $many => $manyPlan) as $widgets => $plan) {
     }
 }
 
-// Cost: K grows 8x. Trunk re-indexed every post per heading and re-read each
-// candidate's class per peer section, so plan time grew ~23x; now it grows
-// with the extra markup (~7x). Bound at 12x leaves a wide margin either way.
-$ratio = $manySeconds / max($fewSeconds, 1e-6);
-$assert($ratio < 12.0, sprintf('plan time grows with posts + sections, not posts x headings (%d -> %d widgets: %.2fs -> %.2fs, %.1fx)', $few, $many, $fewSeconds, $manySeconds, $ratio));
+// Count section discovery directly through the callback used for peer indexing.
+// Each heading revisits the same peer documents under the same shared identities.
+// The constructor's collaborators are not used by this cache helper.
+$chrome = (new ReflectionClass(PostChrome::class))->newInstanceWithoutConstructor();
+$peerSections = new ReflectionMethod(PostChrome::class, 'peerSections');
+$visits = 0;
+$discover = static function (BlockMarkupIndex $index, array $owner) use (&$visits): ?array {
+    ++$visits;
+    return null;
+};
+$peers = array();
+for ($peer = 0; $peer < $posts; ++$peer) {
+    $peers[] = '<!-- wp:paragraph --><p>Peer ' . $peer . '</p><!-- /wp:paragraph -->'
+        . str_repeat('<!-- wp:heading --><h2>Widget</h2><!-- /wp:heading -->', $many);
+}
+foreach (range(1, $many) as $heading) {
+    foreach ($peers as $markup) $peerSections->invoke($chrome, $markup, array(), 'shared', $discover);
+    $assert($posts * (1 + $many) === $visits, 'each peer range is visited once per group, not once per heading', array('heading' => $heading, 'visits' => $visits));
+}
 
-printf("related-section-projection-cost: ok (%.2fs -> %.2fs, %.1fx)\n", $fewSeconds, $manySeconds, $ratio);
+echo "related-section-projection-cost: ok\n";

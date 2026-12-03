@@ -196,7 +196,6 @@ $reference = static function (DOMElement $element) use ($index): array {
 $cache = new CssSelectorMatchCache();
 $lookups = 0;
 $matched = 0;
-$started = hrtime(true);
 for ( $pass = 0; $pass < 2; ++$pass ) {
     foreach ( $documentElements as $element ) {
         foreach ( $cache->styleRuleCandidates($element, 'rules', $index) as $rule ) {
@@ -205,7 +204,6 @@ for ( $pass = 0; $pass < 2; ++$pass ) {
         }
     }
 }
-$seconds = (hrtime(true) - $started) / 1e9;
 
 foreach ( $documentElements as $position => $element ) {
     if ( 0 !== $position % 7 ) {
@@ -232,7 +230,6 @@ $counters = array(
     'match_hits' => $cache->matchHits,
     'match_evictions' => $cache->matchEvictions,
     'matched' => $matched,
-    'seconds' => round($seconds, 3),
 );
 $assert($elements >= 6000 && $distinct >= 200 && $distinct <= 400, 'the fixture has thousands of elements and a few hundred signatures', json_encode($counters));
 $assert($cache->candidateRuleMisses <= $distinct, 'candidate-list misses fall to the distinct-signature count', json_encode($counters));
