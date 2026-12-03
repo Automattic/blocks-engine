@@ -1,2 +1,5 @@
+# Allow non-interactive installs to replace an incompatible node_modules layout.
+confirmModulesPurge: false
+
 allowBuilds:
   esbuild: true

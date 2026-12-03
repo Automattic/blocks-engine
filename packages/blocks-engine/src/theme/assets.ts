@@ -3,6 +3,7 @@ import { dirname, relative, resolve } from 'node:path';
 import { collectStaticAssets, type StaticImgRef } from './assets-static.js';
 import { parseFontFaces, type ParsedFontFace } from './font-faces.js';
 import { selfHostFonts } from './fonts-network.js';
+import { RemoteAssetFetcher, type RemoteAssetLimits, type RemoteAssetLookup } from './remote-asset-fetcher.js';
 import type { AssetFile, AssetInventory, SitePage, StageCtx } from './types.js';
 
 export interface AssetStageResult {
@@ -13,13 +14,24 @@ export interface AssetStageResult {
 }
 
 const MISSING_FETCH_WARNING =
-  'Remote font assets were detected but fetchImpl was not provided; skipping font self-hosting.';
+  'Remote font assets were detected but selfHostRemoteFonts is not enabled; skipping font self-hosting.';
 const GOOGLE_FONTS_ORIGIN = 'https://fonts.googleapis.com';
 const REMOTE_HTTP_RE = /^https?:\/\//i;
 
-export async function assets(
+export async function assets(ctx: StageCtx, opts: {
+  selfHostRemoteFonts?: boolean;
+  remoteAssetLimits?: Partial<RemoteAssetLimits>;
+  remoteAssetLookup?: RemoteAssetLookup;
+} = {}): Promise<AssetStageResult> {
+  return collectAssets(ctx, opts.selfHostRemoteFonts
+    ? new RemoteAssetFetcher(opts.remoteAssetLimits, opts.remoteAssetLookup)
+    : undefined);
+}
+
+export async function collectAssets(
   ctx: StageCtx,
-  opts: { fetchImpl?: typeof fetch }
+  fetcher?: RemoteAssetFetcher,
+  store?: (asset: AssetFile) => Promise<AssetFile>
 ): Promise<AssetStageResult> {
   const { assets, imgRefsByPage } = collectStaticAssets(ctx.site, ctx.themeMeta.slug);
   const linkedCss = collectLinkedStylesheetCss(ctx);
@@ -36,7 +48,7 @@ export async function assets(
     };
   }
 
-  if (!opts.fetchImpl) {
+  if (!fetcher) {
     ctx.warn(MISSING_FETCH_WARNING);
     return {
       inventory: { assets },
@@ -46,10 +58,7 @@ export async function assets(
     };
   }
 
-  const hosted = await selfHostFonts(cssUrls, remoteFontFaces, {
-    themeSlug: ctx.themeMeta.slug,
-    fetchImpl: opts.fetchImpl,
-  });
+  const hosted = await selfHostFonts(cssUrls, remoteFontFaces, fetcher, store);
 
   for (const warning of hosted.warnings) {
     ctx.warn(warning);
@@ -161,7 +170,7 @@ function normalizeGoogleFontCssUrl(ref: string | undefined): string | null {
   }
 
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-  if (url.hostname !== 'fonts.googleapis.com') return null;
+  if (url.hostname.replace(/\.+$/, '') !== 'fonts.googleapis.com') return null;
   if (url.pathname !== '/css' && url.pathname !== '/css2') return null;
   if (!url.search) return null;
 

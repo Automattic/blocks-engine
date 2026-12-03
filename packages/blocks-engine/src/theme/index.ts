@@ -147,6 +147,7 @@ export type {
   StrategyState,
 } from './native-reconstruct-types.js';
 export type * from './region-audit.js';
+export type { RemoteAssetLimits, RemoteAssetLookup } from './remote-asset-fetcher.js';
 export type * from './remote-images.js';
 export type { InternalLinkMap } from './url-rewrite.js';
 export type * from './section-spec.js';

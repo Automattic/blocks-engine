@@ -4,6 +4,15 @@ All notable changes to `@automattic/blocks-engine` will be documented in this fi
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Security
+- Pin remote image, font CSS, and font connections to vetted public IPs, including on redirects. Apply shared request, byte, deadline, and per-host failure limits to theme builds.
+
+### Changed
+- Replace `SiteToThemeOptions.fetchImpl` with `selfHostRemoteFonts: true` to opt into font self-hosting; remote images still use the built-in transport by default. Replace `imageHostLookup` with `remoteAssetLookup`, which applies to both images and fonts. Configure build limits with `remoteAssetLimits`.
+- The theme subpath's `assets`, `fetchRemoteImage`, and `collectRemoteImageAssets` no longer accept a custom fetch implementation. Remote files in `siteToTheme` hooks are backed by temporary files during the build; the returned model references the written files rather than retaining the downloaded bytes.
+
 ## [0.3.6] - 2026-11-14
 
 ### Fixed
