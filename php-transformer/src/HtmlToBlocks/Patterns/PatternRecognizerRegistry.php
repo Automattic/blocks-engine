@@ -14,7 +14,8 @@ final class PatternRecognizerRegistry
         \Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime $runtime,
         \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier $sourceElementClassifier,
         \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterialization $richTextMaterializer,
-        NavigationToggleRecognizer $toggleRecognizer = new NavigationToggleRecognizer()
+        NavigationToggleRecognizer $toggleRecognizer = new NavigationToggleRecognizer(),
+        ?NavigationPattern $navigation = null
     ): self
     {
         $buttons = new ButtonsPattern($createBlock);
@@ -40,7 +41,7 @@ final class PatternRecognizerRegistry
             new AccordionPattern($createBlock),
             new TabsPattern($createBlock),
             new SocialLinksPattern($createBlock),
-            new NavigationPattern($createBlock, $toggleRecognizer),
+            $navigation ?? new NavigationPattern($createBlock, $toggleRecognizer),
         ));
     }
 

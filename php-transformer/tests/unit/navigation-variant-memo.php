@@ -25,6 +25,7 @@ foreach (array(1, 2) as $compile) {
     $assert($expected === array('blocks' => $result['blocks'], 'serialized_blocks' => $result['serialized_blocks']), 'Reduced page output stays identical to trunk.');
     $suppressor = (new ReflectionProperty(HtmlCompilation::class, 'navigationToggleSuppressor'))->getValue($compilation);
     $assert($suppressor instanceof NavigationToggleSuppressor, 'Compilation owns the suppressor.');
+    $models = (new ReflectionProperty(HtmlCompilation::class, 'session'))->getValue($compilation)->navigationProjectionState();
     $assert(($suppressor->navigationVariantEvaluations ?? 0) > 0, 'Compilation evaluates navigation variants.');
 
     // Keep source nodes alive and exercise both callers on each navigation,
@@ -36,7 +37,7 @@ foreach (array(1, 2) as $compile) {
     foreach ($source->getElementsByTagName('nav') as $navigation) {
         for ($repeat = 0; $repeat < 3; ++$repeat) {
             $suppressor->expandedMobileNavigation($navigation);
-            $suppressor->hasEquivalentNavigationVariant($navigation);
+            $models->model($navigation);
         }
     }
     $assert(2 === $suppressor->navigationVariantEvaluations - $before, 'Both callers evaluate each navigation only once, including misses.');
@@ -63,8 +64,8 @@ foreach (array(1, 2) as $compile) {
     $suppressor->forgetCoreNavigationRecognitions();
     $before = $suppressor->navigationVariantEvaluations;
     $navigation = $source->getElementsByTagName('nav')->item(0);
-    $variant = $suppressor->hasEquivalentNavigationVariant($navigation);
-    $assert($variant === $suppressor->hasEquivalentNavigationVariant($navigation), 'Variant results remain stable after source mutation.');
+    $model = $models->model($navigation);
+    $assert($model === $models->model($navigation), 'Model identity remains stable on repeated reads after source mutation.');
     $assert(1 === $suppressor->navigationVariantEvaluations - $before, 'Source mutation invalidation clears variant results.');
 }
 

@@ -124,6 +124,24 @@ final class NavigationToggleRecognizer
         );
     }
 
+    /** Describe an opener already established by a navigation relationship. */
+    public function associatedOpener(DOMElement $opener, ?NavigationToggleRecognition $recognition): NavigationToggleRecognition
+    {
+        if ( $recognition?->opener === $opener ) {
+            return $recognition;
+        }
+
+        // An authored collapse target, captured fold or jump select can
+        // establish ownership without any of the ordinary chrome signals.
+        return new NavigationToggleRecognition(
+            $recognition?->kind ?? ('select' === strtolower($opener->tagName) ? NavigationToggleKind::JumpSelect : NavigationToggleKind::Button),
+            $recognition?->localChrome ?? false,
+            $opener,
+            $recognition?->placeholderAnchor ?? false,
+            $recognition?->hashAnchor ?? false
+        );
+    }
+
     private function openerKind(DOMElement $element): ?NavigationToggleKind
     {
         // A control inside a form belongs to that form's own fields (a country

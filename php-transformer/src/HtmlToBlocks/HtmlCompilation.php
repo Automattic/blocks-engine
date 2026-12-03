@@ -412,7 +412,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->richTextMaterializer,
             $this->runtime
         );
-        $this->patternRecognizers = PatternRecognizerRegistry::createDefault($this, $this->runtime, $this->sourceElementClassifier, $this->richTextMaterializer, $this->navigationToggleRecognizer);
+        $navigationPattern = new Patterns\NavigationPattern($this, $this->navigationToggleRecognizer);
+        $this->patternRecognizers = PatternRecognizerRegistry::createDefault($this, $this->runtime, $this->sourceElementClassifier, $this->richTextMaterializer, $this->navigationToggleRecognizer, $navigationPattern);
         $this->authoredMarqueeRecognizer = new AuthoredMarqueeRecognizer($this->sourceElementClassifier, $this->richTextMaterializer, $this->runtime, $this->session,
             fn (DOMElement $element, string $className): string => $this->sourceBlockAttributeProjector->sourceProjectionClassName($element, $this->sourceBlockAttributeProjectionContext(), $className)
         );
@@ -624,6 +625,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->projectedNavigation = new ProjectedNavigationConverter(
             $this->navigationToggleSuppressor,
             $this->styleResolver,
+            $this->navigationStyleProjector,
             $this->session,
             $this,
             $this,
@@ -631,6 +633,12 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->svgMaterializer->inlineSvgMarkup(...)
         );
         $this->patternContext = $this->createPatternContext();
+        $navigationContext = $this->patternContext->navigationContext();
+        if ( null !== $navigationContext ) {
+            $this->session->navigationProjectionState()->installModelBuilder(
+                static fn (DOMElement $root): Patterns\NavigationModel => $navigationPattern->buildModel($root, $navigationContext)
+            );
+        }
         $this->interactionFallbackReporter = new InteractionFallbackReporter(
             $this->navigationToggleSuppressor,
             $this->runtimeIslands,
