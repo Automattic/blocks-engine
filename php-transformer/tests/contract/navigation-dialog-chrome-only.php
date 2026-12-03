@@ -10,11 +10,13 @@ $html = <<<'HTML'
 <!doctype html><html><body>
 <header>
   <nav aria-label="Primary"><ul><li><a href="/">Home</a></li><li><a href="/about/">About</a></li></ul></nav>
-  <nav aria-label="Mobile menu">
-    <button class="menu-toggle" type="button" aria-haspopup="dialog" aria-controls="mobile-panel" aria-expanded="false" data-blocks-engine-capture-dialog-trigger="mobile-panel">Menu</button>
-    <div id="mobile-panel" class="hamburger-menu" role="dialog" aria-modal="true" hidden data-blocks-engine-capture-dialog-panel="mobile-panel">
-      <button type="button" data-blocks-engine-capture-dialog-close="mobile-panel">Close</button>
-      <ul><li><a href="/">Home</a></li><li><a href="/about/">About</a></li></ul>
+  <nav class="mobile-controls" aria-label="Mobile menu">
+    <div class="hamburger-controls">
+      <button class="menu-toggle" type="button" aria-haspopup="dialog" aria-controls="mobile-panel" aria-expanded="false" data-blocks-engine-capture-dialog-trigger="mobile-panel">Menu</button>
+      <div id="mobile-panel" role="dialog" aria-modal="true" hidden data-blocks-engine-capture-dialog-panel="mobile-panel">
+        <button type="button" data-blocks-engine-capture-dialog-close="mobile-panel">Close</button>
+        <ul><li><a href="/">Home</a></li><li><a href="/about/">About</a></li></ul>
+      </div>
     </div>
   </nav>
 </header>
@@ -34,9 +36,13 @@ foreach ($matches[0] as $opening) {
         throw new RuntimeException('Dialog chrome must not produce a navigation block without a menu: ' . $opening);
     }
 }
-if (!str_contains($markup, 'data-blocks-engine-capture-dialog-panel="mobile-panel"')
-    || !str_contains($markup, 'data-blocks-engine-capture-dialog-close="mobile-panel">Close</button>')) {
-    throw new RuntimeException('The captured dialog and its close control should be preserved.');
+$pattern = '~<nav class="[^"]*\bmobile-controls\b[^"]*" aria-label="Mobile menu">'
+    . '<!-- wp:html\b[^>]*-->(<div class="hamburger-controls">.*?)<!-- /wp:html --></nav>~s';
+if (1 !== preg_match($pattern, $markup, $chrome)
+    || !str_contains($chrome[1], 'data-blocks-engine-capture-dialog-trigger="mobile-panel">Menu</button>')
+    || !str_contains($chrome[1], 'data-blocks-engine-capture-dialog-panel="mobile-panel">')
+    || !str_contains($chrome[1], 'data-blocks-engine-capture-dialog-close="mobile-panel">Close</button>')) {
+    throw new RuntimeException('The source landmark must keep its captured controls together without lowering them as ordinary buttons.');
 }
 
 echo "navigation-dialog-chrome-only: ok\n";
