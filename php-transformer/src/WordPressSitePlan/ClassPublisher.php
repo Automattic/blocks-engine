@@ -194,18 +194,21 @@ final class ClassPublisher
         $pins['engine_free_guard'] = count($pinned) - $before;
         $publishCss = static fn (string $css, array $map): string => ClassAttributeSelectorProjection::publishedEngineFree(self::renamedSelectors($css, $map), $prefixes);
 
-        // One name for each class that stays, in first-occurrence order. A
-        // specificity shim matches nothing by construction, whatever names it,
-        // and selectors repeat it in nearly every arm: it takes no word past
-        // the namespace (`<namespace>-c0`), so publishing adds as few bytes
-        // per occurrence as the namespace allows.
+        // Shims carry specificity, not site identity. No element should carry
+        // their names, and selectors repeat them throughout the sheet. Give
+        // them a short, plan-wide name independent of the theme slug.
         $map = array();
-        foreach (self::selectorShims($sheets) as $shim => $_) {
-            $base = $namespace . '-' . str_replace('-', '', substr($shim, 3));
-            $name = $base;
-            for ($suffix = 2; isset($taken[$name]); ++$suffix) $name = $base . '-' . $suffix;
-            $taken[$name] = true;
-            $map[$shim] = $name;
+        $shims = self::selectorShims($sheets);
+        if (array() !== $shims) {
+            $shimNames = self::reservedShimNames(array_merge($markups, $sheets, $scripts, array($bootstrap)), $plan);
+            foreach ($shims as $shim => $_) {
+                $base = 'x-' . str_replace('-', '', substr($shim, 3));
+                $name = $base;
+                for ($suffix = 2; isset($shimNames[$name]); ++$suffix) $name = $base . '-' . $suffix;
+                $shimNames[$name] = true;
+                $taken[$name] = true;
+                $map[$shim] = $name;
+            }
         }
         $folds = self::folds($carriers, array_diff_key($order, $drop, $pinned, $map), $sheets);
         foreach ($order as $token => $_) {
@@ -625,6 +628,31 @@ final class ClassPublisher
         }
         // Numeric-string keys become ints; restore strings for str_contains().
         return array_map('strval', array_keys($values));
+    }
+
+    /**
+     * Unlike published class hooks, shims can name an ID or element type too.
+     * Reserve names in stylesheet, markup and script text, including runtime
+     * records, and compare case-insensitively for HTML type selectors.
+     *
+     * @param array<string|int,string> $texts
+     * @param array<string,mixed> $plan
+     * @return array<string,true>
+     */
+    private static function reservedShimNames(array $texts, array $plan): array
+    {
+        $texts[] = (string) json_encode(array(
+            $plan['runtime_declarations'], $plan['runtime_records'] ?? array(), $plan['runtime_entity_records'],
+            $plan['theme']['document_roots'] ?? array(), array_column($plan['pages'], 'document_metadata'),
+            array_column($plan['template_parts'], 'document_metadata'),
+        ), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        $reserved = array();
+        foreach ($texts as $text) {
+            if (preg_match_all('/x-[tci][0-9]+(?:-[0-9]+)?/i', $text, $matches)) {
+                foreach ($matches[0] as $name) $reserved[strtolower($name)] = true;
+            }
+        }
+        return $reserved;
     }
 
     /** @return array<string,true> */
