@@ -21,6 +21,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ListingControls
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceElementVisibility;
 use DOMElement;
 
 /**
@@ -112,7 +113,8 @@ final class CommerceFallbackReporter
         private readonly FormControlMetadataBuilder $metadataBuilder,
         private readonly HtmlTransformerSession $session,
         private readonly FormFallbackFindingContext $formFallbackContext,
-        private readonly BlockBindingBuilder $blockBindings
+        private readonly BlockBindingBuilder $blockBindings,
+        private readonly SourceElementVisibility $sourceVisibility
     ) {
     }
 
@@ -216,6 +218,7 @@ final class CommerceFallbackReporter
         if ( $hasPopulatedGrid ) {
             $candidates = array_values(array_filter($candidates, static fn (array $candidate): bool => array() !== $candidate['products']));
         }
+        $candidates = $this->assignListingsToShownViews($candidates);
         $emptyRegions = array();
         foreach ( $candidates as $candidate ) {
             $element = $candidate['element'];
@@ -280,6 +283,51 @@ final class CommerceFallbackReporter
             ), static fn (mixed $value): bool => null !== $value && '' !== $value && array() !== $value), $this->provenance->fallback());
             ++$emitted;
         }
+    }
+
+    /**
+     * One set of listing controls drives one grid. A source that renders the
+     * same products as several views (a grid and a list behind a view switch)
+     * shows one of them; the controls belong to the shown view, and a view the
+     * source never displays keeps its cards without claiming the listing.
+     *
+     * @param list<array{element: DOMElement, products: array<int, array<string, mixed>>, listing: array<string, mixed>}> $candidates
+     * @return list<array{element: DOMElement, products: array<int, array<string, mixed>>, listing: array<string, mixed>}>
+     */
+    private function assignListingsToShownViews(array $candidates): array
+    {
+        $byListing = array();
+        foreach ( $candidates as $index => $candidate ) {
+            if ( is_string($candidate['listing']['selector'] ?? null) ) {
+                $byListing[ $candidate['listing']['selector'] ][] = $index;
+            }
+        }
+        foreach ( $byListing as $indexes ) {
+            if ( count($indexes) < 2 ) {
+                continue;
+            }
+            $hidden = array_filter($indexes, fn (int $index): bool => $this->neverDisplayed($candidates[ $index ]['element']));
+            if ( array() === $hidden || count($hidden) === count($indexes) ) {
+                continue;
+            }
+            foreach ( $hidden as $index ) {
+                $candidates[ $index ]['listing'] = array();
+            }
+        }
+        return $candidates;
+    }
+
+    /**
+     * Captured used values decide when the source was observed; otherwise
+     * the element's own resting declarations do.
+     */
+    private function neverDisplayed(DOMElement $element): bool
+    {
+        $display = $this->session->boxTreeWrapperEvidence()->usedValues($element, 'display');
+        if ( null !== $display ) {
+            return array( 'none' ) === array_values(array_unique($display));
+        }
+        return $this->sourceVisibility->startsHidden($element);
     }
 
     /**
