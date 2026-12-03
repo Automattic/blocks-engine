@@ -30,6 +30,17 @@ $assert($bounded === RuntimeEntityManifest::resolve($factored['declarations'][0]
 $screened = RuntimeEntityManifest::screenEntities(array(array('id' => 'huge', 'bindings' => array(array('schema' => 'generic/block-binding/v1', 'role' => 'commerce_collection', 'source_path' => 'index.html', 'search_block_markup' => str_repeat('x', RuntimeDeclarations::MAX_PAYLOAD_BYTES), 'occurrence' => 1)))), 'example/widgets/v1', 'index.html');
 $assert(array() === $screened['entities'] && 'runtime_entity_exceeds_byte_limit' === ($screened['diagnostics'][0]['reason_code'] ?? null), 'An entity whose anchor block exceeds a record is dropped.');
 
+// Collections listing the same block each carry its anchor record; the
+// compiler combines their records and every entity still resolves whole.
+$shared = static fn (string $id): array => array('id' => $id, 'bindings' => array(array('schema' => 'generic/block-binding/v1', 'role' => 'commerce_collection', 'source_path' => 'shop.html', 'search_block_markup' => '<!-- wp:group --><div class="wp-block-group">Listing</div><!-- /wp:group -->', 'occurrence' => 1)));
+$products = RuntimeEntityManifest::fromEntities('example/products/v1', array($shared('product')));
+$grids = RuntimeEntityManifest::fromEntities('example/grids/v1', array($shared('grid')));
+try {
+    $assert(array(RuntimeDeclarations::canonical($shared('grid'))) === RuntimeEntityManifest::resolve(RuntimeDeclarations::canonical($grids['payload']), array_merge($products['records'], $grids['records'])), 'Collections sharing an anchor block combine their records.');
+} catch (InvalidArgumentException $error) {
+    $assert(false, 'Collections sharing an anchor block combine their records: ' . $error->getMessage());
+}
+
 // Recompose a real compiler envelope. A product listed in many collections
 // binds each listing's whole block, and each listing binds every member: the
 // product's anchors together exceed one record, though each listing fits.

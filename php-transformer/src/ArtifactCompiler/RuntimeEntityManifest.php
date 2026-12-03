@@ -226,7 +226,13 @@ final class RuntimeEntityManifest
         return $entity;
     }
 
-    /** @param array<int,mixed> $records @return array<int,array<string,mixed>> */
+    /**
+     * The verified record set, ordered by hash. Every hash is checked against
+     * its content, so records repeating a hash are one record: collections
+     * sharing an anchor block each carry it, and their records combine.
+     *
+     * @param array<int,mixed> $records @return array<int,array<string,mixed>>
+     */
     public static function normalizeRecords(array $records): array
     {
         $normalized = array();
@@ -234,7 +240,6 @@ final class RuntimeEntityManifest
             $anchor = is_array($record) && array('content_hash', 'anchor') === array_keys($record);
             if (!is_array($record) || (!$anchor && array('content_hash', 'entity') !== array_keys($record)) || !is_string($record['content_hash'] ?? null) || !preg_match('/^[a-f0-9]{64}$/', $record['content_hash']) || ($anchor ? !is_string($record['anchor']) || !self::verifiedAnchor($record['content_hash'], $record['anchor']) : !is_array($record['entity'] ?? null))) throw new InvalidArgumentException('Runtime entity manifest record is invalid or exceeds the 5 MiB payload limit.');
             $hash = $record['content_hash'];
-            if (isset($normalized[$hash])) throw new InvalidArgumentException('Runtime entity manifest record hashes must be unique.');
             $normalized[$hash] = $anchor ? $record : array('content_hash' => $hash, 'entity' => self::verifiedEntity($hash, $record));
         }
         ksort($normalized, SORT_STRING);
