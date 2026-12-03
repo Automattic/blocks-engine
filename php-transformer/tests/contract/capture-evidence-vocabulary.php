@@ -40,9 +40,6 @@ foreach ( $producerSignals as $name => $attribute ) {
     if ( $attribute !== ($constants[$name] ?? null) ) {
         $failures[] = "CaptureEvidence::{$name} must publish {$attribute}";
     }
-    if ( ! in_array($name, $downstream, true) ) {
-        $failures[] = "CaptureEvidence::{$name} must be flagged in PUBLISHED_FOR_DOWNSTREAM until the engine reads it";
-    }
 }
 foreach ( $downstream as $name ) {
     if ( ! is_string($constants[$name] ?? null) ) {

@@ -378,12 +378,14 @@ final class ImageLowering
      */
     private function replayBoxFillOriginal(DOMElement $image): void
     {
-        $original = $this->imageUrls->boxFillOriginalReference(SourceDom::attr($image, 'src'));
+        $captured = $this->imageUrls->capturedOriginal($image);
+        $original = $captured ?? $this->imageUrls->boxFillOriginalReference(SourceDom::attr($image, 'src'));
         if ( '' === $original ) {
             return;
         }
         foreach ( SrcsetParser::urls(SourceDom::attr($image, 'srcset')) as $candidate ) {
-            if ( $original !== $this->imageUrls->boxFillOriginalReference($candidate) ) {
+            // The signal describes src, not the other responsive candidates.
+            if ( null !== $captured || $original !== $this->imageUrls->boxFillOriginalReference($candidate) ) {
                 return;
             }
         }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -64,6 +65,11 @@ final class CustomWrapperConventions
             }
             $attributeSelectors ??= $this->authorDataAttributeSelectors($staticCss);
             foreach ( $elements as $element ) {
+                // Keep the host in the source tree until its descendants lower.
+                if ($element->hasAttribute(CaptureEvidence::INTERACTION_HOST)) {
+                    $retainedHooks[] = $element;
+                    continue;
+                }
                 $disposition = WrapperDecision::conventionInstance(
                     fn (): bool => $this->renderNeutral->isRenderNeutralWrapper($element, false),
                     fn (): bool => $this->authorAttributeSelectorAddresses($element, $attributeSelectors)

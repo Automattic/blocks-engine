@@ -364,8 +364,5 @@ final class CaptureEvidence
         'DOCUMENT_UNAVAILABLE',
         'MEMBER_LOGIN',
         'MEMBER_LOGIN_CLASS_PREFIX',
-        'RUNTIME_STATE_CLASSES',
-        'INTERACTION_HOST',
-        'ORIGINAL_SRC',
     );
 }

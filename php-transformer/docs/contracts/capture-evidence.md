@@ -187,6 +187,9 @@ See [Native control state](../native-control-state.md).
 | Name | Kind | Value | Meaning |
 | ---- | ---- | ----- | ------- |
 | `data-blocks-engine-capture-glyph-color` | attribute | `#rrggbb` (any case) | Rendered glyph colour of an icon; read and removed. See [Social icon glyph colour](../glyph-color.md). |
+| `data-blocks-engine-capture-runtime-state-classes` | attribute | non-empty, space-separated list of case-sensitive HTML class tokens | Classes a script added after load. Chrome identity ignores only the named tokens on that element; rendered classes are unchanged. Without the observation, document chrome comparison keeps the legacy slide-state and unreferenced runtime-id heuristics. |
+| `data-blocks-engine-capture-interaction-host` | attribute on a host element | space-separated list of source `data-*` attribute names, or empty | SVG beneath the marked host stays editable as an inline image. When the host lowers or folds onto a Group, its named source hooks and their existing values carry onto the surviving root. Without the marker the transformer keeps its legacy motion-host and interaction-attribute checks. |
+| `data-blocks-engine-capture-original-src` | attribute on `<img>` | absolute or capture-relative URL, like `src` | The original media URL, not the displayed rendition. Preferred over inferring an original from the legacy fill URL when replaying a centered cover crop for a box whose shape can change. The signal describes `src`, not other responsive candidates. |
 | `data-blocks-engine-capture-current-src` | attribute on a `<picture>`'s `<img>` | absolute or capture-relative URL, like `src` | The rendition the browser rendered at the capture viewport, recorded in device-only document copies. It resolves the picture's source selection: the picture lowers to native `core/image` with that rendition (resolved through the normal asset path) instead of raw responsive media. Without it, art-directed pictures are unchanged. Never emitted. |
 | `data-blocks-engine-capture-anchor-unresolved` | attribute | text | An anchor the capture could not resolve; ignored when comparing render-equivalent markup. |
 | `data-blocks-engine-capture-anchor-target` | attribute | fragment | On an empty placeholder: the fragment a route's link scrolls to. Inside route chrome it moves to just before the chrome landmark, so it stays with that route rather than the shared part. |
@@ -200,8 +203,8 @@ property names, including their leading `--` (for example,
 `"customProperties": ["--reveal-offset", "--reveal-duration"]`). List the
 properties the entrance needs to retain inline, not their values or a prefix to
 match. The declarations remain in the element's `style` or its recorded style
-poses. This field is published ahead of reader support; existing entrance
-readers are unchanged.
+poses. When the field is absent, the transformer still preserves legacy
+`--motion-` properties. An empty list does not activate that fallback.
 
 ### Component replay
 
@@ -409,9 +412,7 @@ it the same way, and the author rules for those tokens stay in the theme CSS.
 ### Published for downstream importers
 
 Blocks Engine does not read these names. They are available to downstream
-importers or published for producers ahead of engine reader support. The
-engine still uses its existing heuristics for runtime state classes,
-interaction hosts and original media URLs.
+importers or published for producers ahead of engine reader support.
 
 | Name | Kind | Value | Meaning |
 | ---- | ---- | ----- | ------- |
@@ -420,9 +421,6 @@ interaction hosts and original media URLs.
 | `data-blocks-engine-capture-document-unavailable` | attribute (flag) on `<html>` | ignored | Set at runtime when no captured document applies to the device. |
 | `data-blocks-engine-capture-member-login` | attribute | provider `[a-z0-9_-]+` | The link leads to a member login with that provider. |
 | `data-blocks-engine-capture-member-login-` | class prefix | `<prefix><provider>`, provider `[a-z0-9_-]+` | Class form of the member-login marker. It survives block conversion, which keeps classes. |
-| `data-blocks-engine-capture-runtime-state-classes` | attribute | non-empty, space-separated list of case-sensitive HTML class tokens | Classes a script added to this element after load, not authored classes. Consumers exclude only the listed tokens when comparing chrome identity; this does not remove them from rendered markup. |
-| `data-blocks-engine-capture-interaction-host` | attribute on a host element | space-separated list of source `data-*` attribute names on the host; empty if none need carrying | The host's descendants are driven by a scripted interaction runtime. SVG under the host stays editable as an inline image. If the host wrapper folds, the named interaction attributes and their existing values carry onto the surviving block root. |
-| `data-blocks-engine-capture-original-src` | attribute on `<img>` | absolute or capture-relative URL, like `src` | The original media URL behind the resized rendition, not the URL of the rendition the browser displayed. |
 
 ### Collection component nodes
 
