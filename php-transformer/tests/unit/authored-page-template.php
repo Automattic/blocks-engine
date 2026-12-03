@@ -54,8 +54,8 @@ foreach (array(22 => array('single-post-new.php', 'single-post.php', 'authored-p
     foreach ($filters['single_template_hierarchy'] ?? array() as $callback) $actual = $callback($actual);
     if ($actual !== $expected) $fail("post {$id} resolves " . implode(',', $actual));
 }
-// An inherited app frame is not a captured single-post layout. A page-only
-// site still needs only one native title slot for new posts and pages.
+// New posts and pages retain their own framed layouts but share one native
+// title block when both generated templates use it.
 $framedPage = static fn(string $title): string => '<html><head><title>' . $title . '</title>' . $proseStyle
     . '<style>.app{min-height:100vh}</style>'
     . '</head><body><div id="root"><div class="app"><header><strong>Atelier</strong><nav><a href="/">Home</a><a href="/about/">About</a></nav></header>'
@@ -68,6 +68,13 @@ $framedPlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.htm
 )))->toWordPressSitePlanView()['wordpress_site_plan'];
 $framed = array_column($framedPlan['templates'], null, 'slug');
 if (empty($framed['authored-page']['shell_frame'])) $fail('the new-page template should carry the app frame and its shared chrome');
-if (isset($framed['single'])) $fail('a fallback app frame should not force a duplicate title into single.html');
-if (!str_contains($framed['authored-page']['canonical_block_markup'], '<!-- wp:post-title {"level":1} /-->')) $fail('the shared template must retain the native title');
+$titlePart = array_column($framedPlan['template_parts'], null, 'slug')['authored-title'] ?? null;
+if ('<!-- wp:post-title {"level":1} /-->' !== ($titlePart['canonical_block_markup'] ?? null)) $fail('the title part should contain the native title block');
+foreach (array('single', 'authored-page') as $slug) {
+    $markup = $framed[$slug]['canonical_block_markup'] ?? '';
+    if (empty($framed[$slug]['shell_frame']) || !str_contains($markup, 'wp:post-content')) $fail("{$slug} must retain its shell and content slot");
+    if (1 !== substr_count($markup, 'wp:template-part {"slug":"authored-title"') || str_contains($markup, 'wp:post-title')) $fail("{$slug} must reference the shared title instead of duplicating it");
+}
+if (!str_contains($framed['single']['canonical_block_markup'], '<main class="wp-block-group">')) $fail('single must retain its main landmark');
+if (!str_contains($framed['authored-page']['canonical_block_markup'], '"contentSize":"1240px"')) $fail('authored pages must retain their prose column');
 echo "authored-page-template: passed\n";
