@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
+
 // Also runnable with wp eval-file in an existing WordPress installation.
 if (!function_exists('render_block')) {
     $testsDir = getenv('WP_TESTS_DIR');
@@ -10,7 +12,6 @@ if (!function_exists('render_block')) {
     }
     require $testsDir . '/includes/bootstrap.php';
 }
-require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ClassPublisher;
