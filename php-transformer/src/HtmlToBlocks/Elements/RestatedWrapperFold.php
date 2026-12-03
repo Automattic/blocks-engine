@@ -323,7 +323,18 @@ final class RestatedWrapperFold
             $outsideAfter = array_map(fn (DOMElement $node): array => $this->matched($node, $after, $tokenEntries, true), $outside);
 
             foreach ($wrapperRules as $key => $entry) {
-                if (! isset($childAfter[$key])) return self::failure(self::WRAPPER_RULE_NOT_RESTATED, (string) $entry['selector']);
+                if (! isset($childAfter[$key])) {
+                    // A type reset need not follow a neutral div onto a different
+                    // tag. Do not grant the same exception to contextual rules,
+                    // which may depend on the removed box or encode a state.
+                    if (0 === $wrapper->attributes->length && 'div' === $entry['selector']
+                        && self::onlyNeutralBlockResets($entry['declarations'])
+                        && self::staticResetBoxes($wrapper, $child, $parent, $evidence)) {
+                        unset($wrapperRules[$key]);
+                        continue;
+                    }
+                    return self::failure(self::WRAPPER_RULE_NOT_RESTATED, (string) $entry['selector']);
+                }
             }
             foreach ($childAfter as $key => $entry) {
                 if (! isset($childBefore[$key]) && ! isset($wrapperRules[$key])) return self::failure(self::SELECTOR_MATCH_CHANGED, 'gained:' . $entry['selector']);
@@ -487,6 +498,41 @@ final class RestatedWrapperFold
             }
         }
         return null;
+    }
+
+    /** @param array<string, string> $declarations */
+    private static function onlyNeutralBlockResets(array $declarations): bool
+    {
+        $resets = array(
+            'vertical-align' => array('baseline'),
+            'background' => array('0 0', 'none', 'transparent'),
+            'border' => array('0', 'none'),
+            'outline' => array('0', 'none'),
+            'margin' => array('0', '0px'),
+            'padding' => array('0', '0px'),
+        );
+        foreach ($declarations as $property => $value) {
+            if (! in_array(CssValueInspector::comparable(CssValueInspector::withoutImportant($value)), $resets[$property] ?? array(), true)) return false;
+        }
+        return true;
+    }
+
+    private static function staticResetBoxes(DOMElement $wrapper, DOMElement $child, DOMNode $parent, BoxTreeWrapperEvidence $evidence): bool
+    {
+        if (! $parent instanceof DOMElement || ! self::observedEverywhere($evidence, $parent, 'display', array('block'))) return false;
+        foreach (array($wrapper, $child) as $element) {
+            if (! self::observedEverywhere($evidence, $element, 'display', array('block'))
+                || ! self::observedEverywhere($evidence, $element, 'position', array('static'))
+                || ! self::observedEverywhere($evidence, $element, 'float', array('none'))
+                || ! self::observedEverywhere($evidence, $element, 'clear', array('none'))
+                || ! self::observedEverywhere($evidence, $element, 'opacity', array('1', '1.0'))) return false;
+            foreach (array('top', 'right', 'bottom', 'left') as $side) {
+                foreach (array('margin-', 'padding-') as $prefix) {
+                    if (! self::observedEverywhere($evidence, $element, $prefix . $side, array('0px', '0'))) return false;
+                }
+            }
+        }
+        return true;
     }
 
     private function isInherited(string $property): bool
