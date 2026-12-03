@@ -23,6 +23,26 @@ $assert(in_array($artifactInlineScriptAsset['source_path'], array_column($artifa
 $assert(! str_contains((string) ($artifactInlineScript['serialized_blocks'] ?? ''), '<!-- wp:html'), 'artifact materialized inline script does not become a core/html fallback block');
 $assert(! str_contains((string) ($artifactInlineScript['serialized_blocks'] ?? ''), 'classList.add'), 'artifact materialized inline script body is removed from serialized block content');
 
+$splitUtilityChrome = $compiler->compile(
+    array(
+        'entrypoint' => 'index.html',
+        'files'      => array(
+            'index.html' => '<!doctype html><html><head><link rel="stylesheet" href="position.css"><link rel="stylesheet" href="inset.css"></head><body><header class="fixed top-0">Brand</header><main><h1>Title</h1><div class="sticky">Sticky</div><div class="top-4">Separate top</div></main></body></html>',
+            'position.css' => '.fixed{position:fixed}.sticky{position:sticky}',
+            'inset.css' => '.top-0{top:0}.top-4{top:4px}',
+        ),
+    )
+)->toArray();
+$splitUtilitySupport = '';
+foreach ($splitUtilityChrome['source_reports']['wordpress_site_plan']['assets'] ?? array() as $asset) {
+    if ('after-author' === ($asset['stylesheet_placement'] ?? '')) {
+        $splitUtilitySupport .= $asset['content'] ?? '';
+    }
+}
+$assert(str_contains($splitUtilitySupport, 'body.admin-bar .fixed.top-0{top:calc((0px) + var(--wp-admin--admin-bar--height,32px))!important}'), 'artifact pairs fixed and top utilities across stylesheets on the same header');
+$assert(str_contains($splitUtilitySupport, '@media screen and (max-width:600px){body.admin-bar .fixed.top-0{top:0!important}}'), 'artifact restores the authored top at the mobile admin-bar breakpoint');
+$assert(!str_contains($splitUtilitySupport, 'body.admin-bar .sticky.top-4') && !str_contains($splitUtilitySupport, 'body.admin-bar .fixed.top-4') && !str_contains($splitUtilitySupport, 'body.admin-bar .sticky.top-0'), 'artifact does not pair utility classes on separate elements');
+
 $runtimeDependencySite = $compiler->compile(
     array(
         'entrypoint' => 'index.html',
