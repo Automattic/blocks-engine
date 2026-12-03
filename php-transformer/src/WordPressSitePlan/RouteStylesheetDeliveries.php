@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorListCompactor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
 
 /**
  * Route-variant projection gates a shared stylesheet's rules with root
@@ -109,7 +110,7 @@ final class RouteStylesheetDeliveries
      * @param array<string,string> $templateParts Per document source path, the markup of the template parts its template renders that not every document renders (see {@see self::templatePartMarkups()}).
      * @return list<array<string,mixed>>
      */
-    public static function specialize(array $assets, array $documentsBySource, ?string $shared = null, array $owned = array(), ?string $sharedRecords = null, array $templateParts = array()): array
+    public static function specialize(array $assets, array $documentsBySource, ?string $shared = null, array $owned = array(), ?string $sharedRecords = null, array $templateParts = array(), ?StepTimer $timer = null): array
     {
         // Template parts render inside the body like a document's own markup:
         // their classes are never on a document root.
@@ -144,7 +145,7 @@ final class RouteStylesheetDeliveries
             $authored = null === $carried ? array() : self::authoredClasses($asset['content'], $carried);
             if (array() !== $named || array() !== $authored) $sheets[$index] = array($named, $authored);
         }
-        $guarded = null === $carried || null === $sharedRecords || !str_ends_with((string) $shared, $sharedRecords) ? array() : self::excludedGuardArms($assets, $sheets, $documentsBySource, $carried, substr((string) $shared, 0, strlen((string) $shared) - strlen($sharedRecords)), $sharedRecords, $entities, $templateParts);
+        $guarded = null === $carried || null === $sharedRecords || !str_ends_with((string) $shared, $sharedRecords) ? array() : self::excludedGuardArms($assets, $sheets, $documentsBySource, $carried, substr((string) $shared, 0, strlen((string) $shared) - strlen($sharedRecords)), $sharedRecords, $entities, $templateParts, $timer);
         $copies = array();
         foreach ($assets as $index => &$asset) {
             if (!isset($sheets[$index])) continue;
@@ -205,7 +206,7 @@ final class RouteStylesheetDeliveries
      * @param array<string,string> $templateParts
      * @return array<int,array<string,array<string,true>>>
      */
-    private static function excludedGuardArms(array $assets, array $sheets, array $documentsBySource, array $carried, string $common, string $records, array $entities, array $templateParts): array
+    private static function excludedGuardArms(array $assets, array $sheets, array $documentsBySource, array $carried, string $common, string $records, array $entities, array $templateParts, ?StepTimer $timer): array
     {
         $bySource = array();
         foreach ($sheets as $index => $_) {
@@ -217,6 +218,9 @@ final class RouteStylesheetDeliveries
         $generated = static fn(string $class): bool => 1 === preg_match(self::GENERATED_CLASS, $class) && !EngineMarker::isSelectorHook($class);
         $guarded = $arms = $reliable = array();
         $sharedIndex = null;
+        $done = 0;
+        $total = count($bySource);
+        if ($total > 0) $timer?->progress('compose.site_plan.asset_writes.route_guards', 0, $total);
         foreach ($bySource as $source => $indexes) {
             $markup = (string) $documentsBySource[$source]['canonical_block_markup'] . "\n" . ($templateParts[$source] ?? '') . "\n";
             if (count($bySource) > 1 && '' !== $common) $sharedIndex ??= new ExcludedGuardArms($common);
@@ -228,6 +232,7 @@ final class RouteStylesheetDeliveries
                 ksort($excluded, SORT_STRING);
                 $guarded[$index][(string) $source] = $excluded;
             }
+            $timer?->progress('compose.site_plan.asset_writes.route_guards', ++$done, $total);
         }
         return $guarded;
     }

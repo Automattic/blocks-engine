@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\RenderEquivalentMarkup;
+use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
 use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorListCompactor;
@@ -474,7 +475,7 @@ final class SharedChromeStylesheets
      * @param array<int,array<string,mixed>> $parts
      * @return array<int,array<string,mixed>>
      */
-    public static function projectDetachedPaintOrder(array $assets, array $parts, array $pages = array()): array
+    public static function projectDetachedPaintOrder(array $assets, array $parts, array $pages = array(), ?StepTimer $timer = null): array
     {
         $rules = '';
         foreach ($parts as $part) {
@@ -489,7 +490,10 @@ final class SharedChromeStylesheets
         $rules .= self::detachedStaticStartRules($parts, $assets, $pages);
         // Every part reads the same positioning rules; collect them once.
         $positionRules = null;
+        $done = 0;
+        $total = count($parts);
         foreach ($parts as $part) {
+            $timer?->progress('compose.site_plan.stylesheets.detached_parts', $done++, $total);
             if ('shared_shell' !== ($part['placement']['kind'] ?? null) || !in_array($part['area'] ?? null, array('header', 'footer'), true)) continue;
             if (!self::leftPositionedAncestor($part, $assets, $pages, $positionRules)) continue;
             $selectors = array();
@@ -506,6 +510,7 @@ final class SharedChromeStylesheets
             // Zero specificity preserves authored sticky/absolute positioning.
             if (array() !== $selectors) $rules .= ':where(' . implode(',', array_unique($selectors)) . '){position:relative}';
         }
+        if ($total > 0) $timer?->progress('compose.site_plan.stylesheets.detached_parts', $total, $total);
         $template = null;
         foreach ($assets as $asset) {
             if ('css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null) && '' !== trim($asset['content'])) {
