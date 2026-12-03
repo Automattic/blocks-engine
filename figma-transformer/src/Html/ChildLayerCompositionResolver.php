@@ -199,9 +199,9 @@ final class ChildLayerCompositionResolver
     {
         $type = strtoupper((string) ($node['type'] ?? ''));
         $pathSignature = $this->vectorPathSignature($node);
-        if ( ! $this->isUnsupportedVectorType($type) ) {
+        if ( ! self::isUnsupportedVectorType($type) ) {
             $pathSignature = $this->wrappedSingleVectorPathSignature($node, 0);
-        } elseif ( ! $this->hasVisiblePaintCollection($node) ) {
+        } elseif ( ! self::hasVisiblePaintCollection($node) ) {
             return null;
         }
         if ( null === $pathSignature ) {
@@ -264,7 +264,7 @@ final class ChildLayerCompositionResolver
 
         $child = $children[0];
         $childType = strtoupper((string) ($child['type'] ?? ''));
-        if ( $this->isUnsupportedVectorType($childType) && $this->hasVisiblePaintCollection($child) ) {
+        if ( self::isUnsupportedVectorType($childType) && self::hasVisiblePaintCollection($child) ) {
             return $this->vectorPathSignature($child);
         }
 
@@ -437,13 +437,13 @@ final class ChildLayerCompositionResolver
         return null;
     }
 
-    private function isUnsupportedVectorType(string $type): bool
+    public static function isUnsupportedVectorType(string $type): bool
     {
         return in_array($type, array('VECTOR', 'BOOLEAN_OPERATION', 'LINE', 'ELLIPSE', 'STAR', 'POLYGON', 'REGULAR_POLYGON'), true);
     }
 
     /** @param array<string, mixed> $node */
-    private function hasVisiblePaintCollection(array $node): bool
+    public static function hasVisiblePaintCollection(array $node): bool
     {
         foreach ( array('fills', 'strokes', 'background') as $key ) {
             $paints = is_array($node['figma_paints'][$key] ?? null) ? $node['figma_paints'][$key] : array();

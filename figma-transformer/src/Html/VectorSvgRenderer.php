@@ -71,7 +71,7 @@ final class VectorSvgRenderer
         $pathBounds = $this->vectorPathBounds($node);
         $allowSvgOverflow = false;
         if ( null !== $pathBounds && ( $pathBounds['width'] > $width + 0.001 || $pathBounds['height'] > $height + 0.001 || $pathBounds['x'] < -0.001 || $pathBounds['y'] < -0.001 ) ) {
-            if ( $this->hasComponentCloneGeometry($node) && $this->pathBoundsFitVectorBox($pathBounds, $width, $renderHeight) ) {
+            if ( StaticHtmlNodeInspector::hasComponentCloneGeometry($node) && $this->pathBoundsFitVectorBox($pathBounds, $width, $renderHeight) ) {
                 $allowSvgOverflow = true;
             } else {
                 $viewBox = $pathBounds;
@@ -397,25 +397,6 @@ final class VectorSvgRenderer
     private function pathBoundsFitVectorBox(array $pathBounds, float $width, float $height): bool
     {
         return $pathBounds['width'] <= $width + 0.001 && $pathBounds['height'] <= $height + 0.001;
-    }
-
-    /**
-     * @param array<string, mixed> $node
-     */
-    private function hasComponentCloneGeometry(array $node): bool
-    {
-        if ( true === ($node['_component_source_clone_geometry'] ?? false) ) {
-            return true;
-        }
-
-        foreach ( array('box', 'figma_box') as $boxKey ) {
-            $box = is_array($node[$boxKey] ?? null) ? $node[$boxKey] : array();
-            if ( 'component_source_clone' === ($box['geometry_semantics'] ?? null) ) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

@@ -614,26 +614,16 @@ final class VisualNodeMapBuilder
         $text = is_array($node['figma_text'] ?? null) ? $node['figma_text'] : array();
         if ( isset($text['characters']) && is_scalar($text['characters']) ) {
             $characters = (string) $text['characters'];
-            if ( $this->isUnresolvedComponentPlaceholderText($node, $characters) ) {
+            if ( StaticHtmlNodeInspector::isUnresolvedComponentPlaceholderText($node, $characters) ) {
                 return '';
             }
             return htmlspecialchars($characters, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         }
         $characters = (string) ($node['characters'] ?? $node['text'] ?? '');
-        if ( $this->isUnresolvedComponentPlaceholderText($node, $characters) ) {
+        if ( StaticHtmlNodeInspector::isUnresolvedComponentPlaceholderText($node, $characters) ) {
             return '';
         }
         return htmlspecialchars($characters, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-    }
-
-    private function isUnresolvedComponentPlaceholderText(array $node, string $characters): bool
-    {
-        $placeholder = strtolower(trim($characters));
-        if ( ! in_array($placeholder, array('button label', 'label'), true) ) {
-            return false;
-        }
-        $id = (string) ($node['id'] ?? '');
-        return str_contains($id, '/') || isset($node['figma_component_source_id']);
     }
 
     private function textAllowsGlyphRendering(string $characters, array $text): bool
