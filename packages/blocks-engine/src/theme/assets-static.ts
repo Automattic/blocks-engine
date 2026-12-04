@@ -1,6 +1,7 @@
-import { statSync } from 'node:fs';
-import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { dirname, extname, relative, sep } from 'node:path';
 import { escapeHtmlAttr } from '../escape.js';
+import { localImage } from './asset-types.js';
 import { themeAssetUrl } from './theme-asset-url.js';
 import type { AssetFile, SiteModel, SitePage } from './types.js';
 
@@ -18,12 +19,11 @@ export interface StaticAssetResult {
 const IMG_TAG_RE = /<img\b[^>]*>/gi;
 const SRC_ATTR_RE = /(\s+src\s*=\s*)(["'])([\s\S]*?)\2/gi;
 const FIRST_SRC_ATTR_RE = /(\s+src\s*=\s*)(["'])([\s\S]*?)\2/i;
-const URL_SCHEME_OR_PROTOCOL_RELATIVE_RE = /^(?:[a-z][a-z\d+.-]*:|\/\/)/i;
 
 export function collectStaticAssets(site: SiteModel, themeSlug: string): StaticAssetResult {
   void themeSlug;
 
-  const root = resolve(site.root);
+  const root = realpathSync(site.root);
   const sourceToThemeRel = new Map<string, string>();
   const themeRelToSource = new Map<string, string>();
   const assetsByThemeRel = new Map<string, AssetFile>();
@@ -34,7 +34,7 @@ export function collectStaticAssets(site: SiteModel, themeSlug: string): StaticA
     const refsSeenOnPage = new Set<string>();
 
     for (const ref of extractImgSrcRefs(page.html)) {
-      const sourcePath = resolveLocalImagePath(root, page, ref);
+      const sourcePath = localImage(root, ref, dirname(page.relPath));
       if (!sourcePath) continue;
 
       const themeRel = themeRelForSource(
@@ -107,40 +107,6 @@ function extractImgSrcRefs(html: string): string[] {
   return refs;
 }
 
-function resolveLocalImagePath(root: string, page: SitePage, ref: string): string | null {
-  const cleanRef = cleanLocalRef(ref);
-  if (!cleanRef) return null;
-
-  const sourcePath = cleanRef.startsWith('/')
-    ? resolve(root, `.${cleanRef}`)
-    : resolve(root, dirname(page.relPath), cleanRef);
-
-  if (!isInside(root, sourcePath) || !isFile(sourcePath)) return null;
-  return sourcePath;
-}
-
-function cleanLocalRef(ref: string): string | null {
-  const trimmed = ref.trim();
-  if (!trimmed || trimmed.startsWith('#')) return null;
-  if (URL_SCHEME_OR_PROTOCOL_RELATIVE_RE.test(trimmed)) return null;
-
-  const withoutHash = trimmed.split('#', 1)[0] ?? '';
-  const withoutQuery = withoutHash.split('?', 1)[0] ?? '';
-  if (!withoutQuery) return null;
-
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(withoutQuery);
-  } catch {
-    return null;
-  }
-
-  const clean = decoded.trim();
-  if (!clean || clean.startsWith('#') || clean.includes('\0')) return null;
-  if (URL_SCHEME_OR_PROTOCOL_RELATIVE_RE.test(clean)) return null;
-  return clean;
-}
-
 function themeRelForSource(
   root: string,
   sourcePath: string,
@@ -190,19 +156,6 @@ function compareAssetFiles(a: AssetFile, b: AssetFile): number {
   const rel = a.relPath.localeCompare(b.relPath);
   if (rel !== 0) return rel;
   return (a.sourcePath ?? '').localeCompare(b.sourcePath ?? '');
-}
-
-function isInside(root: string, file: string): boolean {
-  const rel = relative(root, file);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
-}
-
-function isFile(path: string): boolean {
-  try {
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
 }
 
 function toPosixPath(path: string): string {

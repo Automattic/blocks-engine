@@ -1,5 +1,6 @@
 import { extname } from 'node:path';
 
+import { downloadedFilename, rasterExtension } from './asset-types.js';
 import type { StaticImgRef } from './assets-static.js';
 import type { AssetFile } from './types.js';
 
@@ -83,6 +84,9 @@ async function downloadImage(
       }
     },
   });
+  // The written suffix comes from the sniffed bytes, never from the URL, and
+  // the declared type must agree with them.
+  if (!rasterExtension(bytes, contentType)) throw new Error('unsupported or mismatched raster image');
   return { ok: true, url: url.toString(), contentType, bytes };
 }
 
@@ -138,7 +142,9 @@ export async function collectImages(
           continue;
         }
         themeRel = allocateThemeRel(
-          preferredImageFilename(new URL(fetched.url), fetched.contentType), fetched.url, relPathOwners
+          downloadedFilename(new URL(fetched.url), rasterExtension(fetched.bytes, fetched.contentType)!, 'image'),
+          fetched.url,
+          relPathOwners
         );
         relPathByUrl.set(fetched.url, themeRel);
         assets.push(await store({ relPath: themeRel, bytes: fetched.bytes }));
@@ -196,46 +202,6 @@ function normalizeRemoteImageRef(ref: string): string | null {
   }
 }
 
-function preferredImageFilename(url: URL, contentType: string): string {
-  const basename = sanitizedUrlBasename(url);
-  if (basename) return basename;
-
-  const ext = imageExtension(contentType);
-  return `image.${ext}`;
-}
-
-function sanitizedUrlBasename(url: URL): string | null {
-  const raw = url.pathname.split('/').pop() ?? '';
-  const decoded = safeDecodeURIComponent(raw);
-  const sanitized = decoded.replace(/[^A-Za-z0-9._-]+/g, '');
-  return hasExtension(sanitized) ? sanitized : null;
-}
-
-function hasExtension(filename: string): boolean {
-  const dot = filename.lastIndexOf('.');
-  return dot > 0 && dot < filename.length - 1 && /^[A-Za-z0-9]+$/.test(filename.slice(dot + 1));
-}
-
-function imageExtension(contentType: string): string {
-  const subtype = contentType.split('/', 2)[1] ?? '';
-  switch (subtype) {
-    case 'jpeg':
-    case 'pjpeg':
-      return 'jpg';
-    case 'svg+xml':
-      return 'svg';
-    case 'x-icon':
-    case 'vnd.microsoft.icon':
-      return 'ico';
-    case 'tiff':
-      return 'tif';
-    default: {
-      const clean = subtype.replace(/\+xml$/, '').replace(/[^A-Za-z0-9]+/g, '');
-      return clean || 'bin';
-    }
-  }
-}
-
 function allocateThemeRel(
   preferredFilename: string,
   sourceUrl: string,
@@ -271,14 +237,6 @@ function decodeHtmlRef(ref: string): string {
     .replace(/&amp;/gi, '&')
     .replace(/&#38;/g, '&')
     .replace(/&#x26;/gi, '&');
-}
-
-function safeDecodeURIComponent(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
 }
 
 function quote(value: string): string {

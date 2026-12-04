@@ -12,14 +12,14 @@ $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
 };
 $png = (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
-$rows = array(array('name' => 'Catalog', 'slug' => 'catalog', 'regular_price' => '10.00', 'image' => 'media/catalog.png', 'images' => array(array('src' => 'media/gallery.png'), array('src' => 'media/shared.png')), 'variants' => array(array('image' => 'media/variant.png')), 'gallery' => array('images' => array(array('src' => 'media/slide.png', 'alt' => 'Detail')))), array('image' => 'missing.png'), array('image' => '../unsafe.png'), array('image' => 'notes.txt'), array('image' => 'https://example.test/remote.png'));
+$rows = array(array('name' => 'Catalog', 'slug' => 'catalog', 'regular_price' => '10.00', 'image' => 'media/catalog.png', 'images' => array(array('src' => 'media/gallery.png'), array('src' => 'media/shared.png')), 'variants' => array(array('image' => 'media/variant.png')), 'gallery' => array('images' => array(array('src' => 'media/slide.png', 'alt' => 'Detail')))), array('image' => 'missing.png'), array('image' => '../unsafe.png'), array('image' => 'notes.txt'), array('image' => 'script.phtml'), array('image' => 'https://example.test/remote.png'));
 // Row paths are relative to the website root: the artifact root, or the entry
 // document's directory when the artifact wraps the site in a directory.
 foreach (array('', 'website/') as $root) {
     $wrap = static fn(array $files): array => array_combine(array_map(static fn(string $path): string => $root . $path, array_keys($files)), $files);
     $result = (new ArtifactCompiler())->compile(array(
         'entrypoint' => $root . 'index.html',
-        'files' => $wrap(array('index.html' => '<!doctype html><html><head><title>Catalog</title></head><body><main><h1>Catalog</h1><img src="media/shared.png" alt="Shared"></main></body></html>', 'media/catalog.png' => $png, 'media/gallery.png' => $png, 'media/variant.png' => $png, 'media/slide.png' => $png, 'media/shared.png' => $png, 'notes.txt' => 'Not an image')),
+        'files' => $wrap(array('index.html' => '<!doctype html><html><head><title>Catalog</title></head><body><main><h1>Catalog</h1><img src="media/shared.png" alt="Shared"></main></body></html>', 'media/catalog.png' => $png, 'media/gallery.png' => $png, 'media/variant.png' => $png, 'media/slide.png' => $png, 'media/shared.png' => $png, 'notes.txt' => 'Not an image', 'script.phtml' => 'Not an image')),
         'runtime_declarations' => array(array('kind' => 'entity_collection', 'type' => 'products', 'source_path' => 'data/products.json', 'payload' => array('schema' => 'generic/products/v1', 'entities' => $rows))),
     ))->toArray();
     $plan = $result['source_reports']['wordpress_site_plan'] ?? array();
@@ -36,6 +36,11 @@ foreach (array('', 'website/') as $root) {
     $diagnostics = json_encode($plan['diagnostics']);
     foreach (array('missing_image', 'unsafe_path', 'non_image') as $reason) $assert(str_contains((string) $diagnostics, $reason), 'Diagnostic for ' . $reason);
     $assert(!str_contains((string) $diagnostics, 'remote.png'), 'Remote images are untouched.');
+    // An ordinary download stays carried; a server-executable one never is.
+    $assert(in_array($root . 'notes.txt', array_column($resolved['writes'], 'source_path'), true), 'An ordinary non-image file is still carried as a download.');
+    $assert(!in_array($root . 'script.phtml', array_column($resolved['writes'], 'source_path'), true), 'The non-image diagnostic does not make the disallowed file writable.');
+    $nonImages = array_column(array_filter($plan['diagnostics'], static fn(array $d): bool => 'non_image' === ($d['reason_code'] ?? null)), 'source_path');
+    $assert(in_array('notes.txt', $nonImages, true) && in_array('script.phtml', $nonImages, true), 'Both non-images are diagnosed as non_image: ' . json_encode($nonImages));
     // A catalog over the declaration byte limit is factored into an entity
     // manifest; its images stay declaration consumers.
     foreach ($plan['runtime_declarations'] as &$declaration) {

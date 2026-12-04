@@ -17,7 +17,7 @@ import {
 import type { SectionSpec, SectionSpecImage } from '../theme/section-spec.js';
 
 const remoteHeroUrl = 'https://cdn.example.test/assets/hero.png';
-const remoteHeroBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]);
+const remoteHeroBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 afterEach(() => {
   vi.mocked(requestPinned).mockReset();
@@ -379,7 +379,7 @@ describe('remote image carry contract', () => {
 
   it.each([
     ['request budget', { maxRequests: 2 }, 2, 2],
-    ['byte budget', { maxTotalBytes: 8 }, 2, 1],
+    ['byte budget', { maxTotalBytes: 12 }, 2, 1],
     ['host failure limit', { maxFailuresPerHost: 2 }, 2, 0],
   ] as const)('bounds collection by %s', async (reason, remoteAssetLimits, attempts, retained) => {
     vi.mocked(requestPinned).mockImplementation(async () => reason === 'host failure limit'

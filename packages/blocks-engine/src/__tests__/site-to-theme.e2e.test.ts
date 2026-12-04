@@ -22,7 +22,7 @@ import type {
 const fixtureRoot = join(import.meta.dirname, 'fixtures/site');
 const googleCssUrl = 'https://fonts.googleapis.com/css2?family=Inter';
 const gstaticFontUrl = 'https://fonts.gstatic.com/s/inter/v12/inter-latin.woff2';
-const fontBytes = new Uint8Array([9, 8, 7, 6]);
+const fontBytes = new TextEncoder().encode('wOF2');
 const requireFromHere = createRequire(import.meta.url);
 const requireWithCache = requireFromHere as typeof requireFromHere & {
   resolve(id: string): string;
@@ -61,7 +61,7 @@ function appendFtpSourceCssSentinel(siteDir: string): void {
   const imagePath = join(siteDir, 'assets', 'ftp-bg.png');
   const stylePath = join(siteDir, 'style.css');
   const sourceCss = readFileSync(stylePath, 'utf8');
-  writeFileSync(imagePath, new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+  writeFileSync(imagePath, Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'));
   writeFileSync(
     stylePath,
     `${sourceCss}\n.ftp-sentinel{max-width:960px;background-image:url("assets/ftp-bg.png")}\n`,
@@ -922,7 +922,7 @@ describe('site-to-theme P0-3 orchestration', () => {
 
     await withTempDir('blocks-engine-site-to-theme-local-img-once-', async (siteDir) => {
       mkdirSync(join(siteDir, 'assets'), { recursive: true });
-      writeFileSync(join(siteDir, 'assets', 'hero.png'), new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+      writeFileSync(join(siteDir, 'assets', 'hero.png'), Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'));
       writeFileSync(
         join(siteDir, 'index.html'),
         [

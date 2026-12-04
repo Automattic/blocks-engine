@@ -162,11 +162,13 @@ console.log(`Wrote ${result.written.length} files to ${result.outDir}`);
 result.warnings.forEach((warning) => console.warn(warning));
 ```
 
-`siteToTheme` ingests the source directory, builds the theme model, and writes it to `outDir` (defaulting to `<srcDir>/theme`), returning a `ThemeBuildResult` with the written file list, tallies, warnings, and diagnostics. Pass your own `pool` to reuse a worker pool across builds; otherwise it manages one internally.
+`siteToTheme` ingests the source directory, builds the theme model, and writes it to `outDir`, returning a `ThemeBuildResult` with the written file list, tallies, warnings, and diagnostics. Without an explicit `outDir`, it creates a new `<srcDir>/theme` and refuses to reuse an existing path. Output paths must not pass through symlinks. Pass your own `pool` to reuse a worker pool across builds; otherwise it manages one internally.
 
 `siteToTheme` carries public remote images by default. Set `selfHostRemoteFonts: true` to also download remote font stylesheets and fonts. Both paths use the built-in pinned HTTP transport; `remoteAssetLookup` can supply DNS answers but cannot bypass address checks.
 
 `remoteAssetLimits` overrides the shared defaults: `maxRequests: 128` (including redirect hops), `maxTotalBytes: 33554432` (decoded body bytes), `deadlineMs: 30000`, and `maxFailuresPerHost: 3`. A request is also capped at 10 seconds and 10 MiB. Set `maxRequests: 0` to disable remote downloads. Skipped downloads produce warnings and keep the existing fallback behavior. The returned model references the written remote asset files by `sourcePath` rather than holding their bytes in memory.
+
+Only passive files are carried. Local images must be regular files inside the source root (links are resolved first) with an allow-listed image name whose bytes match it; SVG is carried only without scripts, event handlers or external references. Downloaded images and fonts always get the extension of their sniffed type, whatever the URL says. `writeTheme(model, outDir, sourceRoot)` applies the same checks again to every asset that has a `sourcePath`; pass the source root (or several roots) when writing such a model yourself.
 
 ## Which entry point do I use?
 

@@ -63,7 +63,7 @@ $assert(1 === count($companionPayload['blocks'] ?? array()), 'companion payload 
 $companionBlock = $companionPayload['blocks'][0] ?? array();
 $assert('hero' === ($companionBlock['name'] ?? ''), 'companion block name is the local slug for SSI namespacing');
 $assert('acme/hero' === ($companionBlock['block_json']['name'] ?? ''), 'companion block carries the decoded block.json');
-$assert(str_contains((string) ($companionBlock['render'] ?? ''), '<div>hero</div>'), 'companion block carries render content');
+$assert(!array_key_exists('render', $companionBlock) && !array_key_exists('render', $companionBlock['block_json']), 'companion blocks do not include artifact-authored renderers');
 $assert(str_contains((string) ($companionBlock['view_js'] ?? ''), 'hero island'), 'companion block carries view JS content');
 $assert(str_contains((string) ($companionBlock['assets']['style.css'] ?? ''), 'padding'), 'companion block carries non-render/view assets');
 $assert(isset($companionBlock['assets']['index.js']), 'companion block carries editor script asset');

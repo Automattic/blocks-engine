@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\StaticSite\FontMaterialization\FontMaterializationPlanBuilder;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\CarriedAsset;
 use Automattic\BlocksEngine\PhpTransformer\Support\DocumentVariantIds;
 use Closure;
 use InvalidArgumentException;
@@ -38,6 +39,10 @@ final class CompiledAssets
             if ( ! WordPressSitePlan::safePath($compiledTarget) ) throw new InvalidArgumentException('Compiled site asset lacks a safe target identity.');
             $target = 'assets/' . str_replace('\\', '/', $compiledTarget);
             if ( ! WordPressSitePlan::safePath($target) ) throw new InvalidArgumentException('Compiled site asset lacks a safe target identity.');
+            if (!self::allows($target, $asset)) {
+                $recordFinding(array('code' => 'wordpress_site_plan_disallowed_asset', 'unit' => 'asset', 'source_path' => $asset['path'], 'target_path' => $target, 'message' => 'The asset type is not permitted in theme writes.'));
+                continue;
+            }
             $assetContent = is_string($asset['content'] ?? null) ? $asset['content'] : null;
             $payload = is_string($asset['content_base64'] ?? null) ? $asset['content_base64'] : (string) ($assetContent ?? '');
             $reference = self::payloadReference($asset['payload_reference'] ?? null);
@@ -148,6 +153,21 @@ final class CompiledAssets
         for ($suffix = 2; isset($rowByTarget[strtolower($candidate = $stem . '-' . $suffix . $extension)]); ++$suffix);
         $recordFinding($finding + array('message' => 'Two assets resolved to one target with different content; the later one was given a suffixed target.', 'reason_code' => 'colliding_asset_target', 'resolved_target_path' => $candidate));
         return array($candidate, array());
+    }
+
+    /** @param array<string,mixed> $asset */
+    public static function allows(string $target, array $asset): bool
+    {
+        $mime = $asset['mime_type'] ?? null;
+        if (!str_starts_with($target, 'assets/') || !CarriedAsset::allows($target, $mime, allowVariantDirectory: true)) {
+            return false;
+        }
+        if (!CarriedAsset::isSvg($target, $mime)) {
+            return true;
+        }
+        $content = $asset['content'] ?? null;
+        return is_string($content) && !isset($asset['payload_reference']) && CarriedAsset::passiveSvg($content)
+            && (!isset($asset['content_base64']) || (is_string($asset['content_base64']) && base64_decode($asset['content_base64'], true) === $content));
     }
 
     /** @param array<string,mixed> $asset */
