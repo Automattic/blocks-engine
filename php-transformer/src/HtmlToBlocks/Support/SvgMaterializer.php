@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\SvgArtworkBlo
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\SvgElementMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssVariableExpander;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NativeImageLeafPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use DOMElement;
@@ -255,6 +256,8 @@ final class SvgMaterializer implements SvgElementMaterializer
         if ($element->hasAttribute(\Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence::VIEWPORT_ENTRANCE)) {
             $attrs = array_replace_recursive($attrs, $this->styleResolver->presentationAttributes($element));
             if ($element->hasAttribute('id')) $attrs['anchor'] = $element->getAttribute('id');
+        } else {
+            $attrs['className'] = $this->styleResolver->mergePresentationClassNames((string) ($attrs['className'] ?? ''), $this->inlineImageBoxClassNames($element));
         }
         $block = $this->createBlock->createBlock('core/image', $attrs, array(), $element);
         // Like a lowered <img>, core/image saves the SVG's classes and id on
@@ -268,6 +271,29 @@ final class SvgMaterializer implements SvgElementMaterializer
         );
 
         return $block;
+    }
+
+    /**
+     * The figure replaces the SVG's box, as it replaces a lowered <img>'s:
+     * the SVG's inline position, insets, opacity and z-index move to the
+     * figure, and its placement (transform, margins) to the image leaf. The
+     * leaf geometry already owns the media box and display, and an animation
+     * is not part of the resting box.
+     */
+    private function inlineImageBoxClassNames(DOMElement $element): string
+    {
+        $leafOwned = array_keys(array_filter(
+            SourceDeclarations::inline($element),
+            static fn (string $property): bool => NativeImageLeafPresentation::isPlacementProperty($property)
+                || in_array($property, array( 'display', 'vertical-align', 'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 'aspect-ratio', 'object-fit', 'object-position' ), true)
+                || str_starts_with($property, 'animation'),
+            ARRAY_FILTER_USE_KEY
+        ));
+
+        return $this->styleResolver->mergePresentationClassNames(
+            $this->styleResolver->inlineStyle()->inlineGeometryClassName($element, $leafOwned),
+            $this->styleResolver->imageBox()->imageLeafPlacementClassName($element)
+        );
     }
 
     /**
