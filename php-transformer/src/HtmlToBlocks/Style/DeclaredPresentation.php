@@ -91,13 +91,24 @@ final class DeclaredPresentation
      * Entries the author scoped to a viewport or feature query, keyed by the
      * query chain so a caller can emit one rule per distinct query.
      *
+     * An entry followed in cascade order by an unconditional one can never win
+     * at any viewport, so it is left out: restating it under its query would
+     * let it beat the base value the source actually shows.
+     *
      * @return array<string, string>
      */
     public function conditional(): array
     {
-        $rules = array();
-        foreach ( $this->entries as $entry ) {
+        $lastUnconditional = -1;
+        foreach ( $this->entries as $index => $entry ) {
             if ( array() === $entry['queries'] ) {
+                $lastUnconditional = $index;
+            }
+        }
+
+        $rules = array();
+        foreach ( $this->entries as $index => $entry ) {
+            if ( $index <= $lastUnconditional ) {
                 continue;
             }
             $rules[ implode('{', $entry['queries']) ] = $entry['value'];
