@@ -4,6 +4,11 @@ All notable changes to `@automattic/blocks-engine` will be documented in this fi
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.8] - 2026-12-04
+
+### Fixed
+- Escape text written into block HTML and block comment attributes
+
 ## [0.3.7] - 2026-12-04
 
 ### Changed
