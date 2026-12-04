@@ -160,8 +160,9 @@ final class SvgSanitizer
         foreach ( $node->childNodes as $child ) {
             if ( $child instanceof DOMElement && ! in_array($tag, array( 'title', 'desc', 'style' ), true) ) {
                 $body .= self::serialize($child, $changed, $standalone, $htmlDom, $inspect, $localReferencesOnly);
-            } elseif ( XML_TEXT_NODE === $child->nodeType || (XML_CDATA_SECTION_NODE === $child->nodeType && ! $style) ) {
-                $changed = $changed || XML_CDATA_SECTION_NODE === $child->nodeType;
+            } elseif ( XML_TEXT_NODE === $child->nodeType || XML_CDATA_SECTION_NODE === $child->nodeType ) {
+                // safeCss() already validated an accepted style's text, CDATA included.
+                $changed = $changed || (XML_CDATA_SECTION_NODE === $child->nodeType && ! $style);
                 if ( ! $inspect ) {
                     $body .= self::escape($child->nodeValue ?? '', false);
                 }
