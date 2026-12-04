@@ -1,3 +1,5 @@
+import { flatCssRules } from './flat-css-rules.js';
+
 import * as cheerio from 'cheerio';
 import type { AnyNode, Element } from 'domhandler';
 
@@ -99,10 +101,8 @@ function selectorContainsClass(selector: string, token: string): boolean {
 
 function parseCssRules(css: string): CssRule[] {
   const out: CssRule[] = [];
-  const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
-  let match: RegExpExecArray | null;
-  while ((match = ruleRe.exec(css))) {
-    out.push({ selector: match[1].trim(), declarations: match[2] });
+  for (const [selector, body] of flatCssRules(css)) {
+    out.push({ selector: selector.trim(), declarations: body });
   }
   return out;
 }

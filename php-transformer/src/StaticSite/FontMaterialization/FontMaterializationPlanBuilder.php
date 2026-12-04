@@ -725,24 +725,13 @@ final class FontMaterializationPlanBuilder
     /** @param array<string,string> $variables */
     public function resolveCssVariableValue(string $value, array $variables): string
     {
-        for ( $pass = 0; $pass < 5; $pass++ ) {
-            $expanded = preg_replace_callback(
-                '/var\(\s*(--[A-Za-z0-9_-]+)\s*(?:,\s*([^()]*))?\)/',
-                static function (array $match) use ($variables): string {
-                    $name = (string) $match[1];
-                    if ( isset($variables[$name]) && '' !== $variables[$name] ) {
-                        return $variables[$name];
-                    }
-                    return isset($match[2]) && '' !== trim((string) $match[2]) ? trim((string) $match[2]) : (string) $match[0];
-                },
-                $value
-            );
-            if ( ! is_string($expanded) || $expanded === $value ) {
-                break;
-            }
-            $value = $expanded;
+        if ( ! str_contains($value, 'var(') ) {
+            return $value;
         }
-        return $value;
+        return \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssVariableExpander::expand(
+            $value,
+            static fn (string $name): ?string => '' === ($variables[$name] ?? '') ? null : $variables[$name]
+        ) ?? $value;
     }
 
     /**

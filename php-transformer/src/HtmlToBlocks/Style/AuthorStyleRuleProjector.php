@@ -43,6 +43,14 @@ final class AuthorStyleRuleProjector
 
     /** @var WeakMap<AuthorStyleAnalysis, array<string, list<array{declarations: array<string, string>, conditions: list<string>, at_rules: list<string>, selector: string, source_selector: string, specificity: list<int>, order: int}>>> */
     private WeakMap $boxModelFacts;
+    /** @var WeakMap<AuthorStyleAnalysis, array<string, array<string, array<string, string>>>> */
+    private WeakMap $resolvedBoxModels;
+    /** @var WeakMap<AuthorStyleAnalysis, array{orders: array, overrides: array}> */
+    private WeakMap $boxModelOverrideIndex;
+    /** @var WeakMap<AuthorStyleAnalysis, int> */
+    private WeakMap $boxModelOverrideWork;
+
+    private const MAX_BOX_MODEL_OVERRIDE_CHECKS = 250000;
 
     public function __construct(
         private readonly StyleResolver $styleResolver,
@@ -50,6 +58,9 @@ final class AuthorStyleRuleProjector
     ) {
         $this->universalBorderBoxResets = new WeakMap();
         $this->boxModelFacts = new WeakMap();
+        $this->resolvedBoxModels = new WeakMap();
+        $this->boxModelOverrideIndex = new WeakMap();
+        $this->boxModelOverrideWork = new WeakMap();
     }
 
     public function project(
@@ -163,6 +174,7 @@ final class AuthorStyleRuleProjector
                     return $body;
                 }
                 $box = $this->cascadedBoxModel($authorStyles, $element, $conditions);
+                if ( null === $box ) return $body;
                 $resolved = CssValueInspector::declared($box, 'box-sizing');
                 if ( ! in_array($resolved, array( '', 'content-box', 'initial', 'unset', 'revert', 'revert-layer' ), true) ) {
                     return $body;
@@ -176,7 +188,9 @@ final class AuthorStyleRuleProjector
         if ( ! $affected ) {
             return $body;
         }
-        $overrides = $this->contentBoxOverrides($authorStyles, $subjects, $conditions, $order);
+        $competingRules = $this->contentBoxOverrides($authorStyles, $subjects, $conditions, $order);
+        if ( null === $competingRules ) return $body;
+        $overrides = $competingRules;
         return $body . ( str_ends_with(rtrim($body), ';') ? '' : ';' ) . 'box-sizing:content-box';
     }
 
@@ -194,34 +208,31 @@ final class AuthorStyleRuleProjector
      * @param list<array{element: DOMElement, selector: string, specificity: list<int>}> $subjects
      * @param list<string> $conditions
      * @param ?int $ruleOrder Filled with this rule's authored cascade position, when known.
-     * @return list<array{selector: string, conditions: list<string>, value: string, order: int}>
+     * @return list<array{selector: string, conditions: list<string>, value: string, order: int}>|null
      */
-    private function contentBoxOverrides(AuthorStyleAnalysis $authorStyles, array $subjects, array $conditions, ?int &$ruleOrder = null): array
+    private function contentBoxOverrides(AuthorStyleAnalysis $authorStyles, array $subjects, array $conditions, ?int &$ruleOrder = null): ?array
     {
         $held = self::restatableConditions($conditions);
-        $facts = $this->boxModelFacts($authorStyles);
+        $index = $this->boxModelOverrideIndex[$authorStyles] ??= $this->indexBoxModelOverrides($authorStyles);
+        $domain = serialize($held);
         $found = array();
         foreach ( $subjects as $subject ) {
-            $elementFacts = $facts[ (string) $subject['element']->getNodePath() ] ?? array();
-            // This rule's own position in the authored cascade. A selector
-            // repeated across rules takes its earliest position, which lets
-            // every later competitor keep winning.
-            $order = null;
+            $path = $authorStyles->sourcePath($subject['element']);
             $selector = self::comparableSelector($subject['selector']);
-            foreach ( $elementFacts as $fact ) {
-                if ( $fact['selector'] === $selector && $fact['conditions'] === $held ) {
-                    $order = null === $order ? $fact['order'] : min($order, $fact['order']);
-                }
-            }
+            $order = $index['orders'][$path][$domain][$selector] ?? null;
             if ( null !== $order ) {
                 $ruleOrder = null === $ruleOrder ? $order : min($ruleOrder, $order);
             }
             $restatement = array( 'important' => false, 'inline' => false, 'specificity' => $subject['specificity'], 'order' => $order ?? -1 );
-            foreach ( $elementFacts as $fact ) {
-                $value = (string) ( $fact['declarations']['box-sizing'] ?? '' );
-                if ( '' === $value
-                    || array() === array_diff($fact['conditions'], $held)
-                    || 'content-box' === CssValueInspector::comparable($value)
+            $candidates = $index['overrides'][$path] ?? array();
+            $work = ($this->boxModelOverrideWork[$authorStyles] ?? 0) + count($candidates);
+            $this->boxModelOverrideWork[$authorStyles] = $work;
+            // If we cannot check the competing cascade, keep the source rule
+            // rather than emit a restatement that could override an author rule.
+            if ( $work > self::MAX_BOX_MODEL_OVERRIDE_CHECKS && array() !== $candidates ) return null;
+            foreach ( $candidates as $fact ) {
+                $value = $fact['declarations']['box-sizing'];
+                if ( array() === array_diff($fact['conditions'], $held)
                     || ! CssCascade::wins(array( 'important' => CssValueInspector::isImportant($value), 'inline' => false, 'specificity' => $fact['specificity'], 'order' => $fact['order'] ), $restatement)
                 ) {
                     continue;
@@ -233,6 +244,24 @@ final class AuthorStyleRuleProjector
         uasort($found, static fn (array $left, array $right): int => $left['order'] <=> $right['order']);
 
         return array_values($found);
+    }
+
+    private function indexBoxModelOverrides(AuthorStyleAnalysis $authorStyles): array
+    {
+        $orders = $overrides = array();
+        foreach ($this->boxModelFacts($authorStyles) as $path => $facts) {
+            foreach ($facts as $fact) {
+                $domain = serialize($fact['conditions']);
+                $selector = $fact['selector'];
+                $order = $fact['order'];
+                $orders[$path][$domain][$selector] = min($orders[$path][$domain][$selector] ?? $order, $order);
+                $value = $fact['declarations']['box-sizing'] ?? '';
+                if ($value !== '' && $fact['conditions'] !== array() && 'content-box' !== CssValueInspector::comparable($value)) {
+                    $overrides[$path][] = $fact;
+                }
+            }
+        }
+        return array('orders' => $orders, 'overrides' => $overrides);
     }
 
     private static function comparableSelector(string $selector): string
@@ -249,13 +278,20 @@ final class AuthorStyleRuleProjector
      * collections do not classify.
      *
      * @param list<string> $conditions
-     * @return array<string, string>
+     * @return array<string, string>|null Null when the per-analysis domain limit is reached.
      */
-    private function cascadedBoxModel(AuthorStyleAnalysis $authorStyles, DOMElement $element, array $conditions): array
+    private function cascadedBoxModel(AuthorStyleAnalysis $authorStyles, DOMElement $element, array $conditions): ?array
     {
         $held = self::restatableConditions($conditions);
+        $domain = serialize($held);
+        $this->resolvedBoxModels[$authorStyles] ??= array();
+        if ( !isset($this->resolvedBoxModels[$authorStyles][$domain]) && count($this->resolvedBoxModels[$authorStyles]) >= 64 ) return null;
+        $path = $authorStyles->sourcePath($element);
+        if ( isset($this->resolvedBoxModels[$authorStyles][$domain][$path]) ) {
+            return $this->resolvedBoxModels[$authorStyles][$domain][$path];
+        }
         $facts = array();
-        foreach ( $this->boxModelFacts($authorStyles)[ (string) $element->getNodePath() ] ?? array() as $fact ) {
+        foreach ( $this->boxModelFacts($authorStyles)[$path] ?? array() as $fact ) {
             if ( array() !== array_diff($fact['conditions'], $held) ) {
                 continue;
             }
@@ -278,7 +314,7 @@ final class AuthorStyleRuleProjector
             }
             $resolved[ $property ] = (string) $fact['value'];
         }
-        return $resolved;
+        return $this->resolvedBoxModels[$authorStyles][$domain][$path] = $resolved;
     }
 
     /**
@@ -319,7 +355,7 @@ final class AuthorStyleRuleProjector
                     'order' => (int) ($rule['order'] ?? 0),
                 );
                 foreach ( $this->semanticPreparer->matchingSourceElements($authorStyles, $selector, $parsed) as $element ) {
-                    $index[ (string) $element->getNodePath() ][] = $fact;
+                    $index[$authorStyles->sourcePath($element)][] = $fact;
                 }
             }
         }
@@ -1227,6 +1263,8 @@ final class AuthorStyleRuleProjector
         if ( null === $selectors ) {
             return $body;
         }
+        $domains = self::conditionDomains($conditions);
+        if ( array() === $domains ) return $body;
         $matchedSurface = false;
         foreach ( $selectors as $selector ) {
             $parsed = $sourceStyles->parsedSelector($selector);
@@ -1242,7 +1280,7 @@ final class AuthorStyleRuleProjector
             $conditionalSize = false;
             foreach ( $matches as $element ) {
                 $autoSized = true;
-                foreach ( self::conditionDomains($conditions) as $domain ) {
+                foreach ( $domains as $domain ) {
                     if ( ! $this->isAutoSizedStructuralPercentageHeight($element, $authorStyles, $domain, $conditionalSize) ) {
                         $autoSized = false;
                         break;
@@ -1350,12 +1388,19 @@ final class AuthorStyleRuleProjector
         $held = self::restatableConditions($conditions);
         $value = $this->styleResolver->conditionalStyle()->declaredPresentation($element, $property)->resolvedValueWhere(
             static function (array $stack) use ($held): bool {
-                foreach ( self::conditionDomains($stack) as $domain ) {
-                    if ( array() === array_diff($domain, $held) ) {
-                        return true;
+                // An intersection implies the stack if it implies at least
+                // one alternative at every level. No product is needed here.
+                foreach ( $stack as $condition ) {
+                    $implied = false;
+                    foreach ( self::conditionAlternatives($condition) as $alternative ) {
+                        if ( array() === array_diff(self::restatableConditions(array($alternative)), $held) ) {
+                            $implied = true;
+                            break;
+                        }
                     }
+                    if ( ! $implied ) return false;
                 }
-                return false;
+                return true;
             }
         );
         $inline = SourceDeclarations::inline($element);
@@ -1400,13 +1445,8 @@ final class AuthorStyleRuleProjector
     {
         $domains = array( array() );
         foreach ( $conditions as $condition ) {
-            $alternatives = array( $condition );
-            if ( 1 === preg_match('/^@media\s*(.*)$/is', trim($condition), $match) ) {
-                $alternatives = array_map(
-                    static fn (string $query): string => '@media ' . trim($query),
-                    CssValueSplitter::splitTopLevel($match[1], array( ',' ))
-                );
-            }
+            $alternatives = self::conditionAlternatives($condition);
+            if ( count($domains) * count($alternatives) > 64 ) return array();
             $expanded = array();
             foreach ( $domains as $domain ) {
                 foreach ( $alternatives as $alternative ) {
@@ -1416,6 +1456,14 @@ final class AuthorStyleRuleProjector
             $domains = $expanded;
         }
         return $domains;
+    }
+
+    /** @return list<string> */
+    private static function conditionAlternatives(string $condition): array
+    {
+        return 1 === preg_match('/^@media\s*(.*)$/is', trim($condition), $match)
+            ? array_map(static fn (string $query): string => '@media ' . trim($query), CssValueSplitter::splitTopLevel($match[1], array(',')))
+            : array($condition);
     }
 
     private function isPageShellOrSectionSurface(DOMElement $element, AuthorStyleAnalysis $authorStyles): bool
