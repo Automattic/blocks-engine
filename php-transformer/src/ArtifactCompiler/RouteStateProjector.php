@@ -90,6 +90,7 @@ final class RouteStateProjector
         // alignment reads chrome vocabulary, or it would be renamed into a
         // route class that no later step recognizes as capture evidence.
         $files = self::withoutRestatingProjectionHooks($files);
+        $files = self::withEquivalentProjectionHooksNamedOnce($files);
         // Route bindings record class names, so they read the aligned ones.
         $files = self::withRouteAlignedChromeClasses($files);
         $files = self::bindNavigationRuns(self::bindRetainedLabels($files, $entryPath));
@@ -666,6 +667,77 @@ final class RouteStateProjector
             $html = HtmlSerialization::documentHtml($document);
             if (is_string($html)) $files[$index]['content'] = $html;
         }
+        return $files;
+    }
+
+    /**
+     * A capture names a projection hook from the text of its element's style,
+     * so a route whose client reserialized that style (`grid-row` and
+     * `grid-column` read back as `grid-area`, spaces after colons) names the
+     * same chrome element's hook differently, for the same width-scoped
+     * presentation. Chrome hooks whose one rule reads the same are one hook:
+     * every file names them by the first name and states its rule in that
+     * name's words, which leaves each document's cascade unchanged. A hook
+     * with several rules, a rule beyond its own sole selector, or a
+     * declaration that is not `!important` keeps its name and its words.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @return array<int, array<string, mixed>>
+     */
+    private static function withEquivalentProjectionHooksNamedOnce(array $files): array
+    {
+        $hook = '/' . preg_quote(CaptureEvidence::RESPONSIVE_PROJECTION_CLASS_PREFIX, '/') . '[a-f0-9]{12}(?![A-Za-z0-9_-])/';
+        $chrome = 0; $worn = array();
+        foreach ($files as $file) {
+            if ('html' !== ($file['kind'] ?? null) || !is_string($file['content'] ?? null) || !preg_match('/<(?:header|footer)\b|\srole\s*=\s*["\']?(?:banner|contentinfo)/i', $file['content'])) continue;
+            ++$chrome;
+            if (!str_contains($file['content'], CaptureEvidence::RESPONSIVE_PROJECTION_CLASS_PREFIX)) continue;
+            $xpath = new DOMXPath(HtmlSerialization::parseFragment($file['content']));
+            foreach ($xpath->query(self::CHROME_LANDMARKS) ?: array() as $landmark) {
+                foreach ($xpath->query('descendant-or-self::*[contains(@class, "' . CaptureEvidence::RESPONSIVE_PROJECTION_CLASS_PREFIX . '")]', $landmark) ?: array() as $hooked) {
+                    if (!$hooked instanceof DOMElement) continue;
+                    foreach (self::classes($hooked) as $class) if (preg_match($hook, $class)) $worn[$class] = true;
+                }
+            }
+        }
+        if ($chrome < 2 || count($worn) < 2) return $files;
+        $readings = array();
+        foreach (self::stylesheets($files) as $css) {
+            if (!str_contains($css, CaptureEvidence::RESPONSIVE_PROJECTION_CLASS_PREFIX)) continue;
+            (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $prelude, string $body, array $ancestors) use (&$readings, $worn, $hook): void {
+                if (!preg_match_all($hook, $prelude, $named)) return;
+                foreach (array_unique($named[0]) as $class) {
+                    if (!isset($worn[$class])) continue;
+                    $declarations = CssRuleAnalyzer::declarationList($body);
+                    $important = array() !== $declarations && array() === array_filter($declarations, static fn(array $declaration): bool => !preg_match('/!\s*important$/i', $declaration['value']));
+                    if ('.' . $class !== trim($prelude) || str_contains($body, '{') || !$important) {
+                        $readings[$class] = false;
+                        continue;
+                    }
+                    if (false === ($readings[$class] ?? null)) continue;
+                    $context = strtolower((string) preg_replace('/\s+/', '', implode("\0", $ancestors)));
+                    $reading = array($context . "\0" . RenderEquivalentMarkup::canonicalStyle((string) preg_replace('/\s*!\s*important\s*(?=;|$)/i', '', $body)), trim($body));
+                    // One rule per hook (each route's copy of it alike), so its words can be restated by name.
+                    $readings[$class] = !isset($readings[$class]) || $readings[$class] === $reading ? $reading : false;
+                }
+            });
+        }
+        $groups = array();
+        foreach (array_filter($readings) as $class => $reading) $groups[$reading[0]][] = $class;
+        $renames = array();
+        foreach ($groups as $classes) {
+            if (count($classes) < 2) continue;
+            sort($classes, SORT_STRING);
+            foreach (array_slice($classes, 1) as $class) $renames[$class] = $classes[0];
+        }
+        if (array() === $renames) return $files;
+        $rule = '/\.(' . CaptureEvidence::RESPONSIVE_PROJECTION_CLASS_PREFIX . '[a-f0-9]{12})(\s*\{)[^{}]*\}/';
+        foreach ($files as &$file) {
+            if (!in_array($file['kind'] ?? null, array('html', 'css'), true) || !is_string($file['content'] ?? null) || !str_contains($file['content'], CaptureEvidence::RESPONSIVE_PROJECTION_CLASS_PREFIX)) continue;
+            $content = (string) preg_replace_callback($rule, static fn(array $match): string => isset($renames[$match[1]]) ? '.' . $renames[$match[1]] . $match[2] . $readings[$renames[$match[1]]][1] . '}' : $match[0], $file['content']);
+            $file['content'] = (string) preg_replace_callback($hook, static fn(array $match): string => $renames[$match[0]] ?? $match[0], $content);
+        }
+        unset($file);
         return $files;
     }
 
