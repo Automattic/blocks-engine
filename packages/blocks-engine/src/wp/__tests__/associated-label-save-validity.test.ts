@@ -230,12 +230,7 @@ describe('associated label save contract', () => {
             const inputBox = control.getBoundingClientRect(); const inputStyle = getComputedStyle(control);
             return {
               id: label.id, for: label.getAttribute('for'), control: control.id, checked: control.checked,
-              attributes: Array.from(label.attributes).filter(attribute => attribute.name !== 'style').map(({ name, value }) => [
-                name,
-                // Generated source-tag markers support projected CSS. Compare the authored class tokens
-                // here and keep checking the resulting styles and geometry below.
-                name === 'class' ? value.split(/\s+/).filter(token => !/^blocks-engine-source-label-[a-f0-9]{12}-\d+$/.test(token)).join(' ') : value,
-              ]).sort(),
+              attributes: Array.from(label.attributes).filter(attribute => attribute.name !== 'style').map(attribute => [attribute.name, attribute.value]).sort(),
               box: [box.x, box.y, box.width, box.height], text: [text.x, text.y, text.width, text.height],
               font: [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight, style.letterSpacing],
               paint: [style.color, style.backgroundColor, style.border, style.textDecorationLine, getComputedStyle(label, '::after').content],
