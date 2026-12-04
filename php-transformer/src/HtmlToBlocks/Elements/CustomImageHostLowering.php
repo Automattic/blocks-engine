@@ -106,7 +106,7 @@ final class CustomImageHostLowering implements ElementConverter
             $this->session->authorSelectorProjectionState()->ensureTagMarker(strtolower($host->tagName));
             $figure = $this->imageLowering->convertImage($image, $host, $hasPicture ? $picture : null);
             if (null !== $figure && 'core/image' === $figure['blockName']) {
-                return $figure;
+                return $this->withFillRenditionViewBox($host, $image, $figure);
             }
         }
         $block = $this->imageLowering->convertImage($image, null, null, $link);
@@ -152,6 +152,23 @@ final class CustomImageHostLowering implements ElementConverter
             $block['_native_custom_wrapper_hook'] = true;
         }
         return $block;
+    }
+
+    /**
+     * Keep a captured `fill` rendition at its source scale where the box
+     * changes aspect ({@see FillRenditionViewBox}).
+     *
+     * @param array<string, mixed> $block
+     * @return array<string, mixed>
+     */
+    private function withFillRenditionViewBox(DOMElement $host, DOMElement $image, array $block): array
+    {
+        $carrier = (new FillRenditionViewBox($this->session, $this->styleResolver))->carrierClass($host, $image);
+        if (null === $carrier) {
+            return $block;
+        }
+        $block['attrs']['className'] = SourceDom::mergeClassNames((string) ($block['attrs']['className'] ?? ''), $carrier);
+        return $this->blockFactory->rebuild($block, $block['attrs']);
     }
 
     /**
