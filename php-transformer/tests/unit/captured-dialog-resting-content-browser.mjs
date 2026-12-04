@@ -1,4 +1,4 @@
-// Run captured-dialog-class-hidden-resting-panel.php first.
+// Run `php tests/unit/captured-dialog-panels.php` first for fixtures.
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
