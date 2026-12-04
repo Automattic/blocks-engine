@@ -5,6 +5,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 
 $issue = '<!doctype html><html><head><style>body{margin:0;font:16px Georgia,serif}.wrap{width:358px}.layout{display:grid;grid-template-columns:.82fr 1.18fr;gap:42px;align-items:center}.layout>div:first-child{padding-left:25px}.layout h2{font-size:34px;line-height:1.13;margin:0}.layout p{font-size:13px;margin:0}</style></head>'
     . '<body><section><div class="wrap layout"><div><span>Brand</span><h2>Travel planning shaped around your trip.</h2></div><div><p>Based in Hounslow, London, the team helps customers enquire about travel arrangements and services.</p></div></div></section></body></html>';
@@ -33,21 +34,41 @@ $temp = $scratch . '/page.html';
 // broken placeholder whose size depends on when Chromium gives up on it.
 $chunk = static fn (string $type, string $data): string => pack('N', strlen($data)) . $type . $data . pack('N', crc32($type . $data));
 file_put_contents($scratch . '/one.png', "\x89PNG\r\n\x1a\n" . $chunk('IHDR', pack('NNCCCCC', 1600, 1000, 8, 0, 0, 0, 0)) . $chunk('IDAT', (string) gzcompress(str_repeat("\0" . str_repeat("\x80", 1600), 1000))) . $chunk('IEND', ''));
-$measure = static function (string $html, string $selector) use ($browser, $temp): array {
-    // Measure after `load`, once the fixture image has decoded.
-    $script = '<script>addEventListener("load",()=>{const grid=document.querySelector(' . json_encode($selector) . ');'
-        . 'document.body.appendChild(Object.assign(document.createElement("pre"),{id:"measure",textContent:JSON.stringify({'
-        . 'tracks:getComputedStyle(grid).gridTemplateColumns.split(" ").map(parseFloat),'
-        . 'items:[...grid.children].map(n=>({min:getComputedStyle(n).minWidth,overflow:getComputedStyle(n).overflow,width:n.getBoundingClientRect().width}))'
-        . '})}));});</script>';
-    file_put_contents($temp, $html . $script);
-    $dom = shell_exec(escapeshellarg($browser) . ' --headless --no-sandbox --disable-gpu --allow-file-access-from-files --window-size=390,844 --dump-dom ' . escapeshellarg('file://' . $temp) . ' 2>/dev/null');
-    if (! preg_match('/<pre id="measure">(.*?)<\/pre>/s', (string) $dom, $match)) {
+$measure = static function (array $documents) use ($browser, $temp): array {
+    // Each document gets its own mobile viewport and cascade. The outer load
+    // event waits for the fixture image in every frame.
+    $html = '<!doctype html><body>';
+    foreach ($documents as [$doc, $selector]) {
+        $html .= '<iframe style="width:390px;height:844px;border:0" data-grid="' . htmlspecialchars($selector, ENT_QUOTES)
+            . '" srcdoc="' . htmlspecialchars($doc, ENT_QUOTES) . '"></iframe>';
+    }
+    $html .= <<<'HTML'
+<script>addEventListener('load', () => {
+    document.body.dataset.measurements = JSON.stringify([...document.querySelectorAll('body > iframe')].map(frame => {
+        const grid = frame.contentDocument.querySelector(frame.dataset.grid);
+        const image = grid.querySelector('img');
+        if (image && image.naturalWidth !== 1600) throw new Error('Fixture image did not load');
+        const style = node => frame.contentWindow.getComputedStyle(node);
+        return {
+            tracks: style(grid).gridTemplateColumns.split(' ').map(parseFloat),
+            items: [...grid.children].map(node => ({min: style(node).minWidth, overflow: style(node).overflow}))
+        };
+    }));
+});</script>
+HTML;
+    file_put_contents($temp, $html);
+    $dom = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($browser) . ' --headless --no-sandbox --disable-gpu --allow-file-access-from-files --dump-dom ' . escapeshellarg('file://' . $temp) . ' 2>/dev/null');
+    if (! preg_match('/data-measurements="([^"]+)"/', (string) $dom, $match)) {
         throw new RuntimeException('Browser did not return grid measurements');
     }
-    return json_decode(html_entity_decode($match[1]), true, 512, JSON_THROW_ON_ERROR);
+    $measurements = json_decode(html_entity_decode($match[1], ENT_QUOTES), true, 512, JSON_THROW_ON_ERROR);
+    if (count($documents) !== count($measurements)) {
+        throw new RuntimeException('Browser did not measure every grid document');
+    }
+    return $measurements;
 };
 try {
+    $documents = array();
     foreach ($cases as $name => [$source, $selector, $clipped]) {
         $result = (new HtmlTransformer())->transform($source, array())->toArray();
         $markup = (string) ($result['serialized_blocks'] ?? '');
@@ -57,8 +78,20 @@ try {
         }
         $native = '<!doctype html><style>' . $css . '</style>' . $markup;
         if ('' !== $browser) {
-            $before = $measure($source, $selector);
-            $after = $measure($native, $selector);
+            $documents[] = array($source, $selector);
+            $documents[] = array($native, $selector);
+        } else {
+            // Public emitted-CSS/markup fallback when no real browser is installed.
+            if ($clipped && ! preg_match('/overflow\s*:\s*hidden/', $css)) throw new RuntimeException($name . ': missing overflow');
+            echo "PASS: {$name}\n";
+        }
+    }
+    if ('' !== $browser) {
+        $measurements = $measure($documents);
+        $index = 0;
+        foreach ($cases as $name => [, , $clipped]) {
+            $before = $measurements[$index++];
+            $after = $measurements[$index++];
             foreach ($before['tracks'] as $i => $width) {
                 if (abs($width - ($after['tracks'][$i] ?? -1000)) > 1) {
                     throw new RuntimeException($name . ': source/native track mismatch ' . json_encode(array($before, $after)));
@@ -77,11 +110,8 @@ try {
             if ($clipped && ! in_array($after['items'][0]['overflow'], array('hidden', 'auto', 'scroll'), true)) {
                 throw new RuntimeException($name . ': lost source overflow carve-out');
             }
-        } else {
-            // Public emitted-CSS/markup fallback when no real browser is installed.
-            if ($clipped && ! preg_match('/overflow\s*:\s*hidden/', $css)) throw new RuntimeException($name . ': missing overflow');
+            echo "PASS: {$name}\n";
         }
-        echo "PASS: {$name}\n";
     }
 } finally {
     array_map('unlink', glob($scratch . '/*') ?: array());

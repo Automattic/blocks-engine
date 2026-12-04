@@ -31,7 +31,6 @@ foreach (array('', 'website/') as $root) {
     $plan = $whole['source_reports']['wordpress_site_plan'];
     WordPressSitePlan::assertValid($plan);
     $pagePaths = array_column($plan['pages'], 'source_path'); sort($pagePaths);
-    $partAreas = array_column($plan['template_parts'], 'area'); sort($partAreas);
     $assert($pagePaths === array($root . 'about.html', $root . 'index.html'), 'Only the two real routes are pages.');
     $assert(count(array_filter($plan['template_parts'], static fn(array $part): bool => 'header' === $part['area'])) === 1 && count(array_filter($plan['template_parts'], static fn(array $part): bool => 'footer' === $part['slug'])) === 1, 'One native header and footer shell exist; existing footer-copy factoring may bind an inner part.');
     $assert(!array_filter($plan['template_parts'], static fn(array $part): bool => 'unbound' === ($part['placement']['kind'] ?? null)), 'No redundant unbound component materialization.');
@@ -152,10 +151,18 @@ $multiMetadata = array_column($multiNormalized['files'], 'metadata', 'path');
 $expandedFooter = str_replace($brandInclude, $brand, $multipage['files']['parts/footer.html']);
 $assert($multiResolved['page-01.html'] === str_replace($footerInclude, $expandedFooter, str_repeat($footerInclude, 30)) . '<main>Page</main>', '930 logical uses per page and 7470 artifact-wide expand with surrounding bytes intact.');
 $assert('shared' === $multiMetadata['parts/footer.html']['compilation']['scope'] && true === $multiMetadata['parts/footer.html']['compilation']['included_component'], 'Repeatedly included fragments keep shared ownership metadata.');
-$multiPlan = $compiler->compile($multipage)->toArray()['source_reports']['wordpress_site_plan'];
-$assert(count($multiPlan['pages']) === 8, 'Every reused-fragment document remains a page.');
-$multiShared = $compiler->prepareShared($multipage);
-$multiStaged = $compiler->compose($multiShared, $compiler->compilePreparedPages($multiShared, $compiler->preparePages($multipage, $multiShared)))->toArray()['source_reports']['wordpress_site_plan'];
+// Keep the high logical-use case at the normalization boundary. Terminal
+// compilation only needs two routes, each reusing the same nested fragments.
+$reuse = array('entrypoint' => 'page-01.html', 'files' => array(
+    'page-01.html' => str_repeat($footerInclude, 2) . '<main>First</main>',
+    'page-02.html' => str_repeat($footerInclude, 2) . '<main>Second</main>',
+    'parts/footer.html' => str_repeat($brandInclude, 2),
+    'parts/brand.html' => $brand,
+));
+$multiPlan = $compiler->compile($reuse)->toArray()['source_reports']['wordpress_site_plan'];
+$assert(count($multiPlan['pages']) === 2, 'Every reused-fragment document remains a page.');
+$multiShared = $compiler->prepareShared($reuse);
+$multiStaged = $compiler->compose($multiShared, $compiler->compilePreparedPages($multiShared, $compiler->preparePages($reuse, $multiShared)))->toArray()['source_reports']['wordpress_site_plan'];
 $assert($multiPlan === $multiStaged, 'Whole and staged compilation agree across multi-page fragment reuse.');
 $boundary = array('entrypoint' => 'boundary-1.html', 'files' => array(
     'boundary-1.html' => '<!--#include virtual="/parts/wide.html" -->',
