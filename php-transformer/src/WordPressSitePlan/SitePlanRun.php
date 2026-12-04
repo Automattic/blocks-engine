@@ -363,7 +363,7 @@ final class SitePlanRun
         ));
         $assets = PageStylesheets::withFrameFallbacks($assets, $shellFrames, $parts);
         $this->timer?->progress('compose.site_plan.stylesheets.detached_chrome', 0, 1);
-        $assets = SharedChromeStylesheets::projectDetachedPaintOrder($assets, $parts, $pages, $this->timer);
+        $assets = SharedChromeStylesheets::projectDetachedPaintOrder($assets, $parts, $pages, $this->timer, $shellDiagnostics);
         $this->timer?->progress('compose.site_plan.stylesheets.detached_chrome', 1, 1);
         $assets = PageStylesheets::place($assets, $pages, array_merge($pages, $parts, $frameParts));
         $assets = EditorStaticStateAssets::share($assets, $this->references);

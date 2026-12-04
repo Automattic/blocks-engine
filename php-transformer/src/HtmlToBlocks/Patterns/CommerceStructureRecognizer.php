@@ -205,11 +205,20 @@ final class CommerceStructureRecognizer
      */
     public function productCardData(DOMElement $card): ?array
     {
-        if ( $this->containsMultipleProducts($card) ) {
+        if (!$this->withinProductCardBudget($card) || $this->containsMultipleProducts($card)) {
             return null;
         }
 
         return $this->singleProductCardData($card);
+    }
+
+    private function withinProductCardBudget(DOMElement $card): bool
+    {
+        $count = 0;
+        foreach ($card->getElementsByTagName('*') as $descendant) {
+            if (++$count > 128) return false;
+        }
+        return true;
     }
 
     /** Reject containers before their first heading can become a product name. */
@@ -265,14 +274,12 @@ final class CommerceStructureRecognizer
     private function recognizeSingleProductCard(DOMElement $card): ?array
     {
         $name = $this->productNameText($card);
+        if ('' === $name) return null;
         $prices = $this->productPriceTexts($card);
+        if (array() === $prices || $this->isCartSummary($card)) return null;
         $hasCart = $this->hasCartControl($card);
         $isSchemaProduct = $this->isSchemaProductCard($card);
         $image = $this->productImage($card);
-
-        if ( '' === $name || array() === $prices || $this->isCartSummary($card) ) {
-            return null;
-        }
 
         // A price class also admits bare numeric amounts (e.g. menu prices).
         // Only currency-formatted text corroborates the weaker image path;
@@ -313,7 +320,7 @@ final class CommerceStructureRecognizer
      */
     public function unpricedSiblingCardData(DOMElement $card, array $pricedSiblings): ?array
     {
-        if ( $this->isCartSummary($card) || $this->containsMultipleProducts($card) || 1 === preg_match('/\d/', implode(' ', $this->productPriceTexts($card))) ) {
+        if ( !$this->withinProductCardBudget($card) || $this->isCartSummary($card) || $this->containsMultipleProducts($card) || 1 === preg_match('/\d/', implode(' ', $this->productPriceTexts($card))) ) {
             return null;
         }
         $label = null;
@@ -754,21 +761,21 @@ final class CommerceStructureRecognizer
         if ( in_array(strtolower($element->tagName), array( 'html', 'body' ), true) ) {
             return false;
         }
+        $className = strtolower(trim(SourceDom::attr($element, 'class')));
+        $declarations = SourceDeclarations::inline($element);
+        if (!preg_match('/(?:^|[\s_-])(?:cards|features|services|providers|testimonials|resources|posts|projects|stats|badges|grid|grid-[0-9]+|tiles|columns|collection|gallery)(?:$|[\s_-])/', $className)
+            && 'grid' !== CssValueInspector::declared($declarations, 'display') && !isset($declarations['grid-template-columns'])) return false;
+
         // A document wrapper around a real grid is not itself another grid.
         if ( $element->parentNode instanceof DOMElement && 'body' === strtolower($element->parentNode->tagName) ) {
             foreach ( $element->getElementsByTagName('*') as $descendant ) {
-                if ( $this->isProductGridContainer($descendant) && $this->containsMultipleProducts($descendant) ) {
+                if ($this->isProductGridContainer($descendant) && (!$this->withinProductCardBudget($descendant) || $this->containsMultipleProducts($descendant))) {
                     return false;
                 }
             }
         }
 
-        $className = strtolower(trim(SourceDom::attr($element, 'class')));
-        $declarations = SourceDeclarations::inline($element);
-
-        return (bool) preg_match('/(?:^|[\s_-])(?:cards|features|services|providers|testimonials|resources|posts|projects|stats|badges|grid|grid-[0-9]+|tiles|columns|collection|gallery)(?:$|[\s_-])/', $className)
-            || 'grid' === CssValueInspector::declared($declarations, 'display')
-            || isset($declarations['grid-template-columns']);
+        return true;
     }
 
     /**
@@ -849,12 +856,10 @@ final class CommerceStructureRecognizer
                 $candidates[] = $descendant;
             }
         }
-        foreach ( $candidates as $candidate ) {
-            foreach ( $candidates as $other ) {
-                if ( $candidate !== $other && in_array($other, iterator_to_array($candidate->getElementsByTagName('*')), true) ) {
-                    continue 2;
-                }
-            }
+        foreach ($candidates as $index => $candidate) {
+            // Candidate order is preorder; any descendant candidate must
+            // immediately follow this candidate or be preceded by one that does.
+            if (isset($candidates[$index + 1]) && SourceDom::elementContains($candidate, $candidates[$index + 1])) continue;
             return $this->collapsedText($candidate);
         }
 

@@ -1,0 +1,13 @@
+{
+  "id": "blocks-engine-monorepo",
+  "extensions": {
+    "wordpress": {}
+  },
+  "release": {
+    "owner": "ci",
+    "publish": false
+  },
+  "default_verify_gates": [
+    "sh scripts/cook-changed-packages.sh __HOMEBOY_COOK_BASE_SHA__"
+  ]
+}

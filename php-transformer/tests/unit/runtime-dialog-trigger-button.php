@@ -161,6 +161,14 @@ $assert($generator->markup($runtimeAttrs) === $runtimeSaved && str_contains($run
 $stateAttrs = array('type' => 'button', 'ariaPressed' => 'true', 'text' => 'Play', 'iconSvg' => '<svg viewBox="0 0 18 18"><path d="M1,1"></path></svg>', 'sourceAttributes' => array(array('name' => 'data-blocks-engine-capture-responsive-source', 'value' => 'source-button')));
 $stateSaved = $saveMarkup($stateAttrs);
 $assert($generator->markup($stateAttrs) === $stateSaved && str_contains($stateSaved, 'aria-pressed="true"') && str_contains($stateSaved, '<svg') && str_contains($stateSaved, 'data-blocks-engine-capture-responsive-source="source-button"'), 'runtime editor save preserves existing pressed state, icon, and canonical source attribute list');
+foreach (array('<!-- <path/> -->', '<![CDATA[<path/>]]>', '<title>Nested</title>') as $annotation) {
+    $icon = '<svg viewBox="0 0 18 18"><desc>' . $annotation . '</desc><path d="M1,1"/></svg>';
+    $rawAttrs = array_replace($stateAttrs, array('iconSvg' => $icon));
+    $assert(!str_contains($generator->markup($rawAttrs), '<svg') && !str_contains($saveMarkup($rawAttrs), '<svg'), 'raw authored-button server and editor markup reject non-text description content');
+    $lowered = (new HtmlTransformer())->transform('<button type="button" aria-label="Play" role="checkbox" aria-checked="true">' . $icon . '</button>')->toArray();
+    $saved = $lowered['serialized_blocks'];
+    $assert(str_contains($saved, 'iconSvg') && !str_contains($saved, $annotation), 'state-button lowering keeps the icon without the raw annotation');
+}
 $editedParts = $splitBlock['contentParts'] ?? array();
 $editedParts[0]['text'] = 'Get ';
 $editedParts[1]['text'] = 'this';

@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Support\UrlSafety;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleAttributeMapper;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -145,6 +146,27 @@ final class BlockFactory
             }
             if ( 'attribute' === ($schema['source'] ?? null) && is_string($attrs[$attribute] ?? null) ) {
                 $attrs[$attribute] = $this->runtime()->normalizeAttributeValue($attrs[$attribute]);
+            }
+        }
+
+        // Some URL attributes (e.g. a file's download URL) also live in block comments.
+        foreach ( array( 'href', 'url', 'textLinkHref', 'mediaUrl', 'src', 'poster' ) as $attribute ) {
+            $value = $attrs[$attribute] ?? null;
+            if ( ! is_string($value) || '' === $value ) {
+                continue;
+            }
+            $safe = UrlSafety::sanitize($value, wordpressProtocols: true);
+            // Data images are supported only in image-loading contexts.
+            if ( '' === $safe && str_starts_with(strtolower($value), 'data:image/')
+                && ((in_array($name, array( 'core/image', 'core/cover' ), true) && 'url' === $attribute)
+                || ('core/media-text' === $name && 'mediaUrl' === $attribute && 'image' === ($attrs['mediaType'] ?? 'image')))
+                && SourceDom::safeFallbackUrl($value, 'src', 'img') ) {
+                $safe = $value;
+            }
+            if ( '' === $safe ) {
+                unset($attrs[$attribute]);
+            } else {
+                $attrs[$attribute] = $safe;
             }
         }
 

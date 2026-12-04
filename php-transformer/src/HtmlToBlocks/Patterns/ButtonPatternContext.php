@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\UrlSafety;
 use DOMElement;
 
 /** Button recognition evidence, backed by real collaborators. */
@@ -421,7 +422,7 @@ final class ButtonPatternContext
         $namespace = $registry->namespace();
         $registry->register(AccessibleLinkBlockGenerator::class, $generator->definition($namespace));
         $attrs = array_filter(array(
-            'href' => SourceDom::attr($anchor, 'href'),
+            'href' => UrlSafety::sanitize(SourceDom::attr($anchor, 'href')),
             'accessibleLabel' => SourceDom::attr($anchor, 'aria-label'),
             'content' => $content,
             'contentMode' => $contentMode,
@@ -489,8 +490,8 @@ final class ButtonPatternContext
 
     private function safeFileUrl(string $url): string
     {
-        $url = trim($url);
-        if ( '' === $url || preg_match('/[\x00-\x1f\x7f]|javascript\s*:/i', $url) ) {
+        $url = UrlSafety::sanitize($url, wordpressProtocols: true);
+        if ( '' === $url ) {
             return '';
         }
 

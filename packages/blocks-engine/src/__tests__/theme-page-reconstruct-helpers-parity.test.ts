@@ -148,7 +148,7 @@ describe('sanitizeSvgAsset reference parity', () => {
         '<svg><image href="https://evil.example/x"/><a xlink:href="javascript:alert(1)">x</a><use href="#local-glyph"/><image href="data:image/png;base64,abc"/></svg>'
       )
     ).toBe(
-      '<svg xmlns="http://www.w3.org/2000/svg"><image/><a xlink:href="alert(1)">x</a><use href="#local-glyph"/><image href="data:image/png;base64,abc"/></svg>'
+      '<svg xmlns="http://www.w3.org/2000/svg"><image/><a>x</a><use href="#local-glyph"/><image href="data:image/png;base64,abc"/></svg>'
     );
 
     expect(
@@ -180,28 +180,15 @@ describe('sanitizeSvgAsset reference parity', () => {
     expect(
       sanitizeSvgAsset('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><path/></svg>')
     ).toBe('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><path/></svg>');
-    expect(
-      sanitizeSvgAsset('<?source-generator value="a > b"?>\n<svg viewBox="0 0 1 1"><path/></svg>')
-    ).toBe(
-      '<?source-generator value="a > b"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><path/></svg>'
-    );
-    expect(
-      sanitizeSvgAsset('<!DOCTYPE svg [<!ENTITY label "a > b">]>\n<svg viewBox="0 0 1 1"><path/></svg>')
-    ).toBe(
-      '<!DOCTYPE svg [<!ENTITY label "a > b">]>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><path/></svg>'
-    );
-    expect(
-      sanitizeSvgAsset('<!DOCTYPE svg [<!-- ]> --><?probe value="]>"?><!ENTITY label "a > b">]>\n<svg viewBox="0 0 1 1"><path/></svg>')
-    ).toBe(
-      '<!DOCTYPE svg [<!-- ]> --><?probe value="]>"?><!ENTITY label "a > b">]>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><path/></svg>'
-    );
+    expect(sanitizeSvgAsset('<?source-generator value="a > b"?><svg><path/></svg>')).toBe('');
+    expect(sanitizeSvgAsset('<!DOCTYPE svg><svg><path/></svg>')).toBe('');
+    expect(sanitizeSvgAsset('<svg xmlns:s="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml"><s:script/><s:foreignObject/><s:set/><s:animate/><h:p/><s:path d="M3 9h4"/></svg>'))
+      .toBe('<svg xmlns="http://www.w3.org/2000/svg"><path d="M3 9h4"/></svg>');
     expect(
       sanitizeSvgAsset('<svg xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="#glyph"/></svg>')
     ).toBe(
       '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="#glyph"/></svg>'
     );
-    expect(sanitizeSvgAsset('<div data-asset="unchanged">bytes</div>')).toBe(
-      '<div data-asset="unchanged">bytes</div>'
-    );
+    expect(sanitizeSvgAsset('<div data-asset="unchanged">bytes</div>')).toBe('');
   });
 });

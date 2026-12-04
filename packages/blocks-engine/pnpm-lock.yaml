@@ -17,12 +17,18 @@ importers:
       domhandler:
         specifier: 5.0.3
         version: 5.0.3
+      entities:
+        specifier: 7.0.1
+        version: 7.0.1
       jsdom:
         specifier: 29.0.1
         version: 29.0.1
       parse5:
         specifier: 8.0.1
         version: 8.0.1
+      saxes:
+        specifier: 6.0.0
+        version: 6.0.0
     devDependencies:
       '@types/node':
         specifier: ^26.0.0

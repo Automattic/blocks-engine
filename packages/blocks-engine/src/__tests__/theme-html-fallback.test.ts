@@ -2,6 +2,8 @@ import * as cheerio from 'cheerio';
 import { describe, expect, it } from 'vitest';
 
 import { buildCoverageIsland } from '../theme/html-fallback.js';
+import { ctaButton, emptyNativeRenderOut } from '../theme/native-block-builders.js';
+import { preserveDomStrategy } from '../theme/preserve-dom/strategy.js';
 import {
   captureSectionContent,
   measureSectionCoverage,
@@ -66,6 +68,35 @@ function islandBody(markup: string): string {
     -`\n${COVERAGE_ISLAND_CLOSER}`.length
   );
 }
+
+it.each([
+  ['\u0001F\tT\nP://example.test/page', undefined],
+  ['ftp&amp;#58;//example.test/page', undefined],
+  ['HTTPS://example.test/?a=1&b=2', 'HTTPS://example.test/?a=1&b=2'],
+  ['https://example.test/?q=&copy;', 'https://example.test/?q=&copy;'],
+  ['MAILTO:team@example.test', 'MAILTO:team@example.test'],
+  ['tel:+12025550100', 'tel:+12025550100'],
+  ['../help.html', '../help.html'],
+  ['#details', '#details'],
+])('checks link destinations in native and semantic output (%j)', (href, expected) => {
+  const ctx = { mediaTextIndex: 0, iconCounter: 0, paletteTokens: [], fontFamilies: [] };
+  const button = { label: 'Details', href };
+  const htmlHref = href.replace(/&/g, '&amp;');
+  const spec = sectionSpec({
+    buttons: [button],
+    sectionHtml: `<section><h2><a href="${htmlHref}">Heading</a></h2><p><a href="${htmlHref}">Details</a></p></section>`,
+  });
+  const native = preserveDomStrategy.render(spec, {}, ctx, {})?.blocks ?? '';
+  const $native = cheerio.load(native);
+  for (const selector of ['h2 a', 'p a']) {
+    expect($native(selector)).toHaveLength(1);
+    expect($native(selector).attr('href')).toBe(expected);
+  }
+  const $cta = cheerio.load(ctaButton(emptyNativeRenderOut(), ctx, button));
+  expect($cta('a').attr('href')).toBe(expected);
+  const $fallback = cheerio.load(buildCoverageIsland(sectionSpec({ buttons: [button] })));
+  expect($fallback('a').attr('href')).toBe(expected ?? '#');
+});
 
 describe('buildCoverageIsland', () => {
   it('preserves sectionHtml verbatim and round-trips section coverage', () => {

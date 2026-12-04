@@ -471,7 +471,17 @@ final class FlowContainerElementConverter implements ElementConverter
         return ConversionOutcome::handled(null);
     }
 
+    /** @var \SplObjectStorage<DOMElement,bool>|null */
+    private ?\SplObjectStorage $navigationDeferrals = null;
+
     private function shouldDeferNavigationPatternToChildren(DOMElement $element): bool
+    {
+        $cache = $this->navigationDeferrals ??= new \SplObjectStorage();
+        if (isset($cache[$element])) return $cache[$element];
+        return $cache[$element] = $this->computeNavigationDeferral($element);
+    }
+
+    private function computeNavigationDeferral(DOMElement $element): bool
     {
         if ( 'nav' === strtolower($element->tagName) || ! $this->context->wrapperDisposition($element)->isPreserve() || $this->isVerifiedCollectionItemList($element) ) {
             return false;
@@ -483,6 +493,8 @@ final class FlowContainerElementConverter implements ElementConverter
         }
 
         $hasNavigationDescendant = false;
+        $panels = null;
+        $memo = new \SplObjectStorage();
         foreach ( $element->childNodes as $child ) {
             if ( ! $child instanceof DOMElement ) {
                 continue;
@@ -492,7 +504,7 @@ final class FlowContainerElementConverter implements ElementConverter
                 return false;
             }
 
-            $hasNavigationDescendant = $hasNavigationDescendant || 'nav' === strtolower($child->tagName) || $this->hasLinkOutsideDisclosurePanels($child, $element);
+            $hasNavigationDescendant = $hasNavigationDescendant || 'nav' === strtolower($child->tagName) || $this->hasLinkOutsideDisclosurePanels($child, $element, $panels, $memo);
         }
 
         return $hasNavigationDescendant;
@@ -503,10 +515,11 @@ final class FlowContainerElementConverter implements ElementConverter
      * FAQ answer. It is not evidence of a navigation region, so it must not
      * stop the container's disclosure items from being recognized.
      */
-    private function hasLinkOutsideDisclosurePanels(DOMElement $child, DOMElement $container): bool
+    private function hasLinkOutsideDisclosurePanels(DOMElement $child, DOMElement $container, ?array &$panels, \SplObjectStorage $memo): bool
     {
         foreach ( $child->getElementsByTagName('a') as $anchor ) {
-            if ( ! $this->isInsideDisclosurePanel($anchor, $container) ) {
+            $panels ??= $this->disclosurePanels($container);
+            if ( ! $this->isInsideDisclosurePanel($anchor->parentNode, $container, $panels, $memo) ) {
                 return true;
             }
         }
@@ -514,24 +527,26 @@ final class FlowContainerElementConverter implements ElementConverter
         return false;
     }
 
-    private function isInsideDisclosurePanel(DOMElement $node, DOMElement $container): bool
+    private function disclosurePanels(DOMElement $container): array
     {
+        $panels = array();
         $xpath = new \DOMXPath($container->ownerDocument);
-        for ( $current = $node->parentNode; $current instanceof DOMElement && ! $current->isSameNode($container); $current = $current->parentNode ) {
-            $previous = $current->previousSibling;
-            while ( null !== $previous && ! $previous instanceof DOMElement ) {
-                $previous = $previous->previousSibling;
-            }
-            if ( $previous instanceof DOMElement && $this->isDisclosureControlCarrier($previous) ) {
-                return true;
-            }
-            $id = $current->getAttribute('id');
-            if ( '' !== $id && 0 < $xpath->query('.//*[@aria-expanded][not(@aria-haspopup) or @aria-haspopup="false"][@aria-controls="' . str_replace('"', '', $id) . '"]', $container)->length ) {
-                return true;
-            }
+        foreach ($xpath->query('.//*[@aria-expanded][not(@aria-haspopup) or @aria-haspopup="false"][@aria-controls]', $container) ?: array() as $control) {
+            $panels[$control->getAttribute('aria-controls')] = true;
         }
+        return $panels;
+    }
 
-        return false;
+    /** @param \SplObjectStorage<DOMElement,bool> $memo */
+    private function isInsideDisclosurePanel(?\DOMNode $node, DOMElement $container, array $panels, \SplObjectStorage $memo): bool
+    {
+        if (!$node instanceof DOMElement || $node->isSameNode($container)) return false;
+        if (isset($memo[$node])) return $memo[$node];
+        $previous = $node->previousElementSibling;
+        $id = str_replace('"', '', $node->getAttribute('id'));
+        return $memo[$node] = ('' !== $id && isset($panels[$id]))
+            || ($previous instanceof DOMElement && $this->isDisclosureControlCarrier($previous))
+            || $this->isInsideDisclosurePanel($node->parentNode, $container, $panels, $memo);
     }
 
     /**

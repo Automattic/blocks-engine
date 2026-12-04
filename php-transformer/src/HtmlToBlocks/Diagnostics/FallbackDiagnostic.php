@@ -75,6 +75,11 @@ final class FallbackDiagnostic
      */
     public static function withGenericFindingMetadata(array $fields): array
     {
+        // Bound the descriptive evidence, not indexed form graphs or exact
+        // markup anchors that the compiler consumes for runtime binding.
+        foreach (array('attributes', 'context', 'events', 'classification') as $key) {
+            if (is_array($fields[$key] ?? null)) $fields[$key] = ReportBounds::record($fields[$key]);
+        }
         return FallbackFindingNormalizer::normalize($fields);
     }
 

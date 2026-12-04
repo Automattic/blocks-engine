@@ -33,21 +33,29 @@ final class DocumentTitles
      * edge is which end of the title the run was found on. Each distinct
      * title votes once so routes serving a stale title cannot dominate.
      *
+     * Too few separated titles to form a majority ("Example" on the front
+     * page, "Example - Pricing" on the only inner page) still name the site
+     * when the front page's bare title is the edge segment of most of them.
+     *
      * @param array<int, array<string, mixed>> $files
      * @return array{segments: list<string>, edge: string}
      */
-    public function sharedDocumentTitleSegment(array $files): array
+    public function sharedDocumentTitleSegment(array $files, string $entryPath = ''): array
     {
         $titles = array();
+        $entryTitle = '';
         foreach ( $files as $file ) {
             if ( 'html' !== ($file['kind'] ?? '') || HtmlFragmentIncludes::isTemplatePartFile($file) ) {
                 continue;
             }
             $declarations = HtmlTagScanner::scan((string) ($file['content'] ?? ''), 'title');
-            if ( isset($declarations[0]) ) {
+            if ( isset($declarations[0]) && strlen($declarations[0]['content']) <= 2048 ) {
                 $title = trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($declarations[0]['content']), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? '');
                 if ( '' !== $title ) {
                     $titles[] = $title;
+                    if ( '' !== $entryPath && $entryPath === ($file['path'] ?? null) ) {
+                        $entryTitle = $title;
+                    }
                 }
             }
         }
@@ -69,7 +77,7 @@ final class DocumentTitles
                 if ( count($segments) < 2 ) {
                     continue;
                 }
-                for ( $length = 1, $total = count($segments); $length <= $total; ++$length ) {
+                for ( $length = 1, $total = min(16, count($segments)); $length <= $total; ++$length ) {
                     $run = implode("\0", $leading ? array_slice($segments, 0, $length) : array_slice($segments, $length * -1));
                     $counts[$length][$run] = ($counts[$length][$run] ?? 0) + 1;
                 }
@@ -86,6 +94,21 @@ final class DocumentTitles
         };
         $leading = $sharedRun($titles, true);
         $trailing = $sharedRun($titles, false);
+        if ( array() === $leading && array() === $trailing && '' !== $entryTitle && 1 !== preg_match(self::DOCUMENT_TITLE_SEPARATOR, $entryTitle) ) {
+            $edges = array('leading' => 0, 'trailing' => 0);
+            foreach ( $titles as $title ) {
+                $segments = preg_split(self::DOCUMENT_TITLE_SEPARATOR, $title) ?: array();
+                if ( count($segments) >= 2 && 0 === strcasecmp($segments[0], $entryTitle) ) {
+                    ++$edges['leading'];
+                } elseif ( count($segments) >= 2 && 0 === strcasecmp($segments[count($segments) - 1], $entryTitle) ) {
+                    ++$edges['trailing'];
+                }
+            }
+            $edge = $edges['leading'] >= $edges['trailing'] ? 'leading' : 'trailing';
+            if ( $edges[$edge] * 2 > $separated ) {
+                return array('segments' => array($entryTitle), 'edge' => $edge);
+            }
+        }
 
         return count($trailing) >= count($leading)
             ? array('segments' => $trailing, 'edge' => 'trailing')
@@ -102,6 +125,7 @@ final class DocumentTitles
      */
     private static function siteNameEdgeRun(array $segments, array $siteNameSegments, bool $trailing): int
     {
+        if (count($segments) > 128 || count($siteNameSegments) > 16) return 0;
         $fold = static fn (array $values): array => array_map(static fn (string $value): string => mb_strtolower(trim($value)), $values);
         $segments = $fold($segments);
         $siteName = $fold($siteNameSegments);

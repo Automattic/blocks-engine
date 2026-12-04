@@ -15,6 +15,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\DeterministicRowDeduplicator;
 use Automattic\BlocksEngine\PhpTransformer\Support\DocumentVariantIds;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlAttributeName;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Support\UrlSafety;
 use Closure;
 use DOMDocument;
 use DOMElement;
@@ -1633,16 +1634,13 @@ final class SourceDom
     public static function safeFallbackUrl(string $url, string $attribute, string $tag = '', bool $insidePicture = false): bool
     {
         $attribute = strtolower($attribute);
-        $normalized = strtolower(preg_replace('/[\x00-\x20\x7f]+/', '', html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? '');
+        $normalized = strtolower(UrlSafety::canonicalize($url));
         for ( $index = 0; $index < 2 && str_contains($normalized, '%'); ++$index ) {
             $normalized = rawurldecode($normalized);
         }
 
         $normalized = preg_replace('/[\x00-\x20\x7f]+/', '', $normalized) ?? '';
-        if ( '' === $normalized || ! preg_match('/^([a-z][a-z0-9+.-]*):/i', $normalized, $scheme) ) {
-            return true;
-        }
-        if ( in_array($scheme[1], array( 'http', 'https', 'mailto', 'tel' ), true) ) {
+        if ( '' === $normalized || '' !== UrlSafety::sanitize($normalized) ) {
             return true;
         }
 
@@ -1863,7 +1861,8 @@ final class SourceDom
 
     public static function isSafeSvgContent(string $content): bool
     {
-        return '' !== trim($content) && preg_match('/<svg(?:\s|>)/i', $content) && ! preg_match('/<\s*script\b|\son[a-z]+\s*=|javascript\s*:/i', $content);
+        $document = SvgSanitizer::parse($content);
+        return null !== $document && SvgSanitizer::accepts($document, false);
     }
 
     /**
@@ -1875,49 +1874,11 @@ final class SourceDom
      */
     public static function isSafeInlineSvgMarkup(string $markup): bool
     {
-        if ( '' === trim($markup) || str_contains($markup, '<?') || preg_match('/<!\s*(?:doctype|entity)\b/i', $markup) || preg_match('/&(?!(?:amp|lt|gt|quot|apos);)/i', $markup) ) {
+        if ( str_contains($markup, "\0") || str_contains($markup, '<?') ) {
             return false;
         }
-
-        $document = new DOMDocument();
-        $previous = libxml_use_internal_errors(true);
-        $loaded = $document->loadXML($markup, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_COMPACT);
-        libxml_clear_errors();
-        libxml_use_internal_errors($previous);
-        if ( ! $loaded || ! $document->documentElement instanceof DOMElement || 'svg' !== strtolower($document->documentElement->tagName) ) {
-            return false;
-        }
-
-        $allowedTags = array_flip(array(
-            'svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon',
-            'text', 'tspan', 'title', 'desc', 'defs', 'lineargradient', 'radialgradient',
-            'stop', 'clippath', 'mask', 'pattern', 'marker', 'filter', 'feblend',
-            'fecolormatrix', 'fecomposite', 'fegaussianblur', 'femerge', 'femergenode',
-            'feoffset', 'feflood', 'feturbulence',
-        ));
-        $blockedAttributes = array_flip(array( 'href', 'xlink:href', 'src', 'style' ));
-        $nodes = array( $document->documentElement );
-        while ( array() !== $nodes ) {
-            /** @var DOMElement $element */
-            $element = array_pop($nodes);
-            if ( ! isset($allowedTags[strtolower($element->tagName)]) ) {
-                return false;
-            }
-            foreach ( $element->attributes as $attribute ) {
-                $name = strtolower($attribute->name);
-                $value = trim($attribute->value);
-                if ( str_starts_with($name, 'on') || isset($blockedAttributes[$name]) || (str_contains($name, ':') && ! in_array($name, array( 'xmlns', 'xml:lang', 'xml:space' ), true)) || preg_match('/(?:^|[^a-z])url\s*\(/i', $value) ) {
-                    return false;
-                }
-            }
-            foreach ( $element->childNodes as $child ) {
-                if ( $child instanceof DOMElement ) {
-                    $nodes[] = $child;
-                }
-            }
-        }
-
-        return true;
+        $document = SvgSanitizer::parse($markup);
+        return null !== $document && SvgSanitizer::accepts($document, standalone: false, localReferencesOnly: true);
     }
 
     /**

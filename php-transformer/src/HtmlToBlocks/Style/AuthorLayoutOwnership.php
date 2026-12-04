@@ -469,7 +469,17 @@ final class AuthorLayoutOwnership
      * formatting. Preserve it as a native group carrier before RichText drops
      * the source class and geometry.
      */
+    /** @var \SplObjectStorage<DOMElement,bool>|null */
+    private ?\SplObjectStorage $positioningGeometry = null;
+
     public function ownsPositioningGeometry(DOMElement $element): bool
+    {
+        $cache = $this->positioningGeometry ??= new \SplObjectStorage();
+        if (isset($cache[$element])) return $cache[$element];
+        return $cache[$element] = $this->computePositioningGeometry($element);
+    }
+
+    private function computePositioningGeometry(DOMElement $element): bool
     {
         if ( ! $this->sourceElementClassifier->isInlineContentElement(strtolower($element->tagName)) || $this->isRichTextInlineContext($element) ) {
             return false;

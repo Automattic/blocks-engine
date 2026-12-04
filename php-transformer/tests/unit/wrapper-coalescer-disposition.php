@@ -216,4 +216,8 @@ if ( array() !== $failures ) {
     exit(1);
 }
 
+$wideWrapper = $elementFrom('<div><div>' . str_repeat('<span>Copy</span>', 128) . '</div></div>');
+if ($plain->selectorMatchingSurvivesWrapperCoalescing($wideWrapper, $wideWrapper->firstElementChild)) {
+    throw new RuntimeException('A selector-survival proof outside its element budget must preserve the wrapper.');
+}
 echo 'Wrapper coalescer disposition tests: ' . $assertions . " passed\n";

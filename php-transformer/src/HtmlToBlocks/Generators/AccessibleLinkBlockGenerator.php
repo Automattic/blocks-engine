@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorScript;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\UrlSafety;
 
 /** Builds an editable link when core/button cannot retain its distinct accessible name. */
 final class AccessibleLinkBlockGenerator
@@ -55,7 +56,8 @@ final class AccessibleLinkBlockGenerator
     public function markup(array $attrs): string
     {
         $escape = static fn (mixed $value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        $markup = '<a href="' . $escape($attrs['href'] ?? '') . '"';
+        $href = UrlSafety::sanitize((string) ($attrs['href'] ?? ''));
+        $markup = '<a' . ( '' !== $href ? ' href="' . $escape($href) . '"' : '' );
         $sourceAttributes = ArrayField::array($attrs, 'sourceAttributes');
         ksort($sourceAttributes);
         foreach ( $sourceAttributes as $name => $value ) {

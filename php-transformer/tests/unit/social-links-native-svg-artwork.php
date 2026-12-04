@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgPathCoverage;
 
 $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
@@ -78,4 +79,9 @@ if (in_array('--json', $argv, true)) {
     echo json_encode(array('source' => $source, 'result' => $result), JSON_THROW_ON_ERROR);
     exit;
 }
+$viewBox = array(0.0, 0.0, 24.0, 24.0);
+$glyph = 'M2 2h20v20H2z';
+$assert(0.0 === SvgPathCoverage::maxCellDifference($glyph, 'nonzero', $glyph, 'nonzero', $viewBox), 'A glyph within budget matches identical artwork.');
+$manyCommands = 'M2 2' . str_repeat('h0', 256) . 'h20v20H2z';
+$assert(null === SvgPathCoverage::maxCellDifference($glyph, 'nonzero', $manyCommands, 'nonzero', $viewBox), 'Artwork comparison declines at the command budget even for compact paths.');
 echo "Native social SVG artwork passed.\n";

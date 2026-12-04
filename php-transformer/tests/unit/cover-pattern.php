@@ -32,6 +32,13 @@ $assertSame = static function (mixed $expected, mixed $actual, string $message) 
     fwrite(STDERR, 'FAIL: ' . $message . ' expected=' . var_export($expected, true) . ' actual=' . var_export($actual, true) . PHP_EOL);
 };
 
+foreach (array(12, 20) as $depth) {
+    $wrapper = '<section style="min-height:500px;background-image:url(https://example.com/a.jpg);background-size:cover">';
+    $nested = str_repeat($wrapper, $depth) . '<img src="https://example.com/item.jpg" alt="Item">' . str_repeat('</section>', $depth);
+    $result = (new HtmlTransformer())->transform($nested)->toArray();
+    $assertTrue(!str_contains($result['serialized_blocks'], '<!-- wp:cover') && str_contains($result['serialized_blocks'], 'item.jpg'), 'Nested textless cover candidates keep their fallback content.');
+}
+
 foreach ( array( 'block', 'flex', 'grid' ) as $display ) {
     foreach ( array( 'center' => 'center center', 'flex-start' => 'top left' ) as $alignment => $position ) {
         $html = '<style>.hero{min-height:500px;display:' . $display . ';align-items:' . $alignment . ';justify-content:' . $alignment . ';background-image:linear-gradient(rgba(0,0,0,.25),rgba(0,0,0,.25)),url(https://example.com/a.jpg);background-size:cover}</style><section class="hero"><h1>Title</h1></section>';

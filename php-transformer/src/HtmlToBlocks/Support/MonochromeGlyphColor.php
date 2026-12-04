@@ -32,6 +32,19 @@ final class MonochromeGlyphColor
             return array('color' => '', 'undecodable' => false);
         }
 
+        $dimensions = @getimagesizefromstring($bytes);
+        if (false === $dimensions) {
+            return array('color' => '', 'undecodable' => true);
+        }
+        if ($dimensions[0] < 1 || $dimensions[1] < 1 || $dimensions[0] > self::MAX_EDGE || $dimensions[1] > self::MAX_EDGE) {
+            return array('color' => '', 'undecodable' => false);
+        }
+
+        // GIF can describe a frame larger than its logical screen.
+        if (IMAGETYPE_GIF === $dimensions[2] && self::oversizedGifFrame($bytes)) {
+            return array('color' => '', 'undecodable' => false);
+        }
+
         $image = function_exists('imagecreatefromstring') ? @imagecreatefromstring($bytes) : false;
         if ( false === $image ) {
             return array('color' => '', 'undecodable' => true);
@@ -101,5 +114,33 @@ final class MonochromeGlyphColor
         }
 
         return array('color' => sprintf('#%02x%02x%02x', $modeRed, $modeGreen, $modeBlue), 'undecodable' => false);
+    }
+
+    private static function oversizedGifFrame(string $bytes): bool
+    {
+        $packed = ord($bytes[10] ?? "\0");
+        $offset = 13 + (($packed & 128) ? 3 * (2 << ($packed & 7)) : 0);
+        $length = strlen($bytes);
+        while ($offset < $length) {
+            $kind = $bytes[$offset++];
+            if (',' === $kind) {
+                if ($offset + 9 > $length) return false;
+                $width = ord($bytes[$offset + 4]) + 256 * ord($bytes[$offset + 5]);
+                $height = ord($bytes[$offset + 6]) + 256 * ord($bytes[$offset + 7]);
+                if ($width > self::MAX_EDGE || $height > self::MAX_EDGE) return true;
+                $packed = ord($bytes[$offset + 8]);
+                $offset += 10 + (($packed & 128) ? 3 * (2 << ($packed & 7)) : 0);
+            } elseif ('!' === $kind) {
+                ++$offset;
+            } else {
+                return false;
+            }
+            while ($offset < $length) {
+                $size = ord($bytes[$offset++]);
+                if (0 === $size) break;
+                $offset += $size;
+            }
+        }
+        return false;
     }
 }

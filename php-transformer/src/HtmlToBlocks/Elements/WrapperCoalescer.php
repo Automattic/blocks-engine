@@ -1029,6 +1029,7 @@ final class WrapperCoalescer
 
     public function selectorMatchingSurvivesWrapperCoalescing(DOMElement $element, DOMElement $child, bool $exact = false, ?string $restatedTag = null): bool
     {
+        if ($this->session->authorStyleAnalysis()->styleRuleCandidateIndex()['total'] > 4096) return false;
         $parent = $element->parentNode;
         if ( ! $parent instanceof DOMElement ) {
             return false;
@@ -1036,6 +1037,7 @@ final class WrapperCoalescer
 
         $chain = array();
         for ( $node = $child; $node instanceof DOMElement; $node = $node->parentNode instanceof DOMElement ? $node->parentNode : null ) {
+            if (count($chain) >= 128) return false;
             $chain[] = $node;
             if ( $node === $element ) {
                 break;
@@ -1047,11 +1049,18 @@ final class WrapperCoalescer
 
         // Descendants retain their identity, but lose ancestors too. Checking
         // only the merged wrapper misses rules whose subject is below it.
-        $descendants = SourceDom::descendantElements($child);
+        $descendants = array();
+        foreach ($child->getElementsByTagName('*') as $descendant) {
+            if (count($descendants) + count($chain) >= 128) return false;
+            $descendants[] = $descendant;
+        }
+        $checks = 0;
         $beforeCandidatesByKey = array();
         foreach ( array_merge($chain, $descendants) as $node ) {
             foreach ( $this->session->authorStyleRuleCandidates($node) as $selector ) {
+                if (++$checks > 4096) return false;
                 $beforeCandidatesByKey[$selector['key']] = $selector;
+                if (count($beforeCandidatesByKey) > 128) return false;
             }
         }
         $beforeCandidates = array_values($beforeCandidatesByKey);
@@ -1099,15 +1108,17 @@ final class WrapperCoalescer
 
         $survives = true;
         $temporarySelectorCache = new CssSelectorMatchCache();
-        $afterCandidates = $this->session->authorStyleRuleCandidates($matchNode, $temporarySelectorCache);
-        foreach ( $descendants as $node ) {
-            $afterCandidates = array_merge($afterCandidates, $this->session->authorStyleRuleCandidates($node, $temporarySelectorCache));
+        $candidates = $beforeCandidatesByKey;
+        foreach (array_merge(array($matchNode), $descendants) as $node) {
+            foreach ($this->session->authorStyleRuleCandidates($node, $temporarySelectorCache) as $selector) {
+                $candidates[$selector['key']] = $selector;
+                if (++$checks > 4096 || count($candidates) > 128) {
+                    $survives = false;
+                    break 2;
+                }
+            }
         }
-        $candidates = array();
-        foreach ( array_merge($beforeCandidates, $afterCandidates) as $selector ) {
-            $candidates[$selector['key']] = $selector;
-        }
-        foreach ( $candidates as $key => $selector ) {
+        foreach ($survives ? $candidates : array() as $key => $selector) {
             $matchesAfter = $selector['parsed']['supported']
                 && $temporarySelectorCache->matches($matchNode, $selector['selector'], $selector['parsed'], true)['matches'];
             if ( ($matchesBefore[$key] ?? false) !== $matchesAfter && ($exact || ! $this->hasOnlyRenderNeutralDeclarations($selector['declarations'])) ) {
@@ -1116,7 +1127,7 @@ final class WrapperCoalescer
             }
         }
 
-        foreach ( $descendants as $index => $node ) {
+        foreach ($survives ? $descendants : array() as $index => $node) {
             foreach ( $candidates as $key => $selector ) {
                 $matchesAfter = $selector['parsed']['supported']
                     && $temporarySelectorCache->matches($node, $selector['selector'], $selector['parsed'], true)['matches'];

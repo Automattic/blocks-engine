@@ -208,6 +208,18 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
 
     private readonly PatternRecognizerRegistry $patternRecognizers;
 
+    private const MAX_SPECULATIVE_ELEMENT_VISITS = 4096;
+    private int $speculativeConversionDepth = 0;
+    private int $speculativeElementVisits = 0;
+
+    private function canSpeculate(): bool
+    {
+        return $this->speculativeConversionDepth < 2 && $this->speculativeElementVisits < self::MAX_SPECULATIVE_ELEMENT_VISITS;
+    }
+
+    /** @var \SplObjectStorage<DOMElement,true>|null */
+    private ?\SplObjectStorage $declinedCovers = null;
+
     private readonly StyleResolver $styleResolver;
     private readonly SourceInterItemSpaces $sourceInterItemSpaces;
     private ?IntrinsicVisualMediaHeight $intrinsicVisualMediaHeight = null;
@@ -829,7 +841,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             sourceElementClassifier: $this->sourceElementClassifier,
             paragraphBlockFromInlineContentWrapper: $inlineTextWrappers->paragraphBlockFromInlineContentWrapper(...),
             inlineAddressableRunGroupBlock: $inlineTextWrappers->inlineAddressableRunGroupBlock(...),
-            proofBackedWrapperCoalescing: $this->wrapperCoalescer->proofBackedWrapperCoalescing(...),
+            proofBackedWrapperCoalescing: $this->boundedProofBackedCoalescing(...),
             isInertEmptyElement: $this->emptyVisualRetention->isInertOutOfFlowEmptyElement(...),
             patternContext: $this->patternContext,
             visualTextWrapperBlock: $inlineTextWrappers->visualTextWrapperBlockFromElement(...),
@@ -924,7 +936,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this,
             $linkCarriers->linkedRuntimeControlBlockFromAnchor(...),
             $this->authorLayoutOwnership,
-            $this->wrapperCoalescer->proofBackedWrapperCoalescing(...),
+            $this->boundedProofBackedCoalescing(...),
             $this->wrapperCoalescer->layoutGeometryProofFor(...),
             $this->session,
             capturedCollection: new CapturedCollectionConverter(
@@ -1880,13 +1892,39 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         if ( $this->runtimeIslands->retainsDataAttributeRuntimeTargetInShell($element) ) {
             return null;
         }
-        $result = $this->patternRecognizers->firstMatch($element, $this->patternContext, $allowed);
+        $cover = array(\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverPattern::class) === $allowed;
+        if ($cover) {
+            $declined = $this->declinedCovers ??= new \SplObjectStorage();
+            if (!$this->canSpeculate() || isset($declined[$element])) return null;
+            ++$this->speculativeConversionDepth;
+        }
+        try {
+            $result = $this->patternRecognizers->firstMatch($element, $this->patternContext, $allowed);
+        } finally {
+            if ($cover) --$this->speculativeConversionDepth;
+        }
+        // A nested attempt may have exhausted its speculative depth; do not
+        // cache its result for a later, non-speculative attempt.
+        if (isset($declined) && null === $result && 0 === $this->speculativeConversionDepth) {
+            $declined[$element] = true;
+        }
         if (null === $result) return null;
         // Results own fallback payloads until their block wins the ordered stage.
         // Assign rather than mutating a variadic argument so reference-backed
         // child conversion diagnostics retain their exact order.
         $fallbacks = array_merge($fallbacks, $result->fallbacks());
         return $result->block();
+    }
+
+    private function boundedProofBackedCoalescing(DOMElement $element, array &$fallbacks): ?array
+    {
+        if (!$this->canSpeculate()) return null;
+        ++$this->speculativeConversionDepth;
+        try {
+            return $this->wrapperCoalescer->proofBackedWrapperCoalescing($element, $fallbacks);
+        } finally {
+            --$this->speculativeConversionDepth;
+        }
     }
 
     private function createProbePatternContext(): PatternContext
@@ -1951,6 +1989,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         if ( true === $this->chromeJournal?->covers($element) ) {
             return $this->chromeJournal->convert($element, $fallbacks, fn (array &$fallbacks): ?array => $this->convertElement($element, $fallbacks, $captureUnsupported));
         }
+        if ($this->speculativeConversionDepth > 0) ++$this->speculativeElementVisits;
         $interactionHost = $element->hasAttribute(CaptureEvidence::INTERACTION_HOST);
         $hookChild = $interactionHost ? null : $this->boxlessWrapperHookChild($element);
         if ( null !== $hookChild ) {

@@ -324,7 +324,9 @@ $runCorpus = static function (array $files, int $runs): array {
         foreach ($files as $path => $html) {
             file_put_contents($temp . '/' . $path, $html);
         }
-        $command = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/../../tools/shared-chrome-corpus/run.php') . ' --capture ' . escapeshellarg($temp) . ' --json';
+        // Keep diagnostics out of the JSON channel on PHP versions that
+        // report deprecations in the CLI subprocess.
+        $command = escapeshellarg(PHP_BINARY) . ' -d display_errors=stderr ' . escapeshellarg(__DIR__ . '/../../tools/shared-chrome-corpus/run.php') . ' --capture ' . escapeshellarg($temp) . ' --json';
         $outputs = array();
         for ($run = 0; $run < $runs; ++$run) {
             $outputs[] = shell_exec($command);

@@ -44,4 +44,23 @@ if ( array() !== $failures ) {
     exit(1);
 }
 
+foreach (array('heading', 'ancestor classes') as $case) {
+    $classes = implode(' ', array_map(static fn (int $i): string => 'context-' . $i, range(1, 100)));
+    $html = 'heading' === $case
+        ? '<h2>' . str_repeat('Heading ', 1000) . '</h2><p>Body</p>'
+        : '<section class="' . $classes . '"><p>Body</p></section>';
+    $result = (new HtmlTransformer())->transform($html)->toArray();
+    $paragraphs = array_values(array_filter($result['source_reports']['html']['source_provenance'], static fn (array $row): bool => 'core/paragraph' === $row['block_name']));
+    $context = $paragraphs[0]['context'];
+    $ok = 'heading' === $case ? strlen($context['nearest_heading']) === 500 : count($context['ancestor_class_names']) === 64;
+    if (!$ok || !str_contains($result['serialized_blocks'], '<p>Body</p>')) throw new RuntimeException($case . ': reports retain only bounded context without removing content');
+}
+
+$menu = str_repeat('<nav>', 9) . str_repeat('<a href="/about">About</a>', 500) . str_repeat('</nav>', 9);
+$result = (new HtmlTransformer())->transform($menu)->toArray();
+$parity = $result['source_reports']['semantic_parity'];
+if (array() !== $parity['navigation_menus']['source'] || !in_array('semantic_parity_menu_inventory_truncated', array_column($parity['findings'], 'code'), true)) {
+    throw new RuntimeException('Oversized menu inventory is omitted with an explicit finding.');
+}
+
 echo 'Navigation source provenance contract passed: ' . count($assertions) . " assertions\n";

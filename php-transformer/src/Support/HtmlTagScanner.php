@@ -116,7 +116,7 @@ final class HtmlTagScanner
                 $offset = false === $end ? $length : $end + 1;
                 continue;
             }
-            if (!preg_match('/\G<(\/)?([a-z][^\s\/>]*)(?=[\s\/>])/i', $html, $match, 0, $open)) {
+            if (!preg_match('/\G<(\/)?([a-z][^\s\/><]*+)(?=[\s\/>])/i', $html, $match, 0, $open)) {
                 $offset = $open + 1;
                 continue;
             }

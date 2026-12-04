@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorScript;
+use Automattic\BlocksEngine\PhpTransformer\Support\UrlSafety;
 
 /** Builds the editable companion that owns static browser-native forms. */
 final class AuthoredNativeFormBlockGenerator
@@ -52,6 +53,9 @@ final class AuthoredNativeFormBlockGenerator
         $html = '<form';
         foreach ( array( 'action', 'className', 'id', 'name', 'ariaLabel', 'target', 'autocomplete' ) as $key ) {
             $value = (string) ($attrs[$key] ?? '');
+            if ( 'action' === $key ) {
+                $value = UrlSafety::sanitize($value, formAction: true);
+            }
             if ( '' !== $value ) {
                 $html .= ' ' . ( 'className' === $key ? 'class' : ( 'ariaLabel' === $key ? 'aria-label' : $key ) ) . '="' . $escape($value) . '"';
             }

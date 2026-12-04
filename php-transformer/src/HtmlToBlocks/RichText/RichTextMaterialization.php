@@ -10,6 +10,9 @@ interface RichTextMaterialization
     /** @param array<int, string> $excludedTags */
     public function content(DOMElement $element, array $excludedTags = array(), bool $includeElement = false): string;
 
+    /** Inner markup for an element lowered to its own RichText value. */
+    public function innerHtml(DOMElement $element, ?DOMElement $serialized = null): string;
+
     public function requiresHtmlFallback(string $content): bool;
 
     public function hasStructuralHtml(string $content): bool;
