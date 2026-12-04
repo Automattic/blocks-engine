@@ -709,6 +709,7 @@ final class NavigationPattern implements PatternRecognizerInterface
                 // from core/navigation's one-axis default. Keep the exact
                 // cascade winner from the source list.
                 $navigationAttrs['style']['spacing']['blockGap'] = $blockGap;
+                $navigationAttrs = $navigationContext->withBreakpointNavigationGap($navigationAttrs, $cluster);
             }
 
             if ( $this->responsive->resolvedStyleDeclaresFamily($navigationContext->resolvedStyle($element), 'padding') ) {
@@ -965,6 +966,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             $gap = trim((string) ( $this->responsive->resolvedNavigationSpacing($navigationContext->resolvedStyle($row))['blockGap'] ?? '' ));
             if ( '' !== $gap ) {
                 $attrs['style']['spacing']['blockGap'] = $gap;
+                $attrs = $navigationContext->withBreakpointNavigationGap($attrs, $row);
             }
             if ( $fold instanceof CapturedMenuDialogFold ) {
                 $overlay = $this->responsive->foldedOverlayAttributes($row, $fold, $attrs, $itemLinks, $converter, $createBlock, $navigationContext, $fallbacks);

@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
+use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ProjectedNavigationConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
@@ -136,6 +137,93 @@ final class NavigationPatternContext
         $identity = $this->sourceListHostIdentity($element);
 
         return trim($identity . ' ' . $boxMarker);
+    }
+
+    /**
+     * Restate a row's breakpoint gaps where they beat its projected blockGap.
+     *
+     * A source row's resting gap becomes the navigation's
+     * `style.spacing.blockGap`, which core renders as one-class container CSS
+     * (`.wp-container-core-navigation-is-layout-<hash>{gap:…}`) printed after
+     * the theme's stylesheets. The author's `@media(…){.menu{gap:…}}` still
+     * reaches the block through its class, but with the same single class it
+     * loses to that later container rule, so the resting gap stays on phones
+     * (Automattic/blocks-engine#7859). Each screen-media gap that wins in the
+     * source is restated under its conditions on the block's instance, with
+     * the two classes that outrank the container rule.
+     *
+     * Only a declaration the source cascade lets win somewhere its conditions
+     * hold is restated: a stronger resting rule keeps the block's blockGap.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    public function withBreakpointNavigationGap(array $attrs, DOMElement $row): array
+    {
+        if (!$this->sourceTargetProjection instanceof SourceTargetProjectionState
+            || '' === trim((string) ($attrs['style']['spacing']['blockGap'] ?? ''))
+        ) {
+            return $attrs;
+        }
+        $properties = array('gap', 'row-gap', 'column-gap');
+        $variants = array();
+        foreach ($this->session->sourceStyleResolutionState()->matchingRulesInCascadeOrder($row, 'conditional') as $rule) {
+            $conditions = array_values(array_map('strval', $rule['conditions'] ?? array()));
+            $declared = array_intersect_key(array_change_key_case($rule['declarations'] ?? array()), array_flip($properties));
+            if (array() === $conditions || array() === $declared) continue;
+            foreach ($conditions as $condition) {
+                if (!preg_match('/^@media\s*(.+)$/is', $condition, $match) || !MediaCondition::targetsScreen($match[1])) continue 2;
+            }
+            $winning = $this->breakpointWinners($row, $conditions, array_map('strval', $declared));
+            if (array() !== $winning) {
+                $variants[] = array($conditions, $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($winning));
+            }
+        }
+        if (array() === $variants) {
+            return $attrs;
+        }
+
+        preg_match('/(?:^|\s)(blocks-engine-navigation-instance-[a-f0-9]{12}-[0-9]+)(?:\s|$)/', (string) ($attrs['className'] ?? ''), $existing);
+        $scope = $existing[1] ?? $this->session->authorStyleAnalysis()->allocateStableMarker('navigation-instance', $this->navigationSourceIdentity($row) . serialize($variants));
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $scope);
+        foreach ($variants as [$conditions, $declarations]) {
+            $this->sourceTargetProjection->record(SourceDom::elementSelector($row), '.wp-block-navigation.' . $scope, $declarations, $conditions);
+        }
+
+        return $attrs;
+    }
+
+    /**
+     * The declarations of one conditional rule that the source cascade lets
+     * win at a viewport width where the rule's conditions hold.
+     *
+     * @param list<string> $conditions
+     * @param array<string, string> $declared
+     * @return array<string, string>
+     */
+    private function breakpointWinners(DOMElement $row, array $conditions, array $declared): array
+    {
+        $cascade = $this->styleResolver->cascade;
+        $widths = array(StyleResolver::MOBILE_REFERENCE_WIDTH, StyleResolver::DESKTOP_REFERENCE_WIDTH, 320.0, 2560.0);
+        foreach ($this->styleResolver->authorViewport->widthBreakpoints() as $breakpoint) {
+            array_push($widths, $breakpoint - 0.5, $breakpoint, $breakpoint + 0.5);
+        }
+        foreach ($widths as $width) {
+            if ($width <= 0 || !$cascade->conditionsApplyAtViewport($conditions, $width)) continue;
+            $resolved = $this->styleResolver->authorViewport->atViewport($row, array_keys($declared), $width);
+            $winning = array();
+            foreach ($declared as $property => $value) {
+                $value = CssValueInspector::withoutImportant($value);
+                if (CssValueInspector::comparable($value) === CssValueInspector::comparable((string) ($resolved[$property] ?? ''))) {
+                    $winning[$property] = $value;
+                }
+            }
+            if (array() !== $winning) {
+                return $this->styleResolver->stylesheetRuleAnalyzer()->safeVisualDeclarations($winning);
+            }
+        }
+
+        return array();
     }
 
     /** Marker for the native root that renders a source list's own box. */
