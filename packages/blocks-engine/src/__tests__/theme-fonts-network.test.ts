@@ -1,3 +1,6 @@
+import { RemoteAssetFetcher } from '../theme/remote-asset-fetcher.js';
+import { requestPinned } from '../theme/remote-asset-transport.js';
+import { publicLookup, remoteResponse } from './helpers/remote-asset-response.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ParsedFontFace } from '../theme/font-faces.js';
@@ -6,48 +9,37 @@ import { selfHostFonts } from '../theme/fonts-network.js';
 const googleCssUrl = 'https://fonts.googleapis.com/css2?family=Inter';
 const gstaticFontUrl = 'https://fonts.gstatic.com/s/inter/v12/inter-latin.woff2';
 
-function textResponse(body: string): Response {
-  return new Response(body, {
-    status: 200,
-    headers: { 'content-type': 'text/css' },
-  }) as Response;
-}
+vi.mock('../theme/remote-asset-transport.js', () => ({ requestPinned: vi.fn() }));
 
-function bytesResponse(bytes: Uint8Array): Response {
-  return new Response(bytes, {
-    status: 200,
-    headers: { 'content-type': 'font/woff2' },
-  }) as Response;
-}
+const textResponse = (body: string) => remoteResponse(body, 'text/css');
+const bytesResponse = (body: Uint8Array) => remoteResponse(body, 'font/woff2');
 
-function routeFetch(routes: Record<string, Response>): {
-  fetchImpl: typeof fetch;
-  fetchMock: ReturnType<typeof vi.fn>;
+function routeFetch(routes: Record<string, () => ReturnType<typeof remoteResponse>>): {
+  fetchMock: typeof requestPinned;
   urls: string[];
 } {
   const urls: string[] = [];
-  const fetchMock = vi.fn(async (input: Parameters<typeof fetch>[0]) => {
+  const fetchMock = vi.mocked(requestPinned).mockReset().mockImplementation(async (input) => {
     const url = String(input);
     urls.push(url);
 
     const response = routes[url];
     if (!response) throw new Error(`Unexpected fetch: ${url}`);
 
-    return response.clone();
+    return response();
   });
 
-  return { fetchImpl: fetchMock as unknown as typeof fetch, fetchMock, urls };
+  return { fetchMock, urls };
 }
 
 function throwingFetch(error: Error): {
-  fetchImpl: typeof fetch;
-  fetchMock: ReturnType<typeof vi.fn>;
+  fetchMock: typeof requestPinned;
 } {
-  const fetchMock = vi.fn(async () => {
+  const fetchMock = vi.mocked(requestPinned).mockReset().mockImplementation(async () => {
     throw error;
   });
 
-  return { fetchImpl: fetchMock as unknown as typeof fetch, fetchMock };
+  return { fetchMock };
 }
 
 describe('selfHostFonts', () => {
@@ -61,15 +53,12 @@ describe('selfHostFonts', () => {
         font-style: normal;
       }
     `;
-    const { fetchImpl, fetchMock } = routeFetch({
-      [googleCssUrl]: textResponse(googleCss),
-      [gstaticFontUrl]: bytesResponse(fontBytes),
+    const { fetchMock } = routeFetch({
+      [googleCssUrl]: () => textResponse(googleCss),
+      [gstaticFontUrl]: () => bytesResponse(fontBytes),
     });
 
-    const result = await selfHostFonts([googleCssUrl], [], {
-      themeSlug: 'fixture-theme',
-      fetchImpl,
-    });
+    const result = await selfHostFonts([googleCssUrl], [], new RemoteAssetFetcher({}, publicLookup));
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(result.warnings).toEqual([]);
@@ -121,14 +110,11 @@ describe('selfHostFonts', () => {
         style: 'normal',
       },
     ];
-    const fetchMock = vi.fn(async () => {
+    const fetchMock = vi.mocked(requestPinned).mockReset().mockImplementation(async () => {
       throw new Error('blocked URLs must not be fetched');
     });
 
-    const result = await selfHostFonts([], parsed, {
-      themeSlug: 'fixture-theme',
-      fetchImpl: fetchMock as unknown as typeof fetch,
-    });
+    const result = await selfHostFonts([], parsed, new RemoteAssetFetcher({}, publicLookup));
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(result.assets).toEqual([]);
@@ -138,6 +124,35 @@ describe('selfHostFonts', () => {
     expect(result.warnings.join('\n')).toContain(metadataUrl);
     expect(result.warnings.join('\n')).toContain(fileUrl);
     expect(result.warnings.join('\n')).toContain('http://[::ffff:7f00:1]/font.woff2');
+  });
+
+  it.each(['CSS', 'font'])('checks DNS on a %s redirect before reading its body', async (kind) => {
+    const target = 'https://assets.example.test./final';
+    const transport = vi.mocked(requestPinned).mockReset().mockResolvedValueOnce(
+      remoteResponse('', 'text/plain', 302, target)
+    );
+    const lookup = vi.fn(async (host: string) => host === 'assets.example.test'
+      ? [{ address: '169.254.1.1', family: 4 }] : publicLookup());
+    const result = await selfHostFonts(
+      kind === 'CSS' ? [googleCssUrl] : [],
+      kind === 'font' ? [{ family: 'Inter', src: gstaticFontUrl, format: 'woff2', weight: '400', style: 'normal' }] : [],
+      new RemoteAssetFetcher({}, lookup)
+    );
+    expect(result.assets).toEqual([]);
+    expect(result.warnings.join('\n')).toContain('non-public IP');
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(lookup).toHaveBeenLastCalledWith('assets.example.test');
+  });
+
+  it('resolves relative font URLs against the checked final CSS URL', async () => {
+    const final = 'https://assets.example.test/fonts/sheet.css';
+    const transport = vi.mocked(requestPinned).mockReset()
+      .mockResolvedValueOnce(remoteResponse('', 'text/plain', 302, final))
+      .mockResolvedValueOnce(textResponse("@font-face { font-family: Inter; src: url('inter.woff2'); }"))
+      .mockResolvedValueOnce(bytesResponse(new Uint8Array([1, 2, 3])));
+    const result = await selfHostFonts([googleCssUrl], [], new RemoteAssetFetcher({}, publicLookup));
+    expect(String(transport.mock.calls[2][0])).toBe('https://assets.example.test/fonts/inter.woff2');
+    expect(result.assets[0]?.relPath).toBe('assets/fonts/inter.woff2');
   });
 
   it('degrades offline fetch failures into warnings without throwing', async () => {
@@ -150,12 +165,9 @@ describe('selfHostFonts', () => {
         style: 'normal',
       },
     ];
-    const { fetchImpl, fetchMock } = throwingFetch(new Error('offline'));
+    const { fetchMock } = throwingFetch(new Error('offline'));
 
-    const result = await selfHostFonts([], parsed, {
-      themeSlug: 'fixture-theme',
-      fetchImpl,
-    });
+    const result = await selfHostFonts([], parsed, new RemoteAssetFetcher({}, publicLookup));
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(result.assets).toEqual([]);

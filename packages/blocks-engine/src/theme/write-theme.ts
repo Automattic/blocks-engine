@@ -1,6 +1,6 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, normalize } from 'node:path';
-import type { AssetFile, ThemeModel } from './types.js';
+import type { ThemeModel } from './types.js';
 
 type FileContent = string | Uint8Array;
 
@@ -22,10 +22,7 @@ export async function writeTheme(model: ThemeModel, outDir: string): Promise<str
     ...jsonRecordFiles('styles/blocks', model.styleBlocks ?? {}),
   ];
 
-  for (const asset of model.assets) {
-    files.push([safeRelativePath(asset.relPath), await assetContent(asset)]);
-  }
-
+  const assetPaths = model.assets.map((asset) => safeRelativePath(asset.relPath));
   const written: string[] = [];
   for (const [relativePath, content] of files) {
     const safePath = safeRelativePath(relativePath);
@@ -33,6 +30,12 @@ export async function writeTheme(model: ThemeModel, outDir: string): Promise<str
     written.push(safePath);
   }
 
+  for (const [index, asset] of model.assets.entries()) {
+    const relativePath = assetPaths[index];
+    await atomicWrite(join(outDir, relativePath), asset.bytes ?? new Uint8Array(),
+      asset.bytes ? undefined : asset.sourcePath);
+    written.push(relativePath);
+  }
   return written;
 }
 
@@ -64,18 +67,13 @@ function recordRelativePath(baseDir: string, key: string): string {
   return safeRelativePath(join(baseDir, filename));
 }
 
-async function assetContent(asset: AssetFile): Promise<FileContent> {
-  if (asset.bytes) return asset.bytes;
-  if (asset.sourcePath) return readFile(asset.sourcePath);
-  return new Uint8Array();
-}
-
-async function atomicWrite(path: string, content: FileContent): Promise<void> {
+async function atomicWrite(path: string, content: FileContent, sourcePath?: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   const tmpPath = `${path}.${process.pid}.${Date.now()}.tmp`;
 
   try {
-    await writeFile(tmpPath, content);
+    if (sourcePath) await copyFile(sourcePath, tmpPath);
+    else await writeFile(tmpPath, content);
     await rename(tmpPath, path);
   } catch (error) {
     await removeTmpBestEffort(tmpPath);

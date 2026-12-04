@@ -1,9 +1,11 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
 
 import { createWorker } from '../pool/pool.js';
 import { assemble } from './assemble.js';
 import type { StaticImgRef } from './assets-static.js';
-import { assets as runAssetsStage } from './assets.js';
+import { collectAssets } from './assets.js';
 import { chrome } from './chrome.js';
 import { buildThemeConversionDiagnostics } from './conversion-diagnostics.js';
 import { foundation } from './foundation.js';
@@ -17,11 +19,8 @@ import { sectionExtract } from './section-extract.js';
 import { collectSourceAssets, type ImgAssetRef, type MediaAsset } from './source-assets.js';
 import { themeAssetUrl } from './theme-asset-url.js';
 import { hasCarriedSourceCss, shouldCarrySourceCss } from './source-css-carry.js';
-import {
-  collectRemoteImageAssets,
-  createPublicHostGuardedFetch,
-  type HostLookup,
-} from './remote-images.js';
+import { RemoteAssetFetcher } from './remote-asset-fetcher.js';
+import { collectImages } from './remote-images.js';
 import { createRichCssRoutingStrategy } from './routing-strategy.js';
 import { applyHoistSwaps, hoistVariations, type HoistedVariation } from './variation-hoist.js';
 import { writeTheme } from './write-theme.js';
@@ -57,6 +56,15 @@ export async function siteToTheme(
   const outDir = options?.outDir ?? join(srcDir, 'theme');
   const coverageFloor = options?.coverageFloor ?? 0;
   const hooks = options?.hooks ?? {};
+  let stagingDir: string | undefined;
+  const staged = new Set<string>();
+  async function stageRemoteAsset(asset: AssetFile): Promise<AssetFile> {
+    stagingDir ??= await mkdtemp(join(tmpdir(), 'blocks-engine-remote-'));
+    const sourcePath = join(stagingDir, String(staged.size));
+    await writeFile(sourcePath, asset.bytes!);
+    staged.add(sourcePath);
+    return { relPath: asset.relPath, sourcePath };
+  }
 
   try {
     const baseTokens = foundation(site, options?.foundationAggregates);
@@ -71,13 +79,14 @@ export async function siteToTheme(
       sourceAssets.imgRewritesByPage,
       sourceAssets.imgAssets
     );
-    const remoteImageCarry = await collectRemoteImageAssets(site.pages, {
-      fetchImpl: resolveRemoteImageFetchImpl(options?.fetchImpl, options?.imageHostLookup),
+    const remote = new RemoteAssetFetcher(options?.remoteAssetLimits, options?.remoteAssetLookup);
+    const remoteImageCarry = await collectImages(site.pages, {
       occupiedRelPaths: sourceAssets.imgAssets.map((asset) => asset.themeRel),
-    });
+    }, remote, stageRemoteAsset);
     for (const warning of remoteImageCarry.warnings) {
       ctx.warn(warning);
     }
+    const assetStage = await collectAssets(ctx, options?.selfHostRemoteFonts ? remote : undefined, stageRemoteAsset);
     const carriedImgRefsByPage = mergeImgRefsByPage(
       sourceImgRefsByPage,
       remoteImageCarry.imgRefsByPage
@@ -130,7 +139,6 @@ export async function siteToTheme(
       pool
     );
     pushConversionWarnings(conversionDiagnostics, ctx.warn);
-    const assetStage = await runAssetsStage(ctx, { fetchImpl: options?.fetchImpl });
     const layoutOffsetWrapperClass = detectLayoutOffsetWrapper(
       homePage(site)?.html ?? '',
       sourceAssets.css
@@ -167,8 +175,15 @@ export async function siteToTheme(
       sourceCss: sourceCssCarry?.css,
       dedupCss,
     });
-    const model = hooks.onRefine ? await hooks.onRefine(assembled, ctx) : assembled;
-    const written = await writeTheme(model, outDir);
+    const refined = hooks.onRefine ? await hooks.onRefine(assembled, ctx) : assembled;
+    const written = await writeTheme(refined, outDir);
+    // Returned models can be written again after the private staging directory is gone.
+    const model = staged.size ? {
+      ...refined,
+      assets: refined.assets.map((asset) => asset.sourcePath && staged.has(asset.sourcePath)
+        ? { ...asset, sourcePath: resolve(outDir, asset.relPath) }
+        : asset),
+    } : refined;
 
     return {
       outDir,
@@ -191,8 +206,10 @@ export async function siteToTheme(
       },
     };
   } finally {
-    if (ownsPool) {
-      await pool.stop();
+    try {
+      if (stagingDir) await rm(stagingDir, { recursive: true, force: true });
+    } finally {
+      if (ownsPool) await pool.stop();
     }
   }
 }
@@ -301,19 +318,6 @@ function dedupeImgRefs(refs: StaticImgRef[]): StaticImgRef[] {
   }
 
   return out;
-}
-
-function resolveRemoteImageFetchImpl(
-  fetchImpl: typeof fetch | undefined,
-  lookup?: HostLookup
-): typeof fetch | undefined {
-  // An injected fetchImpl owns its own transport + SSRF posture — do not double-guard it.
-  if (fetchImpl) return fetchImpl;
-  const defaultFetch = globalThis.fetch;
-  if (typeof defaultFetch !== 'function') return undefined;
-  // The default path fetches URLs scraped from (potentially untrusted) source HTML, so
-  // guard resolved hostnames against internal IPs on top of the per-URL string guard.
-  return createPublicHostGuardedFetch(defaultFetch.bind(globalThis) as typeof fetch, lookup);
 }
 
 function mergeAssetFiles(a: AssetFile[], b: AssetFile[]): AssetFile[] {

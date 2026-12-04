@@ -1,5 +1,6 @@
 import { quoteCssString } from './css-values.js';
 import { parseFontFaces, type ParsedFontFace } from './font-faces.js';
+import { DEFAULT_REMOTE_REQUEST, HostLimitError, RemoteAssetFetcher } from './remote-asset-fetcher.js';
 import type { AssetFile } from './types.js';
 
 export interface FontSelfHostResult {
@@ -12,48 +13,44 @@ const FONTS_DIR = 'assets/fonts';
 const WOFF2_USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 
-class FontUrlBlockedError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'FontUrlBlockedError';
-  }
-}
+const FONT_REQUEST = { ...DEFAULT_REMOTE_REQUEST, headers: { 'User-Agent': WOFF2_USER_AGENT } };
 
 export async function selfHostFonts(
   cssUrls: string[],
   parsed: ParsedFontFace[],
-  opts: { themeSlug: string; fetchImpl?: typeof fetch }
+  fetcher: RemoteAssetFetcher,
+  store: (asset: AssetFile) => Promise<AssetFile> = async (asset) => asset
 ): Promise<FontSelfHostResult> {
-  const fetchFn = opts.fetchImpl;
-  if (!fetchFn) {
-    return {
-      assets: [],
-      localizedCss: '',
-      warnings: ['font self-hosting skipped: opts.fetchImpl is required'],
-    };
-  }
-
   const assets: AssetFile[] = [];
   const warnings: string[] = [];
   const downloaded = new Map<string, string>();
   const failed = new Set<string>();
   const usedFilenames = new Map<string, string>();
   const localizedParts: string[] = [];
+  const noted = new Set<string>();
+  const warn = (message: string, error?: unknown) => {
+    const reason = fetcher.exhausted ?? (error instanceof HostLimitError ? error.message : undefined);
+    if (reason) {
+      if (!noted.has(reason)) warnings.push(`remote fonts skipped: ${reason}`);
+      noted.add(reason);
+    } else warnings.push(message);
+  };
 
   for (const cssUrl of cssUrls) {
-    const css = await fetchFontCss(cssUrl, fetchFn, warnings);
+    const css = await fetchFontCss(cssUrl, fetcher, warn);
     if (!css) continue;
 
     let localized = css.text;
     for (const face of parseFontFaces(css.text)) {
       const relPath = await downloadFontFace(face, {
         baseUrl: css.url,
-        fetchFn,
+        fetcher,
+        store,
         assets,
         downloaded,
         failed,
         usedFilenames,
-        warnings,
+        warn,
       });
 
       if (relPath) {
@@ -66,12 +63,13 @@ export async function selfHostFonts(
 
   for (const face of parsed) {
     const relPath = await downloadFontFace(face, {
-      fetchFn,
+      fetcher,
+      store,
       assets,
       downloaded,
       failed,
       usedFilenames,
-      warnings,
+      warn,
     });
     localizedParts.push(fontFaceCss(face, relPath ?? face.src));
   }
@@ -85,58 +83,37 @@ export async function selfHostFonts(
 
 async function fetchFontCss(
   rawUrl: string,
-  fetchFn: typeof fetch,
-  warnings: string[]
+  fetcher: RemoteAssetFetcher,
+  warn: (message: string, error?: unknown) => void
 ): Promise<{ url: string; text: string } | null> {
-  let url: URL;
   try {
-    url = assertPublicHttpUrl(rawUrl);
-  } catch (err) {
-    warnings.push(`skipped font CSS ${quote(rawUrl)}: ${errorMessage(err)}`);
-    return null;
-  }
-
-  try {
-    // Standard fetch follows redirects internally; redirect-target
-    // revalidation is unavailable through this fetch seam.
-    const res = await fetchFn(url.toString(), {
-      headers: { 'User-Agent': WOFF2_USER_AGENT },
-    });
-
-    if (!isSuccess(res)) {
-      warnings.push(`skipped font CSS ${quote(url.toString())}: HTTP ${res.status}`);
-      return null;
-    }
-
-    const text = await res.text();
-    if (text.length === 0) {
-      warnings.push(`skipped font CSS ${quote(url.toString())}: empty response body`);
-      return null;
-    }
-
+    const { url, bytes } = await fetcher.get(new URL(rawUrl), FONT_REQUEST);
+    const text = new TextDecoder().decode(bytes);
+    if (!text) throw new Error('empty response body');
     return { url: url.toString(), text };
   } catch (err) {
-    warnings.push(`skipped font CSS ${quote(url.toString())}: ${errorMessage(err)}`);
+    warn(`skipped font CSS ${quote(rawUrl)}: ${errorMessage(err)}`, err);
     return null;
   }
 }
 
 interface DownloadFontFaceCtx {
   baseUrl?: string;
-  fetchFn: typeof fetch;
+  fetcher: RemoteAssetFetcher;
+  store: (asset: AssetFile) => Promise<AssetFile>;
   assets: AssetFile[];
   downloaded: Map<string, string>;
   failed: Set<string>;
   usedFilenames: Map<string, string>;
-  warnings: string[];
+  warn: (message: string, error?: unknown) => void;
 }
 
 async function downloadFontFace(face: ParsedFontFace, ctx: DownloadFontFaceCtx): Promise<string | null> {
   let fontUrl: URL;
   try {
-    fontUrl = resolvePublicFontUrl(face.src, ctx.baseUrl);
+    fontUrl = new URL(face.src, ctx.baseUrl);
   } catch (err) {
-    ctx.warnings.push(`skipped font ${describeFace(face)}: ${errorMessage(err)}`);
+    ctx.warn(`skipped font ${describeFace(face)}: ${errorMessage(err)}`);
     return null;
   }
 
@@ -145,47 +122,21 @@ async function downloadFontFace(face: ParsedFontFace, ctx: DownloadFontFaceCtx):
   if (existing) return existing;
   if (ctx.failed.has(absolute)) return null;
 
+  let bytes: Uint8Array;
   try {
-    const res = await ctx.fetchFn(absolute, {
-      headers: { 'User-Agent': WOFF2_USER_AGENT },
-    });
-
-    if (!isSuccess(res)) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    if (bytes.byteLength === 0) {
-      throw new Error('empty response body');
-    }
-
-    const filename = allocateFilename(fontFilename(face, fontUrl), absolute, ctx.usedFilenames);
-    const relPath = `${FONTS_DIR}/${filename}`;
-    ctx.downloaded.set(absolute, relPath);
-    ctx.assets.push({ relPath, bytes });
-    return relPath;
+    ({ bytes } = await ctx.fetcher.get(fontUrl, FONT_REQUEST));
+    if (bytes.byteLength === 0) throw new Error('empty response body');
   } catch (err) {
     ctx.failed.add(absolute);
-    ctx.warnings.push(`skipped font ${describeFace(face, absolute)}: ${errorMessage(err)}`);
+    ctx.warn(`skipped font ${describeFace(face, absolute)}: ${errorMessage(err)}`, err);
     return null;
   }
-}
 
-function resolvePublicFontUrl(rawUrl: string, baseUrl?: string): URL {
-  if (!baseUrl) return assertPublicHttpUrl(rawUrl);
-
-  let resolved: string;
-  try {
-    resolved = new URL(rawUrl, baseUrl).toString();
-  } catch {
-    throw new FontUrlBlockedError(`unparseable URL: ${truncate(rawUrl)}`);
-  }
-
-  return assertPublicHttpUrl(resolved);
-}
-
-function isSuccess(res: Response): boolean {
-  return res.status >= 200 && res.status < 300;
+  const filename = allocateFilename(fontFilename(face, fontUrl), absolute, ctx.usedFilenames);
+  const relPath = `${FONTS_DIR}/${filename}`;
+  ctx.assets.push(await ctx.store({ relPath, bytes }));
+  ctx.downloaded.set(absolute, relPath);
+  return relPath;
 }
 
 function fontFilename(face: ParsedFontFace, url: URL): string {
@@ -265,107 +216,6 @@ function safeDecodeURIComponent(value: string): string {
   } catch {
     return value;
   }
-}
-
-function assertPublicHttpUrl(rawUrl: string): URL {
-  let url: URL;
-  try {
-    url = new URL(rawUrl);
-  } catch {
-    throw new FontUrlBlockedError(`unparseable URL: ${truncate(rawUrl)}`);
-  }
-
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new FontUrlBlockedError(`disallowed URL scheme "${url.protocol}"`);
-  }
-
-  const host = url.hostname.toLowerCase();
-  if (!host) {
-    throw new FontUrlBlockedError('URL has no host');
-  }
-
-  const lit = literalIp(host);
-  if (lit) {
-    const internal = lit.kind === 'ipv4' ? isInternalIpv4(lit.value) : isInternalIpv6(lit.value);
-    if (internal) {
-      throw new FontUrlBlockedError(`internal/loopback IP address not allowed: ${host}`);
-    }
-    return url;
-  }
-
-  if (host === 'localhost' || host.endsWith('.localhost')) {
-    throw new FontUrlBlockedError(`loopback hostname not allowed: ${host}`);
-  }
-  if (host.endsWith('.local')) {
-    throw new FontUrlBlockedError(`mDNS/.local hostname not allowed: ${host}`);
-  }
-  if (!host.includes('.')) {
-    throw new FontUrlBlockedError(`bare single-label hostname not allowed: ${host}`);
-  }
-
-  return url;
-}
-
-function literalIp(host: string): { kind: 'ipv4' | 'ipv6'; value: string } | null {
-  let h = host;
-  if (h.startsWith('[') && h.endsWith(']')) h = h.slice(1, -1);
-
-  const pct = h.indexOf('%');
-  if (pct >= 0) h = h.slice(0, pct);
-
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) {
-    const parts = h.split('.').map((part) => Number(part));
-    if (parts.every((part) => part >= 0 && part <= 255)) {
-      return { kind: 'ipv4', value: h };
-    }
-  }
-
-  if (h.includes(':') && /^[0-9a-fA-F:]+$/.test(h)) {
-    return { kind: 'ipv6', value: h.toLowerCase() };
-  }
-
-  return null;
-}
-
-function isInternalIpv4(ip: string): boolean {
-  const [a, b] = ip.split('.').map((part) => Number(part));
-  if (a === 0) return true;
-  if (a === 127) return true;
-  if (a === 10) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a >= 224) return true;
-  return false;
-}
-
-function isInternalIpv6(ip: string): boolean {
-  const value = ip.toLowerCase();
-  if (value === '::1') return true;
-  if (value === '::' || value === '0:0:0:0:0:0:0:0') return true;
-  if (value.startsWith('fc') || value.startsWith('fd')) return true;
-  if (value.startsWith('fe8') || value.startsWith('fe9') || value.startsWith('fea') || value.startsWith('feb')) {
-    return true;
-  }
-
-  const dottedMapped = value.match(/::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
-  if (dottedMapped) return isInternalIpv4(dottedMapped[1]);
-
-  const hexMapped = value.match(/^(?:::ffff:|0:0:0:0:0:ffff:)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-  if (hexMapped) {
-    const high = Number.parseInt(hexMapped[1], 16);
-    const low = Number.parseInt(hexMapped[2], 16);
-    const mappedIpv4 = [
-      (high >> 8) & 255,
-      high & 255,
-      (low >> 8) & 255,
-      low & 255,
-    ].join('.');
-    return isInternalIpv4(mappedIpv4);
-  }
-
-  return false;
 }
 
 function describeFace(face: ParsedFontFace, url?: string): string {
