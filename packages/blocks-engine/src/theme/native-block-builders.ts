@@ -1,6 +1,7 @@
 import type { NativeRenderCtx, NativeRenderOut } from './native-reconstruct-types.js';
 import type { SectionSpec, SectionSpecIcon, SectionSpecImage } from './section-spec.js';
 import { escapeHtml } from '../escape.js';
+import { safeLinkUrl } from './url-safety.js';
 import { normalizeCopy, sanitizeSvgAsset } from './page-reconstruct-helpers.js';
 import { brightness, nearestToken } from './native-color.js';
 import { buttonJustify, opaqueTintHex, responsiveFontSize, responsiveSpace } from './native-layout.js';
@@ -227,7 +228,8 @@ export function ctaButton(
       iconImg = `<img src="${src}" alt="" style="width:18px;height:18px;vertical-align:middle;${margin}"/>`;
     }
   }
-  const href = button.href ? ` href="${escapeHtml(button.href)}"` : '';
+  const url = safeLinkUrl(button.href ?? '');
+  const href = url ? ` href="${escapeHtml(url)}"` : '';
   const inner = button.iconAfter ? `${escapeHtml(normalized)}${iconImg}` : `${iconImg}${escapeHtml(normalized)}`;
   return (
     `<!-- wp:buttons {"layout":{"type":"flex","justifyContent":"${justify}"}} -->\n` +

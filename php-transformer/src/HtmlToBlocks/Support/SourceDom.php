@@ -15,6 +15,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\DeterministicRowDeduplicator;
 use Automattic\BlocksEngine\PhpTransformer\Support\DocumentVariantIds;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlAttributeName;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Support\UrlSafety;
 use Closure;
 use DOMDocument;
 use DOMElement;
@@ -1633,16 +1634,13 @@ final class SourceDom
     public static function safeFallbackUrl(string $url, string $attribute, string $tag = '', bool $insidePicture = false): bool
     {
         $attribute = strtolower($attribute);
-        $normalized = strtolower(preg_replace('/[\x00-\x20\x7f]+/', '', html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? '');
+        $normalized = strtolower(UrlSafety::canonicalize($url));
         for ( $index = 0; $index < 2 && str_contains($normalized, '%'); ++$index ) {
             $normalized = rawurldecode($normalized);
         }
 
         $normalized = preg_replace('/[\x00-\x20\x7f]+/', '', $normalized) ?? '';
-        if ( '' === $normalized || ! preg_match('/^([a-z][a-z0-9+.-]*):/i', $normalized, $scheme) ) {
-            return true;
-        }
-        if ( in_array($scheme[1], array( 'http', 'https', 'mailto', 'tel' ), true) ) {
+        if ( '' === $normalized || '' !== UrlSafety::sanitize($normalized) ) {
             return true;
         }
 

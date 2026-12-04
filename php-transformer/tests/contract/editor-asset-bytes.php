@@ -42,7 +42,7 @@ $collection = new CollectionFilterBlockGenerator();
 // Pin the shipped scripts after PHP has inlined helpers and bound block data.
 $cases = array(
     'accessible-link' => array(
-        '6e8da3e50aa925b08c050bcccf642712259c6da0b2098940fe1fa4470e6bb958',
+        '9266b999e5d4449af4e7ebceb6682e6ba5460c48d84a1b191f715bd7f98f181b',
         (new AccessibleLinkBlockGenerator())->definition($namespace)['assets'],
     ),
     'author-layout' => array(
@@ -70,7 +70,7 @@ $cases = array(
         (new AuthoredMarqueeBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-native-form' => array(
-        'e6185e040baa4cf89e13177a551a6c774f2b8272ff6e3dbedcab50c5fd29ac07',
+        'c72c4d739cb6f7ef332c71768f224006c261546d781b0b8994ca9dbe6b5de3df',
         (new AuthoredNativeFormBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-select' => array(
@@ -118,7 +118,7 @@ $cases = array(
         $collection->definition($namespace, CollectionFilterBlockGenerator::STATUS)['assets'],
     ),
     'copy-to-clipboard' => array(
-        '03d96e9913a3924e8383d6a8a5598e0fb93734618b392a5e038bbc1dc2dfe50b',
+        '211618aff3afd90f97990e686f193b2e04ed99b9eff9d70e08d61792b245a075',
         (new CopyToClipboardBlockGenerator())->definition('blocks-engine')['assets'],
     ),
     'custom' => array(
@@ -158,7 +158,7 @@ $cases = array(
         (new SvgArtworkBlockGenerator())->assets("{$namespace}/svg-artwork"),
     ),
     'theme-toggle' => array(
-        '9043ef1b8201b6730a82f34174716c77d28fae03ab98abccfb4b18ce9b84ff4e',
+        'a572ddb8b02ea7eabb2f9b90dac39b961457f2bbbfda24690f33d24646d66a61',
         (new ThemeToggleBlockGenerator())->definition($namespace)['assets'],
     ),
 );

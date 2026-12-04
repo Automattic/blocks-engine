@@ -4,6 +4,7 @@ import type { SectionSpec } from './section-spec.js';
 import type { SectionSpecButton, SectionSpecImage } from './section-spec.js';
 import { sanitize } from '../sanitize.js';
 import { scanForInjection } from '../validate.js';
+import { safeLinkUrl } from './url-safety.js';
 import { rewriteInternalLinks, rewriteMediaUrls, type InternalLinkMap } from './url-rewrite.js';
 
 export { sanitize } from '../sanitize.js';
@@ -86,7 +87,7 @@ function buttonHtml(button: SectionSpecButton): string | null {
   const label = nonEmpty(button.label);
   if (!label) return null;
 
-  const href = nonEmpty(button.href) ?? '#';
+  const href = safeLinkUrl(button.href ?? '') || '#';
   return `<p><a href="${escapeHtmlAttr(href)}">${escapeHtmlText(label)}</a></p>`;
 }
 

@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssFontFamily;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\Support\UrlSafety;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\SvgArtworkBlockGenerator;
@@ -756,8 +757,8 @@ final class SvgMaterializer implements SvgElementMaterializer
             return array();
         }
 
-        $href = trim(SourceDom::attr($parent, 'href'));
-        if ( '' === $href || preg_match('/^\s*javascript\s*:/i', $href) ) {
+        $href = UrlSafety::sanitize(SourceDom::attr($parent, 'href'));
+        if ( '' === $href ) {
             return array();
         }
 
