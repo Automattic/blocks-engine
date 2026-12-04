@@ -159,7 +159,7 @@ final class SitePlanRun
         $this->dateArchives = $dateArchives;
         $this->timer?->start('compose.site_plan.pages');
         $this->links = new RouteLinks($sourceUrl, $this->sourceOrigin, $routeSources, $routeTargets, $this->presetBinding, $documents, $this->routeMap);
-        $this->shellExtraction = new ShellExtraction($this->links);
+        $this->shellExtraction = new ShellExtraction($this->links, $this->designSystem);
         $this->heads = new DocumentHeads($this->links, $this->unitFindings->record(...));
         $this->entityBindings = new EntityBindings($this->links, $this->unitFindings->record(...));
         $this->missingMedia = new MissingMediaRecovery($this->strictMissingMedia, array_column($assets, 'target_path'));

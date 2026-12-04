@@ -32,7 +32,7 @@ final class ShellExtraction
     public readonly ShellCandidateDiscovery $discovery;
     public readonly RouteShellVariants $routeVariants;
 
-    public function __construct(private readonly RouteLinks $links)
+    public function __construct(private readonly RouteLinks $links, private readonly ?DesignSystem $designSystem = null)
     {
         $this->bindings = new ShellRuntimeBindings();
         $this->discovery = new ShellCandidateDiscovery($links, $this->bindings);
@@ -752,7 +752,7 @@ final class ShellExtraction
     {
         $this->bindings->resolveManifestEntities($runtimeDeclarations, $runtimeEntityRecords);
         $this->reanchoredOrigins = array();
-        $pages = RouteShellVariants::withWordmarkRouteState(RouteShellVariants::withRouteCurrentLinksAtRest($pages), $assets);
+        $pages = RouteShellVariants::withWordmarkRouteState(RouteShellVariants::withRouteCurrentLinksAtRest($pages), $assets, $this->designSystem);
         // Route-numbered id canonicalization must not merge a shell whose id an
         // applying stylesheet names, so the shared-chrome scoping inventory of
         // stylesheet selectors is computed for the candidate pages up front.
