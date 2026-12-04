@@ -173,7 +173,17 @@ final class TypographyResolver implements TypographyPresentation
         foreach ($this->session->sourceStyleResolutionState()->matchingRulesInCascadeOrder($element, 'static-conditional') as $index => $rule) {
             $declared = trim((string) ($rule['declarations']['font-size'] ?? ''));
             $selector = (string) ($rule['selector'] ?? '');
-            if ('' === $declared) {
+            // A `font` shorthand left whole at parse time (a fluid or var()
+            // size) still declares the size, and beats the rule's longhand
+            // unless that longhand follows it. A size it cannot read still
+            // owns the cascade slot, carrying nothing so the projected author
+            // rule keeps that size.
+            $font = $rule['pendingFont'] ?? null;
+            $important = CssValueInspector::isImportant($declared);
+            if (null !== $font && ('' === $declared || !in_array('font-size', $rule['pendingFontFollowingProperties'] ?? array(), true))) {
+                $declared = CssFontShorthand::expand($this->customProperties->resolve($font, $element), true)['font-size'] ?? '';
+                $important = CssValueInspector::isImportant($font);
+            } elseif ('' === $declared) {
                 continue;
             }
             $conditions = array_map('trim', $rule['conditions'] ?? array());
@@ -185,7 +195,7 @@ final class TypographyResolver implements TypographyPresentation
                 )),
                 'layer' => $rule['layer'] ?? null,
                 'layerRank' => $rule['layerRank'] ?? null,
-                'important' => CssValueInspector::isImportant($declared),
+                'important' => $important,
                 'order' => (int) ($rule['cascadeOrder'] ?? $index),
                 'specificity' => $this->cascade->specificity($selector),
             );

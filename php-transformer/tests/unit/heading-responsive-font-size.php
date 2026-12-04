@@ -33,6 +33,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleAttributeMapper;
 
@@ -179,6 +180,24 @@ $assert(
     'a responsive paragraph carries the conditional font-size winner the same way',
     'class: ' . (string) ($paragraph['attrs']['className'] ?? '')
 );
+
+// ---------------------------------------------------------------------
+// 8. A `font` shorthand whose size is fluid or a var() (kept whole at
+//    parse time) still sets font-size, so it beats a lower-specificity
+//    `font-size:inherit` preflight as the responsive desktop base
+//    (Automattic/blocks-engine#7861).
+// ---------------------------------------------------------------------
+$fluid = ( new ArtifactCompiler() )->compile(array(
+    'entrypoint' => 'index.html',
+    'files'      => array( 'index.html' => (string) file_get_contents(dirname(__DIR__) . '/fixtures/font-shorthand-fluid-heading-size.html') ),
+))->toArray();
+$fluidCss = implode("\n", array_column($fluid['assets'], 'content'));
+preg_match_all('/<h[12]\b[^>]*>/', (string) $fluid['serialized_blocks'], $fluidHeadings);
+foreach ( array( 'clamp(54px,5.2vw,78px)', 'min(4vw,58px)', '31px' ) as $index => $expected ) {
+    preg_match('/blocks-engine-responsive-typography-[a-f0-9]+/', $fluidHeadings[0][ $index ] ?? '', $class);
+    $base = '' === ($class[0] ?? '') || ! preg_match('/(?:^|[}\s]):root \.' . $class[0] . '\{font-size:([^}]*)\}/', $fluidCss, $rule) ? '(none)' : $rule[1];
+    $assert($expected === $base, 'a fluid font shorthand is the responsive base over a font-size:inherit preflight', 'expected ' . $expected . ', got ' . $base);
+}
 
 if ( 0 < $failures ) {
     fwrite(STDERR, "Heading responsive font-size contract failed ({$failures} failing, {$passes} passing)\n");
