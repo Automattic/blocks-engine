@@ -2605,33 +2605,44 @@ final class SourceDom
 
     public static function figureMediaElement(DOMElement $figure, string $tagName): ?DOMElement
     {
-        $direct = self::firstChildElement($figure, $tagName);
-        if ( $direct instanceof DOMElement ) {
-            return $direct;
-        }
-
-        $wrapper = null;
+        // The figure is that media's figure only when the media (directly or
+        // inside one plain wrapper) is its sole content besides a figcaption.
+        // Any other sibling — an overlay card, a label — is content a lone
+        // media block has nowhere to keep, so the figure is not claimed.
+        $content = null;
         foreach ( $figure->childNodes as $child ) {
-            if ( $child instanceof DOMElement && 'figcaption' === strtolower($child->tagName) ) {
+            if ( XML_COMMENT_NODE === $child->nodeType ) {
                 continue;
             }
 
-            if ( XML_TEXT_NODE === $child->nodeType && '' === trim($child->textContent ?? '') ) {
+            if ( $child instanceof DOMElement && in_array(strtolower($child->tagName), array( 'figcaption', 'script', 'style', 'template', 'noscript' ), true) ) {
                 continue;
             }
 
-            if ( ! $child instanceof DOMElement || null !== $wrapper ) {
+            if ( ! $child instanceof DOMElement && '' === trim($child->textContent ?? '') ) {
+                continue;
+            }
+
+            if ( ! $child instanceof DOMElement || null !== $content ) {
                 return null;
             }
 
-            $wrapper = $child;
+            $content = $child;
         }
 
-        if ( ! $wrapper instanceof DOMElement || ! in_array(strtolower($wrapper->tagName), array( 'div', 'span', 'p' ), true) ) {
+        if ( ! $content instanceof DOMElement ) {
             return null;
         }
 
-        return self::onlyChildElement($wrapper, $tagName);
+        if ( strtolower($content->tagName) === strtolower($tagName) ) {
+            return $content;
+        }
+
+        if ( ! in_array(strtolower($content->tagName), array( 'div', 'span', 'p' ), true) ) {
+            return null;
+        }
+
+        return self::onlyChildElement($content, $tagName);
     }
 
     public static function imageOnlyCarrierElement(DOMElement $element): ?DOMElement
