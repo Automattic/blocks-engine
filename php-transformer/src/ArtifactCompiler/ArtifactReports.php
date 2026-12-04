@@ -517,7 +517,7 @@ final class ArtifactReports
                 $titleCounts[$key] = ($titleCounts[$key] ?? 0) + 1;
             }
         }
-        $sharedTitle = $this->titles->sharedDocumentTitleSegment($artifact['files']);
+        $sharedTitle = $this->titles->sharedDocumentTitleSegment($artifact['files'], $entryPath);
         $siteNameSegments = $sharedTitle['segments'];
         $siteNameEdge = $sharedTitle['edge'];
         $entryNavigationLabel = $this->titles->entryNavigationLabel($artifact['files'], $siteNameSegments);
