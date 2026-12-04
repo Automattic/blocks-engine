@@ -11,12 +11,15 @@ final class NavigationOpenerRuntime
         return <<<'PHP'
 add_filter( 'render_block_core/navigation', static function ( string $content, array $block ): string {
     $presentation = $block['attrs']['metadata']['blocksEngineNavigationOpener'] ?? array();
+    $original = $content;
     $classes = $presentation['className'] ?? '';
     if ( is_string( $classes ) && '' !== $classes ) {
         $processor = new WP_HTML_Tag_Processor( $content );
         while ( $processor->next_tag( 'BUTTON' ) ) {
             if ( ! $processor->has_class( 'wp-block-navigation__responsive-container-open' ) ) continue;
-            foreach ( preg_split( '/\s+/', trim( $classes ) ) as $class ) $processor->add_class( sanitize_html_class( $class ) );
+            $tokens = preg_split( '/\s+/', trim( $classes ) );
+            if ( false === $tokens ) return $original;
+            foreach ( $tokens as $class ) $processor->add_class( sanitize_html_class( $class ) );
             break;
         }
         $content = $processor->get_updated_html();
@@ -25,7 +28,7 @@ add_filter( 'render_block_core/navigation', static function ( string $content, a
     if ( is_string( $text ) && preg_match( '/^[\x{2630}\x{2261}][\x{FE0E}\x{FE0F}]?$/u', $text ) ) {
         return preg_replace_callback( '/(<button\b[^>]*\bclass="[^"]*\bwp-block-navigation__responsive-container-open\b[^"]*"[^>]*>)(.*?)(<\/button>)/s', static function ( array $match ) use ( $text ): string {
             return $match[1] . esc_html( $text ) . $match[3];
-        }, $content, 1 ) ?? $content;
+        }, $content, 1 ) ?? $original;
     }
     $svg = $presentation['svg'] ?? null;
     if ( ! is_string( $svg ) || '' === $svg ) return $content;
@@ -34,9 +37,10 @@ add_filter( 'render_block_core/navigation', static function ( string $content, a
     $svg = wp_kses( $svg, $allowed );
     if ( ! str_starts_with( $svg, '<svg' ) ) return $content;
     $svg = preg_replace( '/^<svg\b/', '<svg aria-hidden="true" focusable="false"', $svg, 1 );
+    if ( null === $svg ) return $original;
     return preg_replace_callback( '/(<button\b[^>]*\bclass="[^"]*\bwp-block-navigation__responsive-container-open\b[^"]*"[^>]*>)(.*?)(<\/button>)/s', static function ( array $match ) use ( $svg ): string {
         return $match[1] . $svg . $match[3];
-    }, $content, 1 ) ?? $content;
+    }, $content, 1 ) ?? $original;
 }, 10, 2 );
 PHP;
     }

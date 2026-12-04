@@ -31,16 +31,20 @@ final class RuntimeAttributesRuntime
         return str_replace(array('__DEVICE_INLINE__', '__DEVICE_CLASS__', '__VIEWPORT_ENTRANCE__', '__RESPONSIVE_FRAGMENT__', '__SUBJECT_BASE__', '__SUBJECT_CLASS_PREFIX__'), array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT, EngineMarker::SUBJECT_BASE_CLASS, EngineMarker::SUBJECT_CLASS_PREFIX), <<<'PHP'
 add_filter( 'render_block', static function ( string $content, array $block ) use ( $blocks_engine_attribute ): string {
     // RichText stays editable without introducing a published label box.
-    if ( 'core/paragraph' === ( $block['blockName'] ?? '' ) && ! empty( $block['attrs']['metadata']['blocksEngineControlLabel'] ) ) {
-        return preg_replace( '/^<p\b[^>]*>(.*)<\/p>\s*$/s', '$1', trim( $content ) );
+    $control_label = true === ( $block['attrs']['metadata']['blocksEngineControlLabel'] ?? null );
+    if ( 'core/paragraph' === ( $block['blockName'] ?? '' ) && $control_label ) {
+        return preg_replace( '/^<p\b[^>]*>(.*)<\/p>\s*$/s', '$1', trim( $content ) ) ?? $content;
     }
     // Core containers own CSS-drawn control boxes in the editor. On the
     // front end keep their authored box attributes, not group layout chrome.
+    $original = $content;
     $box = $block['attrs']['metadata']['blocksEngineControlBox'] ?? null;
     if ( 'core/group' === ( $block['blockName'] ?? '' ) && is_array( $box ) ) {
+        if ( isset( $box['class'] ) && ! is_string( $box['class'] ) ) return $original;
         $processor = new WP_HTML_Tag_Processor( $content );
         if ( $processor->next_tag() ) {
             $classes = preg_split( '/\s+/', (string) $processor->get_attribute( 'class' ) );
+            if ( false === $classes ) return $original;
             $markers = array_filter( $classes, static fn ( string $class ): bool => str_starts_with( $class, 'blocks-engine-' ) || str_starts_with( $class, 'be-inline-geometry-' ) );
             $box['class'] = trim( ( is_string( $box['class'] ?? null ) ? $box['class'] : '' ) . ' ' . implode( ' ', $markers ) );
             $processor->remove_attribute( 'class' );
@@ -50,21 +54,26 @@ add_filter( 'render_block', static function ( string $content, array $block ) us
                 $processor->set_attribute( $name, 'style' === $name ? safecss_filter_attr( $value ) : $value );
             }
             $content = $processor->get_updated_html();
-            if ( ! empty( $block['attrs']['metadata']['blocksEngineControlLabel'] ) ) {
+            if ( $control_label ) {
                 // The nested Core button is an editor-only RichText surface, but
                 // the settings an author gives it (color, typography, spacing)
                 // style the published control: carry its block-support classes
                 // and inline style onto the native box it collapses into.
                 $label_classes = array();
                 $label_style = '';
-                if ( preg_match( '/<div\b[^>]*>\s*<div\b[^>]*>\s*(<button\b[^>]*>)/', $content, $label_tag ) ) {
+                $matched = preg_match( '/<div\b[^>]*>\s*<div\b[^>]*>\s*(<button\b[^>]*>)/', $content, $label_tag );
+                if ( false === $matched ) return $original;
+                if ( 1 === $matched ) {
                     $label = new WP_HTML_Tag_Processor( $label_tag[1] );
                     if ( $label->next_tag() ) {
-                        $label_classes = array_values( array_filter( preg_split( '/\s+/', (string) $label->get_attribute( 'class' ), -1, PREG_SPLIT_NO_EMPTY ), static fn ( string $class ): bool => str_starts_with( $class, 'has-' ) ) );
+                        $classes = preg_split( '/\s+/', (string) $label->get_attribute( 'class' ), -1, PREG_SPLIT_NO_EMPTY );
+                        if ( false === $classes ) return $original;
+                        $label_classes = array_values( array_filter( $classes, static fn ( string $class ): bool => str_starts_with( $class, 'has-' ) ) );
                         $label_style = trim( (string) $label->get_attribute( 'style' ) );
                     }
                 }
                 $content = preg_replace( '/(<div\b[^>]*>)\s*<div\b[^>]*>\s*<button\b[^>]*>([\s\S]*)<\/button>\s*<\/div>\s*(<\/div>\s*)$/', '$1$2$3', $content, 1 );
+                if ( null === $content ) return $original;
                 if ( array() !== $label_classes || '' !== $label_style ) {
                     $published = new WP_HTML_Tag_Processor( $content );
                     if ( $published->next_tag() ) {
@@ -80,7 +89,8 @@ add_filter( 'render_block', static function ( string $content, array $block ) us
                 // Core's editor keeps a selectable group; the published control
                 // must remain a native button, without an extra containing box.
                 $content = preg_replace( '/^<div\b/', '<button', $content, 1 );
-                $content = preg_replace( '/<\/div>\s*$/', '</button>', $content, 1 );
+                if ( null === $content ) return $original;
+                return preg_replace( '/<\/div>\s*$/', '</button>', $content, 1 ) ?? $original;
             }
             return $content;
         }
@@ -113,6 +123,7 @@ add_filter( 'render_block', static function ( string $content, array $block ) us
             foreach ( array( 'before', 'after' ) as $pose ) {
                 if ( ! is_string( $class[ $pose ] ?? null ) ) continue;
                 $tokens = preg_split( '/\s+/', $class[ $pose ], -1, PREG_SPLIT_NO_EMPTY );
+                if ( false === $tokens ) return $original;
                 foreach ( $tokens as $token ) $tokens[] = '__SUBJECT_CLASS_PREFIX__' . substr( hash( 'sha256', $token ), 0, 12 );
                 $state['attributes']['class'][ $pose ] = implode( ' ', $tokens );
             }
