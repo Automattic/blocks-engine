@@ -1,7 +1,41 @@
 <?php
 declare(strict_types=1);
 
-// Generated large-page contract pins the pre-optimization serialized blocks
-// and WordPress site plan, not timings (which depend on the runner).
-$argv = array(__FILE__, '--contract');
-require dirname(__DIR__, 2) . '/tools/benchmarks/navigation-compilation.php';
+// Generated large-page contract pins the serialized blocks and WordPress site
+// plan, not timings (which depend on the runner). It uses a reduced copy of the
+// `tools/benchmarks/navigation-compilation.php` generator (two hamburger menus
+// per document variant, 40 sections) so the test stays fast; the full-size
+// fixture remains pinned by `php tools/benchmarks/navigation-compilation.php --contract`.
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+
+$css = '.menu{display:flex;gap:12px}.menu a{color:#234;padding:4px}.tile{padding:8px}.tile p{color:#456}';
+for ($i = 0; $i < 120; ++$i) {
+	$css .= '.tile.kind-' . $i . ' p{margin:2px}';
+}
+$html = '<!doctype html><html><head><title>Compile benchmark</title><link rel="stylesheet" href="style.css"></head><body>';
+foreach (array('desktop', 'mobile') as $variant) {
+	$html .= '<div class="site-document-variant-' . $variant . '">';
+	for ($i = 0; $i < 2; ++$i) {
+		$id    = $variant . '-menu-' . $i;
+		$html .= '<header><button aria-controls="' . $id . '" aria-expanded="false" aria-label="Menu"><span></span><span></span><span></span></button><nav id="' . $id . '"><ul class="menu">';
+		for ($j = 0; $j < 4; ++$j) {
+			$html .= '<li><a href="/page-' . $i . '-' . $j . '/">Page ' . $j . '</a></li>';
+		}
+		$html .= '</ul></nav></header>';
+	}
+	$html .= '<main>';
+	for ($i = 0; $i < 40; ++$i) {
+		$html .= '<section class="tile kind-' . ( $i % 120 ) . '"><h2>Heading ' . $i . '</h2><p>Ordinary page content.</p></section>';
+	}
+	$html .= '</main></div>';
+}
+$html  .= '</body></html>';
+$result = ( new ArtifactCompiler() )->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html, 'style.css' => $css)))->toArray();
+$output = array('serialized_blocks' => $result['serialized_blocks'], 'site_plan' => $result['site_plan'] ?? $result['source_reports']['wordpress_site_plan'] ?? null);
+$hash   = hash('sha256', serialize($output));
+if ('4d50fdda8ef483bcfaa752591859f957484b5ddebb6bb45b7ea0fd238df9a02d' !== $hash) {
+	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
+}
+fwrite(STDOUT, "navigation compilation output contract passed\n");

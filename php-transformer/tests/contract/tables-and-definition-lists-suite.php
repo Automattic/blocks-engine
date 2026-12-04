@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+// Contract suite: shared setup ($assert, $compiler, assertion helpers) comes from the runner.
+require __DIR__ . '/support/Runner.php';
+
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\TableClassificationPolicy;
 
@@ -168,3 +171,5 @@ $assert(str_contains($legacyBlockMarkup, '"contentSize":"600px","justifyContent"
 $legacyInline = ( new HtmlTransformer() )->transform('<CENTER><FONT FACE="Arial" SIZE="2">Visible legacy inline copy</FONT></CENTER>')->toArray();
 $assert(str_contains((string) ($legacyInline['serialized_blocks'] ?? ''), 'Visible legacy inline copy'), 'center/font-only legacy fragments preserve visible text');
 $assert(str_contains((string) ($legacyInline['serialized_blocks'] ?? ''), '<!-- wp:paragraph'), 'center/font-only legacy fragments convert to semantic paragraph blocks');
+
+fwrite(STDOUT, "tables-and-definition-lists contract passed.\n");

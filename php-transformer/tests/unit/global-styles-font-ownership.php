@@ -61,13 +61,22 @@ if ('' !== $chrome) {
     $temporary = tempnam(sys_get_temp_dir(), 'font-ownership-');
     $file = $temporary . '.html';
     try {
-        foreach (array(390, 768, 1440) as $width) {
+        // One launch measures every width and page, each in its own iframe.
+        $pages = array($source, '<style>' . $globalCss($theme) . $css . '</style>' . $markup, '<style>' . $globalCss($changed) . $css . '</style>' . $markup, '<style>' . $globalCss($sharedTheme) . $sharedCss . '</style>' . $sharedMarkup);
+        $widths = array(390, 768, 1440);
+        $frames = '';
+        foreach ($widths as $width) {
+            foreach ($pages as $page) {
+                $probe = '<script>parent.document.body.dataset["fonts" + frameElement.dataset.key]=JSON.stringify(["p","h2"].map(s=>getComputedStyle(document.querySelector(s)).fontFamily))</script>';
+                $frames .= '<iframe data-key="' . substr_count($frames, '<iframe') . '" style="display:block;width:' . $width . 'px" srcdoc="' . htmlspecialchars($page . $probe, ENT_QUOTES) . '"></iframe>';
+            }
+        }
+        file_put_contents($file, '<!doctype html><body>' . $frames . '</body>');
+        $output = (string) shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+        foreach ($widths as $row => $width) {
             $fonts = array();
-            foreach (array($source, '<style>' . $globalCss($theme) . $css . '</style>' . $markup, '<style>' . $globalCss($changed) . $css . '</style>' . $markup, '<style>' . $globalCss($sharedTheme) . $sharedCss . '</style>' . $sharedMarkup) as $page) {
-                $probe = '<script>parent.document.body.dataset.fonts=JSON.stringify(["p","h2"].map(s=>getComputedStyle(document.querySelector(s)).fontFamily))</script>';
-                file_put_contents($file, '<!doctype html><body><iframe style="width:' . $width . 'px" srcdoc="' . htmlspecialchars($page . $probe, ENT_QUOTES) . '"></iframe>');
-                $output = shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --dump-dom --virtual-time-budget=1000 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
-                preg_match('/data-fonts="([^"]+)"/', (string) $output, $match);
+            foreach (array_keys($pages) as $column) {
+                preg_match('/data-fonts' . (count($pages) * $row + $column) . '="([^"]+)"/', $output, $match);
                 $fonts[] = json_decode(html_entity_decode($match[1] ?? '', ENT_QUOTES), true);
             }
             $assert(is_array($fonts[0]) && $fonts[0] === $fonts[1], 'Default computed families match source at ' . $width . ': ' . json_encode($fonts));

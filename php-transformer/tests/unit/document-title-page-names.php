@@ -248,6 +248,17 @@ foreach ( array(
 }
 $assert(!preg_match('/\x{200B}/u', implode('', $named)), 'titles carry no zero-width characters', json_encode($named));
 
+// One inner page cannot form a majority, but a front page titled with the
+// site name alone identifies that name at either edge of the inner title.
+$headless = static fn (string $title): string => '<!doctype html><html><head><title>' . $title . '</title></head><body><main><h3>Lead in</h3><p>Body</p></main></body></html>';
+foreach ( array('Example Studio - Pricing Plans', 'Pricing Plans | Example Studio') as $innerTitle ) {
+    $named = $titles(array('index.html' => $headless('Example Studio'), 'services/pricing/index.html' => $headless($innerTitle)));
+    $assert('Example Studio' === ($named['index.html'] ?? null), "the front page keeps the bare site name beside \"$innerTitle\"", json_encode($named));
+    $assert('Pricing Plans' === ($named['services/pricing/index.html'] ?? null), "the front page's bare title is the site name in \"$innerTitle\"", json_encode($named));
+}
+$named = $titles(array('index.html' => $headless('Example Studio'), 'services/pricing/index.html' => $headless('Other Brand - Pricing Plans')));
+$assert('Other Brand - Pricing Plans' === ($named['services/pricing/index.html'] ?? null), 'a leading segment other than the site name stays', json_encode($named));
+
 if ( $failures > 0 ) {
     fwrite(STDERR, "document title page names: {$failures} failed, {$passes} passed\n");
     exit(1);

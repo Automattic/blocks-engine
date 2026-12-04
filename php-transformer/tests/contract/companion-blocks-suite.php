@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+// Contract suite: shared setup ($assert, $compiler, assertion helpers) comes from the runner.
+require __DIR__ . '/support/Runner.php';
+
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
@@ -187,3 +190,5 @@ $assert(
     && 'custom/accessible-link' === ($accessibleLinkDefinition['block_json']['name'] ?? ''),
     'A stylable link with a distinct accessible name becomes an editable typed companion with separate URL, accessible label, visible content, and materialized icon content instead of an HTML fallback.'
 );
+
+fwrite(STDOUT, "companion-blocks contract passed.\n");

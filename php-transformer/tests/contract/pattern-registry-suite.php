@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+// Contract suite: shared setup ($assert, $compiler, assertion helpers) comes from the runner.
+require __DIR__ . '/support/Runner.php';
+
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\ElementPresentationResolverFixture;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternContext;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternRecognizerInterface;
@@ -23,3 +26,5 @@ $registryContext = new PatternContext(
 );
 $assert($registryElement instanceof DOMElement, 'pattern registry fixture element parses');
 $assert('core/group' === ($registry->firstMatch($registryElement, $registryContext)?->block()['blockName'] ?? null), 'pattern registry returns the first recognizer match');
+
+fwrite(STDOUT, "pattern-registry contract passed.\n");

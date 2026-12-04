@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+// Contract suite: shared setup ($assert, $compiler, assertion helpers) comes from the runner.
+require __DIR__ . '/support/Runner.php';
+
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\CanonicalSaveShapeValidator;
@@ -180,7 +183,8 @@ $fixtureParagraphByContent = static function (array $blocks, string $content) us
     return null;
 };
 
-$fixtureRoot = dirname(__DIR__, 4) . '/fixtures/websites';
+$fixtureRoot = dirname(__DIR__, 3) . '/fixtures/websites';
+$fixtureResults = array();
 foreach ( array(
     array( '10-nonprofit', 'css/style.css', 'Harbor Steps prepares coastal communities' ),
     array( '13-realistic-small-business', 'styles.css', 'Houseplants, handmade pots' ),
@@ -191,6 +195,7 @@ foreach ( array(
         (string) file_get_contents($fixturePath . '/index.html'),
         array( 'static_css' => (string) file_get_contents($fixturePath . '/' . $stylesheetPath) )
     )->toArray();
+    $fixtureResults[ $fixtureName ] = $fixtureResult;
     $fixtureParagraph = $fixtureParagraphByContent($fixtureResult['blocks'] ?? array(), $paragraphContent);
     $fixtureMarkup = (string) ($fixtureParagraph['innerHTML'] ?? '');
 
@@ -200,11 +205,8 @@ foreach ( array(
     $assert('pass' === ($fixtureResult['source_reports']['wp_block_validity']['status'] ?? ''), $fixtureName . ' fixture paragraph passes the serialized block validity path');
 }
 
-$smallBusinessPath = $fixtureRoot . '/13-realistic-small-business';
-$smallBusinessResult = ( new HtmlTransformer() )->transform(
-    (string) file_get_contents($smallBusinessPath . '/index.html'),
-    array( 'static_css' => (string) file_get_contents($smallBusinessPath . '/styles.css') )
-)->toArray();
+// Reuse the small-business transform above; its input is identical.
+$smallBusinessResult = $fixtureResults['13-realistic-small-business'];
 $smallBusinessInlineGeometryParagraph = $fixtureParagraphByContent($smallBusinessResult['blocks'] ?? array(), 'Birthdays, team outings');
 $smallBusinessInlineGeometryAttrs = is_array($smallBusinessInlineGeometryParagraph['attrs'] ?? null) ? $smallBusinessInlineGeometryParagraph['attrs'] : array();
 $smallBusinessInlineGeometryMarkup = (string) ($smallBusinessInlineGeometryParagraph['innerHTML'] ?? '');
@@ -218,7 +220,7 @@ $assert(str_contains($smallBusinessInlineGeometryMarkup, 'style="margin-top:1rem
 $assert(! str_contains($smallBusinessInlineGeometryMarkup, 'max-width:380px'), 'paragraph markup omits max-width that core save does not reproduce', $smallBusinessInlineGeometryMarkup);
 $assert(str_contains($smallBusinessAssets, '.' . preg_replace('/^.*\b(be-inline-geometry-[^\s]+).*$/', '$1', $smallBusinessGeometryClass) . '{max-width:380px !important}'), 'generated geometry stylesheet preserves paragraph max-width deterministically', $smallBusinessAssets);
 
-$coffeeHtml = (string) file_get_contents(dirname(__DIR__, 4) . '/fixtures/websites/2-onepager-coffee/index.html');
+$coffeeHtml = (string) file_get_contents(dirname(__DIR__, 3) . '/fixtures/websites/2-onepager-coffee/index.html');
 $coffeeResult = ( new HtmlTransformer() )->transform($coffeeHtml, array())->toArray();
 $coffeeSerialized = (string) ($coffeeResult['serialized_blocks'] ?? '');
 $coffeeStylesheets = array_values(array_filter($coffeeResult['assets'] ?? array(), static fn (array $asset): bool => 'stylesheet' === ($asset['role'] ?? '') && 'text/css' === ($asset['mime_type'] ?? '')));
@@ -273,3 +275,5 @@ $decoratedFigureQuoteSerialized = (string) ($decoratedFigureQuote['serialized_bl
 $assert(str_contains($decoratedFigureQuoteSerialized, '<p class="mark">“</p>'), 'figure quote preserves a styled decorative lead mark as native content');
 $assert(str_contains($decoratedFigureQuoteSerialized, '<cite><span class="quote-who">'), 'figure quote preserves the figcaption layout class around native citation content');
 $assert('pass' === ($decoratedFigureQuote['source_reports']['wp_block_validity']['status'] ?? ''), 'decorated figure quote remains block-valid');
+
+fwrite(STDOUT, "rich-text contract passed.\n");

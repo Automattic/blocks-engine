@@ -2891,6 +2891,32 @@ final class StyleResolver implements ElementPresentationResolver
      */
     public function paintsGeneratedContent(DOMElement $element): bool
     {
+        foreach ($this->winningGeneratedContent($element) as $content) {
+            if (in_array($content, array('""', "''", 'open-quote', 'close-quote', 'no-open-quote', 'no-close-quote'), true)) continue;
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Whether the author cascade gives this element a `::before` or
+     * `::after` box: the winning `content` declaration generates one, even an
+     * empty string that only carries the pseudo-element's own background.
+     */
+    public function generatesPseudoElementBox(DOMElement $element): bool
+    {
+        return array() !== $this->winningGeneratedContent($element);
+    }
+
+    /**
+     * The winning `content` of each of the element's `::before`/`::after`, by
+     * specificity then source order, lowercased, without `!important`, and
+     * omitted when it generates no box.
+     *
+     * @return array<string, string> Keyed by pseudo-element name.
+     */
+    private function winningGeneratedContent(DOMElement $element): array
+    {
         $state = $this->session->sourceStyleResolutionState();
         $winners = array();
         foreach (array_values($state->pseudoElementRules()) as $order => $rule) {
@@ -2900,12 +2926,14 @@ final class StyleResolver implements ElementPresentationResolver
             $rank = array(CssSelectorMatcher::specificity(CssSelectorMatcher::parse((string) $rule['selector'])), $order);
             if (!isset($winners[$pseudo]) || $rank >= $winners[$pseudo]['rank']) $winners[$pseudo] = array('rank' => $rank, 'content' => $content);
         }
-        foreach ($winners as $winner) {
+        $generated = array();
+        foreach ($winners as $pseudo => $winner) {
             $content = strtolower(trim((string) preg_replace('/\s*!\s*important\s*$/i', '', trim($winner['content']))));
-            if (in_array($content, array('', 'none', 'normal', 'initial', 'unset', 'revert', 'inherit', '""', "''", 'open-quote', 'close-quote', 'no-open-quote', 'no-close-quote'), true)) continue;
-            return true;
+            if (!in_array($content, array('', 'none', 'normal', 'initial', 'unset', 'revert', 'inherit'), true)) {
+                $generated[$pseudo] = $content;
+            }
         }
-        return false;
+        return $generated;
     }
 
     /**

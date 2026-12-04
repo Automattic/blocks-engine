@@ -168,6 +168,18 @@ final class ImageLowering
         $this->session->layoutGeometryState()->registerRule($carrier, ':root .' . $carrier . $rule);
         $attrs = $this->styleResolver->presentationAttributes($element);
         $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $carrier, self::BACKGROUND_IMAGE_HOST_CLASS);
+        if ( $this->styleResolver->generatesPseudoElementBox($element) ) {
+            // A background paints beneath the element's own ::before and
+            // ::after. The figure is a positioned child, so a positioned
+            // ::before (an overlay wash, say) would paint under it in tree
+            // order. Stack the figure below the host's generated content
+            // inside a stacking context the host owns, so it never drops
+            // behind the host's own background colour or its ancestors.
+            $stackRule = '{isolation:isolate}';
+            $stack = $this->session->layoutGeometryState()->allocateCarrier('background-image-under-generated-content' . "\n" . $stackRule);
+            $this->session->layoutGeometryState()->registerRule($stack, ':root .' . $stack . $stackRule . ':root .' . $stack . '>.' . self::BACKGROUND_IMAGE_CLASS . '{z-index:-1}');
+            $attrs['className'] = SourceDom::mergeClassNames((string) $attrs['className'], $stack);
+        }
         return $this->blocks->createBlock('core/group', $attrs, array( $image ), $element);
     }
 

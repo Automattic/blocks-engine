@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+// Contract suite: shared setup ($assert, $compiler, assertion helpers) comes from the runner.
+require __DIR__ . '/support/Runner.php';
+
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\CanonicalSaveShapeValidator;
 
@@ -146,3 +149,5 @@ $search = $factory->create('core/search', array('label' => 'Find', 'placeholder'
 $assert('' === $search['innerHTML'], 'core/search factory output is dynamic-save empty and cannot emit static form markup');
 $assert(array('') === $search['innerContent'], 'core/search innerContent is empty static content for dynamic-save validity');
 $assert('<!-- wp:search {"label":"Find","placeholder":"Docs"} --><!-- /wp:search -->' === serialize_blocks(array($search)), 'core/search serialization carries only block comments and attrs');
+
+fwrite(STDOUT, "save-shape contract passed.\n");

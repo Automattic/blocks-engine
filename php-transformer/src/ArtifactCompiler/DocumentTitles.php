@@ -33,12 +33,17 @@ final class DocumentTitles
      * edge is which end of the title the run was found on. Each distinct
      * title votes once so routes serving a stale title cannot dominate.
      *
+     * Too few separated titles to form a majority ("Example" on the front
+     * page, "Example - Pricing" on the only inner page) still name the site
+     * when the front page's bare title is the edge segment of most of them.
+     *
      * @param array<int, array<string, mixed>> $files
      * @return array{segments: list<string>, edge: string}
      */
-    public function sharedDocumentTitleSegment(array $files): array
+    public function sharedDocumentTitleSegment(array $files, string $entryPath = ''): array
     {
         $titles = array();
+        $entryTitle = '';
         foreach ( $files as $file ) {
             if ( 'html' !== ($file['kind'] ?? '') || HtmlFragmentIncludes::isTemplatePartFile($file) ) {
                 continue;
@@ -48,6 +53,9 @@ final class DocumentTitles
                 $title = trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($declarations[0]['content']), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? '');
                 if ( '' !== $title ) {
                     $titles[] = $title;
+                    if ( '' !== $entryPath && $entryPath === ($file['path'] ?? null) ) {
+                        $entryTitle = $title;
+                    }
                 }
             }
         }
@@ -86,6 +94,21 @@ final class DocumentTitles
         };
         $leading = $sharedRun($titles, true);
         $trailing = $sharedRun($titles, false);
+        if ( array() === $leading && array() === $trailing && '' !== $entryTitle && 1 !== preg_match(self::DOCUMENT_TITLE_SEPARATOR, $entryTitle) ) {
+            $edges = array('leading' => 0, 'trailing' => 0);
+            foreach ( $titles as $title ) {
+                $segments = preg_split(self::DOCUMENT_TITLE_SEPARATOR, $title) ?: array();
+                if ( count($segments) >= 2 && 0 === strcasecmp($segments[0], $entryTitle) ) {
+                    ++$edges['leading'];
+                } elseif ( count($segments) >= 2 && 0 === strcasecmp($segments[count($segments) - 1], $entryTitle) ) {
+                    ++$edges['trailing'];
+                }
+            }
+            $edge = $edges['leading'] >= $edges['trailing'] ? 'leading' : 'trailing';
+            if ( $edges[$edge] * 2 > $separated ) {
+                return array('segments' => array($entryTitle), 'edge' => $edge);
+            }
+        }
 
         return count($trailing) >= count($leading)
             ? array('segments' => $trailing, 'edge' => 'trailing')

@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+// Contract suite: shared setup ($assert, $compiler, assertion helpers) comes from the runner.
+require __DIR__ . '/support/Runner.php';
+
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\StaticSite\FontMaterialization\FontMaterializationPlanBuilder;
 use Automattic\BlocksEngine\PhpTransformer\StaticSite\MaterializationPlanBuilder;
@@ -278,3 +281,5 @@ foreach ( $semanticParityFindings as $finding ) {
 $navMissingFindings = $findingsByCode($semanticParityFindings, 'navigation_menu_missing');
 $assert(array() !== $navMissingFindings, 'navigation_menu_missing finding is emitted for unrepresented nav');
 $assert(str_contains((string) ($navMissingFindings[0]['source_snippet'] ?? ''), '<nav'), 'navigation_menu_missing finding source_snippet contains the source nav markup');
+
+fwrite(STDOUT, "typography contract passed.\n");
