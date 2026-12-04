@@ -334,6 +334,31 @@ final class ImageLowering
         return $enabled;
     }
 
+    /**
+     * Whether a link shows text beside its image. Hidden labels and
+     * aria-hidden decoration do not count: core/image carries the link's name
+     * through alt, so only visible text would be lost by lowering to an image.
+     */
+    public function hasVisibleLinkText(DOMElement $link): bool
+    {
+        foreach ( $link->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                if ( 'true' === strtolower(SourceDom::attr($child, 'aria-hidden')) || $this->isHiddenImageLinkLabel($child) ) {
+                    continue;
+                }
+                if ( $this->hasVisibleLinkText($child) ) {
+                    return true;
+                }
+                continue;
+            }
+            if ( XML_TEXT_NODE === $child->nodeType && '' !== trim((string) $child->textContent, " \t\n\r\0\x0B\u{00A0}") ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function isHiddenImageLinkLabel(DOMElement $element): bool
     {
         if ( 0 < $element->getElementsByTagName('img')->length

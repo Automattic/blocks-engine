@@ -268,6 +268,27 @@ $assert(
     json_encode($imageBrandBlocks)
 );
 
+// A logo beside the site name in one brand link keeps both: lowering only the
+// image to a linked core/image would drop the visible site name.
+$logoNameBrand = $transform(
+    '<nav><a href="/"><img src="logo.png" alt="Mascot"> Northwind Goods</a>'
+        . '<ul><li><a href="#a">Alpha</a></li><li><a href="#b">Beta</a></li></ul></nav>'
+);
+$logoNameBlocks = is_array($logoNameBrand['blocks'] ?? null) ? $logoNameBrand['blocks'] : array();
+$logoNameCarriers = array_values(array_filter(
+    $findBlocks($logoNameBlocks, 'core/group'),
+    static fn (array $block): bool => str_contains((string) ($block['attrs']['className'] ?? ''), 'blocks-engine-brand-navigation-carrier')
+));
+$logoNameMarkup = (string) ($logoNameBrand['serialized_blocks'] ?? '');
+$assert(
+    1 === count($logoNameCarriers)
+        && 1 === count($findBlocks($logoNameBlocks, 'core/navigation'))
+        && 1 === preg_match('/<a href="\/"><img [^>]*alt="Mascot"[^>]*> Northwind Goods<\/a>/', $logoNameMarkup)
+        && ! str_contains($logoNameMarkup, '<!-- wp:html'),
+    'a brand link holding a logo and the site name keeps both inside one link beside the navigation',
+    $logoNameMarkup
+);
+
 $fixedRail = $transform(
     '<style>.rail{position:fixed;inset:0 auto 0 0;width:250px;transform:translateY(0)}.menu{display:block;width:202px}.menu a{color:#fff}</style>'
         . '<nav class="rail"><ul class="menu"><li><a href="/">Home</a></li></ul></nav>'

@@ -652,7 +652,10 @@ final class NavigationPattern implements PatternRecognizerInterface
         // item for raw markup; keep today's shape rather than lose the block.
         // A phrasing wordmark is created without a source element so the
         // inline-to-paragraph path does not attach the synthetic wrapper class.
+        // Only a lone image lowers to a linked core/image: a logo beside the
+        // site name keeps its text through the ordinary anchor conversion.
         $brandImage = 'a' === strtolower($anchor->tagName) && 1 === $anchor->getElementsByTagName('img')->length
+            && null !== $images && ! $images->hasVisibleLinkText($anchor)
             ? $anchor->getElementsByTagName('img')->item(0)
             : null;
         $brand = $brandImage instanceof DOMElement && null !== $images
