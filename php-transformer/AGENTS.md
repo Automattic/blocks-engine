@@ -78,13 +78,20 @@ it.
 - Cover each behavior once. A regression in a behavior that already has a
   table-driven test becomes a new row there, not a new script; see
   `tests/unit/selector-pruning.php` for the pattern. Every script pays its own
-  process startup and compile.
+  setup and fork.
 - `tests/run.php` runs `BLOCKS_ENGINE_TEST_JOBS` scripts at once, else one per
   CPU available to the process (affinity and cgroup quota); `--jobs=N`
-  overrides both. `BLOCKS_ENGINE_TEST_OPCACHE=1` opts children into a shared
-  opcache file cache (off by default: each child maps its own opcache memory).
-- CI runs the suite as `php tests/run.php --shard=I/4` per PHP version, with
-  the opcache file cache on. Shards
+  overrides both. Each job is a long-lived worker that loads the autoloader and
+  every `src/` class once and forks a child per script, so globals, functions,
+  constants and ini settings never leak between scripts and an exit, exception
+  or fatal error fails only its own script. Scripts that set or measure memory,
+  drive headless Chromium, end in `-scaling.php` or contain the comment
+  `@blocks-engine-test own-process` run in a fresh process instead (see
+  `tests/Support/TestIsolation.php`); `BLOCKS_ENGINE_TEST_WORKERS=0`, or a PHP
+  without pcntl, runs every script that way. `BLOCKS_ENGINE_TEST_OPCACHE=1`
+  opts processes into a shared opcache file cache (off by default: each
+  process maps its own opcache memory).
+- CI runs the suite as `php tests/run.php --shard=I/4` per PHP version. Shards
   are balanced by the committed `tests/durations.json`; new tests are spread
   round-robin until it is regenerated with
   `php tests/run.php --jobs=4 --write-durations=tests/durations.json`.
