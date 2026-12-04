@@ -149,6 +149,11 @@ final class StaticHtmlAssetRegistry
         ));
     }
 
+    public function isUsedArtifactPath(string $path): bool
+    {
+        return isset($this->usedPaths[$path]);
+    }
+
     /**
      * @param array<string, mixed> $node
      * @return array<int, string>

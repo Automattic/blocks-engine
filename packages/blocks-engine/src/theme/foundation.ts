@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import * as cheerio from 'cheerio';
+import { parsePaletteColor } from './css-values.js';
 import type { FoundationAggregates, FoundationTokens, SiteModel, SitePage } from './types.js';
 
 type CssFragment = {
@@ -25,7 +26,7 @@ type FontCandidate = {
 
 const MAX_PALETTE_COLORS = 12;
 
-const COLOR_VALUE_RE = /#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})\b|(?:rgb|hsl)a?\(\s*[^)]*\)/gi;
+const COLOR_VALUE_RE = /#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})(?![-\w\\\u0080-\uFFFF])|(?:rgb|hsl)a?\([^)]*\)/gi;
 const COLOR_DECL_RE =
   /(?:^|[;{\s])((?:--[-\w]*(?:color|primary|secondary|accent|background|foreground|text|brand)[-\w]*)|color|background(?:-color)?|border(?:-[\w]+)?-color|outline-color|fill|stroke)\s*:\s*([^;{}]+)/gi;
 const FONT_DECL_RE = /font-family\s*:\s*([^;{}]+)/gi;
@@ -139,7 +140,9 @@ function extractPalette(cssTexts: string[]): FoundationTokens['palette'] {
       const value = declaration[2] ?? '';
       const name = property.startsWith('--') ? nameFromToken(property) : undefined;
       for (const colorMatch of value.matchAll(COLOR_VALUE_RE)) {
-        addColor(candidates, normalizeColor(colorMatch[0]), index, name);
+        const color = parsePaletteColor(colorMatch[0]);
+        if (!color) continue;
+        addColor(candidates, color, index, name);
         index += 1;
       }
     }
@@ -177,11 +180,6 @@ function addColor(
 
 function compareColorCandidates(a: ColorCandidate, b: ColorCandidate): number {
   return b.count - a.count || a.firstIndex - b.firstIndex || a.color.localeCompare(b.color);
-}
-
-function normalizeColor(color: string): string {
-  const trimmed = color.trim().replace(/\s+/g, ' ');
-  return trimmed.startsWith('#') ? trimmed.toLowerCase() : trimmed;
 }
 
 function extractTypography(cssTexts: string[]): FoundationTokens['typography'] {
@@ -284,20 +282,22 @@ function coercePalette(value: unknown): FoundationTokens['palette'] | undefined 
   if (Array.isArray(value)) {
     return value.flatMap((entry, index) => {
       if (typeof entry === 'string') {
-        const color = normalizeColor(entry);
+        const color = parsePaletteColor(entry);
         return color ? [{ name: `Color ${index + 1}`, color }] : [];
       }
 
       if (!isRecord(entry) || typeof entry.color !== 'string') return [];
       const name = typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : `Color ${index + 1}`;
-      return [{ name, color: normalizeColor(entry.color) }];
+      const color = parsePaletteColor(entry.color);
+      return color ? [{ name, color }] : [];
     });
   }
 
   if (!isRecord(value)) return undefined;
-  return Object.entries(value).flatMap(([name, color]) =>
-    typeof color === 'string' ? [{ name: nameFromToken(name) ?? name, color: normalizeColor(color) }] : []
-  );
+  return Object.entries(value).flatMap(([name, value]) => {
+    const color = typeof value === 'string' ? parsePaletteColor(value) : null;
+    return color ? [{ name: nameFromToken(name) ?? name, color }] : [];
+  });
 }
 
 function coerceTypography(value: unknown): FoundationTokens['typography'] | undefined {
