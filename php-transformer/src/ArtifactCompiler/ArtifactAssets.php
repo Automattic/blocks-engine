@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\ReferenceAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedGlyphColor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\MonochromeGlyphColor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgSanitizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ImageUrlResolver;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\DeterministicRowDeduplicator;
@@ -674,20 +675,21 @@ final class ArtifactAssets
                 'provenance'       => $file['provenance'],
             );
             if (isset($file['inline_references'])) $asset['inline_references'] = $file['inline_references'];
-            if ( ! empty($file['content_base64']) ) {
+            $unsafeSvg = $this->isUnsafeSvgAsset($file);
+            if ( ! $unsafeSvg && ! empty($file['content_base64']) ) {
                 $asset['content_base64'] = $file['content_base64'];
             }
             if ( is_string($file['raw_sha256'] ?? null) ) {
                 $asset['raw_sha256'] = $file['raw_sha256'];
             }
-            if ( is_array($file['payload_reference'] ?? null) ) {
+            if ( ! $unsafeSvg && is_array($file['payload_reference'] ?? null) ) {
                 $asset['payload_reference'] = $file['payload_reference'];
                 $asset['raw_sha256'] = $file['raw_sha256'] ?? $file['payload_reference']['sha256'];
             }
             if ( is_string($file['transport_sha256'] ?? null) ) {
                 $asset['transport_sha256'] = $file['transport_sha256'];
             }
-            if ( empty($file['binary']) && ! $this->isUnsafeSvgAsset($file) ) {
+            if ( empty($file['binary']) && ! $unsafeSvg ) {
                 $asset['content'] = $file['content'];
             }
             if ( ! empty($file['intent']) ) {
@@ -899,7 +901,7 @@ final class ArtifactAssets
     {
         $diagnostics = array();
         foreach ( $files as $file ) {
-            if ( 'image/svg+xml' !== ($file['mime_type'] ?? '') || empty($file['content']) || SourceDom::isSafeSvgContent((string) $file['content']) ) {
+            if ( ! $this->isUnsafeSvgAsset($file) ) {
                 continue;
             }
 
@@ -914,12 +916,7 @@ final class ArtifactAssets
      */
     public function isSafeImageAsset(array $asset): bool
     {
-        if (isset($asset['payload_reference'])) return true;
-        if ( 'image/svg+xml' !== ($asset['mime_type'] ?? '') ) {
-            return true;
-        }
-
-        return ! empty($asset['content']) && SourceDom::isSafeSvgContent((string) $asset['content']);
+        return ! $this->isUnsafeSvgAsset($asset);
     }
 
     /**
@@ -927,7 +924,12 @@ final class ArtifactAssets
      */
     private function isUnsafeSvgAsset(array $file): bool
     {
-        return 'image/svg+xml' === ($file['mime_type'] ?? '') && ! SourceDom::isSafeSvgContent((string) ($file['content'] ?? ''));
+        if ( 'image/svg+xml' !== ($file['mime_type'] ?? '') ) {
+            return false;
+        }
+        $bytes = isset($file['content_base64']) ? base64_decode($file['content_base64'], true) : ($file['content'] ?? '');
+        $document = is_string($bytes) && ! isset($file['payload_reference']) ? SvgSanitizer::parse($bytes) : null;
+        return null === $document || ! SvgSanitizer::accepts($document);
     }
 
     /**

@@ -62,6 +62,7 @@ export function isUsableNativeImage(
 }
 
 export function recolorSvg(svg: string, hex: string): string {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) return svg;
   const stripped = svg
     .replace(/\sfill="(?!none")[^"]*"/gi, '')
     .replace(/\sstroke="(?!none")[^"]*"/gi, '');
@@ -95,7 +96,7 @@ export function iconImageBlock(
   const sizePx = opts?.sizePx ?? 48;
   if (icon.kind !== 'svg' || !icon.markup) return '';
   let svg = sanitizeSvgAsset(icon.markup);
-  if (!svg || !/<svg[\s>]/i.test(svg)) return '';
+  if (!svg) return '';
   if (opts?.fill) svg = recolorSvg(svg, opts.fill);
   const path = `assets/icon-${ctx.iconCounter++}.svg`;
   out.iconAssets.push({ path, svg });

@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormPresentationGraphBuilder;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgSanitizer;
 
 $icon = '<svg viewBox="0 0 10 10"><path d="M0 0L10 10"/></svg>';
 $document = new DOMDocument();
@@ -38,5 +39,22 @@ foreach (array(null, 'leading', 1) as $invalid) {
     }
     fwrite(STDERR, 'FAIL: validator accepted a missing or invalid label_side' . PHP_EOL);
     exit(1);
+}
+$sanitizingBuilder = new FormPresentationGraphBuilder(sanitizeInlineSvgMarkup: SvgSanitizer::fromElement(...));
+foreach (array('<!-- <path/> -->', '<![CDATA[<path/>]]>', '<title>Nested title</title>', '<?artwork note?>') as $annotation) {
+    $bad = $graph;
+    $bad['visual_parts'][0]['markup'] = '<svg><desc>' . $annotation . '</desc><path d="M0 0L10 10"/></svg>';
+    $document->loadHTML('<form><button>' . $bad['visual_parts'][0]['markup'] . 'Send</button></form>', LIBXML_NOERROR | LIBXML_NOWARNING);
+    $sanitized = $sanitizingBuilder->build($document->getElementsByTagName('form')->item(0), array());
+    $markup = $sanitized['visual_parts'][0]['markup'] ?? '';
+    if (!str_contains($markup, 'd="M0 0L10 10"') || str_contains($markup, $annotation)) {
+        throw new RuntimeException('DOM-derived form artwork must retain the path without the raw annotation.');
+    }
+    try {
+        FormPresentationGraphBuilder::assertValid($bad);
+    } catch (InvalidArgumentException) {
+        continue;
+    }
+    throw new RuntimeException('A raw visual part with non-text description content was accepted.');
 }
 echo "form visual part label side passed\n";
