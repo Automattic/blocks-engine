@@ -18,6 +18,12 @@ final class PresetBlockBinding
     public const LINK_BLOCKS = array('button');
 
     /**
+     * Blocks that serialize font-size and font-family support on their
+     * wrapper but have no colour-wrapper, border or spacing binding here.
+     */
+    private const TYPOGRAPHY_BLOCKS = array('accordion-heading');
+
+    /**
      * Blocks whose author class and inline style sit on one element, so a
      * colour the class paints renders without the duplicate literal
      * (rendersThroughClass()).
@@ -106,10 +112,11 @@ final class PresetBlockBinding
         $d = new PresetBlockDraft($name, $html, $classes, $attributes, $style, $declarations, $tokens, $observed, $supports, $isLink, $deviceOverridden, $buttonLook);
         if (!$colorsOnly) $this->buttons->bindButtonLook($d, $variation);
         $this->bindColorPresets($d);
-        if (!$colorsOnly && in_array($name, array_merge(self::WRAPPER_BLOCKS, self::LINK_BLOCKS), true)) {
-            $this->bindBorderColors($d);
-            $this->bindTypography($d);
-            $this->bindSpacing($d);
+        if (!$colorsOnly) {
+            $bindWrapperOrLink = $isLink || in_array($name, self::WRAPPER_BLOCKS, true);
+            if ($bindWrapperOrLink) $this->bindBorderColors($d);
+            if ($bindWrapperOrLink || in_array($name, self::TYPOGRAPHY_BLOCKS, true)) $this->bindTypography($d);
+            if ($bindWrapperOrLink) $this->bindSpacing($d);
         }
         if (0 === $d->bound) return null;
         return $this->boundBlock($d, $authoredKeys, $tagStart, $tagEnd);
