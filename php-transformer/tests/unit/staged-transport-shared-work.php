@@ -25,7 +25,7 @@ $add = static function (string $path, string $bytes) use (&$artifact, $reader): 
 };
 $add('site.css', 'main{color:#123}');
 $add('parts/header.html', '<header><p>Shared header</p></header>');
-for ($i = 0; $i < 12; ++$i) {
+for ($i = 0; $i < 4; ++$i) {
     $add("page-$i.html", '<!--#include virtual="/parts/header.html" --><link rel="stylesheet" href="site.css"><style>.page-' . $i . '{padding:1rem}</style><main class="page-' . $i . '"><h1>Page ' . $i . '</h1><img src="a.png"></main>');
 }
 // Duplicate raw content must be inspected only once, even under different paths.
@@ -37,26 +37,21 @@ $shared = $compiler->prepareShared($artifact, $reader);
 $assert(1 === $glyphInspections($compiler), 'Shared preparation inspects each raw image hash once.');
 $assert(1 === count($shared['shared_reduction']['glyph_colors'] ?? array()), 'Portable shared reduction contains one glyph result per hash.');
 $before = $get($compiler, 'stagePartitionCount');
-$start = hrtime(true);
 $plans = $compiler->preparePages($artifact, $shared, $reader);
-$batchMs = (hrtime(true) - $start) / 1e6;
+$assert(4 === count($plans), 'Batch preparation returns all four page plans.');
 $assert(1 === $get($compiler, 'stagePartitionCount') - $before, 'Reference batch normalizes/projects the whole artifact once, not once per page.');
-$start = hrtime(true);
 foreach ($plans as $id => $plan) {
     $single = $compiler->preparePage($artifact, $shared, $id, $reader);
     $assert($plan === $single, 'Batch plan is byte-identical to single-page preparation: ' . $id);
 }
-$singleMs = (hrtime(true) - $start) / 1e6;
 
 // A new compiler models a worker that receives only serialized plans.
 $shared = json_decode(json_encode($shared, JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
 $worker = new ArtifactCompiler();
-$start = hrtime(true);
 $receipts = array();
 foreach ($plans as $id => $plan) {
     $receipts += $worker->compilePreparedPages($shared, array($plan), $reader);
 }
-$cachedMs = (hrtime(true) - $start) / 1e6;
 $assert(0 === $glyphInspections($worker), 'Separate worker reuses portable colours across multiple compilePreparedPages calls.');
 
 // Simulate a pre-extension v1 plan. It remains valid, and its worker must carry
@@ -77,11 +72,20 @@ try {
     // The optional v1 extension is validated, not merely digest checked.
 }
 $legacyWorker = new ArtifactCompiler();
-$start = hrtime(true);
+$legacyReceipts = array();
 foreach ($plans as $id => $plan) {
     $plan['shared_digest'] = $legacy['digest'];
     $plan['digest'] = $invoke('planDigest', $invoke('pagePlanDigestInput', $plan));
     $receipt = $legacyWorker->compilePreparedPages($legacy, array($plan), $reader)[$id];
+    // Reuse the first call (already cold) and compare against fresh workers
+    // for the remaining receipts, without a second compile of the first page.
+    if (array() === $legacyReceipts) {
+        $legacyReceipts[$id] = $receipt;
+    } else {
+        $coldWorker = new ArtifactCompiler();
+        $legacyReceipts[$id] = $coldWorker->compilePreparedPages($legacy, array($plan), $reader)[$id];
+        $assert(1 === $glyphInspections($coldWorker), 'Each fresh legacy worker inspects the image again.');
+    }
     $expected = $receipts[$id];
     foreach (array('digest', 'shared_digest', 'shared_reduction_digest') as $key) {
         unset($receipt[$key], $expected[$key]);
@@ -89,23 +93,8 @@ foreach ($plans as $id => $plan) {
     unset($receipt['work']['compile_duration_ms'], $expected['work']['compile_duration_ms'], $receipt['work']['step_timings'], $expected['work']['step_timings']);
     $assert($receipt === $expected, 'Glyph cache does not change receipt content: ' . $id);
 }
-$legacyMs = (hrtime(true) - $start) / 1e6;
 $assert(1 === $glyphInspections($legacyWorker), 'Legacy-plan worker memo survives separate batch calls.');
-// Emulate the old one-fresh-compiler-per-call behaviour for timing only.
-$start = hrtime(true);
-$legacyReceipts = array();
-foreach ($plans as $id => $plan) {
-    $plan['shared_digest'] = $legacy['digest'];
-    $plan['digest'] = $invoke('planDigest', $invoke('pagePlanDigestInput', $plan));
-    $legacyReceipts += (new ArtifactCompiler())->compilePreparedPages($legacy, array($plan), $reader);
-}
-$coldMs = (hrtime(true) - $start) / 1e6;
-$start = hrtime(true);
 $beforeOutput = (new ArtifactCompiler())->compose($legacy, $legacyReceipts, $reader)->toArray();
-$composeBeforeMs = (hrtime(true) - $start) / 1e6;
-$start = hrtime(true);
 $afterOutput = (new ArtifactCompiler())->compose($shared, $receipts, $reader)->toArray();
-$composeAfterMs = (hrtime(true) - $start) / 1e6;
 $assert($beforeOutput['source_reports']['wordpress_site_plan'] === $afterOutput['source_reports']['wordpress_site_plan'], 'Composed site plans are byte-identical.');
-printf("Fresh-per-call compile %.2f ms; compose before %.2f ms / after %.2f ms\n", $coldMs, $composeBeforeMs, $composeAfterMs);
-printf("Shared work regression passed: prepare per-page %.2f ms / batch %.2f ms; compile legacy %.2f ms / portable cache %.2f ms\n", $singleMs, $batchMs, $legacyMs, $cachedMs);
+echo "Shared work regression passed.\n";

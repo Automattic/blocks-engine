@@ -10,7 +10,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\Contract;
  */
 final class CapturedPresentationAttributes
 {
-    private const PRESENTATION = 'class|style|hidden|aria-[a-z0-9-]+|data-(?!blocks-engine-)[a-z0-9_.:-]+';
+    private const PRESENTATION = 'class|style|hidden|aria-[a-z0-9-]+|data-(?!wp-|blocks-engine-)[a-z0-9_.:-]+';
     public const PATTERN = '^(?:' . self::PRESENTATION . ')$';
 
     // Choice transitions may also change native selection and keyboard focus state.

@@ -6,6 +6,8 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 // #6030: a per-post comments URL must not split a shared article layout.
+// Keep this test in its own process: the iframe renderer fixture defines
+// WordPress function stubs and evaluates the generated theme runtime.
 $files = array('index.html' => '<!doctype html><html><head><title>Home</title></head><body><h1>Home</h1><p>Welcome.</p></body></html>');
 $titles = array('alpha' => 'Alpha notes', 'beta' => 'Beta notes');
 foreach ($titles as $slug => $title) {

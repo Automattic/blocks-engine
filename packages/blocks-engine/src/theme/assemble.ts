@@ -1,5 +1,6 @@
 import { rewriteHtmlImageSrcs, type StaticImgRef } from './assets-static.js';
 import type { ChromeSlugs } from './chrome-signature.js';
+import { isFontFamilyStack, parsePaletteColor } from './css-values.js';
 import {
   appendCarriedSourceCss,
   hasCarriedSourceCss,
@@ -248,7 +249,7 @@ function buildPalette(tokens: FoundationTokens): PaletteEntry[] {
   for (const token of tokens.palette) {
     const name = token.name.trim();
     const color = token.color.trim();
-    if (!name || !color) continue;
+    if (!name || !parsePaletteColor(color)) continue;
 
     const baseSlug = slugify(name) || 'color';
     const slug = uniqueSlug(baseSlug, used);
@@ -273,7 +274,7 @@ function addFontFamily(
   fontFamily: string | undefined
 ): void {
   const family = fontFamily?.trim();
-  if (!family) return;
+  if (!family || !isFontFamilyStack(family)) return;
 
   const baseSlug = slugify(name) || 'font';
   const slug = uniqueSlug(baseSlug, used);

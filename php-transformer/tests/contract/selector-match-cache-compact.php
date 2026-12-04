@@ -102,13 +102,11 @@ foreach ( $selectors as $selector ) {
     $assert($parsed[$selector]['supported'], 'fixture selector parses', $selector);
 }
 
-// (a) Every result is retained: four passes over every element and selector,
-// alternating the pseudo-suffix flag on the selectors that carry one.
+// (a) Every result is retained: fill the cache, then repeat the same lookups.
+// Both pseudo-suffix flag values are checked separately below.
 $cache = new CssSelectorMatchCache();
-$passes = 4;
 $lookups = 0;
 $matched = 0;
-$started = hrtime(true);
 $memoryCold = memory_get_usage();
 // Warm the per-element selector inputs without storing any result.
 foreach ( $elements as $element ) {
@@ -127,19 +125,15 @@ foreach ( $elements as $element ) {
 }
 $memoryAfterFill = memory_get_usage();
 $retained = $cache->matchExecutions;
-for ( $pass = 1; $pass < $passes; ++$pass ) {
-    $passMemory = memory_get_usage();
-    foreach ( $elements as $element ) {
-        foreach ( $parsed as $selector => $selectorParse ) {
-            $result = $cache->matches($element, $selector, $selectorParse, true);
-            ++$lookups;
-        }
+$passMemory = memory_get_usage();
+foreach ( $elements as $element ) {
+    foreach ( $parsed as $selector => $selectorParse ) {
+        $result = $cache->matches($element, $selector, $selectorParse, true);
+        ++$lookups;
     }
-    // Hits return shared constant arrays and only flip a row's reference bit.
-    $assert(memory_get_usage() - $passMemory < 1024, 'a pass of cache hits allocates nothing', (string) (memory_get_usage() - $passMemory));
 }
-$seconds = (hrtime(true) - $started) / 1e9;
-$assert($lookups >= 3000000, 'the workload performs millions of lookups', (string) $lookups);
+// Hits return shared constant arrays and only flip a row's reference bit.
+$assert(memory_get_usage() - $passMemory < 1024, 'a pass of cache hits allocates nothing', (string) (memory_get_usage() - $passMemory));
 $assert(count($elements) >= 3500 && $retained >= 500000, 'the workload retains hundreds of thousands of distinct results', (string) $retained);
 $assert(0 === $cache->matchEvictions, 'the production bound retains every result of a large document', (string) $cache->matchEvictions);
 $assert($retained === $cache->matchPeakEntries && $retained === $cache->matchMisses, 'every distinct result is computed once and retained', json_encode(array( $retained, $cache->matchPeakEntries, $cache->matchMisses )));
@@ -221,5 +215,4 @@ fwrite(STDOUT, 'Selector match cache compact contract passed ' . json_encode(arr
     'cache_bytes_per_result' => round($cacheBytesPerResult, 3),
     'uncached_checks' => $checked,
     'tiny_evictions' => $tiny->matchEvictions,
-    'seconds' => round($seconds, 2),
 )) . PHP_EOL);

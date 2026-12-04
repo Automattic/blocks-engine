@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use Closure;
 use DOMElement;
 
@@ -38,7 +39,7 @@ final class ScrollStateConverter implements ElementConverter
     public function block(DOMElement $element, array &$fallbacks): array
     {
         $tagName = strtolower(trim($element->tagName));
-        if (1 !== preg_match('/^[a-z][a-z0-9-]*$/', $tagName)) {
+        if (!in_array($tagName, RenderMetadataVocabulary::GROUP_TAGS, true)) {
             $tagName = 'div';
         }
         $anchor = trim(SourceDom::attr($element, 'id'));

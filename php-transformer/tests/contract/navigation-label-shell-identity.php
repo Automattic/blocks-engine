@@ -225,7 +225,7 @@ function is_front_page(): bool { return '/' === $GLOBALS['served']; }
 function get_post_type(int $id): string { return 'page'; }
 function get_page_uri(int $id): string { return trim($GLOBALS['served'], '/'); }
 function safecss_filter_attr(string $css): string { return str_replace(array("\t", "\n", "\r"), '', $css); }
-eval(NavigationAnchorRuntime::retainedLabelSource());
+eval(\Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy::source() . NavigationAnchorRuntime::retainedLabelSource());
 eval(NavigationAnchorRuntime::source());
 
 foreach ($paintedNavigationLinks as $attrs) {

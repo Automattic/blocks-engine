@@ -62,8 +62,11 @@ $file = $temp . '.html';
 unlink($temp);
 $profile = '/tmp/responsive-cascade-profile-' . getmypid();
 try {
-    foreach (array(390, 599, 600, 601, 639, 640, 641, 767, 768, 769, 798, 799, 800, 899, 900, 901, 1023, 1024, 1025, 1440) as $width) {
-        $html = '<!doctype html><body>';
+    $widths = array(390, 599, 600, 601, 639, 640, 641, 767, 768, 769, 798, 799, 800, 899, 900, 901, 1023, 1024, 1025, 1440);
+    $html = '<!doctype html><body>';
+    // Measure every sample in one browser process. Each iframe has its
+    // own viewport, stylesheet and query container.
+    foreach ($widths as $width) {
         // Give container queries a real query container in both documents.
         foreach (array('<style>' . $fixture['css'] . '</style>' . $fixture['html'], '<style>' . $css . '</style>' . $markup) as $doc) {
             $doc = '<!doctype html><style>html{container-type:inline-size}iframe{pointer-events:none}</style>' . $doc;
@@ -73,14 +76,17 @@ try {
             $doc = preg_replace('/src="https:\/\/www.youtube.com[^"]*"/', 'src="about:blank"', $doc);
             $html .= '<iframe style="border:0;width:' . $width . 'px;height:3000px" srcdoc="' . htmlspecialchars($doc, ENT_QUOTES) . '"></iframe>';
         }
-        $html .= <<<'JS'
+    }
+    $html .= <<<'JS'
 <script>onload=()=>{document.body.dataset.result=JSON.stringify([...document.querySelectorAll('body>iframe')].map(f=>{const d=f.contentDocument,w=f.contentWindow;return ['nav','a[href="/start"]','.frame','.padding-frame','.media-grid','.media-grid img'].map(q=>{const e=d.querySelector(q),s=w.getComputedStyle(e);return [s.display,s.width,s.height,s.paddingTop,s.paddingRight,s.paddingBottom,s.paddingLeft,s.columnGap,s.opacity,s.letterSpacing,s.gridTemplateColumns,s.color,s.backgroundColor,s.objectFit,s.position]})}))}</script>
 JS;
-        file_put_contents($file, $html);
-        $output = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --user-data-dir=' . escapeshellarg($profile) . ' --dump-dom --virtual-time-budget=2000 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
-        preg_match('/data-result="([^"]+)"/', (string) $output, $data);
-        $styles = json_decode(html_entity_decode($data[1] ?? '', ENT_QUOTES), true);
-        $assert(2 === count($styles ?? array()), 'Browser measured source and public output at ' . $width);
+    file_put_contents($file, $html);
+    $output = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --user-data-dir=' . escapeshellarg($profile) . ' --dump-dom --virtual-time-budget=2000 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+    preg_match('/data-result="([^"]+)"/', (string) $output, $data);
+    $fingerprints = json_decode(html_entity_decode($data[1] ?? '', ENT_QUOTES), true);
+    $assert(2 * count($widths) === count($fingerprints ?? array()), 'Browser measured source and public output at every width.');
+    foreach ($widths as $index => $width) {
+        $styles = array_slice($fingerprints, 2 * $index, 2);
         $assert($styles[0] === $styles[1], 'Source/output fingerprints at ' . $width . ': ' . json_encode($styles));
         $assert(($width < 768 ? 'none' : 'flex') === $styles[0][0][0], 'Nav changes at md, not at capture width.');
         $assert(($width < 600 ? 'normal' : '1px') === $styles[0][1][9], 'Container query is active on either side of its source breakpoint.');

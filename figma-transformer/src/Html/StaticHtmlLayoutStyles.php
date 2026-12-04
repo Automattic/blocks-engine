@@ -493,14 +493,15 @@ final class StaticHtmlLayoutStyles
         }
 
         foreach ( array(
-            'display'         => 'display',
-            'flex_direction'  => 'flex-direction',
-            'justify_content' => 'justify-content',
-            'align_items'     => 'align-items',
-            'flex_wrap'       => 'flex-wrap',
-        ) as $source => $property ) {
-            if ( isset($layout[$source]) && is_scalar($layout[$source]) && '' !== (string) $layout[$source] ) {
-                $styles[] = $property . ':' . (string) $layout[$source];
+            'display'         => array('flex', 'inline-flex', 'grid', 'inline-grid', 'block', 'inline', 'inline-block', 'none', 'contents'),
+            'flex_direction'  => array('row', 'column', 'row-reverse', 'column-reverse'),
+            'justify_content' => array('normal', 'start', 'end', 'flex-start', 'flex-end', 'center', 'space-between', 'space-around', 'space-evenly', 'baseline', 'stretch'),
+            'align_items'     => array('normal', 'start', 'end', 'flex-start', 'flex-end', 'center', 'baseline', 'stretch'),
+            'flex_wrap'       => array('nowrap', 'wrap', 'wrap-reverse'),
+        ) as $source => $keywords ) {
+            $value = $layout[$source] ?? null;
+            if ( in_array($value, $keywords, true) ) {
+                $styles[] = str_replace('_', '-', $source) . ':' . $value;
             }
         }
         if ( 'wrap' === ($layout['flex_wrap'] ?? null) ) {

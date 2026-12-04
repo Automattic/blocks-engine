@@ -13,9 +13,7 @@ final class NativeSelectRendererFixture
 
     public static function render(string $markup): string
     {
-        if (null === self::$filter) {
-            eval('namespace ' . __NAMESPACE__ . ';' . NativeSelectRuntime::source());
-        }
+        eval('namespace ' . __NAMESPACE__ . ';' . \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy::source() . NativeSelectRuntime::source(array(array('block_markup' => $markup))));
         $runtime = new Runtime();
         $render = static function (array $block) use (&$render): string {
             if (isset($block['attrs']['metadata']['blocksEngineSelect'])) {

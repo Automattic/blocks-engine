@@ -92,6 +92,25 @@ final class NavigationItemExtractor
         return 0 < $copies;
     }
 
+    /** Whether chrome holds an opener whose projected navigation lies within the element. */
+    private function opensNestedProjectedNavigation(DOMElement $chrome, DOMElement $element, ?NavigationPatternContext $navigationContext): bool
+    {
+        if ( null === $navigationContext?->toggleSuppressor() ) {
+            return false;
+        }
+        $state = $navigationContext->session()->navigationProjectionState();
+        if ( ! $state->hasProjection() ) {
+            return false;
+        }
+        foreach ( array_merge(array( $chrome ), iterator_to_array($chrome->getElementsByTagName('*'), false)) as $control ) {
+            $target = $control instanceof DOMElement ? $state->targetForControl($control) : null;
+            if ( $target instanceof DOMElement && ! $target->isSameNode($element) && SourceDom::elementContains($element, $target) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * @param list<DOMElement>|null $directAnchors Collects, for the caller's
      *        one-to-one check, each direct anchor that became an item of its own.
@@ -176,6 +195,13 @@ final class NavigationItemExtractor
             }
 
             if ( $child instanceof DOMElement && $this->discovery->isNavigationChromeElement($child) ) {
+                // An opener bound to a navigation nested in this element hands
+                // that navigation Core's overlay and its own glyph. Claiming
+                // the outer element here would drop the opener as chrome and
+                // keep only the panel, so leave the element to recursion.
+                if ( $this->opensNestedProjectedNavigation($child, $element, $navigationContext) ) {
+                    return array();
+                }
                 if ( $this->discovery->containsDialogCloseTarget($child) ) {
                     $blocks[] = $createBlock('core/html', array('content' => SourceDom::outerHtml($child)), array(), $child);
                     continue;

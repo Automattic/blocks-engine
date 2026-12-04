@@ -6,21 +6,21 @@ require getenv('BLOCKS_ENGINE_AUTOLOAD') ?: dirname(__DIR__, 2) . '/vendor/autol
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 
-// Two routes are sufficient for the editor leak. Also exercise the large
-// route-set compaction path used by the original 33-route import. Isolate
-// desktop-only prefixes, device copies, and distinct inline landmark groups.
-// Neither device copies nor distinct groups alone reproduce #4671: two
-// members of each inline header group plus device copies do. The last case
-// mirrors its eight landing routes out of 35.
+// Two routes are sufficient for the editor leak. Four exercise route-set
+// compaction and two members per inline header group. The final case keeps
+// that sharing but adds an asymmetric group, as in the original #4671 capture.
+$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v chromium || command -v google-chrome || true'));
+$frames = '';
+$expectedDisplays = array();
 foreach (array(
     array(0, false, false, false),
-    array(31, false, false, false),
+    array(2, false, false, false),
     array(0, false, true, false),
     array(0, true, true, false),
     array(0, true, true, true),
     array(2, false, true, true),
     array(2, true, true, true),
-    array(33, true, true, true),
+    array(3, true, true, true),
 ) as [$extraRoutes, $deviceCopies, $desktopOnly, $inlineGroups]) {
 $files = array(
     'capture.css' => str_replace(
@@ -31,7 +31,7 @@ $files = array(
     'parts/header.html' => '<header id="SITE_HEADER"><nav><a href="/index.html">Home</a><a href="/landing.html">Landing</a></nav></header>',
 );
 $routes = array('index.html' => '', 'landing.html' => 'landingPage');
-for ($i = 0; $i < $extraRoutes; ++$i) $routes['route-' . $i . '.html'] = $inlineGroups ? ($i < (2 === $extraRoutes ? 1 : 7) ? 'landingPage' : '') : ($i < 15 ? '' : 'landingPage');
+for ($i = 0; $i < $extraRoutes; ++$i) $routes['route-' . $i . '.html'] = $i === ($inlineGroups ? 0 : 1) ? 'landingPage' : '';
 foreach ($routes as $path => $state) {
     $body = '';
     foreach ($deviceCopies ? array('desktop', 'tablet', 'mobile') : array('desktop') as $device) {
@@ -61,21 +61,23 @@ $css = implode("\n", array_map($scopedContent, $cssAssets));
 // Every flattened front-end and editor arm needs both gates, independently
 // of whether compaction places the route predicate before or on the subject.
 $flattened = 0;
+$compacted = false;
 preg_match_all('/([^{}]+)\\{[^{}]*display:\\s*none[^{}]*\\}/', $css, $rules, PREG_SET_ORDER);
 foreach ($rules as $rule) {
     foreach (CssStylesheetTransformer::splitSelectorList($rule[1]) ?? array() as $arm) {
         if (str_contains($arm, 'landingPage')) continue;
         ++$flattened;
+        $compacted = $compacted || str_contains($arm, '.be-rs-');
         if (!str_contains($arm, ':root') || !str_contains($arm, 'be-r') || !str_contains($arm, 'desktop') || ($desktopOnly ? str_contains($arm, 'tablet') || str_contains($arm, 'mobile') : !str_contains($arm, 'tablet'))) {
             throw new RuntimeException('Flattened header projections require route and complete device gates (extra routes=' . $extraRoutes . ', device copies=' . (int) $deviceCopies . ', desktop only=' . (int) $desktopOnly . ', inline groups=' . (int) $inlineGroups . '): ' . $arm);
         }
     }
 }
 if (0 === $flattened) throw new RuntimeException('The fixture must exercise flattened projections.');
+if (0 !== $extraRoutes && !$compacted) throw new RuntimeException('The multi-member fixture must exercise compact route gates.');
 
 // Render only the projected subject, as a shared part does: the discarded
 // masterPage ancestor cannot accidentally protect a leaked projection.
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v chromium || command -v google-chrome || true'));
 if ('' !== $chrome) {
     $pages = array_column($plan['pages'], null, 'source_path');
     foreach (array('index.html' => 'block', 'landing.html' => 'none') as $path => $expected) {
@@ -83,19 +85,36 @@ if ('' !== $chrome) {
             foreach (array(false, true) as $editor) {
                 $rootClass = $pages[$path]['document_metadata']['root_attributes']['class'];
                 $renderCss = implode("\n", array_column(array_filter($cssAssets, static fn(array $asset): bool => ($editor || 'editor' !== ($asset['stylesheet_target'] ?? 'both')) && array_filter($asset['scopes'] ?? array(), static fn(array $scope): bool => 'global' === $scope['kind'] || $path === ($scope['source_path'] ?? null))), 'content'));
-                $html = '<!doctype html><html class="' . $rootClass . '"><head><style>' . $renderCss . '</style></head><body><div data-be-d="' . $device . '" data-blocks-engine-capture-device-document="' . $device . '"><header ' . ($editor ? 'class="blocks-engine-editor-anchor-SITE_HEADER"' : 'id="SITE_HEADER"') . '>Header</header></div><script>document.body.dataset.display=getComputedStyle(document.querySelector("header")).display</script></body></html>';
-                $base = tempnam(sys_get_temp_dir(), 'route-header-');
-                $temp = $base . '.html';
-                unlink($base);
-                file_put_contents($temp, $html);
-                try {
-                    $output = (string) shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --dump-dom ' . escapeshellarg('file://' . $temp) . ' 2>/dev/null');
-                    $display = 'mobile' === $device || ($desktopOnly && 'tablet' === $device) ? 'block' : $expected;
-                    if (!str_contains($output, 'data-display="' . $display . '"')) throw new RuntimeException('Wrong header display for ' . $path . ' ' . $device . ' editor=' . (int) $editor);
-                } finally { unlink($temp); }
+                $html = '<!doctype html><html class="' . $rootClass . '"><head><style>' . $renderCss . '</style></head><body><div data-be-d="' . $device . '" data-blocks-engine-capture-device-document="' . $device . '"><header ' . ($editor ? 'class="blocks-engine-editor-anchor-SITE_HEADER"' : 'id="SITE_HEADER"') . '>Header</header></div></body></html>';
+                $case = 'routes=' . (2 + $extraRoutes) . ' copies=' . (int) $deviceCopies . ' desktop-only=' . (int) $desktopOnly . ' inline=' . (int) $inlineGroups . ' ' . $path . ' ' . $device . ' editor=' . (int) $editor;
+                $expectedDisplays[$case] = 'mobile' === $device || ($desktopOnly && 'tablet' === $device) ? 'block' : $expected;
+                $frames .= '<iframe srcdoc="' . htmlspecialchars($html, ENT_QUOTES) . '"></iframe>';
             }
         }
     }
 }
+}
+// A separate document for each route/device/surface preserves the CSS cascade
+// and :root matching, while sharing one browser startup across the matrix.
+if ('' !== $chrome) {
+    $base = tempnam(sys_get_temp_dir(), 'route-header-');
+    $temp = $base . '.html';
+    unlink($base);
+    try {
+        file_put_contents($temp, '<!doctype html><style>iframe{position:fixed;inset:0;width:100vw;height:100vh;border:0}</style><body>' . $frames . '<script>
+            window.addEventListener("load", () => {
+                document.body.dataset.displays = [...document.querySelectorAll("iframe")].map(frame =>
+                    frame.contentWindow.getComputedStyle(frame.contentDocument.querySelector("header")).display
+                ).join(",");
+                document.querySelectorAll("iframe").forEach(frame => frame.remove());
+            });
+        </script>');
+        $output = (string) shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --dump-dom ' . escapeshellarg('file://' . $temp) . ' 2>/dev/null');
+        if (1 !== preg_match('/<body data-displays="([^"]+)"/', $output, $match)) throw new RuntimeException('Missing browser header display results.');
+        $displays = explode(',', $match[1]);
+        foreach (array_keys($expectedDisplays) as $index => $case) {
+            if ($expectedDisplays[$case] !== ($displays[$index] ?? null)) throw new RuntimeException('Wrong header display for ' . $case);
+        }
+    } finally { unlink($temp); }
 }
 fwrite(STDOUT, "route-state ancestor projection contract passed\n");

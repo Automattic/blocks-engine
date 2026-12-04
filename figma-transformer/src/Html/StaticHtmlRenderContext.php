@@ -174,6 +174,7 @@ final class StaticHtmlRenderContext
         return $this->clipMaskStyleResolver ??= new ClipMaskStyleResolver(
             $this->effectOverflowPolicy(),
             fn (array $node): bool => $this->stickyLayoutCoordinator()->containsStickyPrimary($node),
+            $this->emissionSession->assetRegistry(),
         );
     }
 
@@ -296,6 +297,7 @@ final class StaticHtmlRenderContext
         $this->emissionSession = $this->newEmissionSession();
         $this->linkState = $this->emissionSession->linkState();
         $this->pageState = $this->emissionSession->pageState();
+        $this->clipMaskStyleResolver = null;
         $this->breakpointMediaDiffBuilder = null;
         $this->renderTextGlyphPaths = true === ($options['render_text_glyph_paths'] ?? false);
         $this->assets->resetGeneratedAssets();

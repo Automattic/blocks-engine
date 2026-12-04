@@ -164,6 +164,10 @@ result.warnings.forEach((warning) => console.warn(warning));
 
 `siteToTheme` ingests the source directory, builds the theme model, and writes it to `outDir` (defaulting to `<srcDir>/theme`), returning a `ThemeBuildResult` with the written file list, tallies, warnings, and diagnostics. Pass your own `pool` to reuse a worker pool across builds; otherwise it manages one internally.
 
+`siteToTheme` carries public remote images by default. Set `selfHostRemoteFonts: true` to also download remote font stylesheets and fonts. Both paths use the built-in pinned HTTP transport; `remoteAssetLookup` can supply DNS answers but cannot bypass address checks.
+
+`remoteAssetLimits` overrides the shared defaults: `maxRequests: 128` (including redirect hops), `maxTotalBytes: 33554432` (decoded body bytes), `deadlineMs: 30000`, and `maxFailuresPerHost: 3`. A request is also capped at 10 seconds and 10 MiB. Set `maxRequests: 0` to disable remote downloads. Skipped downloads produce warnings and keep the existing fallback behavior. The returned model references the written remote asset files by `sourcePath` rather than holding their bytes in memory.
+
 ## Which entry point do I use?
 
 - **`convert`** — the default. Async, worker-backed with composition fallback, and self-contained: it owns and stops its pool unless you supply one.

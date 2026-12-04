@@ -276,7 +276,7 @@ Create a DLA-owned fixture corpus from captured `SectionSpec[]` and known `Recon
    - Exclude `adapterBlocks`, Jetpack emit, editable-html conversion, and PHP header from this core comparison unless DLA hooks are intentionally enabled.
 
 3. Engine plus DLA hooks.
-   - Run `siteToTheme(srcDir, { sections, foundationAggregates, hooks, coverageFloor, fetchImpl })` with captured specs injected through `SiteToThemeOptions.sections`.
+   - Run `siteToTheme(srcDir, { sections, foundationAggregates, hooks, coverageFloor, selfHostRemoteFonts: true })` with captured specs injected through `SiteToThemeOptions.sections`.
    - DLA hooks convert islands to `dla/editable-html`, append/replace Jetpack forms, and then DLA performs post-return plugin/module steps.
    - Compare final DLA-generated theme/page artifacts to DLA-today bytes for the deterministic path. Any allowed difference must be predeclared in the frozen gate.
 

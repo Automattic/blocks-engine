@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\ThemeRootState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeScriptEvidenceAnalyzer;
@@ -232,8 +233,9 @@ final class ThemeToggleConverter implements ElementConverter
             $root = ArrayField::array($operator, 'root');
             if ( ! in_array($root['selector'] ?? null, array('html', ':root'), true)
                 || ($root['attribute'] ?? null) !== ($scriptOwner['rootAttribute'] ?? null)
-                || ! is_string($root['dark_value'] ?? null) || '' === $root['dark_value']
-                || ! is_string($root['light_value'] ?? null) ) {
+                || ! ThemeRootState::allowsAttribute($root['attribute'] ?? null)
+                || ! ThemeRootState::allowsToken($root['dark_value'] ?? null)
+                || ('' !== ($root['light_value'] ?? null) && ! ThemeRootState::allowsToken($root['light_value'] ?? null)) ) {
                 continue;
             }
             $lightOperation = 'class' === $root['attribute']

@@ -27,7 +27,9 @@ add_filter( 'render_block_core/image', static function ( string $content, array 
     $svg = trim( wp_kses( $source['svg'], array_fill_keys( array( 'svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'title', 'desc' ), $attributes ) ) );
     if ( ! str_starts_with( $svg, '<svg' ) ) return $content;
     $figure = new WP_HTML_Tag_Processor( $content );
-    $carriers = $figure->next_tag() ? array_filter( preg_split( '/\s+/', (string) $figure->get_attribute( 'class' ) ), static fn ( string $class ): bool => str_starts_with( $class, 'be-inline-geometry-' ) ) : array();
+    $classes = $figure->next_tag() ? preg_split( '/\s+/', (string) $figure->get_attribute( 'class' ) ) : array();
+    if ( false === $classes ) return $content;
+    $carriers = array_filter( $classes, static fn ( string $class ): bool => str_starts_with( $class, 'be-inline-geometry-' ) );
     if ( array() !== $carriers ) {
         $root = new WP_HTML_Tag_Processor( $svg );
         if ( $root->next_tag() ) {

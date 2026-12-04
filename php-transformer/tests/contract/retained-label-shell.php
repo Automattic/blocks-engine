@@ -91,7 +91,8 @@ function get_queried_object_id(): int { return 1; }
 function is_front_page(): bool { return '/' === $GLOBALS['served']; }
 function get_post_type(int $id): string { return 'page'; }
 function get_page_uri(int $id): string { return trim($GLOBALS['served'], '/'); }
-eval(NavigationAnchorRuntime::retainedLabelSource());
+function safecss_filter_attr(string $value): string { return $value; }
+eval(\Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy::source() . NavigationAnchorRuntime::retainedLabelSource());
 $render = static function (string $markup): string {
     preg_match_all('/<!-- wp:custom\/authored-input (\{.*?\}) -->.*?<label\b.*?<\/label>/s', $markup, $matches, PREG_SET_ORDER);
     $output = '';

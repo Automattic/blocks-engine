@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const fixture = JSON.parse(execFileSync('php', [fileURLToPath(new URL('./background-image-stacking.php', import.meta.url))], { encoding: 'utf8' }));
+const fixture = JSON.parse(execFileSync('php', [fileURLToPath(new URL('./background-image-stacking-fixture.php', import.meta.url))], { encoding: 'utf8' }));
 const browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) });
 try {
     const page = await browser.newPage({ viewport: { width: 600, height: 400 } });

@@ -209,9 +209,8 @@ final class StaticHtmlAssets
     /** @param array<string, mixed> $node */
     private function nodeHasCssMaskImage(array $node): bool
     {
-        return isset($node['_figma_css_mask_image_path'])
-            && is_scalar($node['_figma_css_mask_image_path'])
-            && '' !== (string) $node['_figma_css_mask_image_path'];
+        $path = $node['_figma_css_mask_image_path'] ?? null;
+        return is_string($path) && $this->context->emissionSession->assetRegistry()->isUsedArtifactPath($path);
     }
 
     /**
