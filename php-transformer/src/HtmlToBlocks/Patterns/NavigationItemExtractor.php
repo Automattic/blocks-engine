@@ -320,13 +320,17 @@ final class NavigationItemExtractor
     public function withFlattenedWrapperVisibility(array $blocks, DOMElement $wrapper, ?NavigationPatternContext $navigationContext): array
     {
         // Whether the flattened wrapper's visibility is restated per item is WrapperDecision's (#7471).
-        $className = WrapperDecision::flattenedNavigationWrapper(
+        $decision = WrapperDecision::flattenedNavigationWrapper(
             null !== $navigationContext,
             fn (): bool => $navigationContext->styleResolver()->conditionalStyle()->isDisplayNoneAtEveryViewport($wrapper),
             fn (): array => $navigationContext->styleResolver()->conditionalStyle()->authorDeclaredValuesAtAnyViewport($wrapper, null),
             static fn (string $property, array $values): bool => self::isDistributableWrapperDeclaration($property, $values),
             fn (): string => $navigationContext->recordFlattenedWrapperSubject($wrapper)
-        )['className'];
+        );
+        $className = $decision['className'];
+        if ( '' === $className && null !== $navigationContext && 'undistributable_declaration' === $decision['disposition']->reason ) {
+            $className = $this->restateFlattenedWrapperDisplay($wrapper, $navigationContext);
+        }
         if ( '' === $className ) {
             return $blocks;
         }
@@ -338,6 +342,42 @@ final class NavigationItemExtractor
         unset($block);
 
         return $blocks;
+    }
+
+    /**
+     * A wrapper whose rules also size or paint its box (a mobile drawer's
+     * `display:grid;grid-template-columns:1fr 1fr;margin-top:10px`) cannot
+     * have those rules repeated once per item. Its display still decides
+     * whether its links render at all, so only that is restated on the
+     * items: `none` where the source hides the wrapper, and core's own item
+     * display where it shows it. No other wrapper declaration is copied (#7867).
+     */
+    private function restateFlattenedWrapperDisplay(DOMElement $wrapper, NavigationPatternContext $navigationContext): string
+    {
+        $projection = $navigationContext->sourceTargetProjection();
+        $path = $wrapper->getNodePath() ?? '';
+        if ( null === $projection || '' === $path ) {
+            return '';
+        }
+        $display = $navigationContext->styleResolver()->conditionalStyle()->declaredPresentation($wrapper, 'display');
+        $item = static function (string $value): string {
+            $important = CssValueInspector::isImportant($value) ? '!important' : '';
+            $value = strtolower(trim(preg_replace('/!\s*important\s*$/i', '', $value) ?? $value));
+
+            return ( 'none' === $value ? 'display:none' : 'display:flex' ) . $important;
+        };
+        $marker = 'blocks-engine-navigation-wrapper-display-' . substr(hash('sha256', SourceDom::elementSelector($wrapper) . "\0" . $path), 0, 12);
+        // Outranks core's `.wp-block-navigation .wp-block-navigation-item{display:flex}`.
+        $target = ':root .wp-block-navigation .wp-block-navigation-item.' . $marker;
+        $source = SourceDom::elementSelector($wrapper);
+        if ( '' !== $display->base() ) {
+            $projection->record($source, $target, $item($display->base()));
+        }
+        foreach ( $display->conditional() as $queries => $value ) {
+            $projection->record($source, $target, $item($value), explode('{', (string) $queries));
+        }
+
+        return $marker;
     }
 
     /**
