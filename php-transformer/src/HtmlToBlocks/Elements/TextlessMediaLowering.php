@@ -8,14 +8,16 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\VisualIframeB
 use DOMElement;
 
 /**
- * Lowers a text-less element whose only content is one iframe, image,
- * picture or image-only link into the standalone media block it visually is.
+ * Lowers a text-less element whose only content is one iframe, audio, video,
+ * image, picture or image-only link into the standalone media block it
+ * visually is.
  */
 final class TextlessMediaLowering
 {
     public function __construct(
         private readonly VisualIframeBlockGenerator $visualIframeGenerator,
-        private readonly ParagraphImageUnwrapping $paragraphImages
+        private readonly ParagraphImageUnwrapping $paragraphImages,
+        private readonly MediaLowering $mediaLowering
     ) {
     }
 
@@ -24,9 +26,11 @@ final class TextlessMediaLowering
      * one iframe (or custom iframe element) lowers as the standalone embed it
      * visually is (#4303, #4666). A heading's image, picture or image-only
      * link takes the paragraph image route, keeping the heading's selector
-     * identity the way a text-less paragraph keeps its own. `<br>` line
-     * breaks and whitespace are not text; any other text keeps the heading's
-     * RichText image behavior (#3496).
+     * identity the way a text-less paragraph keeps its own. A sole `<audio>`
+     * or `<video>` lowers to its native block; its own content is the
+     * player's fallback, not the element's text. `<br>` line breaks and
+     * whitespace are not text; any other text keeps the heading's RichText
+     * image behavior (#3496).
      *
      * @param array<int, array<string, mixed>> $fallbacks
      * @return array<string, mixed>|null
@@ -34,11 +38,17 @@ final class TextlessMediaLowering
     public function mediaBlockFromTextlessElement(DOMElement $element, array &$fallbacks): ?array
     {
         $media = $this->soleElementBesideLineBreaks($element);
-        if ( null === $media || '' !== trim($this->textBesideLineBreaks($element)) ) {
+        if ( null === $media ) {
+            return null;
+        }
+        $tagName = strtolower($media->tagName);
+        if ( in_array($tagName, array( 'audio', 'video' ), true) ) {
+            return '' === $this->textBesideLineBreaks($element, $media) ? $this->mediaLowering->fromElement($media) : null;
+        }
+        if ( '' !== $this->textBesideLineBreaks($element) ) {
             return null;
         }
 
-        $tagName = strtolower($media->tagName);
         if ( 'iframe' === $tagName || ( str_contains($tagName, '-') && 1 === preg_match('/(?:^|-)iframe(?:-|$)/', $tagName) ) ) {
             return $this->visualIframeGenerator->convert($media, $fallbacks);
         }
@@ -51,12 +61,12 @@ final class TextlessMediaLowering
         return $this->paragraphImages->unwrappedParagraphImageBlock($element, true);
     }
 
-    /** The element's text content, ignoring `<br>` line breaks and whitespace. */
-    private function textBesideLineBreaks(DOMElement $element): string
+    /** The element's text content, ignoring `<br>` line breaks, whitespace and an excluded child. */
+    private function textBesideLineBreaks(DOMElement $element, ?DOMElement $excluded = null): string
     {
         $text = '';
         foreach ( $element->childNodes as $node ) {
-            if ( $node instanceof DOMElement && 'br' === strtolower($node->tagName) ) {
+            if ( $node === $excluded || ( $node instanceof DOMElement && 'br' === strtolower($node->tagName) ) ) {
                 continue;
             }
             $text .= $node->textContent ?? '';
