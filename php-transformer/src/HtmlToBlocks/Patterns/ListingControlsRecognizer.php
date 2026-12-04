@@ -46,9 +46,10 @@ final class ListingControlsRecognizer
     /**
      * @param list<DOMElement> $cards
      * @param list<float|null> $prices Card prices aligned with `$cards`.
+     * @param array<int, true>|null $ownedPlacements Restrict recognition to these already attributed DOM object IDs.
      * @return array{region: DOMElement, controls: list<array<string,mixed>>, card_facets: list<array<string,string>>}|null
      */
-    public function recognize(DOMElement $listing, array $cards, array $prices): ?array
+    public function recognize(DOMElement $listing, array $cards, array $prices, ?array $ownedPlacements = null): ?array
     {
         if (++$this->attempts > 32 || count($cards) > 256) return null;
         if ( $this->containsChrome($listing) ) {
@@ -91,6 +92,10 @@ final class ListingControlsRecognizer
         array_push($controls, ...$this->priceRange($scope, $listing, $prices));
 
         array_push($controls, ...$this->resultCounts($scope, $listing, count($cards)));
+
+        if ( null !== $ownedPlacements ) {
+            $controls = array_values(array_filter($controls, static fn (array $control): bool => isset($ownedPlacements[spl_object_id($control['element'])])));
+        }
 
         // Document order is not ownership: responsive copies can precede the
         // controls beside the grid. Compare their common ancestors instead.
