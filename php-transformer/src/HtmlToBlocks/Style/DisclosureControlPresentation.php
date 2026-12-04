@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use DOMElement;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgMaterializer;
@@ -269,6 +270,7 @@ final class DisclosureControlPresentation
         }
         $icon = array();
         $iconSource = null;
+        $summaryHasMarker = null;
         if ( $isAccordionToggle ) {
             $icon = $this->accordionIcon($control);
             $iconSource = isset($icon['svg']) ? $control : null;
@@ -276,7 +278,16 @@ final class DisclosureControlPresentation
                 $icon = $this->accordionIcon($row);
                 $iconSource = isset($icon['svg']) ? $row : null;
             }
-            $css = $this->accordionToggleBoxCss($control, $row, $iconSource, $css);
+            $summaryDeclarations = 'summary' === strtolower($control->tagName) ? $this->styles->resolvedPresentationDeclarations($control) : null;
+            if ( null !== $summaryDeclarations ) {
+                $display = CssValueInspector::declared($summaryDeclarations, 'display');
+                // The presentation allow-list omits list styles and box sizing.
+                $authorBox = $this->styles->authorViewport->reference($control, array('list-style', 'list-style-type', 'box-sizing'));
+                $authorBox = $this->styles->resolvedPresentationDeclarations($control, $authorBox);
+                $summaryHasMarker = self::isSummaryListItem($display) && self::summaryHasListMarker($authorBox);
+                $summaryDeclarations += $authorBox;
+            }
+            $css = $this->accordionToggleBoxCss($control, $row, $iconSource, $css, $summaryDeclarations);
         }
         // The carrier is label content, not a second disclosure box. In
         // particular, copying summary's UA list-item display creates a second
@@ -307,7 +318,8 @@ final class DisclosureControlPresentation
             return array('className' => '', 'iconSvg' => '');
         }
 
-        $marker = $prefix . substr(hash('sha256', $css . '|' . $carrierCss . '|' . serialize($conditionalDisplay) . '|' . serialize($conditionalPresentation) . '|' . $titleCss . '|' . serialize($icon)), 0, 12);
+        $summaryKey = null === $summaryHasMarker ? '' : ( $summaryHasMarker ? '|summary-with-marker' : '|summary-without-marker' );
+        $marker = $prefix . substr(hash('sha256', $css . '|' . $carrierCss . '|' . serialize($conditionalDisplay) . '|' . serialize($conditionalPresentation) . '|' . $titleCss . '|' . serialize($icon) . $summaryKey), 0, 12);
         if ( '' !== $css ) {
             if ( str_starts_with($prefix, 'blocks-engine-accordion-toggle-') ) {
                 $this->support->registerAccordionTogglePresentation($marker, $css);
@@ -333,8 +345,8 @@ final class DisclosureControlPresentation
         if ( array() !== $icon ) {
             $this->support->registerAccordionIconPresentation($marker, array_diff_key($icon, array('svg' => true)));
         }
-        if ( $isAccordionToggle && 'summary' === strtolower($control->tagName) ) {
-            $this->support->registerAccordionNativeSummaryPresentation($marker);
+        if ( null !== $summaryHasMarker ) {
+            $this->support->registerAccordionSummaryPresentation($marker, $summaryHasMarker, array() !== $icon);
         }
 
         return array('className' => $marker, 'iconSvg' => $icon['svg'] ?? '');
@@ -346,21 +358,23 @@ final class DisclosureControlPresentation
      * Core lays the toggle out as a flex row (title, then icon) and pads it
      * through the destination theme's `spacing-20` preset. The source header's
      * own padding is therefore always stated — `0` when the source has none —
-     * so row height never depends on the destination spacing scale. Native
-     * summaries recover their list-item marker; other controls keep core's flex
-     * row so the icon stays beside the title. With a carried source icon, the gap and cross-axis
-     * alignment ride on the toggle so the icon sits at the row's inline end
-     * after the same gap, and the label wraps where it did in the source.
+     * so row height never depends on the destination spacing scale. A summary
+     * keeps its authored layout; only a list-item summary needs block flow on
+     * the button (with any visible marker recovered on the title separately).
+     * Other controls keep core's flex row and the carried icon's gap/alignment.
+     *
+     * @param array<string, string>|null $summaryDeclarations
      */
-    private function accordionToggleBoxCss(DOMElement $control, ?DOMElement $row, ?DOMElement $iconSource, string $css): string
+    private function accordionToggleBoxCss(DOMElement $control, ?DOMElement $row, ?DOMElement $iconSource, string $css, ?array $summaryDeclarations): string
     {
         $carried = SourceDeclarations::parse($css);
-        if ( 'summary' === strtolower($control->tagName) ) {
-            // A button cannot be a list item, so the toggle is a plain block
-            // and its title carries the summary's native marker.
-            unset($carried['list-style-position'], $carried['list-style-type']);
-            $carried['display'] = 'block';
+        if ( null !== $summaryDeclarations ) {
+            unset($carried['list-style'], $carried['list-style-position'], $carried['list-style-type'], $carried['list-style-image']);
+            if ( self::isSummaryListItem(CssValueInspector::declared($summaryDeclarations, 'display')) ) {
+                $carried['display'] = 'block';
+            }
             $carried['text-align'] = $carried['text-align'] ?? 'start';
+            $carried += array_intersect_key($summaryDeclarations, array_flip(array('box-sizing', 'gap', 'row-gap', 'column-gap')));
         } else {
             unset($carried['display']);
         }
@@ -379,10 +393,48 @@ final class DisclosureControlPresentation
         $isCoreToggle = in_array('wp-block-accordion-heading__toggle', preg_split('/\s+/', $control->getAttribute('class')) ?: array(), true);
         $box = $hasPadding || $isCoreToggle ? array() : array('padding' => '0');
         if ( $iconSource instanceof DOMElement ) {
-            $box = array_merge($box, $this->accordionIconRowLayout($iconSource));
+            $iconLayout = $this->accordionIconRowLayout($iconSource);
+            if ( null !== $summaryDeclarations && isset($carried['gap']) ) {
+                unset($iconLayout['column-gap']);
+            }
+            $box = array_merge($box, $iconLayout);
         }
 
         return $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge($box, $carried));
+    }
+
+    private static function isSummaryListItem(string $display): bool
+    {
+        return '' === $display || in_array('list-item', SourceDom::tokens($display), true);
+    }
+
+    /** @param array<string, string> $declarations Resolved author cascade, weakest first. */
+    private static function summaryHasListMarker(array $declarations): bool
+    {
+        $type = '';
+        foreach ( $declarations as $property => $value ) {
+            if ( 'list-style-type' === $property ) {
+                $type = CssValueInspector::declared($declarations, $property);
+            } elseif ( 'list-style' === $property ) {
+                // A shorthand resets the type even if it only sets the position
+                // or image. A lone `none` sets both type and image to none.
+                $type = '';
+                $none = false;
+                foreach ( CssValueSplitter::splitTopLevelWhitespace(CssValueInspector::withoutImportant($value)) as $part ) {
+                    $part = strtolower($part);
+                    if ( 'none' === $part ) {
+                        $none = true;
+                    } elseif ( ! in_array($part, array('inside', 'outside'), true) && ! str_starts_with($part, 'url(') && ! str_contains($part, 'gradient(') ) {
+                        $type = $part;
+                    }
+                }
+                if ( '' === $type && $none ) {
+                    $type = 'none';
+                }
+            }
+        }
+
+        return 'none' !== $type;
     }
 
     /**

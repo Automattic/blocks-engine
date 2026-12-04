@@ -344,12 +344,12 @@ final class GeneratedSupportStylesheetState
         $this->accordionTogglePresentation[$className] = $declarations;
     }
 
-    /** @var array<string, bool> */
-    private array $accordionNativeSummaries = array();
+    /** @var array<string, array{hasMarker: bool, hasIcon: bool}> */
+    private array $accordionSummaries = array();
 
-    public function registerAccordionNativeSummaryPresentation(string $className): void
+    public function registerAccordionSummaryPresentation(string $className, bool $hasMarker, bool $hasIcon): void
     {
-        $this->accordionNativeSummaries[$className] = true;
+        $this->accordionSummaries[$className] = array('hasMarker' => $hasMarker, 'hasIcon' => $hasIcon);
     }
 
     public function registerAccordionTitlePresentation(string $className, string $declarations): void
@@ -589,13 +589,18 @@ final class GeneratedSupportStylesheetState
                 $parts[] = '.wp-block-accordion-heading.' . $className . '>.wp-block-accordion-heading__toggle>.wp-block-accordion-heading__toggle-title{' . $declarations . '}';
             }
         }
-        foreach ($this->accordionNativeSummaries as $className => $_native) {
+        foreach ($this->accordionSummaries as $className => $summary) {
+            if (!str_contains($serializedBlocks, $className)) continue;
             $heading = '.wp-block-accordion-heading.' . $className;
-            // Core heading lacks margin support; keep its valid save shape and
-            // neutralize only the wrapper introduced for a native summary.
+            // The synthesized heading must not add margins to any summary.
             $parts[] = $heading . '{margin:0}';
             $toggle = $heading . '>.wp-block-accordion-heading__toggle';
-            $parts[] = $toggle . '>.wp-block-accordion-heading__toggle-icon{display:none}';
+            if (!$summary['hasIcon']) {
+                $parts[] = $toggle . '>.wp-block-accordion-heading__toggle-icon{display:none}';
+            }
+            if (!$summary['hasMarker']) continue;
+            // This is a compatibility marker for a source that actually drew
+            // one, not part of the summary's carried author declarations.
             $title = $toggle . '>.wp-block-accordion-heading__toggle-title';
             $parts[] = $title . '{display:list-item;list-style:inside disclosure-closed}';
             $parts[] = $toggle . '[aria-expanded="true"]>.wp-block-accordion-heading__toggle-title{list-style-type:disclosure-open}';
