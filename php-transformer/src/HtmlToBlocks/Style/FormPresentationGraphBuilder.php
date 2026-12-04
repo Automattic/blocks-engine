@@ -44,6 +44,9 @@ final class FormPresentationGraphBuilder
     /** Longer source selectors are recorded as a token-boundary prefix plus `selector_sha256` of the full selector. */
     private const MAX_PROVENANCE_SELECTOR_BYTES = 1024;
     private const MAX_DIAGNOSTICS = 32;
+    /** Containers, plus each field's row, frames and submit. */
+    private const MAX_TARGETS = self::MAX_CONTROLS * 4;
+    private const MAX_TARGET_CLASSES = 16;
     /**
      * The inherited text properties a label or button caption reads from its
      * text carrier when it declares none itself, including the caption's case.
@@ -813,6 +816,7 @@ final class FormPresentationGraphBuilder
         }
 
         $controlRows = $this->controlRows($form, $analysis['rules'], $customPropertyAnalysis['rules'], $variants);
+        $targetMap = $this->targetMap($form, $analysis['rules'], $customPropertyAnalysis['rules']);
         $diagnostics = array_values(array_unique(array_merge($this->diagnostics, $this->stylesheetDiagnostics())));
         // Unsupported selectors can fill the diagnostic budget before the
         // actual bound that made this graph unsafe to publish. Keep that cause
@@ -838,6 +842,7 @@ final class FormPresentationGraphBuilder
             $graph += array('visual_parts' => $visualParts, 'visual_groups' => $visualGroups, 'control_containers' => $controlContainers, 'group_captions' => $captures);
             $graph['control_rows'] = $controlRows;
         }
+        $graph['target_map'] = $targetMap;
         self::assertValid($graph);
         return $graph;
     }
@@ -851,9 +856,12 @@ final class FormPresentationGraphBuilder
         $v2 = $v3 || 'generic/computed-form-presentation/v2' === $version;
         $expectedKeys = $v2 ? array( 'schema', 'basis', 'truncated', 'limits', 'controls', 'visual_parts', 'visual_groups', 'control_containers', 'group_captions', 'variants', 'diagnostics' ) : array( 'schema', 'basis', 'truncated', 'limits', 'controls', 'variants', 'diagnostics' );
         if ($v3) $expectedKeys[] = 'control_rows';
+        // The provider-neutral target map is an optional member of every version.
+        $expectedKeys[] = 'target_map';
         if ( (! $v1 && ! $v2) || 'source_css_cascade' !== ($graph['basis'] ?? null) || ! is_bool($graph['truncated'] ?? null) || ! is_array($graph['limits'] ?? null) || array_diff(array_keys($graph['limits']), array( 'controls', 'rules_per_role' )) || self::MAX_CONTROLS !== ($graph['limits']['controls'] ?? null) || self::MAX_RULES_PER_ROLE !== ($graph['limits']['rules_per_role'] ?? null) || ! is_array($graph['controls'] ?? null) || ! array_is_list($graph['controls']) || count($graph['controls']) > self::MAX_CONTROLS || ($v2 && (! is_array($graph['visual_parts'] ?? null) || ! array_is_list($graph['visual_parts']) || count($graph['visual_parts']) > self::MAX_VISUAL_PARTS || ! is_array($graph['visual_groups'] ?? null) || ! array_is_list($graph['visual_groups']) || count($graph['visual_groups']) > self::MAX_VISUAL_PARTS || ! is_array($graph['control_containers'] ?? null) || ! array_is_list($graph['control_containers']) || count($graph['control_containers']) > self::MAX_CONTROLS || ! is_array($graph['group_captions'] ?? null) || ! array_is_list($graph['group_captions']) || count($graph['group_captions']) > self::MAX_CONTROLS)) || ! is_array($graph['variants'] ?? null) || ! array_is_list($graph['variants']) || count($graph['variants']) > self::MAX_VARIANTS || ! is_array($graph['diagnostics'] ?? null) || ! array_is_list($graph['diagnostics']) || count(array_unique($graph['diagnostics'], SORT_REGULAR)) !== count($graph['diagnostics']) || count($graph['diagnostics']) > self::MAX_DIAGNOSTICS || array_filter($graph['diagnostics'], static fn (mixed $diagnostic): bool => ! is_string($diagnostic) || '' === trim($diagnostic) || strlen($diagnostic) > 1100) || array_diff(array_keys($graph), $expectedKeys) ) {
             throw new InvalidArgumentException('Form presentation graph envelope is invalid.');
         }
+        if ( array_key_exists('target_map', $graph) ) self::assertTargetMap($graph['target_map']);
         $rowOwners = $v3 ? self::assertControlRows($graph['control_rows'] ?? null) : array();
         $containerIndexes = array();
         foreach ( $v2 ? $graph['control_containers'] : array() as $container ) {
@@ -921,6 +929,81 @@ final class FormPresentationGraphBuilder
         }
         if (array_diff_key($rowOwners, $rowLayouts)) throw new InvalidArgumentException('Form control row has no layout evidence.');
         foreach ( $containerIndexes as $index => $hasBaseStyles ) if (! $hasBaseStyles && ! isset($containerVariants[$index])) throw new InvalidArgumentException('Form presentation conditional control container has no variants.');
+    }
+
+    /**
+     * Each structural target of the form ({@see FormTargetMapBuilder}) with
+     * the source classes and the element's own matched source cascade: base
+     * styles in the shared vocabulary and conditional variants. Targets keep
+     * the builder's order: containers, then each field's row, frames and submit.
+     *
+     * @return array{schema: string, targets: list<array<string, mixed>>}
+     */
+    private function targetMap(DOMElement $form, array $rules, array $customRules): array
+    {
+        $semantic = $this->controlElements ?? FormControlClassifier::controlElements($form, $this->additionalControls);
+        $exclusiveAncestors = (new FormControlTopologyBuilder())->exclusiveWrapperAncestors($form, $semantic);
+        $properties = array_flip(self::PROPERTIES);
+        $targets = array();
+        foreach ( (new FormTargetMapBuilder())->targets($form, $semantic, $this->controls($form), $exclusiveAncestors, self::MAX_CONTROLS) as $target ) {
+            if ( count($targets) >= self::MAX_TARGETS ) {
+                $this->truncated = true;
+                $this->diagnostics[] = 'target_limit';
+                break;
+            }
+            $element = $target['element'];
+            $matched = $this->matched($element, $rules);
+            $base = array_intersect_key($matched['base'], $properties);
+            $entry = array( 'role' => $target['role'] ) + array_intersect_key($target, array( 'index' => true, 'fields' => true )) + array(
+                'tag' => strtolower($element->tagName),
+                'classes' => SourceDom::boundedClassTokens(SourceDom::attr($element, 'class'), self::MAX_TARGET_CLASSES),
+                'styles' => $this->styles($base, $element, null, $customRules, true),
+                'provenance' => $this->provenance($base, null),
+                'variants' => array(),
+            );
+            foreach ( $this->effectiveConditional($matched['conditional'], $matched['base']) as $encoded => $facts ) {
+                $facts = array_intersect_key($facts, $properties);
+                $condition = json_decode($encoded, true);
+                $patch = $this->styles($facts, $element, $condition, $customRules);
+                if ( array() === $patch ) continue;
+                if ( count($entry['variants']) >= self::MAX_RULES_PER_ROLE ) {
+                    $this->truncated = true;
+                    $this->diagnostics[] = 'target_variant_limit';
+                    break;
+                }
+                $entry['variants'][] = array( 'condition' => $condition, 'styles' => $patch, 'provenance' => $this->provenance($facts, $condition) );
+            }
+            $targets[] = $entry;
+        }
+        return array( 'schema' => 'generic/form-target-map/v1', 'targets' => $targets );
+    }
+
+    private static function assertTargetMap(mixed $map): void
+    {
+        if ( ! is_array($map) || array_diff(array_keys($map), array( 'schema', 'targets' )) || 'generic/form-target-map/v1' !== ($map['schema'] ?? null) || ! is_array($map['targets'] ?? null) || ! array_is_list($map['targets']) || count($map['targets']) > self::MAX_TARGETS ) throw new InvalidArgumentException('Form target map envelope is invalid.');
+        $owned = array();
+        foreach ( $map['targets'] as $target ) {
+            $container = is_array($target) && 'container' === ($target['role'] ?? null);
+            $keys = array( 'role', $container ? 'fields' : 'index', 'tag', 'classes', 'styles', 'provenance', 'variants' );
+            if ( ! is_array($target) || array_diff(array_keys($target), $keys) || array_diff($keys, array_keys($target)) || ! in_array($target['role'], FormTargetMapBuilder::ROLES, true)
+                || ! is_string($target['tag']) || 1 !== preg_match('/^[a-z][a-z0-9-]{0,31}$/D', $target['tag'])
+                || ! is_array($target['classes']) || ! array_is_list($target['classes']) || count($target['classes']) > self::MAX_TARGET_CLASSES || array_filter($target['classes'], static fn (mixed $token): bool => ! is_string($token) || ! SourceDom::isBoundedClassToken($token))
+                || ! is_array($target['styles']) || ! is_array($target['provenance']) || ! is_array($target['variants']) || ! array_is_list($target['variants']) || count($target['variants']) > self::MAX_RULES_PER_ROLE ) throw new InvalidArgumentException('Form target is invalid.');
+            $fields = $container ? $target['fields'] : array( $target['index'] );
+            if ( ! is_array($fields) || ! array_is_list($fields) || count($fields) > self::MAX_CONTROLS || count(array_unique($fields, SORT_REGULAR)) !== count($fields) || array_filter($fields, static fn (mixed $index): bool => ! is_int($index) || $index < 0 || $index >= self::MAX_CONTROLS) ) throw new InvalidArgumentException('Form target fields are invalid.');
+            // A field has one row and one submit; it may sit in several frames.
+            if ( in_array($target['role'], array( 'row', 'submit' ), true) ) {
+                if ( isset($owned[$target['role']][$target['index']]) ) throw new InvalidArgumentException('Form target role is duplicated for its field.');
+                $owned[$target['role']][$target['index']] = true;
+            }
+            self::assertStyles($target['styles']);
+            self::assertProvenance($target['provenance'], $target['styles'], null);
+            foreach ( $target['variants'] as $variant ) {
+                if ( ! is_array($variant) || array_diff(array_keys($variant), array( 'condition', 'styles', 'provenance' )) || ! is_array($variant['condition'] ?? null) || ! self::validCondition($variant['condition']) || ! is_array($variant['styles'] ?? null) || array() === $variant['styles'] || ! is_array($variant['provenance'] ?? null) ) throw new InvalidArgumentException('Form target variant is invalid.');
+                self::assertStyles($variant['styles']);
+                self::assertProvenance($variant['provenance'], $variant['styles'], $variant['condition']);
+            }
+        }
     }
 
     private static function assertRole(mixed $role, ?array $condition, bool $allowEmpty = false): void
