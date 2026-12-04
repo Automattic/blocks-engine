@@ -162,10 +162,11 @@ final class PresetBlockBinding
             if (null !== $blockSlug) {
                 // A block-only token names this literal where it stands: the
                 // inline declaration keeps its cascade slot, so state, media
-                // and class rules resolve exactly as before. A literal an
-                // author class on this block declares is that class's value,
-                // not block-only evidence, and stays as authored.
-                if ($this->classDeclaresColor($property, $tokens)) continue;
+                // and class rules resolve exactly as before. An author class
+                // declaring text color does not disqualify a literal proven
+                // by inlinePreset() to be serialized on the same element.
+                // Keep class-painted backgrounds under stylesheet ownership.
+                if ('background' === $key && $this->classDeclaresColor($property, $tokens)) continue;
                 if ($this->cascade->safe($property, $tokens, array(), true, false, $reason, true) && $this->values->inlinePreset($style->color, $key, 'color', $blockSlug, $d->declarations, $property, $literal)) ++$d->bound;
                 else $this->tally->refuse($reason ?? 'inconsistent_source');
                 continue;
