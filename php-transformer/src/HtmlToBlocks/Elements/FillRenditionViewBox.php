@@ -12,8 +12,8 @@ use DOMElement;
 /**
  * Keeps a captured `fill` rendition at its source scale at every width.
  *
- * A media host that declares a centered `fill` display of an original of known
- * size (`data-image-info` `imageData.width`/`height`) serves, at each width, a
+ * A background media host that declares a centered `fill` display of an
+ * original of known size (`data-image-info` `imageData.width`/`height`) serves, at each width, a
  * fresh cover crop of that original sized to its box. The capture keeps only
  * the crop served at its own viewport: a centered cut of the original that
  * keeps the original's full width or full height. Covering a box of another
@@ -78,7 +78,13 @@ final class FillRenditionViewBox
             return null;
         }
         $data = $info['imageData'];
-        $mode = $info['displayMode'] ?? $data['displayMode'] ?? null;
+        // Only background media states its display on the host itself: a
+        // `fill` there covers a container whose height follows its content
+        // and viewport, so the box leaves the captured aspect between widths.
+        // An image component (`displayMode` only inside `imageData`) is sized
+        // to its rendition's aspect; restoring the frame there only resamples
+        // the same crop and moves its edges by sub-pixel amounts.
+        $mode = $info['displayMode'] ?? null;
         $width = $data['width'] ?? null;
         $height = $data['height'] ?? null;
         if ('fill' !== $mode || ! is_numeric($width) || ! is_numeric($height) || (float) $width <= 0 || (float) $height <= 0) {

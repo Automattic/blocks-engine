@@ -54,13 +54,16 @@ frvb_assert(
     'a centered fill rendition must regain the original frame: ' . var_export($viewBox($out), true)
 );
 
-// Fit display, an off-center focal point, a crop, or an image that does not
-// cover its box leave the image a plain cover crop.
+// Fit display, an off-center focal point, a crop, an image component, or an
+// image that does not cover its box leave the image a plain cover crop.
 $withData = static fn (array $data): array => array_replace($fill, array('imageData' => array_replace($fill['imageData'], $data)));
 foreach (array(
     'fit display' => $page(array_replace($withData(array('displayMode' => 'fit')), array('displayMode' => 'fit'))),
     'off-center focus' => $page($withData(array('focalPoint' => array('x' => 20, 'y' => 50)))),
     'crop' => $page($withData(array('crop' => array('x' => 0, 'y' => 0, 'width' => 900, 'height' => 600)))),
+    // An image component states its fill only inside imageData and keeps its
+    // rendition's aspect: the frame would only resample the same crop.
+    'image component' => $page(array('alignType' => 'center', 'containerId' => 'img', 'imageData' => $fill['imageData'])),
     'contain' => $page($fill, 'object-fit: contain;width: 100%;height: 100%'),
     'not full box' => $page($fill, 'object-fit: cover;width: 50%;height: 100%'),
 ) as $case => $html) {
