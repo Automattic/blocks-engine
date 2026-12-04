@@ -121,6 +121,7 @@ function child_php_command(string $root): array
         'opcache.file_cache' => $cache,
         'opcache.validate_timestamps' => '1',
         'opcache.revalidate_freq' => '0',
+        'opcache.jit' => 'disable',
     ) as $setting => $value ) {
         array_push($command, '-d', $setting . '=' . $value);
     }
@@ -136,7 +137,8 @@ function child_php_command(string $root): array
  * it preloads stay out of each child's heap, and a vendor class, support file
  * or test script compiled by one child is reused by the next. Unlike opcache
  * in a process per script, this maps one shared memory segment per job.
- * Timestamps are revalidated on every load, as for the file cache.
+ * Timestamps are revalidated on every load, as for the file cache. JIT stays
+ * off: CI images enable it by default, and it crashed PHP 8.3 test processes.
  *
  * @param list<string> $php
  * @return list<string>
@@ -152,6 +154,7 @@ function worker_php_command(array $php): array
         'opcache.revalidate_freq' => '0',
         'opcache.memory_consumption' => '256',
         'opcache.interned_strings_buffer' => '32',
+        'opcache.jit' => 'disable',
     ) as $setting => $value ) {
         array_push($php, '-d', $setting . '=' . $value);
     }
