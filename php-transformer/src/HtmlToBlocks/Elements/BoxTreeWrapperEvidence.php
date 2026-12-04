@@ -201,39 +201,6 @@ final class BoxTreeWrapperEvidence
         return null !== $height && $height > 0 ? 'min_height' : 'other';
     }
 
-    /** A text-only paragraph can give its text to its list item if it owns no box or styling of its own. */
-    public function isNeutralListItemParagraph(DOMElement $item, DOMElement $paragraph): bool
-    {
-        $itemNode = $this->node($item);
-        $paragraphNode = $this->node($paragraph);
-        if (null === $itemNode || null === $paragraphNode) return false;
-        foreach ($this->viewports as $viewport) {
-            $parent = self::observation($itemNode, $viewport);
-            $child = self::observation($paragraphNode, $viewport);
-            if (null === $parent || null === $child || $child['border_box']['width'] <= 0 || $child['border_box']['height'] <= 0
-                || ! self::sameBox($parent['border_box'], $child['border_box'])
-                || ! empty($paragraphNode['viewports'][$viewport]['pseudo'])) return false;
-            $styles = $child['used_styles'];
-            $parentStyles = $parent['used_styles'];
-            if ('list-item' !== self::style($parentStyles, 'display') || 'outside' !== self::style($parentStyles, 'list-style-position')
-                || 'block' !== self::style($styles, 'display')
-                || 'static' !== self::style($styles, 'position') || 'none' !== self::style($styles, 'float')
-                || 'none' !== self::style($styles, 'clear') || 'normal' !== self::style($styles, 'mix-blend-mode')
-                || 'auto' !== self::style($styles, 'isolation') || null !== self::paintReason($styles)) return false;
-            foreach (array('margin', 'padding') as $spacing) {
-                foreach (array('top', 'right', 'bottom', 'left') as $side) {
-                    if (! self::zeroLength(self::style($styles, $spacing . '-' . $side))) return false;
-                }
-            }
-            // Keep any distinct text, interaction or compositing properties unmerged.
-            unset($styles['display'], $parentStyles['display']);
-            ksort($styles);
-            ksort($parentStyles);
-            if ($styles !== $parentStyles) return false;
-        }
-        return true;
-    }
-
     /**
      * Inset restatement expands a paint-free, geometry-free child border box
      * by exactly the wrapper padding. Its content stays at the same coordinates.

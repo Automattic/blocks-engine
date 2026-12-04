@@ -15,10 +15,8 @@ use DOMElement;
 final class ListStructure
 {
 
-    /** @param (Closure(DOMElement, DOMElement): bool)|null $isNeutralItemParagraph */
     public function __construct(
-        private readonly SourceElementClassifier $sourceElementClassifier,
-        private readonly ?Closure $isNeutralItemParagraph = null
+        private readonly SourceElementClassifier $sourceElementClassifier
     ) {
     }
 
@@ -128,9 +126,6 @@ final class ListStructure
 
             // A paragraph the capture proves renders as its list item's own
             // text is the item's content, not structure inside it.
-            if ( null !== $this->neutralItemParagraph($child) ) {
-                continue;
-            }
             $content = $child->cloneNode(true);
             if ( ! $content instanceof DOMElement ) {
                 continue;
@@ -153,22 +148,6 @@ final class ListStructure
         }
 
         return false;
-    }
-
-    public function neutralItemParagraph(DOMElement $item): ?DOMElement
-    {
-        $paragraph = $item->firstElementChild;
-        if ( 'li' !== strtolower($item->tagName) || 1 !== $item->childElementCount || ! $paragraph instanceof DOMElement
-            || 'p' !== strtolower($paragraph->tagName) || $paragraph->hasAttributes()
-            || 0 !== $paragraph->childElementCount || '' === trim($paragraph->textContent) ) {
-            return null;
-        }
-        foreach ( $item->childNodes as $node ) {
-            if ( $node !== $paragraph && (XML_TEXT_NODE !== $node->nodeType || '' !== trim($node->textContent)) ) {
-                return null;
-            }
-        }
-        return null !== $this->isNeutralItemParagraph && ($this->isNeutralItemParagraph)($item, $paragraph) ? $paragraph : null;
     }
 
     public function isStructuralListItem(DOMElement $item): bool

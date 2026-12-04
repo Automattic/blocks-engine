@@ -333,6 +333,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     )
     {
         $this->sourceElementClassifier = new SourceElementClassifier();
+        $listStructure = new ListStructure($this->sourceElementClassifier);
         $commercePattern = $this->createCommercePattern();
         $this->sourceElementDescription = new SourceElementDescription($this->sourceElementClassifier, $commercePattern);
         $this->session = new HtmlTransformerSession($this->runtime, $this->sourceElementDescription);
@@ -446,12 +447,6 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         );
         $pseudoFormAnalyzer = new PseudoFormAnalyzer($formControlMetadataBuilder);
         $this->runtimeIslands = new RuntimeIslandAnalyzer($this->session, $this->sourceElementClassifier, $pseudoFormAnalyzer);
-        $listStructure = new ListStructure(
-            $this->sourceElementClassifier,
-            fn (DOMElement $item, DOMElement $paragraph): bool => $this->session->boxTreeWrapperEvidence()->isNeutralListItemParagraph($item, $paragraph)
-                && ! $this->runtimeIslands->isRuntimeDomTarget($paragraph)
-                && $this->session->authorStyleAnalysis()->hasOnlyNeutralListParagraphRules($paragraph)
-        );
         $this->generatedComponents = new Elements\GeneratedComponentLowering($this->session, $this->runtimeIslands, $this, $this);
         $this->renderNeutral = new Elements\RenderNeutralElements($this->session, $this->sourceElementClassifier, $this->sourceElementDescription, $this->runtimeIslands, $this->emptyElementFootprint);
         $styledClassBoundaries = new Support\StyledSourceClassBoundary($this->session);
@@ -1946,6 +1941,25 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     }
 
     /**
+     * The Group that survives an interaction host's fold, carrying the host's
+     * named source hooks with their existing values.
+     *
+     * @param array<string, mixed> $block
+     * @return array<string, mixed>
+     */
+    private function withInteractionHooks(DOMElement $host, array $block): array
+    {
+        $hooks = \Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute::interactionAttributes($host) ?? array();
+        $attrs = $block['attrs'];
+        $carried = $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] ?? array();
+        if (array_diff_key($hooks, $carried) === array()) {
+            return $block;
+        }
+        $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] = $carried + $hooks;
+        return $this->blockFactory->rebuild($block, $attrs);
+    }
+
+    /**
      * @param array<int, array<string, mixed>> $fallbacks
      * @return array<string, mixed>|null
      */
@@ -1957,9 +1971,22 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             return $this->chromeJournal->convert($element, $fallbacks, fn (array &$fallbacks): ?array => $this->convertElement($element, $fallbacks, $captureUnsupported));
         }
         $interactionHost = $element->hasAttribute(CaptureEvidence::INTERACTION_HOST);
-        $hookChild = $interactionHost ? null : $this->boxlessWrapperHookChild($element);
+        $hookChild = $this->boxlessWrapperHookChild($element);
         if ( null !== $hookChild ) {
-            return $this->convertElement($hookChild, $fallbacks, $captureUnsupported);
+            $child = $this->convertElement($hookChild, $fallbacks, $captureUnsupported);
+            if ( ! $interactionHost ) {
+                return $child;
+            }
+            // A boxless interaction host folds onto its sole child's Group,
+            // which carries the host's named hooks (capture-evidence
+            // contract). A child without a Group root keeps the host Group,
+            // the only block that can carry them.
+            if ( 'core/group' === ($child['blockName'] ?? null) ) {
+                return $this->withInteractionHooks($element, $child);
+            }
+            $block = $this->createBlock('core/group', $this->styleResolver->presentationAttributes($element), null === $child ? array() : array( $child ), $element);
+            $block['_native_custom_wrapper_hook'] = true;
+            return $block;
         }
         $tagName = strtolower($element->tagName);
 
@@ -1991,13 +2018,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             // A folded flow wrapper can return its child's Group directly,
             // bypassing materialization of the source host itself.
             if ($interactionHost && 'core/group' === ($block['blockName'] ?? null)) {
-                $hooks = \Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute::interactionAttributes($element) ?? array();
-                $attrs = $block['attrs'];
-                $carried = $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] ?? array();
-                if (array_diff_key($hooks, $carried) !== array()) {
-                    $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] = $carried + $hooks;
-                    $block = $this->blockFactory->rebuild($block, $attrs);
-                }
+                $block = $this->withInteractionHooks($element, $block);
             }
             return $block;
         }

@@ -43,6 +43,18 @@ $assert(1 === substr_count($group, '<!-- wp:group') && str_contains($group, '"bl
     && !str_contains($group, 'data-unlisted') && str_contains($legacyGroup, '"data-interact-key":"card"'),
     'The surviving Group carries only existing, named source hooks.');
 
+$boxlessHost = static fn (string $key, string $inner): string => '<interact-element data-interact-key="' . $key . '" '
+    . CaptureEvidence::INTERACTION_HOST . '="data-interact-key"><div id="comp-' . $key . '" class="rich">' . $inner . '</div></interact-element>';
+$folded = (new ArtifactCompiler())->compile(array(
+    'entrypoint' => 'index.html',
+    'files' => array('index.html' => '<!doctype html><html><head><style>interact-element{display:contents}.rich{color:#123456}</style></head>'
+        . '<body><main><section style="display:grid">' . $boxlessHost('a', '<h2>Title</h2>') . $boxlessHost('b', '<p>Copy</p>')
+        . $boxlessHost('c', '<p>More <strong>copy</strong></p>') . '</section></main></body></html>'),
+))->toArray()['serialized_blocks'];
+$assert(4 === substr_count($folded, '<!-- wp:group') && !str_contains($folded, 'source-interact-element')
+    && str_contains($folded, '{"anchor":"comp-b","className":"rich blocks-engine-editor-anchor-comp-b","metadata":{"blocksEngineRuntimeAttributes":{"data-interact-key":"b"}}}'),
+    'A boxless interaction host folds onto its sole child Group, which carries the named hooks.');
+
 $inline = $blocks('<p>Hello <span ' . CaptureEvidence::VIEWPORT_ENTRANCE . '="{&quot;customProperties&quot;:[&quot;--Reveal&quot;]}"'
     . ' style="--Reveal:2px;--reveal:4px;--unused:3px">Title</span></p>');
 $legacyInline = $blocks('<p>Hello <span ' . CaptureEvidence::VIEWPORT_ENTRANCE . '="{}" style="--motion-reveal:2px">Title</span></p>');
