@@ -12,8 +12,10 @@
 // enqueue source JS in this slice. The reveal neutralizer exists because the
 // source reveal JS is absent.
 //
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { basename, posix, sep } from 'node:path';
+import { localReference, safeAssetName, sourceFile } from './asset-paths.js';
+import { localImage } from './asset-types.js';
 import { buildAdminBarAccommodationCss } from './admin-bar-accommodation.js';
 import { flatCssRules } from './flat-css-rules.js';
 import { buildRevealNeutralizerCss } from './reveal-neutralizer.js';
@@ -81,7 +83,6 @@ const GOOGLE_IMPORT_RE = /@import\s+url\(\s*['"]?https:\/\/fonts\.googleapis\.co
  * the font pipeline (google-fonts.ts / @font-face self-host) and deliberately
  * NOT touched here — they already resolve via the assets/fonts/ structural
  * parallel. Data URIs and remote URLs are left verbatim. */
-const IMAGE_EXT_RE = /\.(jpe?g|png|gif|webp|avif|svg|bmp|ico)$/i;
 /** Conservative url() matcher: optional matching quote, no embedded ')' — so a
  * data: URI with internal parens (the SVG-noise filter) never matches as a
  * whole and is left verbatim. */
@@ -135,8 +136,8 @@ const MEDIA_SUBDIR = 'media';
 /**
  * Rewrite relative image url() refs in each CSS part to point at a flat media/
  * dir beside the carried stylesheet, returning the source→theme copy list.
- * Pure except for existsSync (a ref to a missing file is left verbatim — we
- * never fabricate an asset). url()s are resolved per the part's SOURCE dir
+ * Missing or ineligible refs are left verbatim — we
+ * never fabricate an asset. url()s are resolved per the part's SOURCE dir
  * (a relative img/ means different files in assets/site.css vs a root inline
  * style), then flattened to a single basename (collision-suffixed) so one
  * predictable media/ dir holds them all. Fonts, data URIs, and remote URLs
@@ -170,17 +171,9 @@ export function localizeCssImages(
 
   const outParts = parts.map(({ css, baseDir }) =>
     css.replace(CSS_URL_RE, (whole, _q: string, raw: string) => {
-      if (/^(https?:)?\/\//i.test(raw) || raw.startsWith('data:') || raw.startsWith('#')) return whole;
-      const cleaned = raw.split(/[?#]/)[0];
-      if (!IMAGE_EXT_RE.test(cleaned)) return whole; // fonts + non-image left verbatim
-      // Resolve relative to the part's source dir; leading-slash = site root.
-      const within = cleaned.startsWith('/')
-        ? posix.normalize(cleaned.slice(1))
-        : posix.normalize(posix.join(baseDir, cleaned));
-      if (within.startsWith('..')) return whole; // never escape the source root
-      const srcAbs = join(dir, within);
-      if (!existsSync(srcAbs)) return whole; // missing → leave as authored
-      const name = assign(srcAbs, posix.basename(within));
+      const srcAbs = localImage(dir, raw, baseDir);
+      if (!srcAbs) return whole;
+      const name = assign(srcAbs, basename(srcAbs));
       return `url(${MEDIA_SUBDIR}/${name})`;
     }),
   );
@@ -224,6 +217,7 @@ const IMG_SUBDIR = 'assets/img';
 export function collectHtmlImages(
   pageHtmls: Array<{ html: string; relPath: string }>,
   dir: string,
+  warn: ((message: string) => void) | undefined = undefined,
 ): { imgAssets: MediaAsset[]; rewritesByPage: Record<string, ImgAssetRef[]> } {
   const bySrc = new Map<string, string>(); // srcAbs → assigned basename
   const usedNames = new Set<string>();
@@ -249,23 +243,17 @@ export function collectHtmlImages(
   };
 
   for (const { html, relPath } of pageHtmls) {
-    const baseDir = posix.dirname(relPath);
+    const baseDir = posix.dirname(relPath.split(sep).join('/'));
     const seenRefs = new Set<string>();
     const list: ImgAssetRef[] = [];
     // `\ssrc` (whitespace-anchored) so `data-src` / `xlink:href` never match.
     for (const m of html.matchAll(/<img\b[^>]*?\ssrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi)) {
       const ref = (m[1] ?? m[2] ?? m[3] ?? '').trim();
       if (!ref || seenRefs.has(ref)) continue;
-      if (/^(?:https?:)?\/\//i.test(ref) || ref.startsWith('data:') || ref.startsWith('#')) continue;
-      const cleaned = ref.split(/[?#]/)[0];
-      const within = cleaned.startsWith('/')
-        ? posix.normalize(cleaned.slice(1))
-        : posix.normalize(posix.join(baseDir, cleaned));
-      if (within.startsWith('..')) continue; // never escape the source root
-      const srcAbs = join(dir, within);
-      if (!existsSync(srcAbs)) continue; // missing → leave as authored
+      const srcAbs = localImage(dir, ref, baseDir, warn);
+      if (!srcAbs) continue;
       seenRefs.add(ref);
-      const name = assign(srcAbs, posix.basename(within));
+      const name = assign(srcAbs, basename(srcAbs));
       list.push({ ref, themeRel: `${IMG_SUBDIR}/${name}` });
     }
     if (list.length > 0) rewritesByPage[relPath] = list;
@@ -288,6 +276,7 @@ export function rewriteHtmlImageSrcs(html: string, refs: ImgAssetRef[], themeSlu
 export function collectSourceAssets(
   dir: string,
   pages: Array<{ relPath: string; html: string }>,
+  warn: ((message: string) => void) | undefined = undefined,
 ): SourceAssets {
   const cssFiles: string[] = [];
   const jsFiles: string[] = [];
@@ -317,31 +306,30 @@ export function collectSourceAssets(
   const pageHtmls: Array<{ html: string; relPath: string }> = [];
   let linkedCssCount = 0;
   for (const page of pages) {
-    const html =
-      page.html ||
-      (existsSync(join(dir, page.relPath)) ? readFileSync(join(dir, page.relPath), 'utf8') : '');
+    const pageFile = page.html ? undefined : sourceFile(dir, page.relPath.split(sep).join('/'));
+    const html = page.html || (pageFile ? readFileSync(pageFile, 'utf8') : '');
     pageHtmls.push({ html, relPath: page.relPath });
     for (const m of html.matchAll(/<link[^>]+rel=["']?stylesheet["']?[^>]*>/gi)) {
       const hrefMatch = m[0].match(/href=["']([^"']+)|href=([^\s>]+)/i);
-      const href = hrefMatch?.[1] ?? hrefMatch?.[2];
-      if (!href || /^https?:\/\//i.test(href)) continue; // skip absolute CDN URLs — captured sites have local copies
+      const href = localReference(hrefMatch?.[1] ?? hrefMatch?.[2]);
+      if (!href || !/\.css$/i.test(href) || !safeAssetName(href)) continue;
       const rel = href.replace(/^\//, '');
       if (seenCss.has(rel)) continue;
       seenCss.add(rel);
-      const absPath = join(dir, rel);
-      if (existsSync(absPath)) {
+      const absPath = sourceFile(dir, rel);
+      if (absPath) {
         linkedCssCount++;
         if (carryCssFile(absPath, posix.dirname(rel))) cssFiles.push(rel);
       }
     }
     for (const m of html.matchAll(/<script[^>]+src=["']([^"']+)|<script[^>]+src=([^\s>]+)/gi)) {
-      const src = m[1] ?? m[2];
-      if (!src || /^https?:\/\//i.test(src)) continue;
+      const src = localReference(m[1] ?? m[2]);
+      if (!src || !/\.m?js$/i.test(src) || !safeAssetName(src)) continue;
       const rel = src.replace(/^\//, '');
       if (seenJs.has(rel)) continue;
       seenJs.add(rel);
-      const absPath = join(dir, rel);
-      if (existsSync(absPath)) {
+      const absPath = sourceFile(dir, rel);
+      if (absPath) {
         jsFiles.push(rel);
         jsParts.push(readFileSync(absPath, 'utf8'));
       }
@@ -361,13 +349,16 @@ export function collectSourceAssets(
   // no-linked case all collect, as before).
   const linkedJsCount = jsFiles.length;
   for (const name of readdirSync(dir).sort()) {
+    if (!/\.(?:css|js)$/.test(name) || !safeAssetName(name)) continue;
+    const file = sourceFile(dir, name);
+    if (!file) continue;
     if (name.endsWith('.css') && !seenCss.has(name)) {
       if (linkedCssCount > 0) {
         skippedUnlinked.push(name);
         continue;
       }
       seenCss.add(name);
-      if (carryCssFile(join(dir, name), '.')) cssFiles.push(name);
+      if (carryCssFile(file, '.')) cssFiles.push(name);
     } else if (name.endsWith('.js') && !seenJs.has(name)) {
       if (linkedJsCount > 0) {
         skippedUnlinked.push(name);
@@ -375,7 +366,7 @@ export function collectSourceAssets(
       }
       seenJs.add(name);
       jsFiles.push(name);
-      jsParts.push(readFileSync(join(dir, name), 'utf8'));
+      jsParts.push(readFileSync(file, 'utf8'));
     }
   }
 
@@ -387,7 +378,7 @@ export function collectSourceAssets(
     for (const m of html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)) {
       const body = m[1].trim();
       if (body && !seenInline.has(body)) {
-        if (carryCss(body, posix.dirname(relPath))) seenInline.add(body);
+        if (carryCss(body, posix.dirname(relPath.split(sep).join('/')))) seenInline.add(body);
       }
     }
   }
@@ -433,7 +424,7 @@ export function collectSourceAssets(
   // rule, so order is not load-bearing, but appending keeps the layer self-evident.
   const css = `${baseCss}\n\n${buildAdminBarAccommodationCss(baseCss)}`;
   // Carry HTML <img> assets too (content images the CSS pass never sees).
-  const { imgAssets, rewritesByPage: imgRewritesByPage } = collectHtmlImages(pageHtmls, dir);
+  const { imgAssets, rewritesByPage: imgRewritesByPage } = collectHtmlImages(pageHtmls, dir, warn);
   return {
     css,
     js: jsParts.join('\n\n'),

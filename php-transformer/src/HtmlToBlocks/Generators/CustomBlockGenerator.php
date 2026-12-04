@@ -101,7 +101,8 @@ final class CustomBlockGenerator implements ElementConverter
      */
     public function render(string $content): string
     {
-        return $content;
+        // The materializer writes this markup directly into render.php.
+        return str_replace('<?', '&lt;?', $content);
     }
 
     /** @return array<string, string> */
@@ -121,7 +122,7 @@ final class CustomBlockGenerator implements ElementConverter
     public function referenceAttributes(string $content): array
     {
         return array(
-            'content' => $content,
+            'content' => $this->render($content),
         );
     }
 

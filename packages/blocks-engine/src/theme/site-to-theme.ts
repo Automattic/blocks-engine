@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
 
@@ -51,9 +51,11 @@ export async function siteToTheme(
       warnings.push(message);
     },
   };
+  const outDir = options?.outDir ?? join(await realpath(srcDir), 'theme');
+  // The implicit destination must be newly created, never part of the capture.
+  if (options?.outDir === undefined) await mkdir(outDir);
   const ownsPool = options?.pool === undefined;
   const pool = options?.pool ?? createWorker();
-  const outDir = options?.outDir ?? join(srcDir, 'theme');
   const coverageFloor = options?.coverageFloor ?? 0;
   const hooks = options?.hooks ?? {};
   let stagingDir: string | undefined;
@@ -72,7 +74,8 @@ export async function siteToTheme(
     const chromeRes = await chrome(ctx, pool);
     const sourceAssets = collectSourceAssets(
       site.root,
-      site.pages.map((page) => ({ relPath: page.relPath, html: page.html }))
+      site.pages.map((page) => ({ relPath: page.relPath, html: page.html })),
+      ctx.warn
     );
     const sourceImgRefsByPage = sourceImgRefsBySlug(
       site.pages,
@@ -176,7 +179,8 @@ export async function siteToTheme(
       dedupCss,
     });
     const refined = hooks.onRefine ? await hooks.onRefine(assembled, ctx) : assembled;
-    const written = await writeTheme(refined, outDir);
+    // Local files must come from the site; remote ones were staged after sniffing.
+    const written = await writeTheme(refined, outDir, stagingDir ? [site.root, stagingDir] : site.root);
     // Returned models can be written again after the private staging directory is gone.
     const model = staged.size ? {
       ...refined,

@@ -22,7 +22,7 @@ it.each(['http', 'https'])('pins each %s hop without a second lookup and preserv
     return Object.assign(req, { end() {
       callback(request.mock.calls.length === 1
         ? remoteResponse('', 'text/plain', 302, redirect)
-        : remoteResponse(new Uint8Array([1, 2, 3]), 'image/png'));
+        : remoteResponse(Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), 'image/png'));
     } });
   }) as typeof client.request);
 

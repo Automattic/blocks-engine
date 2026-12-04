@@ -36,6 +36,7 @@ foreach (array('', 'website/') as $root) {
     $diagnostics = json_encode($plan['diagnostics']);
     foreach (array('missing_image', 'unsafe_path', 'non_image') as $reason) $assert(str_contains((string) $diagnostics, $reason), 'Diagnostic for ' . $reason);
     $assert(!str_contains((string) $diagnostics, 'remote.png'), 'Remote images are untouched.');
+    $assert(!in_array($root . 'notes.txt', array_column($resolved['writes'], 'source_path'), true), 'The non-image diagnostic does not make the disallowed file writable.');
     // A catalog over the declaration byte limit is factored into an entity
     // manifest; its images stay declaration consumers.
     foreach ($plan['runtime_declarations'] as &$declaration) {

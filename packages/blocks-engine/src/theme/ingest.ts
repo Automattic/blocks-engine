@@ -14,7 +14,7 @@ function listHtmlFiles(root: string): string[] {
       const st = lstatSync(full);
       if (st.isSymbolicLink()) continue;
       if (st.isDirectory()) walk(full);
-      else if (name.toLowerCase().endsWith('.html') || name.toLowerCase().endsWith('.htm')) out.push(full);
+      else if (st.isFile() && /\.html?$/i.test(name)) out.push(full);
     }
   };
   walk(root);

@@ -93,9 +93,10 @@ describe('theme static assets', () => {
 
   it.each(['"', "'"])('encodes decoded filenames in %s-quoted image attributes', (quote) => {
     withTempSite(({ root }) => {
-      const filename = `sample "' <> &=.png`;
-      const ref = 'sample%20%22%27%20%3C%3E%20%26%3D.png';
-      writeFileSync(join(root, filename), 'png');
+      // `"`, `<` and `>` are refused in carried names; the rest must still be escaped.
+      const filename = `sample ' &=.png`;
+      const ref = 'sample%20%27%20%26%3D.png';
+      writeFileSync(join(root, filename), Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'));
       const html = `<img src=${quote}${ref}${quote} alt="Sample">`;
       writeFileSync(join(root, 'index.html'), html);
       const { imgRefsByPage } = collectStaticAssets(ingest(root), 'calm-theme');
@@ -128,8 +129,9 @@ describe('theme static assets', () => {
     withTempSite(({ parent, root }) => {
       mkdirSync(join(root, 'assets'));
       mkdirSync(join(root, 'pages'));
-      writeFileSync(join(root, 'assets/logo.png'), 'png', 'utf8');
-      writeFileSync(join(parent, 'outside.png'), 'png', 'utf8');
+      const png = Buffer.from('\x89PNG\r\n\x1a\n', 'latin1');
+      writeFileSync(join(root, 'assets/logo.png'), png);
+      writeFileSync(join(parent, 'outside.png'), png);
 
       const site: SiteModel = {
         root,

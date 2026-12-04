@@ -2317,6 +2317,18 @@
         "class": "integrity",
         "count": 1
       },
+      "InvalidArgumentException('WordPress site plan asset type is not permitted in theme writes.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('WordPress site plan asset write lacks a corresponding asset.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('WordPress site plan SVG write is not passive markup.')": {
+        "class": "integrity",
+        "count": 1
+      },
       "InvalidArgumentException('WordPress site plan contains an undeclared reference token.')": {
         "class": "integrity",
         "count": 1

@@ -174,7 +174,7 @@ final class FallbackEmitter
         if ( '' === trim($content) ) {
             return null;
         }
-        $content = $this->withEnclosingLink($element, $content);
+        $content = $this->blockGenerator->render($this->withEnclosingLink($element, $content));
 
         $namespace = $this->sanitizeNameSegment($registry->namespace());
         if ( '' === $namespace ) {
@@ -192,7 +192,7 @@ final class FallbackEmitter
             $registry->append(array(
                 'name'       => $localName,
                 'block_json' => $this->blockGenerator->blockJson($blockName, $this->generatedBlockTitle($result->signals())),
-                'render'     => $this->blockGenerator->render($content),
+                'render'     => $content,
                 'assets'     => $this->blockGenerator->assets($blockName),
                 'script_dependencies' => array(
                     'index.js' => array( 'wp-blocks', 'wp-block-editor', 'wp-components', 'wp-element' ),
