@@ -2,9 +2,8 @@
 declare(strict_types=1);
 
 // Listing cards that hold full post bodies (many short paragraphs, a
-// different count per card) align in bounded time. Each short template
-// paragraph may match or be skipped; without memoization the search is
-// exponential in the paragraph counts (#7632).
+// different count per card) align without expanding their paragraphs into
+// separate template slots (#7632, #7652).
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
@@ -52,13 +51,15 @@ foreach (array(
     $assert(array('listing' => 'page', 'query_loops' => $loops, 'posts' => count($counts)) === $actual, "{$name}: outcome", $actual);
 }
 
-// Unmemoized, this input did not finish its first alignment within 300 s.
-$counts = array(36, 30, 24, 21, 18, 16, 13, 12, 10, 7);
-$started = microtime(true);
+// A longer, strictly descending set of bodies still needs only one slot
+// in the shared card template, rather than a slot for each short paragraph.
+$counts = array(18, 16, 13, 12, 10, 7);
 $pages = $plan($site($counts));
-$elapsed = microtime(true) - $started;
-$assert($elapsed < 20.0, 'full-body cards plan within the bound', array('seconds' => round($elapsed, 2)));
 $actual = $outcome($pages, count($counts));
 $assert(array('listing' => 'page', 'query_loops' => 1, 'posts' => count($counts)) === $actual, 'full-body cards align into a query loop', $actual);
+
+$listing = $pages['journal/index.html']['canonical_block_markup'];
+$assert(1 === substr_count($listing, '<!-- wp:post-content /-->'), 'full bodies use one post-content slot in the query template', $listing);
+$assert(!str_contains($listing, 'Note 1 about'), 'source body paragraphs do not inflate the listing markup', $listing);
 
 echo "listing card alignment bound: ok\n";

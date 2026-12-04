@@ -1,12 +1,15 @@
 <?php
 declare(strict_types=1);
 
-// Reuse the small WordPress HTML API stand-in and render-filter installation.
-require __DIR__ . '/multi-image-srcset-box.php';
+require __DIR__ . '/image-selection-renderer-fixture.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\AssetReferenceCanonicalizer;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\ReferenceAnalyzer;
+
+$assert = static function (bool $condition, string $message): void {
+    if (!$condition) throw new RuntimeException($message);
+};
 
 $picture = '<picture class="c1-4 c1-81" style="width:100%">';
 $sources = array();

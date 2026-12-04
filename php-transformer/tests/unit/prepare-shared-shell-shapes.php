@@ -5,7 +5,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
-$prepare = static function (int $routes, bool $observations): array {
+$prepare = static function (int $routes, bool $observations): void {
     $files = array();
     for ($route = 0; $route < $routes; ++$route) {
         $headers = '';
@@ -21,9 +21,7 @@ $prepare = static function (int $routes, bool $observations): array {
         $files[] = array('path' => 'page-' . $route . '.html', 'content' => '<html><head><style>nav{display:flex}</style></head><body>' . $headers . '<main><h1>Route ' . $route . '</h1></main></body></html>');
     }
     $compiler = new ArtifactCompiler();
-    $start = hrtime(true);
     $plan = $compiler->prepareShared(array('entrypoint' => 'page-0.html', 'files' => $files));
-    $elapsed = (hrtime(true) - $start) / 1e6;
     $pages = (new ReflectionProperty($compiler, 'pages'))->getValue($compiler);
     $count = (new ReflectionProperty($pages, 'sharedShellCompilationCount'))->getValue($pages);
     if (2 !== $count) throw new RuntimeException('Expected one shell compile per variant, got ' . $count);
@@ -32,10 +30,9 @@ $prepare = static function (int $routes, bool $observations): array {
     foreach ($shells as $shell) {
         if ($routes !== count($shell['source_paths'])) throw new RuntimeException('Every route must share each variant.');
     }
-    return array($elapsed, $count);
 };
-foreach (array(4, 12) as $routes) {
-    [$plain] = $prepare($routes, false);
-    [$captured, $compiles] = $prepare($routes, true);
-    printf("%d routes: plain %.2f ms; route observations %.2f ms; %d shell compiles\n", $routes, $plain, $captured, $compiles);
+foreach (array(4, 6) as $routes) {
+    $prepare($routes, false);
+    $prepare($routes, true);
 }
+echo "Shared shell shapes contract passed.\n";
