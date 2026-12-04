@@ -77,10 +77,12 @@ describe('selfHostFonts', () => {
     ['angle brackets', 'Specimen <Sans>', String.raw`Specimen \3c Sans\3e `],
     ['quote and backslash', 'Specimen "Sans"\\', String.raw`Specimen \"Sans\"\\`],
   ])('quotes a localized font family containing %s', async (_label, family, escaped) => {
-    const { fetchImpl } = routeFetch({ [gstaticFontUrl]: bytesResponse(new Uint8Array([1, 2, 3])) });
-    const result = await selfHostFonts([], [{ family, src: gstaticFontUrl, format: 'woff2', weight: '400', style: 'normal' }], {
-      themeSlug: 'fixture-theme', fetchImpl,
-    });
+    routeFetch({ [gstaticFontUrl]: () => bytesResponse(new Uint8Array([1, 2, 3])) });
+    const result = await selfHostFonts(
+      [],
+      [{ family, src: gstaticFontUrl, format: 'woff2', weight: '400', style: 'normal' }],
+      new RemoteAssetFetcher({}, publicLookup),
+    );
     expect(result.localizedCss).toContain(`font-family: "${escaped}";`);
   });
 
