@@ -1136,7 +1136,7 @@ JS;
         $attributes = json_decode($element->getAttribute('data-blocks-engine-slideshow'), true);
         if (!is_array($attributes)) return null;
         $settings = array('presentation' => 'slideshow');
-        foreach (array('itemsPerView', 'slideCount', 'initialSlide', 'autoplayInterval') as $key) {
+        foreach (array('itemsPerView', 'initialSlide', 'autoplayInterval') as $key) {
             if (is_int($attributes[$key] ?? null) && $attributes[$key] >= 0) $settings[$key] = $attributes[$key];
         }
         foreach (array('showArrows', 'showDots', 'keyboard', 'swipe') as $key) {
@@ -1160,6 +1160,8 @@ JS;
             else $slides[] = $createBlock->createBlock('core/group', array('layout' => array('type' => 'default')), $children, $item);
         }
         $registry->register(self::class, $this->definition($registry->namespace()));
+        // The saved dot count follows the actual slides, not a source-provided loop bound.
+        $settings['slideCount'] = count($slides);
         return $this->carouselBlock($registry, $settings, $slides);
     }
 

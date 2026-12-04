@@ -40,11 +40,12 @@ $tabs = $transform('<div data-blocks-engine-captured-selectable-set="true">'
 $require(str_contains($tabs, 'wp:tab-list') && str_contains($tabs, $text . '</button>')
     && str_contains($tabs, '<span class="label">Two</span>') && !str_contains($tabs, 'onfocus='), 'Captured labels keep escaped text and passive spans.');
 
-$title = '<wbr> <svg aria-hidden="true"></svg>';
+$title = '<wbr> <svg aria-hidden="true"></svg> <!-- sample -->';
 $rich = $transform('<p>A <a href="/" title="' . htmlspecialchars($title, ENT_QUOTES) . '">Link</a><wbr> B</p>')['serialized_blocks'];
 $document = HtmlSerialization::parseDocument($rich);
 $require($title === $document->getElementsByTagName('a')->item(0)?->getAttribute('title')
-    && 0 === $document->getElementsByTagName('wbr')->length && 'A Link B' === $document->getElementsByTagName('p')->item(0)?->textContent,
+    && 0 === $document->getElementsByTagName('wbr')->length && 0 === $document->getElementsByTagName('svg')->length
+    && 'A Link B' === $document->getElementsByTagName('p')->item(0)?->textContent,
     'RichText removes actual word-break hints without editing attribute values.');
 
 $logo = $transform('<a class="logo" href="/" title="x &gt; y" onfocus="inert"><img src="logo.png" alt=""> Brand</a>')['serialized_blocks'];
@@ -52,11 +53,12 @@ $link = HtmlSerialization::parseDocument($logo)->getElementsByTagName('a')->item
 $require($link instanceof DOMElement && 'x > y' === $link->getAttribute('title') && '/' === $link->getAttribute('href')
     && !$link->hasAttribute('onfocus') && 1 === $link->getElementsByTagName('img')->length, 'Logo link is built from allowed attributes.');
 
-$settings = array('presentation' => 'slideshow', 'showDots' => true, 'sourceDotsMarkup' => '<sample>Dots</sample>');
+$settings = array('presentation' => 'slideshow', 'showDots' => true, 'slideCount' => 3, 'sourceDotsMarkup' => '<sample>Dots</sample>');
 $show = $transform('<div data-blocks-engine-slideshow="' . htmlspecialchars(json_encode($settings, JSON_THROW_ON_ERROR), ENT_QUOTES) . '">'
     . '<div><p>First slide</p></div><div><p>Second slide</p></div></div>')['serialized_blocks'];
-$require(str_contains($show, 'wp:custom/authored-carousel') && !str_contains($show, 'sourceDotsMarkup') && !str_contains($show, '<sample>'),
-    'Carousel only accepts supported captured settings, not saved markup.');
+$require(str_contains($show, 'wp:custom/authored-carousel') && str_contains($show, '"slideCount":2')
+    && !str_contains($show, 'sourceDotsMarkup') && !str_contains($show, '<sample>'),
+    'Carousel accepts supported settings, but derives the slide count and ignores saved markup.');
 
 $refs = '$0 ${1} \\1';
 $result = $transform('<h2>Label <svg aria-label="' . $refs . '" class="icon" style="width:20px" viewBox="0 0 10 10"><path d="M0 0h10v10z"></path></svg></h2>');

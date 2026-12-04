@@ -184,14 +184,14 @@ $replacementCheck = static function (array $plan, array $expect, string $case, a
 };
 
 // Blogger/UIkit bylines in a WordPress-named content document (#6417).
-$bylineFiles = static function (bool $labelled): array {
+$bylineFiles = static function (bool $labelled, string $anchor): array {
     $files = array('index.html' => '<!doctype html><html><head><title>Home</title></head><body><a href="/first.html">First story</a><a href="/second.html">Second story</a></body></html>');
     foreach (array('first' => '2023-11-28', 'second' => '2023-11-29') as $slug => $date) {
         $time = '<time class="published" datetime="' . $date . 'T11:44:00-08:00">November ' . ('first' === $slug ? '28' : '29') . ', 2023</time>';
         $byline = $labelled
             ? '<span class="post_timestamp uk-text-small"><span class="post_timestamp_label"><span class="uk-icon"><svg width="16" height="16" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9"></circle><path d="M10 4v6h4"></path></svg></span>Posted at</span><a class="timestamp-link" href="/' . $slug . '.html">' . $time . '</a></span>'
             : $time;
-        $files[$slug . '.html'] = '<!doctype html><html><head><title>' . ucfirst($slug) . ' story</title><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"' . ucfirst($slug) . ' story","datePublished":"' . $date . 'T11:44:00-08:00"}</script></head><body><main><article><h1>' . ucfirst($slug) . ' story</h1>' . $byline . '<div class="wp-block-post-content"><p>Body of the ' . $slug . ' story.</p></div></article></main></body></html>';
+        $files[$slug . '.html'] = '<!doctype html><html><head><title>' . ucfirst($slug) . ' story</title><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"' . ucfirst($slug) . ' story","datePublished":"' . $date . 'T11:44:00-08:00"}</script></head><body><main><article><h1>' . ucfirst($slug) . ' story</h1>' . $byline . '<div class="wp-block-post-content" id="' . htmlspecialchars($anchor, ENT_QUOTES, 'UTF-8') . '"><p>Body of the ' . $slug . ' story.</p></div></article></main></body></html>';
     }
     return $files;
 };
@@ -200,6 +200,13 @@ $bylineCheck = static function (array $plan, array $expect, string $case, array 
     $templates = array_values(array_filter($plan['templates'], static fn(array $entry): bool => 'single' === $entry['slug']));
     if (1 !== count($templates)) $failures[] = "$case: one single template";
     $template = $templates[0]['canonical_block_markup'] ?? '';
+    if (1 !== substr_count($template, '<!-- wp:post-content')
+        || 1 !== preg_match('/<!-- wp:post-content (\{.*?\}) \/-->/', $template, $slot)
+        || preg_match('/--|[<>&]/', $slot[1])
+        || str_contains($template, '<sample>')
+        || $expect['anchor'] !== (json_decode($slot[1], true)['anchor'] ?? null)) {
+        $failures[] = "$case: post-content slot retains its anchor in one escaped comment";
+    }
     if ($expect['dateCount'] !== substr_count($template, '<!-- wp:post-date')) $failures[] = "$case: one dynamic date";
     if (2 !== count(array_filter($plan['pages'], static fn(array $page): bool => 'post' === ($page['post_type'] ?? null)))) $failures[] = "$case: two posts";
     if (array() !== $expect['labelMarkup']) {
@@ -658,14 +665,16 @@ $wrapperOptions = array('artifact' => array('block_namespace' => 'ssi-example-jo
 $wrapperExpect = array('templateMarkup' => array('<!-- wp:post-content', '<!-- wp:post-title', '<!-- wp:ssi-example-journal/layout-shell'));
 $landmarkExpect = array('posts' => 3, 'templates' => 1);
 $optionalExpect = array('posts' => 4);
+$labelledAnchor = 'body';
+$dateOnlyAnchor = 'body } --> <sample> &';
 $cases = array(
     'rich article header and body container' => array(static fn(): array => $richHeaderFiles($ledes), array(), array('ledes' => $ledes, 'dateFormat' => 'l, F j, Y'), $richHeaderCheck),
     'shared link in varying subtree' => array($mixedLinksFiles, array(), array('postCount' => 3, 'linkSequence' => '/Visit the shop.*Next: /s'), $mixedLinksCheck),
     'breadcrumb and headline repeat the title' => array($breadcrumbFiles, array('rebuildPlan' => true), array('postCount' => 3), $breadcrumbCheck),
     'replacement header' => array(static fn(): array => $replacementFiles('header'), array(), array('titles' => array('First', 'Second')), $replacementCheck),
     'replacement aside' => array(static fn(): array => $replacementFiles('aside'), array(), array('titles' => array('First', 'Second')), $replacementCheck),
-    'labelled date' => array(static fn(): array => $bylineFiles(true), array(), array('dateCount' => 1, 'labelMarkup' => array('Posted at', '<img', 'post_timestamp', 'post_timestamp_label', 'uk-icon', 'timestamp-link', 'published')), $bylineCheck),
-    'date only' => array(static fn(): array => $bylineFiles(false), array(), array('dateCount' => 1, 'labelMarkup' => array()), $bylineCheck),
+    'labelled date' => array(static fn(): array => $bylineFiles(true, $labelledAnchor), array(), array('anchor' => $labelledAnchor, 'dateCount' => 1, 'labelMarkup' => array('Posted at', '<img', 'post_timestamp', 'post_timestamp_label', 'uk-icon', 'timestamp-link', 'published')), $bylineCheck),
+    'date only' => array(static fn(): array => $bylineFiles(false, $dateOnlyAnchor), array(), array('anchor' => $dateOnlyAnchor, 'dateCount' => 1, 'labelMarkup' => array()), $bylineCheck),
     'wider content slot in own template' => array($ownHeroFiles, array(), array('heroOwners' => array('alpha', 'beta', 'gamma')), $ownHeroCheck),
     'section with variant heroes' => array(static fn(): array => $sectionFiles($variantHeroes), array(), array('templates' => array('single'), 'overlays' => $variantHeroes), $sectionCheck),
     'section with one layout' => array(static fn(): array => $sectionFiles($uniformHeroes), array(), array('templates' => array('single'), 'overlays' => $uniformHeroes), $sectionCheck),
