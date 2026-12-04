@@ -67,4 +67,35 @@ $shared = 0;
     if (in_array('body:hover', $arms, true) && str_contains($body, '#abcdef')) ++$states;
 });
 if (0 === $cards || 0 === $states || 0 === $shared) throw new RuntimeException('Component, shared-selector and state colours must remain source-owned');
+// A `background` shorthand that only paints a colour is the same body paint as
+// `background-color`; one carrying an image or gradient has no styles.color
+// equivalent and stays source-owned. Other body declarations are kept.
+$shorthandCss = static function (string $bodyRule): array {
+    $plan = (new ArtifactCompiler())->compile(array(
+        'entrypoint' => 'index.html',
+        'files' => array(
+            'index.html' => '<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body><main><h1>Title</h1><p>Body copy</p><a class="btn" href="#x">Go</a></main></body></html>',
+            'style.css' => ':root{--chalk:#FAF5EC;--text-dark:#3B2E22;--red:#D94F3D}body{' . $bodyRule . '}.btn{background:var(--red);color:#fff;padding:14px 40px;border-radius:50px}',
+        ),
+    ))->sourceReports['wordpress_site_plan'];
+    $theme = array();
+    $declarations = array();
+    foreach ($plan['writes'] as $write) {
+        if ('theme.json' === $write['target_path']) $theme = json_decode($write['payload']['data'], true);
+        if (!str_ends_with($write['target_path'], '.css')) continue;
+        (new CssStylesheetTransformer())->visitStyleRules($write['payload']['data'], static function (string $selector, string $body, array $ancestors) use (&$declarations): void {
+            if ('body' !== trim($selector) || array() !== $ancestors) return;
+            foreach (CssRuleAnalyzer::declarationList($body) as $declaration) $declarations[$declaration['name']] = $declaration['value'];
+        });
+    }
+    return array($theme, $declarations);
+};
+[$shorthandTheme, $shorthandBody] = $shorthandCss("font-family:'Nunito',sans-serif;background:var(--chalk);color:var(--text-dark);overflow-x:hidden");
+if (!isset($shorthandTheme['styles']['color']['background'])) throw new RuntimeException('A colour-only body background shorthand needs a Global Styles owner');
+if (isset($shorthandBody['background']) || isset($shorthandBody['background-color'])) throw new RuntimeException('A colour-only body background shorthand must yield to matching Global Styles');
+if ('hidden' !== ($shorthandBody['overflow-x'] ?? null)) throw new RuntimeException('Body declarations without a Global Styles owner must stay in the stylesheet');
+foreach (array('linear-gradient(#faf5ec,#3b2e22)', 'url(paper.png) var(--chalk)', 'var(--chalk) url(paper.png) repeat-x') as $layered) {
+    [, $layeredBody] = $shorthandCss('background:' . $layered . ';color:var(--text-dark)');
+    if (!isset($layeredBody['background'])) throw new RuntimeException('A body background with an image or gradient must stay source-owned: ' . $layered);
+}
 fwrite(STDOUT, "Body live colors passed\n");
