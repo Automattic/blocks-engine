@@ -1641,17 +1641,41 @@ $cases += array(
     ),
 );
 
-// Chrome that only the entry page renders (the other routes are bare legal
-// pages) still becomes header and footer template parts for the front page.
-
 $cases += array(
-    'entry-only chrome on otherwise bare routes' => array(
+    'entry shell on fallback templates but not on the captured bare route' => array(
+        require dirname(__DIR__) . '/fixtures/entry-only-shell.php',
+        static function (TransformerResult $result, Closure $assert) use ($rawPages, $writes): void {
+            $plan = $result->toArray()['source_reports']['wordpress_site_plan'];
+            $parts = array_column($plan['template_parts'], null, 'slug');
+            $fallbacks = array('index', 'search', 'archive', '404', 'single', 'front-page', 'page');
+            foreach (array('header', 'footer') as $area) {
+                $placement = $parts[$area]['placement'] ?? array();
+                $assert('shared_shell' === ($placement['kind'] ?? null), "The entry {$area} is a shared shell part.");
+                $assert(array() === array_diff($fallbacks, $placement['template_slugs'] ?? array()), "The plan binds the {$area} to all fallback lifecycles and the front page.", $placement);
+                $assert(array('page-about') === ($placement['excluded_template_slugs'] ?? array()), "Only the bare About route is excluded from the {$area}.");
+            }
+
+            $themeWrites = $writes($plan);
+            foreach (array_merge($fallbacks, array('authored-page')) as $slug) {
+                $markup = $themeWrites["templates/{$slug}.html"]['payload']['data'] ?? null;
+                // The theme can omit query/post templates and reuse page.html for the front page.
+                if (null === $markup && in_array($slug, array('search', 'archive', 'single', 'front-page'), true)) continue;
+                $assert(is_string($markup) && 1 === substr_count($markup, 'wp:template-part {"slug":"header"') && 1 === substr_count($markup, 'wp:template-part {"slug":"footer"'), "{$slug}.html references both shell parts once.");
+            }
+            $about = $themeWrites['templates/page-about.html']['payload']['data'] ?? '';
+            $assert(str_contains($about, 'wp:post-content') && !str_contains($about, 'wp:template-part'), 'The captured About route has a shell-less override.');
+            $aboutContent = $rawPages($plan)['about.html']['canonical_block_markup'] ?? '';
+            $assert(str_contains($aboutContent, 'Bare about page without any site chrome.') && !str_contains($aboutContent, 'wp:template-part'), 'The captured About content also stays shell-less.');
+            WordPressSitePlan::assertValid($plan);
+        },
+    ),
+    'entry-only chrome inside an occurrence-owned wrapper' => array(
         array('entrypoint' => 'index.html', 'files' => array(
             'index.html' => '<!doctype html><html><body><div id="root"><div class="app"><header id="entry-head" class="entry-head" style="border-top:2px solid #111"><nav><a href="#top">Brand</a><a href="#story">Story</a><a href="notes/index.html">Notes</a></nav></header><main><h1>Entry home</h1><p>Entry body copy.</p></main><footer id="entry-foot" class="entry-foot" style="border-top:1px solid #333"><p>Entry footer copy.</p></footer></div></div></body></html>',
             'notes/index.html' => '<!doctype html><html><body><div id="root"><section><h2>Notes</h2><p>Bare notes page.</p></section></div></body></html>',
             'legal/index.html' => '<!doctype html><html><body><div id="root"><section><h2>Legal</h2><p>Bare legal page.</p></section></div></body></html>',
         )),
-        static function (TransformerResult $result, Closure $assert) use ($pages, $writes): void {
+        static function (TransformerResult $result, Closure $assert) use ($pages): void {
             $entryOnlyResult = $result->toArray();
             $entryOnlyPlan = $entryOnlyResult['source_reports']['wordpress_site_plan'];
             $entryOnlyPages = $pages($entryOnlyPlan);

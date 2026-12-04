@@ -814,10 +814,9 @@ final class ShellExtraction
                 array_push($diagnostics, ...$population['diagnostics']);
                 continue;
             }
-            // A multi-route capture can carry chrome on the entry page only
-            // (single-page apps whose legal pages render bare). When no other
-            // route has any candidate for this area, nothing disagrees with
-            // the entry page, so it owns the part for the front page alone.
+            // When other captured routes have no candidate for this area,
+            // the entry page alone can establish the shared shell. Use the
+            // normal placement below so fallbacks get it and bare routes don't.
             $entryOnly = is_array($cluster) && 1 === count($cluster['indexes']) && 1 < count($applicable) && !empty($pages[$cluster['indexes'][0]]['entrypoint']) && array() === array_diff_key($candidates, array($cluster['indexes'][0] => true)) && 1 === count($clusters);
             if (!is_array($cluster) || (!$entryOnly && count($cluster['indexes']) < count($applicable) && (count($cluster['indexes']) < 2 || (is_array($runnerUp) && count($cluster['indexes']) === count($runnerUp['indexes']))))) {
                 $partitioned = $this->viewportPartitionWithoutCandidate($pages, array_keys($applicable), $area, $runtimeDeclarations, $partSlug);
@@ -847,7 +846,6 @@ final class ShellExtraction
                 continue;
             }
             [$templateSlugs, $excludedTemplateSlugs] = $assignment;
-            if ($entryOnly) $templateSlugs = array('front-page');
             $withoutShells = array();
             foreach ($cluster['indexes'] as $index) {
                 $page = $pages[$index];
