@@ -102,4 +102,34 @@ foreach (array(
     }
 }
 
+// #7771: accordion headings bind exact typography presets through the same
+// cascade-safe primitive as wrapper blocks; a family the heading element
+// default already provides is dropped rather than pinned.
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    array('path' => 'index.html', 'content' => (string) file_get_contents(dirname(__DIR__) . '/fixtures/accordion-summary-preset-binding.html')),
+)))->toArray()['source_reports']['wordpress_site_plan'];
+$theme = array();
+foreach ($plan['writes'] as $write) if ('theme.json' === $write['target_path']) $theme = json_decode($write['payload']['data'], true, 512, JSON_THROW_ON_ERROR);
+$sizeSlug = array_search('16px', array_column($theme['settings']['typography']['fontSizes'] ?? array(), 'size', 'slug'), true);
+$familySlug = array_search('Arial,sans-serif', array_column($theme['settings']['typography']['fontFamilies'] ?? array(), 'fontFamily', 'slug'), true);
+if (!is_string($sizeSlug) || !is_string($familySlug) || 'var:preset|font-family|' . $familySlug !== ($theme['styles']['elements']['heading']['typography']['fontFamily'] ?? null)) {
+    throw new RuntimeException('accordion headings: the reduced page needs a 16px size preset and an Arial heading default: ' . json_encode($theme));
+}
+$markup = implode('', array_column($plan['pages'], 'canonical_block_markup'));
+preg_match_all('/<!-- wp:accordion-heading (\{.*?\}) --><h3 ([^>]*)>/', $markup, $matches, PREG_SET_ORDER);
+if (3 !== count($matches)) throw new RuntimeException('accordion headings: every summary becomes an accordion heading: ' . $markup);
+foreach ($matches as [, $json, $tag]) {
+    $attrs = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+    $typography = $attrs['style']['typography'] ?? array();
+    if ($sizeSlug !== ($attrs['fontSize'] ?? null) || isset($typography['fontSize']) || !str_contains($tag, 'has-' . $sizeSlug . '-font-size') || str_contains($tag, 'font-size:')) {
+        throw new RuntimeException('accordion headings: the 16px literal binds to the ' . $sizeSlug . ' size preset: ' . $json . ' ' . $tag);
+    }
+    if (isset($typography['fontFamily']) || isset($attrs['fontFamily']) || str_contains($tag, 'font-family')) {
+        throw new RuntimeException('accordion headings: the family the heading element provides is not pinned: ' . $json . ' ' . $tag);
+    }
+    if ('600' !== ($typography['fontWeight'] ?? null) || !str_contains($tag, 'font-weight:600')) {
+        throw new RuntimeException('accordion headings: the weight without a preset stays authored: ' . $json . ' ' . $tag);
+    }
+}
+
 echo "Preset binding selector and cascade cases passed.\n";
