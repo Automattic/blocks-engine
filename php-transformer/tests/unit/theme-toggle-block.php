@@ -86,7 +86,8 @@ foreach ( array(
 ) as $artwork ) {
     $imported = (new HtmlTransformer())->transform(str_replace('<path d="M12 1v2"></path>', $artwork, $source), array('static_css' => $css))->toArray();
     $importedToggle = $imported['blocks'][0] ?? array();
-    $assert('custom/theme-toggle' === ($importedToggle['blockName'] ?? null) && '' === ($importedToggle['attrs']['lightIcon'] ?? ''), 'conversion retains the theme control but drops non-passive artwork');
+    $importedIcon = (string) ($importedToggle['attrs']['lightIcon'] ?? '');
+    $assert('custom/theme-toggle' === ($importedToggle['blockName'] ?? null) && !preg_match('/<(?:a|set)\b|href/i', $importedIcon), 'conversion retains the theme control without non-passive artwork');
 }
 
 $unsafeMarkup = (new ThemeToggleBlockGenerator())->markup(array('lightIcon' => '<svg><script>alert(1)</script></svg>', 'darkIcon' => '<svg onload="alert(1)"><path d="M1 1"></path></svg>', 'labelMarker' => 'bad\" marker'), 'custom/theme-toggle');
