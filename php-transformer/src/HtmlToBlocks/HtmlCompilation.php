@@ -1956,6 +1956,28 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     }
 
     /**
+     * The block with an interaction host's named source hooks carried onto its
+     * root, as the capture contract requires when the host folds.
+     *
+     * @param array<string, mixed> $block
+     * @return array<string, mixed>
+     */
+    private function withInteractionHooks(DOMElement $host, array $block): array
+    {
+        $hooks = \Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute::interactionAttributes($host) ?? array();
+        if ( '' === (string) ($block['blockName'] ?? '') || ! is_array($block['attrs'] ?? null) ) {
+            return $block;
+        }
+        $attrs = $block['attrs'];
+        $carried = $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] ?? array();
+        if (array_diff_key($hooks, $carried) === array()) {
+            return $block;
+        }
+        $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] = $carried + $hooks;
+        return $this->blockFactory->rebuild($block, $attrs);
+    }
+
+    /**
      * The sole child that replaces a retained custom-wrapper hook, or null when
      * the hook keeps its own Group.
      *
@@ -1991,9 +2013,12 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         }
         if ($this->speculativeConversionDepth > 0) ++$this->speculativeElementVisits;
         $interactionHost = $element->hasAttribute(CaptureEvidence::INTERACTION_HOST);
-        $hookChild = $interactionHost ? null : $this->boxlessWrapperHookChild($element);
+        $hookChild = $this->boxlessWrapperHookChild($element);
         if ( null !== $hookChild ) {
-            return $this->convertElement($hookChild, $fallbacks, $captureUnsupported);
+            $block = $this->convertElement($hookChild, $fallbacks, $captureUnsupported);
+            // A boxless interaction host folds onto its only child: its named
+            // hooks carry onto that surviving root instead of adding a level.
+            return $interactionHost && is_array($block) ? $this->withInteractionHooks($element, $block) : $block;
         }
         $tagName = strtolower($element->tagName);
 
@@ -2025,13 +2050,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             // A folded flow wrapper can return its child's Group directly,
             // bypassing materialization of the source host itself.
             if ($interactionHost && 'core/group' === ($block['blockName'] ?? null)) {
-                $hooks = \Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute::interactionAttributes($element) ?? array();
-                $attrs = $block['attrs'];
-                $carried = $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] ?? array();
-                if (array_diff_key($hooks, $carried) !== array()) {
-                    $attrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] = $carried + $hooks;
-                    $block = $this->blockFactory->rebuild($block, $attrs);
-                }
+                $block = $this->withInteractionHooks($element, $block);
             }
             return $block;
         }
