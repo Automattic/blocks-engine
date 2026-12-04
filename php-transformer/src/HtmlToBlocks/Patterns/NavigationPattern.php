@@ -678,7 +678,11 @@ final class NavigationPattern implements PatternRecognizerInterface
         $navigationAttrs = $this->responsive->withCollapsedItemBand($navigationAttrs, $cluster, $navigationContext);
         $listSource = $this->discovery->navigationListSource($cluster);
         $splitLandmarkOwnership = $this->discovery->shouldSplitLandmarkOwnership($element, $listSource, $navigationContext);
-        if ( $splitLandmarkOwnership ) {
+        if ( $splitLandmarkOwnership && $listSource instanceof DOMElement
+            && ! $this->responsive->isResolvedNavigationRow($listSource, $navigationContext) ) {
+            // Stack a split landmark's semantic list unless the list itself is
+            // authored as a row: a sticky, fixed or absolute landmark keeps its
+            // list's flow axis.
             $navigationAttrs['layout'] = array( 'type' => 'flex', 'orientation' => 'vertical' );
         }
         if ( $listSource instanceof DOMElement ) {
