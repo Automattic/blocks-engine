@@ -46,4 +46,19 @@ foreach ( $paths as $path ) {
     $assert(!str_contains($markup, $path), 'Rejected SVG does not survive as an image: ' . $path);
 }
 
+// A rejected SVG is still declared, so a consumer can account for the source
+// file: a plan asset with no payload, no consumers and no write.
+$badge = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" onload="alert(1)"><rect width="10" height="10"/></svg>';
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    array('path' => 'index.html', 'content' => '<main><h1>Badge</h1><img src="/badge.svg" alt="Badge"></main>'),
+    array('path' => 'badge.svg', 'content' => $badge),
+)))->toArray();
+$plan = $result['source_reports']['wordpress_site_plan'];
+$declared = array_values(array_filter($plan['assets'], static fn (array $asset): bool => 'badge.svg' === $asset['source_path']));
+$assert(1 === count($declared), 'The rejected SVG is declared as a plan asset.');
+$assert('none' === $declared[0]['destination'] && array() === $declared[0]['consumers'], 'The rejected SVG has destination none and no consumers.');
+$assert(!array_intersect(array('content', 'content_base64', 'payload_reference'), array_keys($declared[0])), 'The declared SVG carries no payload.');
+$assert(!in_array($declared[0]['target_path'], array_column($plan['writes'], 'target_path'), true) && !str_contains(json_encode($plan['writes']), 'alert(1)'), 'The rejected SVG bytes are not written.');
+$assert(array_column(array_values(array_filter($result['diagnostics'], static fn (array $row): bool => 'unsafe_svg_asset' === $row['code'])), 'context') === array(array('path' => 'badge.svg')), 'The rejected SVG is diagnosed.');
+
 echo "SVG asset payload policy passed.\n";
