@@ -363,7 +363,7 @@ final class SitePlanRun
         ));
         $assets = PageStylesheets::withFrameFallbacks($assets, $shellFrames, $parts);
         $this->timer?->progress('compose.site_plan.stylesheets.detached_chrome', 0, 1);
-        $assets = SharedChromeStylesheets::projectDetachedPaintOrder($assets, $parts, $pages, $this->timer);
+        $assets = SharedChromeStylesheets::projectDetachedPaintOrder($assets, $parts, $pages, $this->timer, $shellDiagnostics);
         $this->timer?->progress('compose.site_plan.stylesheets.detached_chrome', 1, 1);
         $assets = PageStylesheets::place($assets, $pages, array_merge($pages, $parts, $frameParts));
         $assets = EditorStaticStateAssets::share($assets, $this->references);
@@ -425,6 +425,7 @@ final class SitePlanRun
         foreach ($pages as &$page) unset($page['_projected_source_block_markup']); unset($page);
         // Related-section queries are registered while article chrome is factored.
         $assets = ListingQueryPresentation::project($assets, $this->listings->queryContainers(), $runtimeDeclarations, $runtimeEntityRecords);
+        $pages = TemplateSlugs::assignUnicodeOverrides($pages, $templates);
         $taxonomyProjection = TaxonomyProjection::withArchivePresentation($taxonomyProjection, $templates);
         $this->timer?->start('compose.site_plan.asset_writes');
         $assets = StylesheetScopes::canonicalize($assets, StylesheetScopes::documentsBySource($pages, $rootDocuments));

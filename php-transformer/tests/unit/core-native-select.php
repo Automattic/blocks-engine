@@ -37,6 +37,50 @@ $assert(str_contains($html, '<optgroup label="Plans"><option value="" selected><
 $assert(str_contains($html, 'data-blocks-engine-control-state='), 'Current state is replayable without overwriting defaults');
 $block['innerBlocks'][1]['innerHTML'] = '<li>Edited &amp; editable</li>';
 $assert(str_contains($render('', $block), '>Edited &amp; editable</option>'), 'Core editor label changes reach native output');
+$renderOption = static function (array $optionAttrs, array $selectAttrs = array()) use ($render, $block): string {
+    $block['attrs']['metadata']['blocksEngineSelect'] = array_replace($block['attrs']['metadata']['blocksEngineSelect'], $selectAttrs);
+    $block['innerBlocks'][1]['attrs']['metadata'] = $optionAttrs;
+    return $render('Core list', $block);
+};
+foreach (array('text', 1, true, null, array('ignored'), array('unknown' => true)) as $value) {
+    $assert('Core list' === $renderOption(array('blocksEngineSelectOption' => $value)), 'Unrecorded option metadata retains Core output');
+}
+foreach (array(
+    'value' => array(array(), 1, true, null),
+    'selected' => array(array(true), 1, 'true', null),
+    'disabled' => array(array(true), 1, 'true', null),
+    'initialSelected' => array(array(true), 1, 'true', null),
+    'group' => array('text', 1, true, null, array('index' => array(1), 'label' => 'Group')),
+) as $key => $values) {
+    foreach ($values as $value) {
+        $option = $block['innerBlocks'][1]['attrs']['metadata']['blocksEngineSelectOption'];
+        $assert('Core list' === $renderOption(array('blocksEngineSelectOption' => array_replace($option, array($key => $value)))), 'Select rejects malformed option ' . $key);
+    }
+}
+foreach (array(
+    'dataAttributes' => array('text', 1, true, null, array('data-hook' => array('nested'))),
+    'size' => array(array(), 1, true, null),
+    'labelMarkup' => array(array(), 1, true, null),
+) as $key => $values) {
+    foreach ($values as $value) {
+        $assert('Core list' === $renderOption($block['innerBlocks'][1]['attrs']['metadata'], array($key => $value)), 'Select rejects malformed ' . $key);
+    }
+}
+// Even a matching record must use trunk's passive attribute policy and typed fields.
+$recorded = $block;
+$recorded['attrs']['metadata']['blocksEngineSelect']['dataAttributes'] = array(
+    'data-hook' => 'yes',
+    'data-wp-test' => 'ignored',
+    'data-blocks-engine-test' => 'ignored',
+    'data-nested' => array('ignored'),
+);
+$recorded['innerBlocks'][1]['attrs']['metadata']['blocksEngineSelectOption']['disabled'] = 'true';
+$markup = (new \Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime())->serializeBlocks(array($recorded));
+eval(NativeSelectRuntime::source(array(array('block_markup' => $markup))));
+$html = $GLOBALS['select_filter']('Core list', $recorded);
+$assert(str_contains($html, 'data-hook="yes"') && !str_contains($html, '="ignored"') && !str_contains($html, 'data-nested'), 'Matching records replay only passive string data attributes');
+$assert(str_contains($html, '<option value="pro">Edited &amp; editable</option>'), 'Matching records do not coerce wrong-typed option flags');
+
 // Ordinary forms retain saved native markup, not just equivalent theme output.
 $form = (new HtmlTransformer())->transform('<form action="/filter"><select name="type"><option value="">All</option><option value="house" selected>House</option></select></form>')->toArray();
 $formHtml = $form['serialized_blocks'];

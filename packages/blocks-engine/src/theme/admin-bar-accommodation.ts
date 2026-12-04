@@ -1,3 +1,5 @@
+import { flatCssRules } from './flat-css-rules.js';
+
 /**
  * WP admin-bar accommodation (deterministic, browser-free).
  *
@@ -94,16 +96,14 @@ function scanTopAnchoredFixedRules(css: string): FixedTopRule[] {
 
 /** Flat rule scan over a single region (top level or one @media's inner body). */
 function collectRegion(region: string, media: string | null, out: FixedTopRule[]): void {
-  const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
-  let match: RegExpExecArray | null;
-  while ((match = ruleRe.exec(region))) {
-    const decls = match[2];
+  for (const [selector, body] of flatCssRules(region)) {
+    const decls = body;
     if (!/position\s*:\s*(?:fixed|sticky)\b/i.test(decls)) continue;
     const topMatch = /(?:^|[;{])\s*top\s*:\s*([^;}!]+)/i.exec(decls);
     if (!topMatch) continue;
     const top = topMatch[1].trim();
     if (!top || /^auto$/i.test(top)) continue;
-    for (const sel of match[1].split(',').map((s) => s.trim()).filter(Boolean)) {
+    for (const sel of selector.split(',').map((s) => s.trim()).filter(Boolean)) {
       if (isEmittableSelector(sel)) out.push({ media, selector: sel, top });
     }
   }
@@ -123,9 +123,11 @@ function isEmittableSelector(sel: string): boolean {
 function splitMediaBlocks(css: string): { topLevel: string; media: Array<{ query: string; inner: string }> } {
   const media: Array<{ query: string; inner: string }> = [];
   let topLevel = '';
+  const iMedia = /@media/gi;
   let i = 0;
   while (i < css.length) {
-    const at = css.toLowerCase().indexOf('@media', i);
+    iMedia.lastIndex = i;
+    const at = iMedia.exec(css)?.index ?? -1;
     if (at < 0) {
       topLevel += css.slice(i);
       break;

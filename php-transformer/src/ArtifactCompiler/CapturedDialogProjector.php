@@ -44,7 +44,7 @@ final class CapturedDialogProjector
     public function project(array $files): array
     {
         $result = $this->projectReportFiles($files);
-        $result['diagnostics'] = array_merge(CapturedInteractionReport::diagnostics($files), $result['diagnostics']);
+        $result['diagnostics'] = CapturedInteractionReport::mergeDiagnostics(CapturedInteractionReport::diagnostics($files), $result['diagnostics']);
         return $result;
     }
 
@@ -226,7 +226,8 @@ final class CapturedDialogProjector
             return $this->adoptNativeDialogsWithoutReport($files, array());
         }
         if (!CapturedInteractionReport::valid($report) || ! is_array($report['pages'] ?? null)) {
-            return array('files' => $files, 'diagnostics' => array($this->diagnostic('captured_interactions_invalid', 'warning', 'The captured interaction report has an unsupported schema or pages shape.')), 'projected_count' => 0);
+            $diagnostics = ($report['_reader_diagnostics'] ?? array()) ?: array($this->diagnostic('captured_interactions_invalid', 'warning', 'The captured interaction report has an unsupported schema or pages shape.'));
+            return array('files' => $files, 'diagnostics' => $diagnostics, 'projected_count' => 0);
         }
         if (! $this->hasDialogStates($report['pages'])) {
             return $this->adoptNativeDialogsWithoutReport($files, $diagnostics);

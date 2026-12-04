@@ -127,6 +127,10 @@ if ('' !== $chrome) {
     unlink($temp);
     $profile = sys_get_temp_dir() . '/declaration-chrome-profile-' . getmypid();
     try {
+        // One launch measures every width and route; each case renders in
+        // iframes sized to its viewport.
+        $cases = array();
+        $html = '<!doctype html><body>';
         foreach (array(390, 699, 700, 701, 768, 1440) as $width) {
             foreach (array('index', 'about', 'contact') as $slug) {
                 preg_match('/<header\b.*?<\/header>/s', $fixture['files'][$slug . '.html'], $sourceHeader);
@@ -138,17 +142,20 @@ if ('' !== $chrome) {
                     '<style>' . $routeCss[$slug] . '</style>' . $markup,
                     '<style>' . $siteCss . '</style><div class="editor-styles-wrapper">' . $markup . '</div>',
                 );
-                $html = '<!doctype html><body>';
-                foreach ($documents as $doc) $html .= '<iframe style="border:0;width:' . $width . 'px;height:500px" srcdoc="' . htmlspecialchars('<!doctype html>' . $doc, ENT_QUOTES) . '"></iframe>';
-                $html .= '<script>onload=()=>{document.body.dataset.result=JSON.stringify([...document.querySelectorAll("iframe")].map(f=>{const a=[...f.contentDocument.querySelectorAll("header a")].find(a=>a.textContent==="Contact us");const s=f.contentWindow.getComputedStyle(a);return [s.color,s.backgroundColor,s.paddingTop,s.paddingRight,s.paddingBottom,s.paddingLeft,s.borderRadius,s.opacity,s.borderTopWidth,s.borderRightWidth,s.borderBottomWidth,s.borderLeftWidth,s.fontFamily,s.fontSize,s.fontWeight,s.lineHeight,s.textTransform,s.textAlign,s.boxShadow]}))}</script>';
-                file_put_contents($file, $html);
-                $output = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --user-data-dir=' . escapeshellarg($profile) . ' --dump-dom --virtual-time-budget=1000 --window-size=' . $width . ',900 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
-                preg_match('/data-result="([^"]+)"/', (string) $output, $data);
-                $styles = json_decode(html_entity_decode($data[1] ?? '', ENT_QUOTES), true);
-                $assert(4 === count($styles ?? array()), 'Browser measured source, per-page baseline, frontend and editor at ' . $width);
-                $assert(($width <= 700 ? '0.9' : '1') === $styles[0][7], 'Fingerprint observes both sides of the source breakpoint.');
-                $assert($styles[0] === $styles[1] && $styles[1] === $styles[2] && $styles[2] === $styles[3], 'Computed chrome styles unchanged for ' . $slug . ' at ' . $width . ': ' . json_encode($styles));
+                foreach ($documents as $doc) $html .= '<iframe style="display:block;border:0;width:' . $width . 'px;height:500px" srcdoc="' . htmlspecialchars('<!doctype html>' . $doc, ENT_QUOTES) . '"></iframe>';
+                $cases[] = array($width, $slug);
             }
+        }
+        $html .= '<script>onload=()=>{document.body.dataset.result=JSON.stringify([...document.querySelectorAll("iframe")].map(f=>{const a=[...f.contentDocument.querySelectorAll("header a")].find(a=>a.textContent==="Contact us");const s=f.contentWindow.getComputedStyle(a);return [s.color,s.backgroundColor,s.paddingTop,s.paddingRight,s.paddingBottom,s.paddingLeft,s.borderRadius,s.opacity,s.borderTopWidth,s.borderRightWidth,s.borderBottomWidth,s.borderLeftWidth,s.fontFamily,s.fontSize,s.fontWeight,s.lineHeight,s.textTransform,s.textAlign,s.boxShadow]}))}</script>';
+        file_put_contents($file, $html);
+        $output = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --user-data-dir=' . escapeshellarg($profile) . ' --dump-dom --window-size=1440,900 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+        preg_match('/data-result="([^"]+)"/', (string) $output, $data);
+        $measured = json_decode(html_entity_decode($data[1] ?? '', ENT_QUOTES), true);
+        $assert(4 * count($cases) === count($measured ?? array()), 'Browser measured source, per-page baseline, frontend and editor at every width');
+        foreach ($cases as $index => [$width, $slug]) {
+            $styles = array_slice($measured, 4 * $index, 4);
+            $assert(($width <= 700 ? '0.9' : '1') === $styles[0][7], 'Fingerprint observes both sides of the source breakpoint.');
+            $assert($styles[0] === $styles[1] && $styles[1] === $styles[2] && $styles[2] === $styles[3], 'Computed chrome styles unchanged for ' . $slug . ' at ' . $width . ': ' . json_encode($styles));
         }
     } finally {
         @unlink($file);

@@ -174,7 +174,7 @@ final class PostBlocks
             unset($attrs['url']);
             $attrs['metadata']['bindings']['url'] = array('source' => 'core/post-data', 'args' => array('field' => 'link'));
             $slice = (string) preg_replace('/(<a\b[^>]*?)\s+href="[^"]*"/', '$1', $slice, 1);
-            return (string) preg_replace('/^<!-- wp:button(?: \{.*?\})? -->/s', '<!-- wp:button ' . BlockAttributes::encode($attrs) . ' -->', $slice, 1);
+            return (string) preg_replace_callback('/^<!-- wp:button(?: \{.*?\})? -->/s', static fn (): string => '<!-- wp:button ' . BlockAttributes::encode($attrs) . ' -->', $slice, 1);
         }
         if ('paragraph' !== $name || 1 !== preg_match('/^\s*<p\b[^>]*>\s*<a\b[^>]*>(.*?)<\/a>\s*<\/p>\s*$/s', (string) preg_replace('/^<!-- wp:paragraph(?: \{.*?\})? -->|<!-- \/wp:paragraph -->$/s', '', $slice), $match)) return null;
         $readMore = array('content' => trim($match[1]));

@@ -475,7 +475,7 @@ final class SharedChromeStylesheets
      * @param array<int,array<string,mixed>> $parts
      * @return array<int,array<string,mixed>>
      */
-    public static function projectDetachedPaintOrder(array $assets, array $parts, array $pages = array(), ?StepTimer $timer = null): array
+    public static function projectDetachedPaintOrder(array $assets, array $parts, array $pages = array(), ?StepTimer $timer = null, array &$diagnostics = array()): array
     {
         $rules = '';
         foreach ($parts as $part) {
@@ -483,7 +483,15 @@ final class SharedChromeStylesheets
             foreach (self::partRootAnchors((string) ($part['canonical_block_markup'] ?? '')) as $anchor) $rules .= ':where(#' . CssIdent::escape($anchor) . '){z-index:1}';
         }
         $rules .= self::detachedChromeBackdropRules($parts, $assets, $pages);
-        $rules .= self::detachedViewportShellRules($parts, $assets, $pages);
+        $viewportRules = self::detachedViewportShellRules($parts, $assets, $pages);
+        if (null === $viewportRules) {
+            $diagnostics[] = array(
+                'severity' => 'warning',
+                'code' => 'detached_viewport_shell_limit',
+                'message' => 'Skipped detached viewport shell rules after reaching a work limit.',
+            );
+        }
+        $rules .= $viewportRules ?? '';
         $rules .= self::detachedMinimumWidthRules($parts, $assets, $pages);
         $rules .= self::detachedClipRules($parts, $assets, $pages);
         $rules .= self::detachedScrollFrameRules($parts, $assets, $pages);
@@ -844,7 +852,7 @@ final class SharedChromeStylesheets
      * @param array<int,array<string,mixed>> $assets
      * @param array<int,array<string,mixed>> $pages
      */
-    private static function detachedViewportShellRules(array $parts, array $assets, array $pages): string
+    private static function detachedViewportShellRules(array $parts, array $assets, array $pages): ?string
     {
         $elements = self::detachedAncestorElements($parts, $pages);
         if (array() === $elements) return '';
@@ -858,43 +866,68 @@ final class SharedChromeStylesheets
                 $declarations = CssRuleAnalyzer::declarations($body, array('display', 'flex-direction'));
                 if (array() === $declarations) return;
                 foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array($selector) as $candidate) {
-                    $parsed = CssSelectorMatcher::parse(trim($candidate));
-                    $layoutRules[] = array($parsed, array_values(CssSelectorMatcher::specificityCounts($parsed)), $declarations, $context);
+                    $candidate = trim($candidate);
+                    $parsed = CssSelectorMatcher::parse($candidate);
+                    if (!$parsed['supported']) continue;
+                    $key = serialize(array($candidate, $declarations, $context));
+                    // Keep the last occurrence so ties still follow author order.
+                    unset($layoutRules[$key]);
+                    $layoutRules[$key] = array('parsed_selector' => $parsed, 'specificity' => array_values(CssSelectorMatcher::specificityCounts($parsed)), 'declarations' => $declarations, 'context' => $context);
                 }
             });
         }
         $result = array();
+        $index = self::ancestorSubjectIndex($elements);
+        $layoutIndex = CssSubjectIndex::buildForSelectorLists(array_values($layoutRules), static fn (array $rule): array => array(array_replace($rule['parsed_selector'], array('pseudo_state_suffix_span' => null))));
+        $layoutByElement = $matchesBySelector = $seen = array();
+        $remaining = 20000;
         foreach ($assets as $asset) {
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
-            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $selector, string $body, array $context) use ($elements, $layoutRules, &$result): void {
+            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $selector, string $body, array $context) use ($elements, $index, $layoutIndex, &$result, &$remaining, &$layoutByElement, &$matchesBySelector, &$seen): void {
+                if ($remaining < 0) return;
                 $minimum = CssRuleAnalyzer::declarations($body, array('min-height'))[0]['value'] ?? null;
                 if (!is_string($minimum) || 1 !== preg_match('/vh$/Di', $minimum)) return;
+                $domain = serialize($context);
+                $key = serialize(array($selector, $minimum, $context));
+                if (isset($seen[$key])) return;
+                $seen[$key] = true;
                 $rules = array();
                 foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array($selector) as $candidate) {
-                    $parsed = CssSelectorMatcher::parse(trim($candidate));
-                    foreach ($elements as [$element, $hook]) {
-                        if (!CssSelectorMatcher::matches($element, $parsed, true)['matches']) continue;
-                        $layout = array();
-                        $order = 0;
-                        foreach ($layoutRules as [$layoutSelector, $specificity, $declarations, $ruleContext]) {
-                            if (array() !== $ruleContext && $ruleContext !== $context) continue;
-                            if (!CssSelectorMatcher::matches($element, $layoutSelector, true)['matches']) continue;
-                            foreach ($declarations as $declaration) {
-                                $important = 1 === preg_match('/\s*!important\s*$/i', $declaration['value']);
+                    $candidate = trim($candidate);
+                    if (!isset($matchesBySelector[$candidate])) {
+                        $matchesBySelector[$candidate] = self::matchingAncestorPositions($elements, $index, CssSelectorMatcher::parse($candidate), $remaining);
+                        if ($remaining < 0) return;
+                    }
+                    foreach ($matchesBySelector[$candidate] as $position) {
+                        if (--$remaining < 0) return;
+                        [$element, $hook] = $elements[$position];
+                        if (!isset($layoutByElement[$domain][$position])) {
+                            $layout = array();
+                            $order = 0;
+                            foreach (CssSubjectIndex::entries($element, $layoutIndex) as ['rule' => $rule]) {
+                                if (--$remaining < 0) return;
+                                if (array() !== $rule['context'] && $rule['context'] !== $context) continue;
+                                $match = CssSelectorMatcher::matches($element, $rule['parsed_selector'], true);
+                                if (!$match['supported']) { $remaining = -1; return; }
+                                if (!$match['matches']) continue;
+                                foreach ($rule['declarations'] as $declaration) {
+                                    DeclarationCascade::apply($layout, $declaration['name'], array(
+                                        'value' => strtolower(trim((string) preg_replace('/\s*!important\s*$/i', '', $declaration['value']))),
+                                        'important' => 1 === preg_match('/\s*!important\s*$/i', $declaration['value']),
+                                        'specificity' => $rule['specificity'], 'order' => $order++,
+                                    ));
+                                }
+                            }
+                            foreach (CssRuleAnalyzer::declarations($element->getAttribute('style'), array('display', 'flex-direction')) as $declaration) {
                                 DeclarationCascade::apply($layout, $declaration['name'], array(
                                     'value' => strtolower(trim((string) preg_replace('/\s*!important\s*$/i', '', $declaration['value']))),
-                                    'important' => $important, 'specificity' => $specificity, 'order' => $order++,
+                                    'important' => 1 === preg_match('/\s*!important\s*$/i', $declaration['value']),
+                                    'inline' => true, 'specificity' => array(0, 0, 0), 'order' => $order++,
                                 ));
                             }
+                            $layoutByElement[$domain][$position] = 'flex' === ($layout['display']['value'] ?? null) && 'column' === ($layout['flex-direction']['value'] ?? null);
                         }
-                        foreach (CssRuleAnalyzer::declarations($element->getAttribute('style'), array('display', 'flex-direction')) as $declaration) {
-                            DeclarationCascade::apply($layout, $declaration['name'], array(
-                                'value' => strtolower(trim((string) preg_replace('/\s*!important\s*$/i', '', $declaration['value']))),
-                                'important' => 1 === preg_match('/\s*!important\s*$/i', $declaration['value']),
-                                'inline' => true, 'specificity' => array(0, 0, 0), 'order' => $order++,
-                            ));
-                        }
-                        if ('flex' !== ($layout['display']['value'] ?? null) || 'column' !== ($layout['flex-direction']['value'] ?? null)) continue;
+                        if (!$layoutByElement[$domain][$position]) continue;
                         $root = '.wp-site-blocks:has(>.wp-block-post-content ' . $hook . ')';
                         $post = $root . '>.wp-block-post-content';
                         $rules[$hook] = $root . '{min-height:' . $minimum . ';display:flex;flex-direction:column}'
@@ -904,6 +937,7 @@ final class SharedChromeStylesheets
                 }
                 $result[self::ruleInContext(implode('', $rules), $context)] = true;
             });
+            if ($remaining < 0) return null;
         }
         return implode('', array_keys($result));
     }
@@ -1052,7 +1086,7 @@ final class SharedChromeStylesheets
      * @param array<string,mixed> $parsed
      * @return list<int>
      */
-    private static function matchingAncestorPositions(array $elements, array $index, array $parsed): array
+    private static function matchingAncestorPositions(array $elements, array $index, array $parsed, ?int &$remaining = null): array
     {
         $candidates = array();
         foreach (CssSubjectIndex::buckets($parsed, true) as [$bucket, $key]) {
@@ -1061,6 +1095,10 @@ final class SharedChromeStylesheets
                 break;
             }
             $candidates += $index[$bucket][$key] ?? array();
+        }
+        if (null !== $remaining) {
+            $remaining -= count($candidates);
+            if ($remaining < 0) return array();
         }
         sort($candidates);
         return array_values(array_filter($candidates, static fn(int $position): bool => CssSelectorMatcher::matches($elements[$position][0], $parsed, true)['matches']));

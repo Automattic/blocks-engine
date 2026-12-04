@@ -330,7 +330,11 @@ final class AuthorSelectorSemanticPreparer
     /** @param list<array{selector:string,parsed:array<string,mixed>}> $authorSelectors */
     private function discoverAuthorAttributePaths(array $authorSelectors, AuthorStyleAnalysis $authorStyles, AuthorSelectorProjectionState $projections): void
     {
+        $markerSelectors = self::selectorsNeedingSubjectMarkers($authorStyles);
+        $seen = array();
         foreach ( $authorSelectors as $authorSelector ) {
+            if ( isset($seen[$authorSelector['selector']]) ) continue;
+            $seen[$authorSelector['selector']] = true;
             $pseudoHost = CssSelectorMatcher::pseudoElementHost($authorSelector['selector']);
             $selector = $pseudoHost['selector'] ?? $authorSelector['selector'];
             $parsed = $pseudoHost['parsed'] ?? $authorSelector['parsed'];
@@ -397,7 +401,7 @@ final class AuthorSelectorSemanticPreparer
                     'margin', 'padding', 'flex', 'flex-basis', 'flex-grow', 'flex-shrink', 'grid', 'grid-area',
                 )));
                 if ( null === $pseudoHost && ! $hasBoxGeometry
-                    && ! $this->selectorRuleNeedsSubjectMarker($authorSelector['selector'], $authorStyles)
+                    && ! isset($markerSelectors[$authorSelector['selector']])
                     && 'img' !== strtolower($element->tagName)
                 ) {
                     continue;
@@ -416,30 +420,26 @@ final class AuthorSelectorSemanticPreparer
      * geometry is not flattened onto the block, and a custom property feeds
      * descendants that read it through var().
      */
-    private function selectorRuleNeedsSubjectMarker(string $selector, AuthorStyleAnalysis $authorStyles): bool
+    private static function selectorsNeedingSubjectMarkers(AuthorStyleAnalysis $authorStyles): array
     {
         $geometry = array_fill_keys(array(
             'display', 'position', 'inset', 'top', 'right', 'bottom', 'left',
             'width', 'min-width', 'max-width', 'height', 'min-height', 'max-height',
             'margin', 'padding', 'flex', 'flex-basis', 'flex-grow', 'flex-shrink', 'grid', 'grid-area',
         ), true);
+        $selectors = array();
         foreach ($authorStyles->styleRules() as $rule) {
+            $declarations = $rule['declarations'] ?? array();
+            $needsMarker = array() !== array_intersect_key($declarations, $geometry);
+            foreach (array_keys($declarations) as $property) {
+                $needsMarker = $needsMarker || str_starts_with((string) $property, '--');
+            }
+            if (!$needsMarker) continue;
             foreach ($rule['selectors'] ?? array() as $candidate) {
-                if ($selector !== ($candidate['selector'] ?? null)) {
-                    continue;
-                }
-                $declarations = $rule['declarations'] ?? array();
-                if (array_intersect_key($declarations, $geometry) !== array()) {
-                    return true;
-                }
-                foreach (array_keys($declarations) as $property) {
-                    if (str_starts_with((string) $property, '--')) {
-                        return true;
-                    }
-                }
+                $selectors[$candidate['selector']] = true;
             }
         }
-        return false;
+        return $selectors;
     }
 
     /**
@@ -868,15 +868,25 @@ final class AuthorSelectorSemanticPreparer
      */
     private function discoverConvertedSiblingPaths(array $authorSelectors, AuthorStyleAnalysis $authorStyles, AuthorSelectorProjectionState $projections): void
     {
+        $parents = new \SplObjectStorage();
+        $seen = array();
         foreach ( $authorSelectors as $authorSelector ) {
+            if ( isset($seen[$authorSelector['selector']]) ) continue;
+            $seen[$authorSelector['selector']] = true;
             $parsed = $authorSelector['parsed'];
             if ( ! $parsed['supported'] || ! self::isSiblingStructuralSelector($parsed) ) {
                 continue;
             }
             foreach ( $this->matchingSourceElements($authorStyles, $authorSelector['selector'], $parsed) as $element ) {
+                $parent = $element->parentNode;
+                if ( null === $parent ) continue;
+                if ( isset($parents[$parent]) ) {
+                    if ( $parents[$parent] ) $projections->ensureSemanticMarker($authorStyles->sourcePath($element));
+                    continue;
+                }
                 $siblings = array();
                 $convertedTypes = array();
-                foreach ( $element->parentNode?->childNodes ?? array() as $sibling ) {
+                foreach ( $parent->childNodes as $sibling ) {
                     if ( $sibling instanceof DOMElement ) {
                         $siblings[] = $sibling;
                         if ( $this->context->convertsToOtherElementType($sibling) ) {
@@ -884,12 +894,13 @@ final class AuthorSelectorSemanticPreparer
                         }
                     }
                 }
+                $parents[$parent] = array() !== $convertedTypes;
                 if ( array() === $convertedTypes ) {
                     continue;
                 }
                 foreach ( $siblings as $sibling ) {
                     if ( $sibling === $element || isset($convertedTypes[strtolower($sibling->tagName)]) ) {
-                        $projections->ensureSemanticMarker($sibling->getNodePath() ?? '');
+                        $projections->ensureSemanticMarker($authorStyles->sourcePath($sibling));
                     }
                 }
             }

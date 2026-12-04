@@ -153,6 +153,10 @@ $assert(
     'Place no. 1' === ( $captionedGalleries[0]['innerBlocks'][0]['attrs']['caption'] ?? null ),
     'slide captions survive on the gallery image'
 );
+foreach (array('&lt;sample&gt;', 'A &amp; B', '&amp;lt;sample&amp;gt;') as $caption) {
+    $markup = (new HtmlTransformer())->transform(str_replace('Place no. 1', $caption, $captioned))->serializedBlocks;
+    $assert(str_contains($markup, '<figcaption class="wp-element-caption">' . $caption . '</figcaption>'), 'Decoded slide text stays literal in the caption');
+}
 
 $deep = $tableSlideshow();
 for ( $depth = 0; $depth < 16; $depth++ ) {

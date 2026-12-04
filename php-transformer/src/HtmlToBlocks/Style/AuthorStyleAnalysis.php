@@ -77,6 +77,12 @@ final class AuthorStyleAnalysis
     private ?array $markerContextPolicy = null;
     /** @var \SplObjectStorage<DOMElement, string>|null */
     private ?\SplObjectStorage $contextHashes = null;
+    /** @var \SplObjectStorage<DOMElement, string>|null */
+    private ?\SplObjectStorage $observableIdentities = null;
+    /** @var \SplObjectStorage<DOMElement, string>|null */
+    private ?\SplObjectStorage $siblingIdentities = null;
+    /** @var \SplObjectStorage<DOMElement, int>|null */
+    private ?\SplObjectStorage $siblingPositions = null;
     /** @var \SplObjectStorage<DOMElement, true>|null */
     private ?\SplObjectStorage $positionalParents = null;
     /** @var \SplObjectStorage<DOMElement, string>|null */
@@ -208,6 +214,9 @@ final class AuthorStyleAnalysis
         $this->typeSubjectSelectors = null;
         $this->positionalParents = null;
         $this->contextHashes = null;
+        $this->observableIdentities = null;
+        $this->siblingIdentities = null;
+        $this->siblingPositions = null;
     }
 
     /** @return list<array<string, mixed>> */
@@ -673,6 +682,10 @@ final class AuthorStyleAnalysis
      */
     private function startTagIdentity(DOMElement $element, bool $observable = false): string
     {
+        if ( $observable ) {
+            $this->observableIdentities ??= new \SplObjectStorage();
+            if ( isset($this->observableIdentities[$element]) ) return $this->observableIdentities[$element];
+        }
         $tag = strtolower($element->tagName);
         $attributes = array();
         foreach ( $element->attributes ?? array() as $attribute ) {
@@ -716,7 +729,9 @@ final class AuthorStyleAnalysis
             }
         }
         ksort($attributes);
-        return $tag . "\0" . json_encode($attributes, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        $identity = $tag . "\0" . json_encode($attributes, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        if ( $observable ) $this->observableIdentities[$element] = $identity;
+        return $identity;
     }
 
     /**
@@ -772,21 +787,34 @@ final class AuthorStyleAnalysis
             return $this->contextHashes[$element];
         }
         $parent = $element->parentNode;
-        $identity = $this->startTagIdentity($element, true);
+        $prefix = ( $parent instanceof DOMElement ? $this->contextHash($parent) : '' ) . "\0";
         if ( $parent instanceof DOMElement && isset($this->positionalParents()[$parent]) ) {
-            $siblings = array();
-            $position = -1;
-            foreach ( $parent->childNodes as $child ) {
-                if ( $child instanceof DOMElement ) {
-                    if ( $child->isSameNode($element) ) {
-                        $position = count($siblings);
+            $this->siblingIdentities ??= new \SplObjectStorage();
+            $this->siblingPositions ??= new \SplObjectStorage();
+            if ( ! isset($this->siblingIdentities[$parent]) ) {
+                $siblings = array();
+                foreach ( $parent->childNodes as $child ) {
+                    if ( $child instanceof DOMElement ) {
+                        $this->siblingPositions[$child] = count($siblings);
+                        $siblings[] = $this->startTagIdentity($child, true);
                     }
-                    $siblings[] = $this->startTagIdentity($child, true);
                 }
+                $identityList = implode("\0", $siblings);
+                // Keep existing marker names for ordinary lists. For large
+                // lists, bind every position to one digest of the same bytes
+                // instead of hashing the full group for each child.
+                $this->siblingIdentities[$parent] = strlen($identityList) * count($siblings) > 8 * 1024 * 1024
+                    ? "\0siblings\0" . hash('sha256', $identityList)
+                    : $identityList;
             }
-            $identity = $position . "\0" . implode("\0", $siblings);
+            // Hash the same bytes without rebuilding or copying the sibling list.
+            $context = hash_init('sha256');
+            hash_update($context, $prefix . ($this->siblingPositions[$element] ?? -1) . "\0");
+            hash_update($context, $this->siblingIdentities[$parent]);
+            $hash = hash_final($context);
+        } else {
+            $hash = hash('sha256', $prefix . $this->startTagIdentity($element, true));
         }
-        $hash = hash('sha256', ( $parent instanceof DOMElement ? $this->contextHash($parent) : '' ) . "\0" . $identity);
         $this->contextHashes[$element] = $hash;
         return $hash;
     }

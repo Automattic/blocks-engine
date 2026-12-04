@@ -9,29 +9,29 @@ final class NativeTextareaRuntime
     /** @param list<array<string,mixed>> $documents */
     public static function source(array $documents): string
     {
-        return NativeControlRecords::source($documents, 'core/preformatted', 'blocksEngineTextarea', <<<'PHP'
+        $filter = <<<'PHP'
 $blocks_engine_textarea_records = __CONTROL_RECORDS__;
 add_filter( 'render_block_core/preformatted', static function ( string $content, array $block ) use ( $blocks_engine_textarea_records, $blocks_engine_attribute ): string {
     $attrs = $block['attrs']['metadata']['blocksEngineTextarea'] ?? null;
     if ( ! is_array( $attrs ) || ! in_array( array( $attrs ), $blocks_engine_textarea_records, true ) ) return $content;
     // Read the saved core text, so editor changes are the native default value too.
-    $inner = (string) preg_replace( '#^\s*<pre\b[^>]*>|</pre>\s*$#i', '', (string) ( $block['innerHTML'] ?? '' ) );
-    $value = html_entity_decode( strip_tags( (string) preg_replace( '#<br\s*/?>#i', "\n", $inner ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+    $inner = preg_replace( '#^\s*<pre\b[^>]*>|</pre>\s*$#i', '', $block['innerHTML'] ?? '' );
+    if ( null === $inner ) return $content;
+    $text = preg_replace( '#<br\s*/?>#i', "\n", $inner );
+    if ( null === $text ) return $content;
+    $value = html_entity_decode( strip_tags( $text ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
     $html = '<textarea';
     foreach ( array( 'id', 'name', 'form', 'placeholder', 'ariaLabel', 'className', 'style', 'rows', 'cols', 'maxLength', 'minLength' ) as $key ) {
-        if ( '' !== (string) ( $attrs[$key] ?? '' ) ) $html .= ' ' . ( array( 'className' => 'class', 'ariaLabel' => 'aria-label', 'maxLength' => 'maxlength', 'minLength' => 'minlength' )[$key] ?? $key ) . '="' . esc_attr( $attrs[$key] ) . '"';
+        if ( is_string( $attrs[$key] ?? null ) && '' !== $attrs[$key] ) $html .= ' ' . ( array( 'className' => 'class', 'ariaLabel' => 'aria-label', 'maxLength' => 'maxlength', 'minLength' => 'minlength' )[$key] ?? $key ) . '="' . esc_attr( $attrs[$key] ) . '"';
     }
-    foreach ( array( 'required', 'disabled', 'readOnly' ) as $key ) if ( ! empty( $attrs[$key] ) ) $html .= ' ' . ( 'readOnly' === $key ? 'readonly' : $key );
-    $data = $attrs['dataAttributes'] ?? array();
-    ksort( $data );
-    foreach ( $data as $name => $data_value ) {
-        if ( is_string( $data_value ) && $blocks_engine_attribute( $name, array(), true ) ) $html .= ' ' . $name . '="' . esc_attr( $data_value ) . '"';
-    }
-    if ( array_key_exists( 'initialValue', $attrs ) ) $html .= ' data-blocks-engine-control-state="' . esc_attr( wp_json_encode( array( 'version' => 1, 'kind' => 'textarea', 'value' => (string) $attrs['initialValue'], 'defaultValue' => $value ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) . '"';
+    foreach ( array( 'required', 'disabled', 'readOnly' ) as $key ) if ( true === ( $attrs[$key] ?? null ) ) $html .= ' ' . ( 'readOnly' === $key ? 'readonly' : $key );
+__DATA_ATTRIBUTES__
+    if ( is_string( $attrs['initialValue'] ?? null ) ) $html .= ' data-blocks-engine-control-state="' . esc_attr( wp_json_encode( array( 'version' => 1, 'kind' => 'textarea', 'value' => $attrs['initialValue'], 'defaultValue' => $value ), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ) . '"';
     $html .= '>' . ( str_starts_with( $value, "\n" ) ? "\n" : '' ) . htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ) . '</textarea>';
-    if ( ! empty( $attrs['label'] ) ) $html = '<label' . ( ! empty( $attrs['labelClassName'] ) ? ' class="' . esc_attr( $attrs['labelClassName'] ) . '"' : '' ) . ( ! empty( $attrs['labelStyle'] ) ? ' style="' . esc_attr( $attrs['labelStyle'] ) . '"' : '' ) . '>' . wp_kses_post( ! empty( $attrs['labelMarkup'] ) ? $attrs['labelMarkup'] : esc_html( $attrs['label'] ) ) . $html . '</label>';
+__LABEL__
     return $html;
 }, 10, 2 );
-PHP);
+PHP;
+        return NativeControlRecords::source($documents, 'core/preformatted', 'blocksEngineTextarea', strtr($filter, array('__DATA_ATTRIBUTES__' => NativeControlRuntime::dataAttributesSource(true), '__LABEL__' => NativeControlRuntime::labelSource())));
     }
 }

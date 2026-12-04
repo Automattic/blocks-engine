@@ -209,9 +209,8 @@ final class StaticHtmlAssets
     /** @param array<string, mixed> $node */
     private function nodeHasCssMaskImage(array $node): bool
     {
-        return isset($node['_figma_css_mask_image_path'])
-            && is_scalar($node['_figma_css_mask_image_path'])
-            && '' !== (string) $node['_figma_css_mask_image_path'];
+        $path = $node['_figma_css_mask_image_path'] ?? null;
+        return is_string($path) && $this->context->emissionSession->assetRegistry()->isUsedArtifactPath($path);
     }
 
     /**
@@ -715,7 +714,7 @@ final class StaticHtmlAssets
 
     private function labeledVectorSvgMarkup(string $svg, string $label): string
     {
-        $svg = preg_replace('/\saria-label="[^"]*"/', ' aria-label="' . $this->context->valueFormatter()->sanitizeAttribute($label) . '"', $svg, 1);
+        $svg = preg_replace_callback('/\saria-label="[^"]*"/', fn (): string => ' aria-label="' . $this->context->valueFormatter()->sanitizeAttribute($label) . '"', $svg, 1);
         return is_string($svg) ? $svg : '';
     }
 

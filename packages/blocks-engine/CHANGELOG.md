@@ -4,6 +4,40 @@ All notable changes to `@automattic/blocks-engine` will be documented in this fi
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.12] - 2026-12-04
+
+### Fixed
+- One SVG sanitizer for inline and standalone SVG
+
+## [0.3.11] - 2026-12-04
+
+### Fixed
+- One URL scheme check for every emitted link
+
+## [0.3.10] - 2026-12-04
+
+### Changed
+- Bound CSS engine work on hostile stylesheets
+
+### Fixed
+- Bound pattern-recognizer and report work on hostile HTML
+
+## [0.3.9] - 2026-12-04
+
+### Changed
+- Route preserved and converted HTML through parser-based sanitization
+
+## [0.3.8] - 2026-12-04
+
+### Fixed
+- Escape text written into block HTML and block comment attributes
+
+## [0.3.7] - 2026-12-04
+
+### Changed
+- Route remote theme assets through one pinned, budgeted fetcher
+- Validate source CSS values before emitting styles and theme presets
+
 ## [0.3.6] - 2026-11-14
 
 ### Fixed

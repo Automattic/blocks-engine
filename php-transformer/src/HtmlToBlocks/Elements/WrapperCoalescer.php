@@ -332,7 +332,7 @@ final class WrapperCoalescer
         ), static fn (mixed $value): bool => false !== $value && array() !== $value);
     }
 
-    /** @var array<string, array{tagName: string, attributes: array<string, string>}|null> */
+    /** @var array<string, array{tagName: string, attributes: array<string, string>, opening: string}|null> */
     private array $parsedWrapperCache = array();
 
     /** @param array<string, mixed> $block @return array{tagName: string, attributes: array<string, string>, opening: string, closing: string}|null */
@@ -362,12 +362,21 @@ final class WrapperCoalescer
             $parsed = null;
             if ($element instanceof DOMElement) {
                 $attributes = array();
-                foreach ( $element->attributes ?? array() as $attribute ) {
-                    if ( ! HtmlAttributeName::isIntegerKey($attribute->nodeName) ) {
-                        $attributes[strtolower($attribute->nodeName)] = (string) $attribute->nodeValue;
+                $changed = false;
+                foreach ( iterator_to_array($element->attributes ?? array()) as $attribute ) {
+                    $value = SourceDom::safeSourceAttribute($element, $attribute->nodeName, (string) $attribute->nodeValue);
+                    if ( null === $value || HtmlAttributeName::isIntegerKey($attribute->nodeName) ) {
+                        $changed = true;
+                    } else {
+                        $attributes[strtolower($attribute->nodeName)] = $value;
+                        if ( $value !== $attribute->nodeValue ) {
+                            $changed = true;
+                        }
                     }
                 }
-                $parsed = array('tagName' => $tagName, 'attributes' => $attributes);
+                $parsed = array('tagName' => $tagName, 'attributes' => $attributes, 'opening' => $changed
+                    ? '<' . $tagName . HtmlSerialization::attributes($attributes, array_keys($attributes)) . '>'
+                    : $opening);
             }
             // Bound lifetime memory for long-lived compile sessions.
             if (count($this->parsedWrapperCache) >= 256) array_shift($this->parsedWrapperCache);
@@ -387,7 +396,7 @@ final class WrapperCoalescer
         if (!$this->sourceElementClassifier->isLayoutShellSerializableStyle((string) ($attributes['style'] ?? ''))) {
             return null;
         }
-        return array('tagName' => $tagName, 'attributes' => $attributes, 'opening' => $opening, 'closing' => $closing);
+        return array('tagName' => $tagName, 'attributes' => $attributes, 'opening' => $parsed['opening'], 'closing' => $closing);
     }
 
     /**
@@ -1020,6 +1029,7 @@ final class WrapperCoalescer
 
     public function selectorMatchingSurvivesWrapperCoalescing(DOMElement $element, DOMElement $child, bool $exact = false, ?string $restatedTag = null): bool
     {
+        if ($this->session->authorStyleAnalysis()->styleRuleCandidateIndex()['total'] > 4096) return false;
         $parent = $element->parentNode;
         if ( ! $parent instanceof DOMElement ) {
             return false;
@@ -1027,6 +1037,7 @@ final class WrapperCoalescer
 
         $chain = array();
         for ( $node = $child; $node instanceof DOMElement; $node = $node->parentNode instanceof DOMElement ? $node->parentNode : null ) {
+            if (count($chain) >= 128) return false;
             $chain[] = $node;
             if ( $node === $element ) {
                 break;
@@ -1038,11 +1049,18 @@ final class WrapperCoalescer
 
         // Descendants retain their identity, but lose ancestors too. Checking
         // only the merged wrapper misses rules whose subject is below it.
-        $descendants = SourceDom::descendantElements($child);
+        $descendants = array();
+        foreach ($child->getElementsByTagName('*') as $descendant) {
+            if (count($descendants) + count($chain) >= 128) return false;
+            $descendants[] = $descendant;
+        }
+        $checks = 0;
         $beforeCandidatesByKey = array();
         foreach ( array_merge($chain, $descendants) as $node ) {
             foreach ( $this->session->authorStyleRuleCandidates($node) as $selector ) {
+                if (++$checks > 4096) return false;
                 $beforeCandidatesByKey[$selector['key']] = $selector;
+                if (count($beforeCandidatesByKey) > 128) return false;
             }
         }
         $beforeCandidates = array_values($beforeCandidatesByKey);
@@ -1090,15 +1108,17 @@ final class WrapperCoalescer
 
         $survives = true;
         $temporarySelectorCache = new CssSelectorMatchCache();
-        $afterCandidates = $this->session->authorStyleRuleCandidates($matchNode, $temporarySelectorCache);
-        foreach ( $descendants as $node ) {
-            $afterCandidates = array_merge($afterCandidates, $this->session->authorStyleRuleCandidates($node, $temporarySelectorCache));
+        $candidates = $beforeCandidatesByKey;
+        foreach (array_merge(array($matchNode), $descendants) as $node) {
+            foreach ($this->session->authorStyleRuleCandidates($node, $temporarySelectorCache) as $selector) {
+                $candidates[$selector['key']] = $selector;
+                if (++$checks > 4096 || count($candidates) > 128) {
+                    $survives = false;
+                    break 2;
+                }
+            }
         }
-        $candidates = array();
-        foreach ( array_merge($beforeCandidates, $afterCandidates) as $selector ) {
-            $candidates[$selector['key']] = $selector;
-        }
-        foreach ( $candidates as $key => $selector ) {
+        foreach ($survives ? $candidates : array() as $key => $selector) {
             $matchesAfter = $selector['parsed']['supported']
                 && $temporarySelectorCache->matches($matchNode, $selector['selector'], $selector['parsed'], true)['matches'];
             if ( ($matchesBefore[$key] ?? false) !== $matchesAfter && ($exact || ! $this->hasOnlyRenderNeutralDeclarations($selector['declarations'])) ) {
@@ -1107,7 +1127,7 @@ final class WrapperCoalescer
             }
         }
 
-        foreach ( $descendants as $index => $node ) {
+        foreach ($survives ? $descendants : array() as $index => $node) {
             foreach ( $candidates as $key => $selector ) {
                 $matchesAfter = $selector['parsed']['supported']
                     && $temporarySelectorCache->matches($node, $selector['selector'], $selector['parsed'], true)['matches'];
@@ -1229,6 +1249,7 @@ final class WrapperCoalescer
         $zeroWidthBorder = (new StyleAttributeMapper())->allBorderWidthsZero($declarations);
         foreach ($declarations as $property => $value) {
             if ($zeroWidthBorder && preg_match('/^border(?:-(?:top|right|bottom|left))?(?:-(?:width|style|color))?$/', $property)) continue;
+            if ($this->isNeutralBackgroundReset($property, $value)) continue;
             if (! preg_match('/^(?:align-content|align-items|align-self|background|border|bottom|column|contain|display|filter|flex|float|gap|grid|height|inset|isolation|left|margin|max-|min-|opacity|outline|overflow|padding|perspective|position|right|row-gap|top|transform|width|z-index)/', $property)) continue;
             if (! $this->isRenderNeutralGeometryDeclaration($property, $value)) return false;
         }
@@ -1242,6 +1263,21 @@ final class WrapperCoalescer
         if (preg_match('/^(?:margin|padding)(?:-(?:top|right|bottom|left))?$/', $property)) return in_array($value, array('0', '0px', '0em', '0rem', '0%'), true);
         if (str_starts_with($property, 'border') || 'outline' === $property) return in_array($value, array('0', '0 none', 'none'), true);
         return 'text-align' === $property && 'left' === $value;
+    }
+
+    /**
+     * A background shorthand or longhand that restates the initial,
+     * unpainted background (`background: 0 0` from a type reset).
+     */
+    private function isNeutralBackgroundReset(string $property, string $value): bool
+    {
+        $value = CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
+        return match ($property) {
+            'background' => in_array($value, array('0 0', '0% 0%', 'none', 'transparent', 'none transparent', 'transparent none'), true),
+            'background-color' => in_array($value, array('transparent', 'rgba(0,0,0,0)'), true),
+            'background-image' => 'none' === $value,
+            default => false,
+        };
     }
 
     /** @param array<string,string> $declarations */

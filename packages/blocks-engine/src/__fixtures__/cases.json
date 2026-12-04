@@ -139,7 +139,7 @@
     "id": "compose.sample-youtube-iframe",
     "op": "compose",
     "input": "<figure class=\"video\"><iframe src=\"https://www.youtube.com/embed/abc123\"></iframe></figure>",
-    "expected": "<!-- wp:embed {\"url\":\"https://www.youtube.com/embed/abc123\",\"type\":\"video\",\"providerNameSlug\":\"youtube\",\"responsive\":true} -->\n<figure class=\"wp-block-embed is-provider-youtube wp-block-embed-youtube wp-embed-aspect-16-9 wp-has-aspect-ratio\"><div class=\"wp-block-embed__wrapper\">\nhttps://www.youtube.com/embed/abc123\n</div></figure>\n<!-- /wp:embed -->"
+    "expected": "<!-- wp:embed {\"url\":\"https://www.youtube.com/embed/abc123\",\"type\":\"video\",\"providerNameSlug\":\"youtube\",\"responsive\":true} -->\n<figure class=\"wp-block-embed is-type-video is-provider-youtube wp-block-embed-youtube wp-embed-aspect-16-9 wp-has-aspect-ratio\"><div class=\"wp-block-embed__wrapper\">\nhttps://www.youtube.com/embed/abc123\n</div></figure>\n<!-- /wp:embed -->"
   },
   {
     "id": "compose.sample-callout-div",

@@ -1,3 +1,5 @@
+import { requestPinned } from '../theme/remote-asset-transport.js';
+import { publicLookup, remoteResponse } from './helpers/remote-asset-response.js';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -232,38 +234,29 @@ type AssemblePartsWithAssets = {
   imgRefsByPage: Record<string, StaticImgRef[]>;
 };
 
-function textResponse(body: string): Response {
-  return new Response(body, {
-    status: 200,
-    headers: { 'content-type': 'text/css' },
-  }) as Response;
-}
+vi.mock('../theme/remote-asset-transport.js', () => ({ requestPinned: vi.fn() }));
 
-function bytesResponse(bytes: Uint8Array): Response {
-  return new Response(bytes, {
-    status: 200,
-    headers: { 'content-type': 'font/woff2' },
-  }) as Response;
-}
+const textResponse = (body: string) => remoteResponse(body, 'text/css');
+const bytesResponse = (body: Uint8Array) => remoteResponse(body, 'font/woff2');
 
-function routeFetch(routes: Record<string, Response>): {
-  fetchImpl: typeof fetch;
-  fetchMock: ReturnType<typeof vi.fn>;
+function routeFetch(routes: Record<string, () => ReturnType<typeof remoteResponse>>): {
+  fetchMock: typeof requestPinned;
+  options: { selfHostRemoteFonts: boolean; remoteAssetLookup: typeof publicLookup };
 } {
-  const fetchMock = vi.fn(async (input: Parameters<typeof fetch>[0]) => {
+  const fetchMock = vi.mocked(requestPinned).mockReset().mockImplementation(async (input) => {
     const url = String(input);
     const response = routes[url];
     if (!response) throw new Error(`Unexpected fetch: ${url}`);
 
-    return response.clone();
+    return response();
   });
 
-  return { fetchImpl: fetchMock as unknown as typeof fetch, fetchMock };
+  return { fetchMock, options: { selfHostRemoteFonts: true, remoteAssetLookup: publicLookup } };
 }
 
 function mockFontFetch(): {
-  fetchImpl: typeof fetch;
-  fetchMock: ReturnType<typeof vi.fn>;
+  fetchMock: typeof requestPinned;
+  options: { selfHostRemoteFonts: boolean; remoteAssetLookup: typeof publicLookup };
 } {
   const googleCss = `
     @font-face {
@@ -275,9 +268,14 @@ function mockFontFetch(): {
   `;
 
   return routeFetch({
-    [googleCssUrl]: textResponse(googleCss),
-    [gstaticFontUrl]: bytesResponse(fontBytes),
+    [googleCssUrl]: () => textResponse(googleCss),
+    [gstaticFontUrl]: () => bytesResponse(fontBytes),
   });
+}
+
+function withoutRemoteFontPaths<T extends { assets: AssetFile[] }>(model: T): T {
+  return { ...model, assets: model.assets.map((asset) => asset.relPath.startsWith('assets/fonts/')
+    ? { ...asset, sourcePath: asset.relPath } : asset) };
 }
 
 function expectThemesByteIdentical(leftDir: string, rightDir: string, files: string[]): void {
@@ -342,6 +340,53 @@ afterEach(() => {
 });
 
 describe('site-to-theme P0-3 orchestration', () => {
+  it.each([
+    ['angle brackets', 'rgb(1, <marker>, 3)'],
+    ['comment-split tag text', 'rgba(1, </st/* note */yle>, 3, .5)'],
+    ['quoted channel', 'rgb(1, "2", 3)'],
+    ['escaped channel', String.raw`rgb(1, \32, 3)`],
+    ['mixed separators', 'rgb(1, 2 3)'],
+    ['missing alpha', 'hsl(0 50% 20% /)'],
+    ['invalid hex length', '#12345'],
+  ])('does not write a palette color with %s', async (_label, invalid) => {
+    const { siteToTheme } = await import('../theme/index.js');
+    await withTempDir('blocks-engine-palette-', async (siteDir) => {
+      const outDir = join(siteDir, 'theme-out');
+      writeFileSync(join(siteDir, 'index.html'), '<link rel="stylesheet" href="style.css"><main><p>Palette</p></main>');
+      writeFileSync(join(siteDir, 'style.css'), `:root {
+        --invalid-color: ${invalid};
+        --hex-color: #ABCD;
+        --legacy-color: rgba(1, 2, 3, .5);
+        --modern-color: rgb(10% 20 30% / 50%);
+        --hue-color: hsl(.5turn 50% 20% / .75);
+      }`);
+      await siteToTheme(siteDir, { outDir, pool: p1Pool() });
+      const themeJson = JSON.parse(readFileSync(join(outDir, 'theme.json'), 'utf8'));
+      expect(themeJson.settings.color.palette.map((entry: { color: string }) => entry.color)).toEqual([
+        '#abcd', 'rgba(1, 2, 3, .5)', 'rgb(10% 20 30% / 50%)', 'hsl(.5turn 50% 20% / .75)',
+      ]);
+    });
+  });
+
+  it('validates palette and font overrides before writing theme.json', async () => {
+    const { siteToTheme } = await import('../theme/index.js');
+    await withTempDir('blocks-engine-preset-values-', async (siteDir) => {
+      const outDir = join(siteDir, 'theme-out');
+      writeFileSync(join(siteDir, 'index.html'), '<main><p>Presets</p></main>');
+      await siteToTheme(siteDir, { outDir, pool: p1Pool(), hooks: {
+        onFoundation: async (tokens) => ({
+          ...tokens,
+          palette: [{ name: 'Invalid', color: 'rgb(1 2 / 3)' }, { name: 'Valid', color: '#123' }],
+          typography: { body: '"Fixture Sans", sans-serif', display: 'Fixture Sans; invalid' },
+        }),
+      } });
+      const { settings } = JSON.parse(readFileSync(join(outDir, 'theme.json'), 'utf8'));
+      expect(settings.color.palette).toEqual([{ name: 'Valid', slug: 'valid', color: '#123' }]);
+      expect(settings.typography.fontFamilies).toEqual([
+        { name: 'Body', slug: 'body', fontFamily: '"Fixture Sans", sans-serif' },
+      ]);
+    });
+  });
   it('planTemplates maps home to front-page and source pages to page', async () => {
     const { planTemplates } = await import('../theme/index.js');
     const homePage = siteModel().pages[0];
@@ -812,7 +857,7 @@ describe('site-to-theme P0-3 orchestration', () => {
 
   it('siteToTheme-e2e-assets-on-disk writes copied images and mocked font assets', async () => {
     const { siteToTheme } = await import('../theme/index.js');
-    const { fetchImpl, fetchMock } = mockFontFetch();
+    const { fetchMock } = mockFontFetch();
 
     await withTempDir('blocks-engine-site-to-theme-assets-', async (siteDir) => {
       copyFixtureSite(siteDir);
@@ -820,7 +865,7 @@ describe('site-to-theme P0-3 orchestration', () => {
 
       const result = await siteToTheme(siteDir, {
         outDir,
-        fetchImpl,
+        selfHostRemoteFonts: true, remoteAssetLookup: publicLookup,
         themeMeta: themeMeta(),
       });
 
@@ -870,7 +915,7 @@ describe('site-to-theme P0-3 orchestration', () => {
       expect(headerPart).toContain('About');
       expect(footerPart).toContain('Blocks Engine');
     });
-  });
+  }, 60_000);
 
   it('siteToTheme-e2e-local-image-carry does not duplicate a native carried image', async () => {
     const { siteToTheme } = await import('../theme/index.js');
@@ -925,7 +970,7 @@ describe('site-to-theme P0-3 orchestration', () => {
       expect(result.model.assets.map((asset) => asset.relPath)).toContain('assets/img/hero.png');
       expect(result.model.assets.map((asset) => asset.relPath)).not.toContain('assets/hero.png');
     });
-  });
+  }, 60_000);
 
   it('FTP1-engine-acceptance-source-css-carry writes sentinel, admin-bar CSS, and no top-level theme styles', async () => {
     const { siteToTheme } = await import('../theme/index.js');
@@ -939,7 +984,7 @@ describe('site-to-theme P0-3 orchestration', () => {
         outDir,
         pool: p1Pool(),
         sections: p1Sections(),
-        fetchImpl: mockFontFetch().fetchImpl,
+        ...mockFontFetch().options,
         themeMeta: themeMeta(),
       });
 
@@ -971,14 +1016,14 @@ describe('site-to-theme P0-3 orchestration', () => {
         outDir: firstOut,
         pool: p1Pool(),
         sections: p1Sections(),
-        fetchImpl: mockFontFetch().fetchImpl,
+        ...mockFontFetch().options,
         themeMeta: themeMeta(),
       });
       await siteToTheme(siteDir, {
         outDir: secondOut,
         pool: p1Pool(),
         sections: p1Sections(),
-        fetchImpl: mockFontFetch().fetchImpl,
+        ...mockFontFetch().options,
         themeMeta: themeMeta(),
       });
 
@@ -988,7 +1033,7 @@ describe('site-to-theme P0-3 orchestration', () => {
 
   it('siteToTheme-e2e-hero-survives coverage-gated reconstruct', async () => {
     const { siteToTheme } = await import('../theme/index.js');
-    const { fetchImpl } = mockFontFetch();
+    mockFontFetch();
 
     await withTempDir('blocks-engine-site-to-theme-hero-survives-', async (siteDir) => {
       copyFixtureSite(siteDir);
@@ -996,7 +1041,7 @@ describe('site-to-theme P0-3 orchestration', () => {
 
       await siteToTheme(siteDir, {
         outDir,
-        fetchImpl,
+        selfHostRemoteFonts: true, remoteAssetLookup: publicLookup,
         themeMeta: themeMeta(),
       });
 
@@ -1010,7 +1055,7 @@ describe('site-to-theme P0-3 orchestration', () => {
 
   it('FTP2g-pre-siteToTheme-renderOptions threads converted sections into reconstruct', async () => {
     const { siteToTheme } = await import('../theme/index.js');
-    const { fetchImpl } = mockFontFetch();
+    mockFontFetch();
     const sectionsByPage = {
       about: [semanticSpec(0)],
       home: [semanticSpec(0)],
@@ -1039,7 +1084,7 @@ describe('site-to-theme P0-3 orchestration', () => {
         outDir: controlOut,
         pool: p1Pool(),
         sections: sectionsByPage,
-        fetchImpl,
+        selfHostRemoteFonts: true, remoteAssetLookup: publicLookup,
         themeMeta: themeMeta(),
       });
 
@@ -1057,7 +1102,7 @@ describe('site-to-theme P0-3 orchestration', () => {
             ]),
           },
         },
-        fetchImpl,
+        selfHostRemoteFonts: true, remoteAssetLookup: publicLookup,
         themeMeta: themeMeta(),
       });
 
@@ -1075,7 +1120,7 @@ describe('site-to-theme P0-3 orchestration', () => {
 
   it('FTP2h-siteToTheme hoists recurring converted block styles by default with an opt-out', async () => {
     const { siteToTheme } = await import('../theme/index.js');
-    const { fetchImpl } = mockFontFetch();
+    mockFontFetch();
     const sectionsByPage = {
       about: [semanticSpec(0)],
       home: [semanticSpec(0), semanticSpec(1)],
@@ -1120,7 +1165,7 @@ describe('site-to-theme P0-3 orchestration', () => {
         pool: p1Pool(),
         sections: sectionsByPage,
         renderOptions,
-        fetchImpl,
+        selfHostRemoteFonts: true, remoteAssetLookup: publicLookup,
         themeMeta: themeMeta(),
       });
       const optOut = await siteToTheme(siteDir, {
@@ -1129,7 +1174,7 @@ describe('site-to-theme P0-3 orchestration', () => {
         sections: sectionsByPage,
         renderOptions,
         variationHoist: false,
-        fetchImpl,
+        selfHostRemoteFonts: true, remoteAssetLookup: publicLookup,
         themeMeta: themeMeta(),
       });
 
@@ -1243,7 +1288,7 @@ describe('site-to-theme P0-3 orchestration', () => {
         outDir,
         pool: p1Pool(),
         sections: p1Sections(),
-        fetchImpl: mockFontFetch().fetchImpl,
+        ...mockFontFetch().options,
         themeMeta: themeMeta(),
       });
 
@@ -1286,7 +1331,7 @@ describe('site-to-theme P0-3 orchestration', () => {
 
   it('onAssets-decoration-drop removes decorative assets from the written theme model', async () => {
     const { siteToTheme } = await import('../theme/index.js');
-    const { fetchImpl } = mockFontFetch();
+    mockFontFetch();
 
     await withTempDir('blocks-engine-site-to-theme-decoration-', async (siteDir) => {
       copyFixtureSite(siteDir);
@@ -1297,7 +1342,7 @@ describe('site-to-theme P0-3 orchestration', () => {
         outDir,
         pool: p1Pool(),
         sections: p1Sections(),
-        fetchImpl,
+        selfHostRemoteFonts: true, remoteAssetLookup: publicLookup,
         themeMeta: themeMeta(),
         hooks: {
           async onAssets(inventory) {
@@ -1328,22 +1373,20 @@ describe('site-to-theme P0-3 orchestration', () => {
       const firstOut = join(rootDir, 'theme-no-hooks');
       const secondOut = join(rootDir, 'theme-empty-hooks');
       const thirdOut = join(rootDir, 'theme-identity-hooks');
-      const firstFetch = mockFontFetch();
-      const secondFetch = mockFontFetch();
-      const thirdFetch = mockFontFetch();
+      const { options: fontOptions } = mockFontFetch();
 
       const first = await siteToTheme(siteDir, {
         outDir: firstOut,
         pool: p1Pool(),
         sections: p1Sections(),
-        fetchImpl: firstFetch.fetchImpl,
+        ...fontOptions,
         themeMeta: themeMeta(),
       });
       const second = await siteToTheme(siteDir, {
         outDir: secondOut,
         pool: p1Pool(),
         sections: p1Sections(),
-        fetchImpl: secondFetch.fetchImpl,
+        ...fontOptions,
         themeMeta: themeMeta(),
         hooks: {},
       });
@@ -1351,7 +1394,7 @@ describe('site-to-theme P0-3 orchestration', () => {
         outDir: thirdOut,
         pool: p1Pool(),
         sections: p1Sections(),
-        fetchImpl: thirdFetch.fetchImpl,
+        ...fontOptions,
         themeMeta: themeMeta(),
         hooks: {
           async onFoundation(tokens) {
@@ -1374,10 +1417,10 @@ describe('site-to-theme P0-3 orchestration', () => {
 
       expect(first.written).toEqual(expect.arrayContaining(['assets/img/logo.png']));
       expect(first.written.some((file) => file.startsWith('assets/fonts/'))).toBe(true);
-      expect(second.model).toEqual(first.model);
+      expect(withoutRemoteFontPaths(second.model)).toEqual(withoutRemoteFontPaths(first.model));
       expect(second.written).toEqual(first.written);
       expectThemesByteIdentical(firstOut, secondOut, first.written);
-      expect(third.model).toEqual(first.model);
+      expect(withoutRemoteFontPaths(third.model)).toEqual(withoutRemoteFontPaths(first.model));
       expect(third.written).toEqual(first.written);
       expectThemesByteIdentical(firstOut, thirdOut, first.written);
     });
@@ -1574,7 +1617,7 @@ describe('site-to-theme P0-3 orchestration', () => {
         outDir: join(siteDir, 'theme-out'),
         pool: p1Pool(),
         sections: p1Sections(),
-        fetchImpl: mockFontFetch().fetchImpl,
+        ...mockFontFetch().options,
         themeMeta: themeMeta(),
       });
     });

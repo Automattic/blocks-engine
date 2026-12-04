@@ -64,6 +64,8 @@ final class CapturedComponentStates
             unset($node, $document);
         }
         if (!$inventory) return $report;
+        $projectedCount = $projectedBytes = 0;
+        $sizes = array();
         foreach ($report['pages'] as &$page) {
             $path = $routes->path((string) ($page['sourceUrl'] ?? ''));
             if (!is_string($contents[$path] ?? null) || !is_array($page['components'] ?? null)) continue;
@@ -85,6 +87,12 @@ final class CapturedComponentStates
                     $variants = $identities[self::fingerprint($node)] ?? array();
                     if (array() !== $variants) $components[array_key_first($variants)] = reset($variants);
                 }
+            }
+            if (count($components) > CapturedInteractionReport::MAX_COMPONENTS_PER_PAGE) return CapturedInteractionReport::rejected();
+            $projectedCount += count($components);
+            foreach ($components as $identity => $component) {
+                $projectedBytes += $sizes[$identity] ??= strlen(serialize($component));
+                if ($projectedCount > CapturedInteractionReport::MAX_COMPONENTS || $projectedBytes > CapturedInteractionReport::MAX_EXPANDED_BYTES) return CapturedInteractionReport::rejected();
             }
             $page['components'] = array_values($components);
             unset($node, $document);

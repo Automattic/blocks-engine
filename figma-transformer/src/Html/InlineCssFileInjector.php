@@ -37,7 +37,7 @@ final class InlineCssFileInjector
             return $html;
         }
 
-        $style = '<style data-figma-transformer-css="true">' . str_replace('</style', '<\/style', $css) . '</style>';
+        $style = '<style data-figma-transformer-css="true">' . str_replace('</', '<\/', $css) . '</style>';
         if ( str_contains($html, '</head>') ) {
             return str_replace('</head>', $style . "\n</head>", $html);
         }

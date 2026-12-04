@@ -34,11 +34,7 @@ final class TextStyleDeclarationResolver
         if ( $semanticListItemBodyText && $this->hasUnprovenUppercaseTransform($node, $style) ) {
             unset($style['text_transform']);
         }
-        if ( ! isset($style['color']) && null !== $fallbackColor ) {
-            $style['css_color'] = $fallbackColor;
-        }
-
-        $styles = $this->declarations($style);
+        $styles = $this->styleDeclarations($style, isset($style['color']) ? null : $fallbackColor);
         $derivedLineHeight = $this->textSizingResolver->derivedBaselineLineHeight($text);
         if ( null !== $derivedLineHeight && 0.0 < $derivedLineHeight ) {
             $styles = array_values(array_filter(
@@ -122,6 +118,15 @@ final class TextStyleDeclarationResolver
      */
     public function declarations(array $style): array
     {
+        return $this->styleDeclarations($style, null);
+    }
+
+    /**
+     * @param array<string, mixed> $style
+     * @return array<int, string>
+     */
+    private function styleDeclarations(array $style, ?string $formattedPaintColor): array
+    {
         $styles = array();
         $lineHeightStyles = array();
 
@@ -178,8 +183,8 @@ final class TextStyleDeclarationResolver
         $color = $this->formatter->color($style['color'] ?? null);
         if ( null !== $color ) {
             $styles[] = 'color:' . $color;
-        } elseif ( isset($style['css_color']) && is_scalar($style['css_color']) ) {
-            $styles[] = 'color:' . (string) $style['css_color'];
+        } elseif ( null !== $formattedPaintColor ) {
+            $styles[] = 'color:' . $formattedPaintColor;
         }
 
         if ( isset($style['text_align_horizontal']) && is_scalar($style['text_align_horizontal']) ) {

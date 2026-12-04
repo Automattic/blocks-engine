@@ -11,6 +11,8 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CapturedSelectableSe
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\PassiveInlineHtml;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMElement;
 
 /** Materializes a captured selectable set into the core/tabs family. */
@@ -110,16 +112,14 @@ final class CapturedSelectableSetConverter implements ElementConverter
             $label = trim(SourceDom::attr($candidate, CapturedSelectableSetProjector::LABEL_ATTRIBUTE));
             $markup = '';
             if ('' !== $label) {
-                foreach ($candidate->childNodes as $node) {
-                    $markup .= (string) $candidate->ownerDocument?->saveHTML($node);
-                }
+                $markup = PassiveInlineHtml::content($candidate, tabLabel: true);
             } else {
                 $label = trim(preg_replace('/\s+/', ' ', $candidate->textContent ?? '') ?? '');
             }
             if ('' === $label) {
                 return null;
             }
-            $labels[] = array('label' => '' !== $markup ? $markup : $label, 'plain' => $label);
+            $labels[] = array('label' => '' !== $markup ? $markup : HtmlSerialization::text($label), 'plain' => $label);
         }
         if (count($labels) !== count($panels)) {
             return null;
@@ -134,7 +134,7 @@ final class CapturedSelectableSetConverter implements ElementConverter
                 if ('' === $text) {
                     return null;
                 }
-                $children = array($this->createBlock->createBlock('core/paragraph', array('content' => $text), array(), $panel));
+                $children = array($this->createBlock->createBlock('core/paragraph', array('content' => HtmlSerialization::text($text)), array(), $panel));
             }
             $panelBlocks[] = $this->createBlock->createBlock('core/tab-panel', array_filter(array_merge(
                 $this->presentation->presentationAttributes($panel),

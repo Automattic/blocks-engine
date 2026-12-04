@@ -5,6 +5,7 @@ import type { SectionSpec } from './section-spec.js';
 import type { FormRemainder, SectionRenderOptions } from './native-reconstruct-types.js';
 import type { FormMaterializer } from './form-blocks.js';
 import type { SourceCssCarryOptions } from './source-css-carry.js';
+import type { RemoteAssetLimits, RemoteAssetLookup } from './remote-asset-fetcher.js';
 
 export interface SiteModel {
   root: string;
@@ -134,14 +135,12 @@ export interface SiteToThemeOptions extends SourceCssCarryOptions {
   variationHoist?: false;
   foundationAggregates?: FoundationAggregates;
   hooks?: SiteToThemeHooks;
-  fetchImpl?: typeof fetch;
-  /**
-   * Hostname → resolved-IP lookup used to guard the DEFAULT remote-image fetch path
-   * against SSRF (a public hostname resolving to an internal IP). Defaults to node:dns;
-   * injectable so SSRF/remote-image tests stay hermetic (no real DNS). Ignored when an
-   * explicit fetchImpl is provided (that impl owns its own transport).
-   */
-  imageHostLookup?: (host: string) => Promise<Array<{ address: string; family: number }>>;
+  /** Font self-hosting is opt-in; remote image carry is on by default. */
+  selfHostRemoteFonts?: boolean;
+  /** Shared by image carry, font CSS, and fonts. */
+  remoteAssetLimits?: Partial<RemoteAssetLimits>;
+  /** Override DNS resolution for both paths. All returned addresses are still checked. */
+  remoteAssetLookup?: RemoteAssetLookup;
   /**
    * Opt-in: route sections whose source identity is targeted by the carried CSS through the
    * class-preserving preserve-dom strategy (editable blocks that keep source classes). Off by

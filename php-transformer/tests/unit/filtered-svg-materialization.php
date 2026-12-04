@@ -42,6 +42,15 @@ $assert(!str_contains($documentAsset, 'data-dom-store'), 'The hidden document st
 $cssConsumer = (new HtmlTransformer())->transform('<style>.filtered-panel{filter:url(#portrait-tone)}</style><svg data-dom-store style="display:none"><defs>' . $filter . '</defs></svg><div class="filtered-panel">Panel</div>')->toArray();
 $assert(str_contains((string) ($cssConsumer['serialized_blocks'] ?? ''), '<!-- wp:html'), 'A definition store with a non-SVG CSS consumer remains in document context.');
 
+$storedFilter = '<svg data-dom-store style="display:none"><defs>' . $filter . '</defs></svg>';
+foreach (array(
+    '<div style="filter:url(#portrait-tone)">Panel</div>' . $storedFilter,
+    $storedFilter . '<div style="filter:url(#portrait-tone)">Panel</div>',
+) as $source) {
+    $markup = (new HtmlTransformer())->transform($source)->toArray()['serialized_blocks'];
+    $assert(str_contains($markup, 'id="portrait-tone"'), 'External inline references on either side of a store retain the definition.');
+}
+
 $external = (new HtmlTransformer())->transform('<svg viewBox="0 0 10 10"><use href="sprite.svg#mark"></use></svg>')->toArray();
 $assert(!str_contains((string) ($external['serialized_blocks'] ?? ''), '<!-- wp:image') && 'html_inline_svg_fallback' === ($external['fallbacks'][0]['diagnostic_code'] ?? null), 'External-document SVG references still fail closed with an explicit diagnostic.');
 

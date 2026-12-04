@@ -359,28 +359,31 @@ final class RichTextElementConverter implements ElementConverter
     }
 
     /**
-     * Split direct iframe children through the iframe-only paragraph primitive.
-     * Phrasing runs keep the paragraph's presentation; nested iframes stay on
-     * the existing RichText fallback path. Restore the source DOM afterwards.
+     * Split direct iframe, audio and video children through the media-only
+     * paragraph primitive. Phrasing runs keep the paragraph's presentation;
+     * nested media stays on the existing RichText fallback path. Restore the
+     * source DOM afterwards.
      *
      * @param array<int, array<string, mixed>> $fallbacks
      * @return array<string, mixed>|null
      */
-    private function paragraphWithIframeChildren(DOMElement $element, array &$fallbacks): ?array
+    private function paragraphWithMediaChildren(DOMElement $element, array &$fallbacks): ?array
     {
         $nodes = iterator_to_array($element->childNodes);
-        $hasIframe = false;
+        $hasMedia = false;
         foreach ( $nodes as $node ) {
             if ( $node instanceof DOMElement ) {
-                if ( 'iframe' === strtolower($node->tagName) ) {
-                    $hasIframe = true;
+                if ( $this->isSplitMediaElement($node) ) {
+                    $hasMedia = true;
                 } elseif ( ! \Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags::isAllowed($node->tagName)
-                    || 0 < $node->getElementsByTagName('iframe')->length ) {
+                    || 0 < $node->getElementsByTagName('iframe')->length
+                    || 0 < $node->getElementsByTagName('audio')->length
+                    || 0 < $node->getElementsByTagName('video')->length ) {
                     return null;
                 }
             }
         }
-        if ( ! $hasIframe ) {
+        if ( ! $hasMedia ) {
             return null;
         }
 
@@ -404,10 +407,10 @@ final class RichTextElementConverter implements ElementConverter
         }
         try {
             foreach ( $nodes as $node ) {
-                if ( $node instanceof DOMElement && 'iframe' === strtolower($node->tagName) ) {
+                if ( $node instanceof DOMElement && $this->isSplitMediaElement($node) ) {
                     $flush();
                     $element->appendChild($node);
-                    // The same primitive as an iframe-only paragraph (#4666).
+                    // The same primitive as a media-only paragraph (#4666).
                     $block = $this->context->mediaBlockFromTextlessElement($element, $local);
                     if ( null === $block ) {
                         return null;
@@ -430,6 +433,11 @@ final class RichTextElementConverter implements ElementConverter
         $fallbacks = array_merge($fallbacks, $local);
 
         return $this->createBlock->createBlock('core/group', array('layout' => array('type' => 'default')), $children);
+    }
+
+    private function isSplitMediaElement(DOMElement $node): bool
+    {
+        return in_array(strtolower($node->tagName), array( 'iframe', 'audio', 'video' ), true);
     }
 
     /**
@@ -459,7 +467,7 @@ final class RichTextElementConverter implements ElementConverter
             return $media;
         }
 
-        $splitMedia = $this->paragraphWithIframeChildren($element, $fallbacks);
+        $splitMedia = $this->paragraphWithMediaChildren($element, $fallbacks);
         if ( null !== $splitMedia ) {
             return $splitMedia;
         }

@@ -5,7 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorAsset;
 use Automattic\BlocksEngine\PhpTransformer\Support\EditorScript;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\PassiveIcon;
 
 /**
  * Builds an editable companion block that copies authored text to the clipboard.
@@ -87,18 +87,7 @@ final class CopyToClipboardBlockGenerator
 
     public function safeIcon(string $html): string
     {
-        $html = trim($html);
-        if ( '' === $html ) {
-            return '';
-        }
-        if ( 1 === preg_match('/^<svg[\s>]/i', $html) ) {
-            return SourceDom::isSafeSvgContent($html) && ! preg_match('/<\/?(?:script|style|foreignobject|iframe|object|embed|link)\b|\son[a-z]+\s*=|javascript\s*:/i', $html) ? $html : '';
-        }
-        if ( 1 === preg_match('/^<img\b[^>]*\/?>$/i', $html) && ! preg_match('/\son[a-z]+\s*=|javascript\s*:/i', $html) ) {
-            return $html;
-        }
-
-        return '';
+        return PassiveIcon::sanitize($html, allowImage: true);
     }
 
     /** @return array<string, mixed> */

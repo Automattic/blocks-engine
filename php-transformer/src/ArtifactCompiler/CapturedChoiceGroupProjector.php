@@ -34,7 +34,7 @@ final class CapturedChoiceGroupProjector
     public function project(array $files): array
     {
         $result = $this->projectReportFiles($files);
-        $result['diagnostics'] = array_merge(CapturedInteractionReport::diagnostics($files), $result['diagnostics']);
+        $result['diagnostics'] = CapturedInteractionReport::mergeDiagnostics(CapturedInteractionReport::diagnostics($files), $result['diagnostics']);
         return $result;
     }
 
@@ -221,7 +221,7 @@ final class CapturedChoiceGroupProjector
     {
         $report = CapturedInteractionReport::read($files);
         if (null === $report || !CapturedInteractionReport::valid($report) || ! is_array($report['pages'] ?? null)) {
-            return array('files' => $files, 'diagnostics' => array(), 'projected_count' => 0);
+            return array('files' => $files, 'diagnostics' => $report['_reader_diagnostics'] ?? array(), 'projected_count' => 0);
         }
         $diagnostics = array();
 

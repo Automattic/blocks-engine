@@ -52,7 +52,9 @@ if ('--contract' === ($argv[1] ?? '')) {
     // Re-pinned for #7541: the archive path helper resolves captured terms and authors to their captured routes.
     // Re-pinned for #7637: the navigation anchor runtime swaps in current-item paint
     // (functions.php and its derived hashes only; blocks unchanged).
-    if ('5ae8af66a7acd064d6b45faf38792d10e9f2b69eb3cb5bef26369373a64ad187' !== $hash) throw new RuntimeException('Generated fixture differs from pre-optimization blocks/site plan');
+    // Re-pinned for navigation anchor metadata validation and regex fallbacks
+    // (functions.php and its derived hashes only; blocks unchanged).
+    if ('efc2adb0361a986dd6ab20f321cdf3d33b9dcfef2671d872cd1e0a9a2c3230e8' !== $hash) throw new RuntimeException('Generated fixture differs from pre-optimization blocks/site plan');
 } elseif (isset($argv[1])) {
     $encoded = json_encode($output, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
     if (is_file($argv[1]) && file_get_contents($argv[1]) !== $encoded) throw new RuntimeException('Compile output differs from baseline');

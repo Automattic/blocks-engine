@@ -21,7 +21,7 @@ $assert = static function (bool $condition, string $message, string $detail = ''
         fwrite(STDERR, 'FAIL: ' . $message . PHP_EOL . ( '' === $detail ? '' : $detail . PHP_EOL ));
     }
 };
-$serialize = static fn (string $html): string => ( new HtmlTransformer() )->transform($html, array())->toArray()['serialized_blocks'];
+$serialize = static fn (string $html): string => ( new HtmlTransformer() )->transform($html, array( 'preserve_block_markup' => true ))->toArray()['serialized_blocks'];
 $blockNames = static fn (string $markup): array => preg_match_all('/<!-- wp:([a-z][a-z0-9\/-]*)/', $markup, $m) ? $m[1] : array();
 
 $heroSpan = '<span aria-hidden="true" class="wp-block-cover__background has-ink-background-color has-background-dim"></span>';

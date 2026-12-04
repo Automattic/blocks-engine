@@ -1,24 +1,26 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { requestPinned } from '../theme/remote-asset-transport.js';
+import { publicLookup, remoteResponse } from './helpers/remote-asset-response.js';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { siteToTheme } from '../theme/site-to-theme.js';
 import {
-  createPublicHostGuardedFetch,
+  siteToTheme,
+  collectRemoteImageAssets,
   DEFAULT_REMOTE_IMAGE_FETCH_CONFIG,
   fetchRemoteImage,
   type RemoteImageFetchConfig,
-} from '../theme/remote-images.js';
+} from '../theme/index.js';
 import type { SectionSpec, SectionSpecImage } from '../theme/section-spec.js';
 
 const remoteHeroUrl = 'https://cdn.example.test/assets/hero.png';
 const remoteHeroBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]);
 
 afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
+  vi.mocked(requestPinned).mockReset();
 });
 
 async function withTempDir<T>(prefix: string, fn: (dir: string) => Promise<T> | T): Promise<T> {
@@ -30,12 +32,9 @@ async function withTempDir<T>(prefix: string, fn: (dir: string) => Promise<T> | 
   }
 }
 
-function imageResponse(bytes: Uint8Array, contentType = 'image/png'): Response {
-  return new Response(bytes, {
-    status: 200,
-    headers: { 'content-type': contentType },
-  }) as Response;
-}
+vi.mock('../theme/remote-asset-transport.js', () => ({ requestPinned: vi.fn() }));
+
+const imageResponse = (bytes: Uint8Array, contentType = 'image/png') => remoteResponse(bytes, contentType);
 
 function writeRemoteImagePage(dir: string, imgSrc: string): void {
   mkdirSync(dir, { recursive: true });
@@ -115,21 +114,20 @@ function sectionImage(url: string): SectionSpecImage {
 function smallSafetyConfig(overrides: Partial<RemoteImageFetchConfig> = {}): RemoteImageFetchConfig {
   return {
     ...DEFAULT_REMOTE_IMAGE_FETCH_CONFIG,
-    timeoutMs: 25,
+    timeoutMs: 2_000,
     maxBytes: 8,
     ...overrides,
   };
 }
 
 describe('remote image carry contract', () => {
-  it('uses the default global fetch to self-host a remote image and feed the native resolver', async () => {
+  it('uses the pinned transport to self-host a remote image and feed the native resolver', async () => {
     await withTempDir('blocks-engine-remote-img-carry-', async (siteDir) => {
       writeRemoteImagePage(siteDir, remoteHeroUrl);
-      const fetchMock = vi.fn(async (input: Parameters<typeof fetch>[0]) => {
+      const fetchMock = vi.mocked(requestPinned).mockImplementation(async (input) => {
         if (String(input) !== remoteHeroUrl) throw new Error(`Unexpected fetch: ${String(input)}`);
-        return imageResponse(remoteHeroBytes).clone();
+        return imageResponse(remoteHeroBytes);
       });
-      vi.stubGlobal('fetch', fetchMock as unknown as typeof fetch);
 
       const result = await siteToTheme(siteDir, {
         outDir: join(siteDir, 'theme'),
@@ -138,7 +136,7 @@ describe('remote image carry contract', () => {
           home: [remoteImageSpec(remoteHeroUrl)],
         },
         // Hermetic SSRF guard: resolve the test host to a public IP without real DNS.
-        imageHostLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+        remoteAssetLookup: publicLookup,
       });
 
       const template = readFileSync(join(siteDir, 'theme', 'templates', 'front-page.html'), 'utf8');
@@ -148,12 +146,12 @@ describe('remote image carry contract', () => {
         expect.arrayContaining([
           expect.objectContaining({
             relPath: 'assets/img/hero.png',
-            bytes: remoteHeroBytes,
+            sourcePath: join(siteDir, 'theme', 'assets/img/hero.png'),
           }),
         ])
       );
       expect(result.written).toEqual(expect.arrayContaining(['assets/img/hero.png']));
-      expect(existsSync(join(siteDir, 'theme', 'assets', 'img', 'hero.png'))).toBe(true);
+      expect(readFileSync(join(siteDir, 'theme', 'assets', 'img', 'hero.png'))).toEqual(Buffer.from(remoteHeroBytes));
       expect(template).toContain('<!-- wp:image ');
       expect(template).toContain('src="/wp-content/themes/fixture-theme/assets/img/hero.png"');
       expect(template).not.toContain('[image unavailable');
@@ -161,14 +159,33 @@ describe('remote image carry contract', () => {
     });
   });
 
-  it('keeps the no-fetch path on the existing placeholder behavior', async () => {
+  it('shares the request budget between images and font CSS in one build', async () => {
+    await withTempDir('blocks-engine-remote-budget-', async (siteDir) => {
+      writeRemoteImagePage(siteDir, remoteHeroUrl);
+      const page = join(siteDir, 'index.html');
+      writeFileSync(page, readFileSync(page, 'utf8').replace('</head>',
+        '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter"></head>'));
+      vi.mocked(requestPinned).mockResolvedValueOnce(imageResponse(remoteHeroBytes));
+      const result = await siteToTheme(siteDir, {
+        sections: { home: [remoteImageSpec(remoteHeroUrl)] },
+        selfHostRemoteFonts: true,
+        remoteAssetLookup: publicLookup,
+        remoteAssetLimits: { maxRequests: 1 },
+      });
+      expect(requestPinned).toHaveBeenCalledTimes(1);
+      expect(result.written).toContain('assets/img/hero.png');
+      expect(result.warnings.join('\n')).toContain('remote fonts skipped: remote asset request budget');
+    });
+  });
+
+  it('keeps placeholder behavior when the request budget is disabled', async () => {
     await withTempDir('blocks-engine-remote-img-no-fetch-', async (siteDir) => {
       writeRemoteImagePage(siteDir, remoteHeroUrl);
-      vi.stubGlobal('fetch', undefined);
 
       const result = await siteToTheme(siteDir, {
         outDir: join(siteDir, 'theme'),
         themeMeta: { slug: 'fixture-theme' },
+        remoteAssetLimits: { maxRequests: 0 },
         sections: {
           home: [withoutSectionHtml(remoteImageSpec(remoteHeroUrl))],
         },
@@ -183,12 +200,12 @@ describe('remote image carry contract', () => {
   });
 
   it('degrades network errors without writing a remote image asset', async () => {
-    const fetchMock = vi.fn(async () => {
+    const fetchMock = vi.mocked(requestPinned).mockImplementation(async () => {
       throw new Error('offline');
     });
 
     const result = await fetchRemoteImage(remoteHeroUrl, {
-      fetchImpl: fetchMock as unknown as typeof fetch,
+      remoteAssetLookup: publicLookup,
       config: smallSafetyConfig(),
     });
 
@@ -199,10 +216,10 @@ describe('remote image carry contract', () => {
   });
 
   it('rejects oversized image responses without returning partial bytes', async () => {
-    const fetchMock = vi.fn(async () => imageResponse(new Uint8Array([1, 2, 3, 4])).clone());
+    const fetchMock = vi.mocked(requestPinned).mockImplementation(async () => imageResponse(new Uint8Array([1, 2, 3, 4])));
 
     const result = await fetchRemoteImage(remoteHeroUrl, {
-      fetchImpl: fetchMock as unknown as typeof fetch,
+      remoteAssetLookup: publicLookup,
       config: smallSafetyConfig({ maxBytes: 3 }),
     });
 
@@ -212,11 +229,22 @@ describe('remote image carry contract', () => {
     expect(result.warning).toMatch(/max bytes|too large|oversize/i);
   });
 
+  it.each([8, 3])('enforces a %d-byte budget on decoded content', async (maxTotalBytes) => {
+    const response = imageResponse(gzipSync(remoteHeroBytes));
+    response.headers['content-encoding'] = 'gzip';
+    vi.mocked(requestPinned).mockResolvedValueOnce(response);
+    const result = await fetchRemoteImage(remoteHeroUrl, {
+      remoteAssetLookup: publicLookup, remoteAssetLimits: { maxTotalBytes },
+    });
+    if (maxTotalBytes >= remoteHeroBytes.length) expect(result).toMatchObject({ ok: true, bytes: remoteHeroBytes });
+    else expect(result).toMatchObject({ ok: false, warning: expect.stringContaining('byte budget') });
+  });
+
   it('rejects non-image content-types without returning bytes', async () => {
-    const fetchMock = vi.fn(async () => imageResponse(new Uint8Array([1, 2, 3]), 'text/plain').clone());
+    const fetchMock = vi.mocked(requestPinned).mockImplementation(async () => imageResponse(new Uint8Array([1, 2, 3]), 'text/plain'));
 
     const result = await fetchRemoteImage(remoteHeroUrl, {
-      fetchImpl: fetchMock as unknown as typeof fetch,
+      remoteAssetLookup: publicLookup,
       config: smallSafetyConfig(),
     });
 
@@ -227,7 +255,7 @@ describe('remote image carry contract', () => {
   });
 
   it('rejects non-http schemes before fetch', async () => {
-    const fetchMock = vi.fn(async () => imageResponse(new Uint8Array([1, 2, 3])).clone());
+    const fetchMock = vi.mocked(requestPinned).mockImplementation(async () => imageResponse(new Uint8Array([1, 2, 3])));
 
     for (const url of [
       'file:///tmp/private.png',
@@ -235,7 +263,7 @@ describe('remote image carry contract', () => {
       'ftp://cdn.example.test/hero.png',
     ]) {
       const result = await fetchRemoteImage(url, {
-        fetchImpl: fetchMock as unknown as typeof fetch,
+        remoteAssetLookup: publicLookup,
         config: smallSafetyConfig(),
       });
       expect(result.ok).toBe(false);
@@ -246,20 +274,13 @@ describe('remote image carry contract', () => {
   });
 
   it('times out remote image requests and degrades without bytes', async () => {
-    vi.useFakeTimers();
-    const fetchMock = vi.fn(
-      async (_input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
-        new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener('abort', () => reject(new Error('aborted by test signal')));
-        })
+    const fetchMock = vi.mocked(requestPinned).mockImplementation(async (_url, _address, signal) =>
+      new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
     );
-
-    const promise = fetchRemoteImage(remoteHeroUrl, {
-      fetchImpl: fetchMock as unknown as typeof fetch,
-      config: smallSafetyConfig({ timeoutMs: 5 }),
+    const result = await fetchRemoteImage(remoteHeroUrl, {
+      remoteAssetLookup: publicLookup,
+      config: smallSafetyConfig({ timeoutMs: 250 }),
     });
-    await vi.advanceTimersByTimeAsync(5);
-    const result = await promise;
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(result.ok).toBe(false);
@@ -268,12 +289,12 @@ describe('remote image carry contract', () => {
   });
 
   it('refuses to self-host SVG responses (stored-XSS vector)', async () => {
-    const fetchMock = vi.fn(async () =>
-      imageResponse(new Uint8Array([0x3c, 0x73, 0x76, 0x67]), 'image/svg+xml').clone()
+    vi.mocked(requestPinned).mockImplementation(async () =>
+      imageResponse(new Uint8Array([0x3c, 0x73, 0x76, 0x67]), 'image/svg+xml')
     );
 
     const result = await fetchRemoteImage(remoteHeroUrl, {
-      fetchImpl: fetchMock as unknown as typeof fetch,
+      remoteAssetLookup: publicLookup,
       config: smallSafetyConfig({ maxBytes: 1024 }),
     });
 
@@ -283,38 +304,35 @@ describe('remote image carry contract', () => {
   });
 
   it('re-validates redirect hops and blocks a redirect to an internal IP without fetching it', async () => {
-    const internalUrl = 'http://169.254.169.254/latest/meta-data/';
-    const fetchMock = vi.fn(async (input: Parameters<typeof fetch>[0]) => {
+    const internalUrl = 'http://169.254.1.1/image.png';
+    const fetchMock = vi.mocked(requestPinned).mockImplementation(async (input) => {
       if (String(input) === remoteHeroUrl) {
-        return new Response(null, { status: 302, headers: { location: internalUrl } }) as Response;
+        return remoteResponse('', 'text/plain', 302, internalUrl);
       }
-      // Should never be reached — the internal redirect target must be blocked first.
-      return imageResponse(new Uint8Array([1, 2, 3])).clone();
+      return imageResponse(new Uint8Array([1, 2, 3]));
     });
 
     const result = await fetchRemoteImage(remoteHeroUrl, {
-      fetchImpl: fetchMock as unknown as typeof fetch,
+      remoteAssetLookup: publicLookup,
       config: smallSafetyConfig({ maxBytes: 1024 }),
     });
 
     expect(result.ok).toBe(false);
     expect(result).not.toHaveProperty('bytes');
-    // The original URL was fetched once; the internal redirect target was NEVER fetched.
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).not.toHaveBeenCalledWith(internalUrl, expect.anything());
   });
 
   it('follows a redirect to another public image and self-hosts it', async () => {
     const finalUrl = 'https://cdn2.example.test/assets/hero-final.png';
-    const fetchMock = vi.fn(async (input: Parameters<typeof fetch>[0]) => {
+    const fetchMock = vi.mocked(requestPinned).mockImplementation(async (input) => {
       if (String(input) === remoteHeroUrl) {
-        return new Response(null, { status: 302, headers: { location: finalUrl } }) as Response;
+        return remoteResponse('', 'text/plain', 302, finalUrl);
       }
-      return imageResponse(remoteHeroBytes).clone();
+      return imageResponse(remoteHeroBytes);
     });
 
     const result = await fetchRemoteImage(remoteHeroUrl, {
-      fetchImpl: fetchMock as unknown as typeof fetch,
+      remoteAssetLookup: publicLookup,
       config: smallSafetyConfig({ maxBytes: 1024 }),
     });
 
@@ -322,24 +340,68 @@ describe('remote image carry contract', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it('guards the default fetch against a hostname that resolves to an internal IP', async () => {
-    const base = vi.fn(async () => imageResponse(remoteHeroBytes).clone());
-    const guarded = createPublicHostGuardedFetch(base as unknown as typeof fetch, async () => [
-      { address: '10.0.0.7', family: 4 },
-    ]);
-
-    await expect(guarded('https://cdn.example.test/hero.png')).rejects.toThrow(/internal IP/i);
-    expect(base).not.toHaveBeenCalled();
+  it('rejects a mixed DNS answer before connecting', async () => {
+    const result = await fetchRemoteImage(remoteHeroUrl, {
+      remoteAssetLookup: async () => [...await publicLookup(), { address: '10.0.0.7', family: 4 }],
+    });
+    expect(result.warning).toContain('non-public IP');
+    expect(requestPinned).not.toHaveBeenCalled();
   });
 
-  it('allows the default fetch when the hostname resolves to a public IP', async () => {
-    const base = vi.fn(async () => imageResponse(remoteHeroBytes).clone());
-    const guarded = createPublicHostGuardedFetch(base as unknown as typeof fetch, async () => [
-      { address: '93.184.216.34', family: 4 },
-    ]);
+  it.each([
+    ['NAT64', '64:ff9b::7f00:1'],
+    ['local NAT64', '64:ff9b:1::a00:1'],
+    ['6to4', '2002:a00:1::'],
+    ['Teredo', '2001::a00:1'],
+    ['compatible', '::a00:1'],
+    ['translated', '::ffff:0:a00:1'],
+    ['mapped', '::ffff:a9fe:1'],
+    ['site-local', 'fec0::1'],
+    ['documentation', '2001:db8::1'],
+    ['discard', '100::1'],
+    ['benchmarking IPv4', '198.18.0.1'],
+    ['protocol-assignment IPv4', '192.0.0.1'],
+  ])('rejects %s literals and DNS answers on the initial request and redirect', async (_rule, address) => {
+    const family = address.includes(':') ? 6 : 4;
+    const literal = `http://${family === 6 ? `[${address}]` : address}/image.png`;
+    const dns = 'https://blocked.example.test/image.png';
+    const remoteAssetLookup = async (host: string) => host === 'blocked.example.test'
+      ? [{ address, family }] : publicLookup();
+    for (const target of [literal, dns]) {
+      vi.mocked(requestPinned).mockReset();
+      expect((await fetchRemoteImage(target, { remoteAssetLookup })).ok).toBe(false);
+      expect(requestPinned).not.toHaveBeenCalled();
+      vi.mocked(requestPinned).mockResolvedValueOnce(remoteResponse('', 'text/plain', 302, target));
+      expect((await fetchRemoteImage(remoteHeroUrl, { remoteAssetLookup })).ok).toBe(false);
+      expect(requestPinned).toHaveBeenCalledTimes(1);
+    }
+  });
 
-    const res = await guarded('https://cdn.example.test/hero.png');
-    expect(res.status).toBe(200);
-    expect(base).toHaveBeenCalledTimes(1);
+  it.each([
+    ['request budget', { maxRequests: 2 }, 2, 2],
+    ['byte budget', { maxTotalBytes: 8 }, 2, 1],
+    ['host failure limit', { maxFailuresPerHost: 2 }, 2, 0],
+  ] as const)('bounds collection by %s', async (reason, remoteAssetLimits, attempts, retained) => {
+    vi.mocked(requestPinned).mockImplementation(async () => reason === 'host failure limit'
+      ? remoteResponse('', 'text/plain', 503) : imageResponse(remoteHeroBytes));
+    const html = Array.from({ length: 40 }, (_, i) => `<img src="${remoteHeroUrl}?i=${i}">`).join('');
+    const result = await collectRemoteImageAssets([{ slug: 'home', html }], {
+      remoteAssetLimits, remoteAssetLookup: publicLookup,
+    });
+    expect(requestPinned).toHaveBeenCalledTimes(attempts);
+    expect(result.assets).toHaveLength(retained);
+    expect(result.warnings.join('\n')).toContain(reason);
+    expect(result.warnings.length).toBeLessThanOrEqual(3);
+  });
+
+  it('ends collection at the deadline even if DNS never completes', async () => {
+    const remoteAssetLookup = vi.fn(() => new Promise<never>(() => {}));
+    const result = await collectRemoteImageAssets([{
+      slug: 'home', html: Array.from({ length: 40 }, (_, i) => `<img src="${remoteHeroUrl}?i=${i}">`).join(''),
+    }], { remoteAssetLookup, remoteAssetLimits: { deadlineMs: 25 } });
+    expect(result.assets).toEqual([]);
+    expect(result.warnings.join('\n')).toContain('deadline');
+    expect(remoteAssetLookup).toHaveBeenCalledTimes(1);
+    expect(requestPinned).not.toHaveBeenCalled();
   });
 });
