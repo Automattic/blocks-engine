@@ -4,6 +4,11 @@ All notable changes to `@automattic/blocks-engine` will be documented in this fi
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.13] - 2026-12-04
+
+### Fixed
+- Carry only validated in-root files into generated themes
+
 ## [0.3.12] - 2026-12-04
 
 ### Fixed
