@@ -229,6 +229,19 @@ final class NavigationPattern implements PatternRecognizerInterface
             return $this->menuRowBesideControls($element, $context, $presentationAttributes, $innerHtml, $createBlock, $navigationContext);
         }
 
+        // Captured dialog chrome can accompany menu items, but is not a
+        // menu by itself. Keep the already retained chrome under its source
+        // wrapper: recursing into it would reclassify the captured controls
+        // and let their presentation participate in site-wide style inference.
+        if ( array() === array_filter($links, static fn (array $block): bool => 'core/html' !== ($block['blockName'] ?? '')) ) {
+            $attrs = $presentationAttributes($element);
+            $attrs['tagName'] = strtolower($element->tagName);
+            if ( '' !== ($label = trim(SourceDom::attr($element, 'aria-label'))) ) {
+                $attrs['ariaLabel'] = $label;
+            }
+            return new PatternRecognitionResult($createBlock('core/group', $attrs, $links, $element));
+        }
+
         $label = $this->discovery->directSectionLabel($element);
         $listSource = null === $navigationContext->toggleSuppressor()
             ? $this->discovery->navigationListSource($element)
