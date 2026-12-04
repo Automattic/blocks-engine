@@ -123,6 +123,17 @@ describe('main entry convert', () => {
     expect(injectedPool.stop).not.toHaveBeenCalled();
   });
 
+  it.each(['<p><iframe srcdoc="&lt;p&gt;embedded&lt;/p&gt;"></iframe>Keep</p>', '<iframe srcdoc="&lt;p&gt;embedded&lt;/p&gt;"></iframe><p>Keep</p>'])(
+    'sanitizes source before native conversion and rejects unsafe native output: %s', async (source) => {
+      const { convert } = await import('../index.js');
+      const pool = mockPoolFor('<!-- wp:paragraph --><p onclick="run()">Keep</p><!-- /wp:paragraph -->');
+      const output = await convert(source, {}, { pool });
+      expect(pool.rawConvert).not.toHaveBeenCalledWith([source]);
+      expect(output).not.toMatch(/onclick|srcdoc/);
+      expect(output).toContain('Keep');
+    },
+  );
+
   it('does not require @wordpress/blocks into the current process', async () => {
     clearWordPressBlocksRequireCache();
     const pool = mockPoolFor();

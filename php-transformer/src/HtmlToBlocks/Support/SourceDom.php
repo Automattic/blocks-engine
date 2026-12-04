@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
@@ -1302,7 +1303,7 @@ final class SourceDom
         }
 
         $src = trim(self::attr($image, 'src'));
-        if ( '' === $src || ! self::safeFallbackUrl($src, 'src') ) {
+        if ( '' === $src || ! self::safeFallbackUrl($src, 'src', 'img') ) {
             return false;
         }
 
@@ -1323,27 +1324,11 @@ final class SourceDom
      */
     private static function hasOnlySafeFallbackAttributes(DOMElement $element): bool
     {
-        $tag = strtolower($element->tagName);
-        $insidePicture = self::isInsidePicture($element);
         foreach ( $element->attributes ?? array() as $attribute ) {
-            $name  = strtolower($attribute->nodeName);
-            $value = (string) $attribute->nodeValue;
-            if ( str_starts_with($name, 'on') || 'srcdoc' === $name ) {
-                return false;
-            }
-            if ( 'srcset' === $name ) {
-                foreach ( SrcsetParser::parse($value) as $candidate ) {
-                    if ( ! self::safeFallbackUrl($candidate['url'], 'srcset', $tag, $insidePicture) ) {
-                        return false;
-                    }
-                }
-                continue;
-            }
-            if ( self::isFallbackUrlAttribute($name) && ! self::safeFallbackUrl($value, $name, $tag, $insidePicture) ) {
+            if ( self::safeSourceAttribute($element, $attribute->nodeName, (string) $attribute->nodeValue) !== $attribute->nodeValue ) {
                 return false;
             }
         }
-
         return true;
     }
 
@@ -1396,7 +1381,6 @@ final class SourceDom
         if ( $clone instanceof DOMElement ) {
             self::materializeFallbackProjectionMarkers($element, $clone, $tagMarkers, $pathMarkers);
             self::materializeMissingImageSources($clone);
-            self::removeInteractivityAttributes($clone);
             return self::safeFallbackHtmlString(trim($clone->ownerDocument->saveHTML($clone) ?: '') . self::outsideImageMapsHtml($element));
         }
 
@@ -1460,72 +1444,155 @@ final class SourceDom
         }
     }
 
-    /** @internal Strip active source directives from a serialization clone. */
+    /** @internal Strip source directives from a serialization clone without changing its topology. */
     public static function removeInteractivityAttributes(DOMElement $root): void
     {
         $strip = static function (DOMElement $element): void {
             foreach (iterator_to_array($element->attributes) as $attribute) {
-                if (str_starts_with(strtolower($attribute->name), 'data-wp-')) $element->removeAttributeNode($attribute);
+                if (self::isInteractivityAttribute($attribute->name)) $element->removeAttributeNode($attribute);
             }
         };
         $strip($root);
         foreach ($root->getElementsByTagName('*') as $element) $strip($element);
     }
 
-    public static function safeFallbackHtmlString(string $html): string
+    private static function isInteractivityAttribute(string $name): bool
     {
-        if (false !== stripos($html, 'data-wp-')) {
-            $document = HtmlSerialization::parseFragment($html);
-            $html = '';
-            foreach ($document->childNodes as $node) {
-                if ($node instanceof DOMElement) self::removeInteractivityAttributes($node);
-                $html .= $document->saveHTML($node);
+        return str_starts_with(strtolower($name), 'data-wp-');
+    }
+
+    public static function safeFallbackHtmlString(string $html, bool $trim = true, bool $richText = false, bool $stripComments = false): string
+    {
+        if ( ! str_contains($html, '<') ) {
+            return $trim ? trim($html) : $html;
+        }
+        $document = HtmlSerialization::parseFragment('<body>' . $html . '</body>');
+        $changed = false;
+        self::cleanSourceMarkup($document, $changed, $richText, $stripComments);
+        $output = $html;
+        // A fragment can contain document tags discarded by the parser. Do
+        // not return the original attributes of those discarded wrappers.
+        if ( $changed || preg_match('/<(?:html|head|body)(?=[\s\/>])/i', $html) ) {
+            $output = '';
+            $body = $document->getElementsByTagName('body')->item(0);
+            foreach ( $body?->childNodes ?? array() as $child ) {
+                $output .= $document->saveHTML($child) ?: '';
             }
         }
-        $html = preg_replace('@<(script|style)[^>]*?>.*?</\\1>@si', '', $html) ?? '';
-        $html = preg_replace('@<link\b[^>]*\/?>@si', '', $html) ?? '';
-        $html = preg_replace('/\s+' . preg_quote(CaptureEvidence::CURRENT_SOURCE, '/') . '\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $html) ?? '';
-        // Capture node identity binds evidence to the source, never the output.
-        $html = preg_replace('/\s+' . preg_quote(BoxTree::NODE_ATTRIBUTE, '/') . '\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $html) ?? '';
-        $html = preg_replace('/\s+on[a-z]+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $html) ?? '';
-        $source = $html;
-        $html = preg_replace_callback(
-            '/\s+([a-zA-Z_:][\w:.-]*)\s*=\s*("([^"]*)"|\'([^\']*)\'|([^\s>]+))/i',
-            function (array $matches) use ($source): string {
-                $attribute = strtolower($matches[1][0]);
-                $value = $matches[3][0] ?? $matches[4][0] ?? $matches[5][0] ?? '';
-                // Only an image-loading attribute can widen the URL policy,
-                // so the owning element is resolved just for those.
-                $context = in_array($attribute, array( 'src', 'srcset' ), true)
-                    ? self::serializedAttributeOwner($source, (int) $matches[0][1])
-                    : array( 'tag' => '', 'inside_picture' => false );
-                if ( 'srcset' === $attribute ) {
-                    $srcset = self::safeFallbackSrcset($value, $context['tag'], $context['inside_picture']);
-                    return '' === $srcset
-                        ? ''
-                        : ' ' . $matches[1][0] . '="' . htmlspecialchars($srcset, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
-                }
-                return self::isFallbackUrlAttribute($attribute) && ! self::safeFallbackUrl($value, $attribute, $context['tag'], $context['inside_picture'])
-                    ? ''
-                    : $matches[0][0];
-            },
-            $html,
-            -1,
-            $count,
-            PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL
-        ) ?? '';
-        $html = preg_replace_callback('@<meta\b[^>]*>@i', function (array $matches): string {
-            $tag = $matches[0];
-            if ( ! preg_match('/\bhttp-equiv\s*=\s*("refresh"|\'refresh\'|refresh)(?:\s|>)/i', $tag) ) {
-                return $tag;
-            }
-            return preg_match('/\bcontent\s*=\s*("[^\"]*(?:url\s*=\s*)?(?:javascript|vbscript|data|file)\s*:[^\"]*"|\'[^\']*(?:url\s*=\s*)?(?:javascript|vbscript|data|file)\s*:[^\']*\'|[^\s>]*(?:javascript|vbscript|data|file)\s*:)/i', $tag)
-                ? ''
-                : $tag;
-        }, $html) ?? '';
-        $html = preg_replace('/\s+srcdoc\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $html) ?? '';
 
-        return trim($html);
+        // WordPress recognizes delimiters even inside attributes and raw text.
+        $output = preg_replace('/<(?=!--\s*\/?wp:|\?)/i', '&lt;', $output) ?? '';
+        return $trim ? trim($output) : $output;
+    }
+
+    private static function cleanSourceMarkup(DOMNode $parent, bool &$changed, bool $richText, bool $stripComments): void
+    {
+        foreach ( iterator_to_array($parent->childNodes) as $node ) {
+            $comment = $node instanceof \DOMComment;
+            if ( $comment && ! $stripComments && ! preg_match('/<!--|<\?|^\s*[?]|^\s*\/?wp:/i', $node->data) ) {
+                continue;
+            }
+            if ( $comment || XML_PI_NODE === $node->nodeType || XML_DOCUMENT_TYPE_NODE === $node->nodeType ) {
+                $parent->removeChild($node);
+                $changed = true;
+                continue;
+            }
+            if ( ! $node instanceof DOMElement ) {
+                continue;
+            }
+            $tag = strtolower($node->tagName);
+            // Keep addressable JSON data and implicit SVG geometry animation;
+            // neither can change a URL or run as source JavaScript.
+            $staticJson = 'script' === $tag && ! $richText && self::isStaticJsonScript($node);
+            $geometryAnimation = 'animatetransform' === $tag && 'transform' === strtolower(trim($node->getAttribute('attributename')))
+                && ! $node->hasAttribute('href') && ! $node->hasAttribute('xlink:href');
+            if ( ! $staticJson && ! $geometryAnimation && in_array($tag, array('script', 'style', 'base', 'meta', 'link', 'object', 'embed', 'applet', 'frame', 'frameset', 'template', 'noscript', 'xmp', 'noembed', 'noframes', 'plaintext', 'animate', 'animatemotion', 'animatetransform', 'set', 'discard', 'foreignobject'), true) ) {
+                if ( 'embed' === $tag ) {
+                    // HTML treats embed as void, but libxml can attach the
+                    // following siblings to it. Clean them before lifting.
+                    self::cleanSourceMarkup($node, $changed, $richText, $stripComments);
+                    while ( null !== $node->firstChild ) {
+                        $parent->insertBefore($node->firstChild, $node);
+                    }
+                }
+                $parent->removeChild($node);
+                $changed = true;
+                continue;
+            }
+            foreach ( iterator_to_array($node->attributes ?? array()) as $attribute ) {
+                $value = (string) $attribute->nodeValue;
+                $safe = ! $richText || 'body' === $tag || self::isRichTextAttribute($tag, strtolower($attribute->nodeName))
+                    ? self::safeSourceAttribute($node, $attribute->nodeName, $value)
+                    : null;
+                if ( null === $safe ) {
+                    $node->removeAttributeNode($attribute);
+                    $changed = true;
+                } elseif ( $safe !== $value ) {
+                    $node->setAttribute($attribute->nodeName, $safe);
+                    $changed = true;
+                }
+            }
+            self::cleanSourceMarkup($node, $changed, $richText, $stripComments);
+            if ( $richText && ! in_array($tag, array( 'html', 'head', 'body' ), true) && ! RichTextInlineTags::isAllowed($tag) && ! in_array($tag, array( 'big', 'strike', 'tt', 'acronym', 'ruby', 'rb', 'rp', 'rt', 'rtc', 'marquee' ), true) ) {
+                while ( null !== $node->firstChild ) {
+                    $parent->insertBefore($node->firstChild, $node);
+                }
+                $parent->removeChild($node);
+                $changed = true;
+            }
+        }
+    }
+
+    private static function isStaticJsonScript(DOMElement $element): bool
+    {
+        if ( ! in_array(strtolower($element->getAttribute('type')), array('application/json', 'application/ld+json'), true)
+            || $element->hasAttribute('src') || $element->hasAttribute('href') || $element->hasAttribute('xlink:href')
+            || '' === $element->getAttribute('id') ) {
+            return false;
+        }
+        for ( $parent = $element->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
+            if ( in_array(strtolower($parent->tagName), array( 'svg', 'math' ), true) ) {
+                return false;
+            }
+        }
+        json_decode($element->textContent);
+        return JSON_ERROR_NONE === json_last_error();
+    }
+
+    private static function isRichTextAttribute(string $tag, string $name): bool
+    {
+        return str_starts_with($name, 'aria-') || str_starts_with($name, 'data-')
+            || in_array($name, array( 'class', 'id', 'style', 'title', 'dir', 'lang', 'role', 'hidden', 'tabindex' ), true)
+            || in_array($name, match ($tag) {
+                'a' => array( 'href', 'rel', 'target', 'download', 'hreflang', 'type', 'name' ),
+                'img' => array( 'src', 'srcset', 'sizes', 'alt', 'width', 'height', 'loading', 'decoding', 'fetchpriority', 'usemap', 'ismap', 'crossorigin', 'referrerpolicy' ),
+                'time', 'del', 'ins' => array( 'datetime', 'cite' ),
+                'cite' => array( 'cite' ),
+                'marquee' => array( 'behavior', 'direction', 'scrollamount', 'scrolldelay', 'loop', 'truespeed', 'width', 'height', 'hspace', 'vspace', 'bgcolor' ),
+                default => array(),
+            }, true);
+    }
+
+    /** Apply the preserved source policy to an already-decoded DOM attribute. */
+    public static function safeSourceAttribute(DOMElement $element, string $name, string $value): ?string
+    {
+        $name = strtolower($name);
+        if ( str_starts_with($name, 'on') || self::isInteractivityAttribute($name) || 'srcdoc' === $name
+            || CaptureEvidence::CURRENT_SOURCE === $name || BoxTree::isEvidenceAttribute($name) ) {
+            return null;
+        }
+        $tag = strtolower($element->tagName);
+        $picture = self::isInsidePicture($element);
+        if ( in_array($name, array( 'srcset', 'imagesrcset' ), true) ) {
+            foreach ( SrcsetParser::parse($value) as $candidate ) {
+                if ( ! self::safeFallbackUrl($candidate['url'], 'srcset', $tag, $picture) ) {
+                    $safe = self::safeFallbackSrcset($value, $tag, $picture);
+                    return '' === $safe ? null : $safe;
+                }
+            }
+            return $value;
+        }
+        return self::isFallbackUrlAttribute($name) && ! self::safeFallbackUrl($value, $name, $tag, $picture) ? null : $value;
     }
 
     public static function isFallbackUrlAttribute(string $attribute): bool
@@ -1571,6 +1638,7 @@ final class SourceDom
             $normalized = rawurldecode($normalized);
         }
 
+        $normalized = preg_replace('/[\x00-\x20\x7f]+/', '', $normalized) ?? '';
         if ( '' === $normalized || ! preg_match('/^([a-z][a-z0-9+.-]*):/i', $normalized, $scheme) ) {
             return true;
         }
@@ -1582,7 +1650,7 @@ final class SourceDom
             return true;
         }
 
-        return in_array($attribute, array( 'src', 'srcset' ), true) && (bool) preg_match('#^data:image/(?:avif|gif|jpeg|png|webp);base64,[a-z0-9+/=]+$#i', $normalized);
+        return (self::isImageLoadingUrlAttribute($tag, $attribute, $insidePicture) || ('' === $tag && 'src' === $attribute)) && (bool) preg_match('#^data:image/(?:avif|gif|jpeg|png|webp);base64,[a-z0-9+/=]+$#i', $normalized);
     }
 
     /**
@@ -1629,35 +1697,6 @@ final class SourceDom
         $parent = $element->parentNode;
 
         return $parent instanceof DOMElement && 'picture' === strtolower($parent->tagName);
-    }
-
-    /**
-     * The tag that owns an attribute found at `$offset` of serialized HTML,
-     * and whether that tag is inside an open `<picture>`. An attribute-like
-     * run outside a start tag resolves to no owner, so it keeps the strict
-     * policy.
-     *
-     * @return array{tag: string, inside_picture: bool}
-     */
-    private static function serializedAttributeOwner(string $html, int $offset): array
-    {
-        $none = array( 'tag' => '', 'inside_picture' => false );
-        $start = strrpos(substr($html, 0, $offset), '<');
-        if ( false === $start ) {
-            return $none;
-        }
-        $head = substr($html, $start, $offset - $start);
-        if ( ! preg_match('/^<([a-zA-Z][\w:-]*)(?:\s+[^\s"\'>\/=]+(?:\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s"\'>]+))?)*\s*$/', $head, $match) ) {
-            return $none;
-        }
-        $tag = strtolower($match[1]);
-        $insidePicture = false;
-        if ( 'source' === $tag ) {
-            $before = substr($html, 0, $start);
-            $insidePicture = preg_match_all('/<picture\b/i', $before) > preg_match_all('/<\/picture\s*>/i', $before);
-        }
-
-        return array( 'tag' => $tag, 'inside_picture' => $insidePicture );
     }
 
     /**

@@ -1,3 +1,7 @@
+import { mapSrcset, safeUrl } from '../sanitize.js';
+import { serializeBlockAttrs } from '../serialize.js';
+import { rewriteMarkupAttributes } from './markup-attributes.js';
+
 export type InternalLinkMap = Map<string, string>;
 
 export function rewriteMediaUrls(
@@ -8,62 +12,47 @@ export function rewriteMediaUrls(
   if (!input || mapping.size === 0) return input;
 
   const aliasIndex = buildMediaAliasIndex(mapping);
-  const replacements = new Map(mapping);
-  const seen = new Set<string>();
-  const candidates = collectMediaCandidates(input);
-  for (const candidate of candidates) {
-    if (seen.has(candidate)) continue;
-    seen.add(candidate);
-
+  const missed = new Set<string>();
+  const replace = (candidate: string) => {
     const local = resolveLocalUrl(candidate, mapping, aliasIndex);
-    if (local) {
-      replacements.set(candidate, local);
-    } else if (opts.onMissing) {
-      opts.onMissing(candidate);
+    if (!local && /^https?:\/\//i.test(candidate) && !missed.has(candidate)) {
+      missed.add(candidate);
+      opts.onMissing?.(candidate);
     }
-  }
-
-  let out = input;
-  const ordered = [...replacements.entries()]
-    .filter(([source]) => source)
-    .sort((a, b) => b[0].length - a[0].length);
-  for (const [source, local] of ordered) {
-    out = out.replace(new RegExp(escapeRegex(source), 'g'), () => local);
-  }
-
-  return out;
-}
-
-const URL_LIKE = /https?:\/\/[^\s"'<>\\]+/g;
-
-function collectMediaCandidates(input: string): string[] {
-  const candidates: string[] = [];
-  const attrPatterns: RegExp[] = [
-    /<img[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi,
-    /<a[^>]*\bhref\s*=\s*["']([^"']+\.(?:jpe?g|png|gif|webp|svg|avif|mp4|webm|pdf))["']/gi,
-    /\bsrcset\s*=\s*["']([^"']+)["']/gi,
-    /"src"\s*:\s*"([^"]+)"/g,
-    /"url"\s*:\s*"([^"]+)"/g,
-  ];
-  for (const re of attrPatterns) {
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(input)) !== null) {
-      const value = m[1];
-      if (re.source.includes('srcset')) {
-        let urlMatch: RegExpExecArray | null;
-        const urlRe = new RegExp(URL_LIKE.source, 'g');
-        while ((urlMatch = urlRe.exec(value)) !== null) {
-          candidates.push(urlMatch[0]);
-        }
-      } else {
-        candidates.push(value);
+    return local && safeUrl(local) ? local : undefined;
+  };
+  return rewriteMarkupAttributes(input, (name, value) => {
+    if (name === 'srcset') return mapSrcset(value, (url) => {
+      const local = replace(url);
+      return local && !/[\s,]/.test(local) ? local : undefined;
+    });
+    if (name === 'src' || name === 'href' || name === 'poster') return replace(value);
+    return undefined;
+  }, (comment) => {
+    const match = /^(<!--\s+wp:[\w/-]+\s+)(\{[\s\S]*\})(\s+\/?-->)$/.exec(comment);
+    if (!match) return comment;
+    let attrs: Record<string, unknown>;
+    try {
+      attrs = JSON.parse(match[2]);
+    } catch {
+      return comment;
+    }
+    let changed = false;
+    const rewrite = (value: unknown) => {
+      if (!value || typeof value !== 'object') return;
+      for (const [key, field] of Object.entries(value)) {
+        if (typeof field === 'string' && (key === 'url' || key === 'src')) {
+          const local = replace(field);
+          if (local && local !== field) {
+            (value as Record<string, unknown>)[key] = local;
+            changed = true;
+          }
+        } else rewrite(field);
       }
-    }
-  }
-
-  return candidates
-    .map((c) => c.match(URL_LIKE)?.[0] ?? c)
-    .filter((c) => /^https?:\/\//i.test(c));
+    };
+    rewrite(attrs);
+    return changed ? match[1] + serializeBlockAttrs(attrs) + match[3] : comment;
+  });
 }
 
 interface MediaAliasRecord {
@@ -118,7 +107,11 @@ function wixMediaAssetId(url: URL): string | undefined {
   const parts = url.pathname.split('/').filter(Boolean);
   const mediaIndex = parts.indexOf('media');
   if (mediaIndex === -1 || mediaIndex + 1 >= parts.length) return undefined;
-  return decodeURIComponent(parts[mediaIndex + 1]);
+  try {
+    return decodeURIComponent(parts[mediaIndex + 1]);
+  } catch {
+    return undefined;
+  }
 }
 
 function mediaVariantScore(source: string): number {
@@ -135,10 +128,6 @@ function parseHttpUrl(source: string): URL | undefined {
   } catch {
     return undefined;
   }
-}
-
-function escapeRegex(input: string): string {
-  return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 const SKIP_SCHEME = /^(?:mailto:|tel:|javascript:|data:|sms:|geo:|callto:)/i;
@@ -201,17 +190,18 @@ export function rewriteInternalLinks(
   if (!input || map.size === 0) return input;
 
   const warned = new Set<string>();
-  return input.replace(/\bhref\s*=\s*(["'])([^"']*)\1/gi, (whole, quote: string, value: string) => {
+  return rewriteMarkupAttributes(input, (name, value) => {
+    if (name !== 'href') return undefined;
     const { key, fragment, internalRelative } = analyzeHref(value);
-    if (key === null) return whole;
+    if (key === null) return undefined;
     const target = map.get(key);
     if (target) {
-      return `href=${quote}${target}${fragment}${quote}`;
+      return safeUrl(target + fragment) ? target + fragment : undefined;
     }
     if (internalRelative && opts.onMissing && !warned.has(value)) {
       warned.add(value);
       opts.onMissing(value);
     }
-    return whole;
+    return undefined;
   });
 }

@@ -1887,6 +1887,7 @@ final class AuthorSelectorProjector
                 }
             }
         }
+        $bridgeLabels = null;
         foreach ( array_merge($typeSpans, CssSelectorMatcher::functionalTypeSpans($selector)) as $typeSpan ) {
             // A caller that already replaced the compound holding this type has
             // decided where that type goes; the marker must not take it back.
@@ -1900,8 +1901,15 @@ final class AuthorSelectorProjector
                 // In a negation, exclude both native tags and retagged source
                 // subjects. :is() keeps the original type weight; the marker
                 // arm contributes none, including inside a :not() list.
-                $value = ($typeSpan['negated'] ?? false)
-                    ? ':is(' . substr($selector, $typeSpan['start'], $typeSpan['end'] - $typeSpan['start']) . ',:where(.' . $marker . '))'
+                $native = substr($selector, $typeSpan['start'], $typeSpan['end'] - $typeSpan['start']);
+                // Authored labels that keep their host need no generated class;
+                // lowered labels still match through their source marker.
+                $nativeLabel = 'label' === strtolower($native) && ($bridgeLabels ??= 1 === preg_match(
+                    '/<label\b(?=[^>]*\sfor=")(?=[^>]*\sdata-[\w-]+=)(?![^>]*' . preg_quote($marker, '/') . ')[^>]*>/i',
+                    $context->emittedMarkup
+                ));
+                $value = ($typeSpan['negated'] ?? false) || $nativeLabel
+                    ? ':is(' . $native . ',:where(.' . $marker . '))'
                     : ':where(.' . $marker . ')' . $this->typeSpecificityShim($context);
                 $replacements[$typeSpan['start']] = array( 'end' => $typeSpan['end'], 'value' => $value );
             } elseif ( $bridgeAnchors && 'a' === strtolower((string) $typeSpan['name']) ) {

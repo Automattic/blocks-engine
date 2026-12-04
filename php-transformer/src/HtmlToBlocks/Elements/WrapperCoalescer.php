@@ -332,7 +332,7 @@ final class WrapperCoalescer
         ), static fn (mixed $value): bool => false !== $value && array() !== $value);
     }
 
-    /** @var array<string, array{tagName: string, attributes: array<string, string>}|null> */
+    /** @var array<string, array{tagName: string, attributes: array<string, string>, opening: string}|null> */
     private array $parsedWrapperCache = array();
 
     /** @param array<string, mixed> $block @return array{tagName: string, attributes: array<string, string>, opening: string, closing: string}|null */
@@ -362,12 +362,21 @@ final class WrapperCoalescer
             $parsed = null;
             if ($element instanceof DOMElement) {
                 $attributes = array();
-                foreach ( $element->attributes ?? array() as $attribute ) {
-                    if ( ! HtmlAttributeName::isIntegerKey($attribute->nodeName) ) {
-                        $attributes[strtolower($attribute->nodeName)] = (string) $attribute->nodeValue;
+                $changed = false;
+                foreach ( iterator_to_array($element->attributes ?? array()) as $attribute ) {
+                    $value = SourceDom::safeSourceAttribute($element, $attribute->nodeName, (string) $attribute->nodeValue);
+                    if ( null === $value || HtmlAttributeName::isIntegerKey($attribute->nodeName) ) {
+                        $changed = true;
+                    } else {
+                        $attributes[strtolower($attribute->nodeName)] = $value;
+                        if ( $value !== $attribute->nodeValue ) {
+                            $changed = true;
+                        }
                     }
                 }
-                $parsed = array('tagName' => $tagName, 'attributes' => $attributes);
+                $parsed = array('tagName' => $tagName, 'attributes' => $attributes, 'opening' => $changed
+                    ? '<' . $tagName . HtmlSerialization::attributes($attributes, array_keys($attributes)) . '>'
+                    : $opening);
             }
             // Bound lifetime memory for long-lived compile sessions.
             if (count($this->parsedWrapperCache) >= 256) array_shift($this->parsedWrapperCache);
@@ -387,7 +396,7 @@ final class WrapperCoalescer
         if (!$this->sourceElementClassifier->isLayoutShellSerializableStyle((string) ($attributes['style'] ?? ''))) {
             return null;
         }
-        return array('tagName' => $tagName, 'attributes' => $attributes, 'opening' => $opening, 'closing' => $closing);
+        return array('tagName' => $tagName, 'attributes' => $attributes, 'opening' => $parsed['opening'], 'closing' => $closing);
     }
 
     /**

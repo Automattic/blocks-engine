@@ -2018,7 +2018,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     public function text(string $text): array
     {
         $blocks = array();
-        if ( $this->runtime->isShortcodeOnly($text) ) {
+        if ( false === strpbrk($text, '<>&') && $this->runtime->isShortcodeOnly($text) ) {
             $blocks[] = $this->createBlock('core/shortcode', array( 'text' => $this->runtime->preserveShortcodeText($text) ));
             return $blocks;
         }

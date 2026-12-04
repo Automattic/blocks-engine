@@ -1189,11 +1189,9 @@ JS;
             $slides[] = $slide;
         }
         // Sanitize the borrowed markup before adding the carousel's own directives.
-        $sourceMarkup = '';
-        foreach ($element->childNodes as $child) $sourceMarkup .= $element->ownerDocument?->saveHTML($child) ?: '';
-        $sourceMarkup = SourceDom::safeFallbackHtmlString($sourceMarkup);
-        $sourceMarkup = preg_replace('/<!--.*?-->/s', '', $sourceMarkup) ?? $sourceMarkup;
-        $sourceDocument = HtmlSerialization::parseFragment('<div>' . $sourceMarkup . '</div>');
+        $clean = SourceDom::safeFallbackHtmlString(SourceDom::outerHtml($element), stripComments: true);
+        if ('' === $clean) return null;
+        $sourceDocument = HtmlSerialization::parseFragment($clean);
         $sourceRoot = $sourceDocument->documentElement;
         if (!$sourceRoot instanceof DOMElement) return null;
         foreach ($sourceRoot->getElementsByTagName('button') as $control) {
@@ -1211,7 +1209,10 @@ JS;
         $sourceIdentityAttributes = array();
         foreach ($element->attributes as $attribute) {
             $name = strtolower($attribute->name);
-            if ('id' === $name || str_starts_with($name, 'data-') || str_starts_with($name, 'aria-')) $sourceIdentityAttributes[$name] = $attribute->value;
+            if ('id' === $name || str_starts_with($name, 'data-') || str_starts_with($name, 'aria-')) {
+                $safe = SourceDom::safeSourceAttribute($element, $name, $attribute->value);
+                if (null !== $safe) $sourceIdentityAttributes[$name] = $safe;
+            }
         }
         $sourceIdentityAttributes[CaptureEvidence::GALLERY_INDEX] = '0';
         $registry->register(self::class, $this->definition($registry->namespace()));
