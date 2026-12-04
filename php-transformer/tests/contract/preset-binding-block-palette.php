@@ -187,6 +187,14 @@ $check('block-only text on a class-styled wrapper', array(
         && !isset($attrs['textColor']) && str_contains($match[2], 'color:var(--wp--preset--color--' . $slug . ')'),
         'The wrapper binds the preset in the same inline cascade slot, without a preset class.');
 });
+// A literal its class declares otherwise is not that class's paint: it stays.
+$check('block-only text overriding its class paint', array(
+    'index.html' => '<style>body{background:#fff;color:#345}.card{color:#04c}.card p{color:#345}</style><main><div class="card" style="color:#c04"><p style="color:#345">Copy</p></div></main>',
+), static function (string $markup, array $palette, array $plan, Closure $assert): void {
+    $assert(1 === preg_match('/<!-- wp:group (\{.*?\}) -->/', $markup, $match), 'The card remains a native group.');
+    $attrs = json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
+    $assert('#c04' === ($attrs['style']['color']['text'] ?? null), 'The overriding literal stays as authored.');
+});
 
 // Exact editable presets must cover even rarely painted shades beyond twelve.
 $colors = array();

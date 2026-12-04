@@ -162,11 +162,14 @@ final class PresetBlockBinding
             if (null !== $blockSlug) {
                 // A block-only token names this literal where it stands: the
                 // inline declaration keeps its cascade slot, so state, media
-                // and class rules resolve exactly as before. An author class
-                // declaring text color does not disqualify a literal proven
-                // by inlinePreset() to be serialized on the same element.
-                // Keep class-painted backgrounds under stylesheet ownership.
-                if ('background' === $key && $this->classDeclaresColor($property, $tokens)) continue;
+                // and class rules resolve exactly as before. A literal an
+                // author class on this block declares otherwise is that
+                // class's value, not block-only evidence, and stays as
+                // authored. Text that only repeats its class's own paint is
+                // that paint serialized on the block (withBlockColors() made
+                // the token from it), so it binds; class-painted backgrounds
+                // stay under stylesheet ownership.
+                if ($this->classDeclaresColor($property, $tokens, 'text' === $key ? $literal : null)) continue;
                 if ($this->cascade->safe($property, $tokens, array(), true, false, $reason, true) && $this->values->inlinePreset($style->color, $key, 'color', $blockSlug, $d->declarations, $property, $literal)) ++$d->bound;
                 else $this->tally->refuse($reason ?? 'inconsistent_source');
                 continue;
@@ -569,12 +572,17 @@ final class PresetBlockBinding
      *
      * @param array<string,true> $tokens
      */
-    private function classDeclaresColor(string $property, array $tokens): bool
+    private function classDeclaresColor(string $property, array $tokens, ?string $except = null): bool
     {
+        // A declaration painting exactly $except (an opaque literal) is
+        // ignored: it is the value the caller already holds.
+        $same = null !== $except && CssColor::opaque($this->values->resolve($except)) ? CssColor::hex($this->values->resolve($except)) : null;
         foreach ($this->cascade->classColorDeclarations() as $class => $properties) {
             if (!isset($tokens['class:' . $class]) && !isset($tokens['class:' . EngineMarker::subjectClassClass($class)])) continue;
             foreach ('background-color' === $property ? array('background-color', 'background') : array($property) as $candidate) {
-                if (array() !== ($properties[$candidate] ?? array())) return true;
+                foreach ($properties[$candidate] ?? array() as $value) {
+                    if (null === $same || $same !== CssColor::hex($this->values->resolve((string) $value))) return true;
+                }
             }
         }
         return false;
