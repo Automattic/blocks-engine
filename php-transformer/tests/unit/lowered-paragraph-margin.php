@@ -49,6 +49,17 @@ $assert(
 );
 $assert(str_contains($beforeAuthorCss($lowered), $rule), 'the zero-margin rule is emitted before author CSS', $beforeAuthorCss($lowered));
 
+// A div of inline runs split by <br> lowers through the line-break flow path,
+// which must mark its paragraph too (a real import's footer grew 32px).
+$broken = $transform('<footer><div class="note"><small style="display:block">First line</small><br><small style="display:block">Second line</small></div></footer>');
+$brokenMarkup = (string) ($broken['serialized_blocks'] ?? '');
+$assert(
+    (bool) preg_match('/<p class="[^"]*\bnote\b[^"]*\b' . preg_quote($class, '/') . '\b[^"]*"><small>/', $brokenMarkup),
+    'a div of line-break-separated inline runs lowered to core/paragraph carries the lowered-paragraph marker',
+    $brokenMarkup
+);
+$assert(str_contains($beforeAuthorCss($broken), $rule), 'the zero-margin rule ships with the line-break paragraph', $beforeAuthorCss($broken));
+
 $real = $transform('<style>.lead{font-size:1.25rem}</style><div class="wrap"><p class="lead">Real paragraph.</p><h2>Heading</h2></div>');
 $realMarkup = (string) ($real['serialized_blocks'] ?? '');
 $assert(! str_contains($realMarkup, $class), 'a real <p> source keeps its UA margins and is never marked', $realMarkup);

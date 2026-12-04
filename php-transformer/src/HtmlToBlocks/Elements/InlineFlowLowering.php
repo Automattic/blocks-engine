@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
@@ -64,7 +65,14 @@ final class InlineFlowLowering
             return null;
         }
 
-        return $this->blocks->createBlock('core/paragraph', array_merge($this->styleResolver->presentationAttributes($element), array( 'content' => $content )), array(), $element);
+        // The paragraph is the source div's own block box. A div has no UA
+        // block margins, so mark it for the before-author reset that removes
+        // the paragraph's 1em margins; authored margins still win.
+        $attrs = $this->styleResolver->presentationAttributes($element);
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), HtmlCompilation::LOWERED_PARAGRAPH_CLASS);
+        $attrs['content'] = $content;
+
+        return $this->blocks->createBlock('core/paragraph', $attrs, array(), $element);
     }
 
     public function inlineTokenGroupBlockFromElement(DOMElement $element, array &$fallbacks): ?array
