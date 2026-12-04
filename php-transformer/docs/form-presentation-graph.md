@@ -59,29 +59,3 @@ array{
 `required_marker` is emitted only for the existing explicit required marker identity: an `aria-hidden="true"` span containing one to four asterisks on a required control's associated label. It records the marker's own matched CSS and variants; when it inherits the label unchanged, it safely has empty `styles` and `provenance` rather than invented source facts. Existing v1 graphs remain valid. Graphs without visual parts or an explicit required marker retain the v1 envelope; graphs with either emit v2. This contract describes source appearance, not interaction-state semantics or provider destinations.
 
 The unshipped v2 envelope also includes `visual_groups`. Each group records the source selector of the SVG parts' lowest common ancestor, a stable `id`, ordered `part_ids`, and `source_css` using the same base-fact shape as visual parts. Group responsive variants use `role: visual_group` and `group_id` rather than a control index. Consumers preserve those authored container facts independently of each SVG's intrinsic dimensions and keep provider visibility state outside that layout container.
-
-## Form target map
-
-Every presentation graph version may carry `target_map`, a provider-neutral map of the form's structural boxes. Roles name the form's structure, never a provider: a provider maps each role onto its own markup (for example, a row onto its field wrapper) and keeps those selectors on its side. Graphs without `target_map` remain valid.
-
-```php
-target_map: array{
-  schema: 'generic/form-target-map/v1',
-  targets: list<array{
-    role: 'container'|'row'|'control_frame'|'submit',
-    fields?: list<int>,  // container only: the control indexes it holds
-    index?: int,         // every other role: the control index it belongs to
-    tag: string,         // the source element's lowercase tag name
-    classes: list<string>, // the source element's class tokens, at most 16
-    styles: array<string,string>, provenance: list<Provenance>,
-    variants: list<array{condition: Condition, styles: array<string,string>, provenance: list<Provenance>}>
-  }>
-}
-```
-
-- `container`: the form element, then each `<fieldset>` that holds controls, in document order.
-- `row`: one per field at most. It is the field's outermost exclusive wrapper (an ancestor holding no other control) that holds the field's caption. An uncaptioned control's row is its outermost exclusive wrapper.
-- `control_frame`: an exclusive wrapper below the caption level that boxes the control and any decoration, but not its caption. Frames are listed outermost first, and one field may have several.
-- `submit`: the element that paints a submit control (`controls[index].type` is `submit`, or an image input).
-
-A field's wrappers end below the nearest `<fieldset>`, which is always a container. A label is the field's caption, never a wrapper. A field whose caption sits outside every exclusive wrapper has frames but no row. Targets are ordered as containers, then for each field in control order its row, frames and submit. `styles`, `provenance` and `variants` are the element's own matched source cascade in this graph's shared property vocabulary. They are separate from the role-specific `controls`, `control_rows` and `control_containers` facts. A field has at most one `row` and one `submit`. The map is bounded to 512 targets, and each target to the graph's `limits.rules_per_role` variants; exceeding a bound marks the graph `truncated`.
