@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+// Contract suite: shared setup ($assert, $compiler, assertion helpers) comes from the runner.
+require __DIR__ . '/support/Runner.php';
+
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
 $safeProviderIframe = ( new HtmlTransformer() )->transform(
@@ -83,3 +86,5 @@ $suppressedIframe = ( new HtmlTransformer() )->transform(
 )->toArray();
 $suppressedIframeMarkup = \Automattic\BlocksEngine\PhpTransformer\Tests\Support\IframeEmbedRendererFixture::render((string) ($suppressedIframe['serialized_blocks'] ?? ''));
 $assert(! str_contains($suppressedIframeMarkup, '<iframe'), 'zero-size, unsafe, and unbounded iframes remain suppressed');
+
+fwrite(STDOUT, "embeds contract passed.\n");

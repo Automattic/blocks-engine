@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+// Contract suite: shared setup ($assert, $compiler, assertion helpers) comes from the runner.
+require __DIR__ . '/support/Runner.php';
+
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LinkUrlSanitizer;
 
@@ -272,3 +275,5 @@ $assert(str_contains($buttonCustomFontSizeMarkup, 'has-custom-font-size'), 'butt
 $assert(str_contains($buttonCustomFontSizeMarkup, 'font-size:1rem'), 'button custom font-size serializes inline on the link, where unlayered Global Styles cannot outrank it');
 $assert(! str_contains($buttonCustomFontSizeCss, 'font-size:1rem !important'), 'button custom font-size is not duplicated on the wrapper carrier');
 $assert('pass' === ($buttonCustomFontSizeResult['source_reports']['wp_block_validity']['status'] ?? ''), 'button custom font-size serialization passes generated WordPress block validity checks');
+
+fwrite(STDOUT, "buttons-and-links contract passed.\n");

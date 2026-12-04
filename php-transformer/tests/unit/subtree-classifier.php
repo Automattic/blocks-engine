@@ -4,7 +4,7 @@ declare(strict_types=1);
 /**
  * Unit tests for the standalone subtree classifier (issue #497).
  *
- * Plain-PHP test script in the style of tests/contract/run.php — no PHPUnit.
+ * Plain-PHP test script in the style of the tests/contract suites — no PHPUnit.
  * Each case builds a DOMElement subtree + a ClassificationContext (declared CSS
  * and associated JS) and asserts the resulting bucket / confidence behaviour.
  */

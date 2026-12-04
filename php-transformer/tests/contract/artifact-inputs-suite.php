@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+// Contract suite: shared setup ($assert, $compiler, assertion helpers) comes from the runner.
+require __DIR__ . '/support/Runner.php';
+
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactNormalizer;
 
 $fragment = $compiler->compileFragment('<main><h2>Fragment</h2><p>Copy</p></main>', 'fixture:fragment')->toArray();
@@ -251,3 +254,5 @@ $assert(array(
     'max_report_file_bytes' => ArtifactNormalizer::MAX_REPORT_FILE_BYTES,
     'max_report_total_bytes' => ArtifactNormalizer::MAX_REPORT_TOTAL_BYTES,
 ) === ($negotiatedLimits['limits'] ?? null), 'artifact compiler clamps negotiated limits to hard resource ceilings');
+
+fwrite(STDOUT, "artifact-inputs contract passed.\n");
