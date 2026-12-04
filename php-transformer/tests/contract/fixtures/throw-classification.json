@@ -1329,6 +1329,26 @@
       "InvalidArgumentException('Form presentation visual part unknown CSS state is invalid.')": {
         "class": "integrity",
         "count": 1
+      },
+      "InvalidArgumentException('Form target fields are invalid.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('Form target is invalid.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('Form target map envelope is invalid.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('Form target role is duplicated for its field.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('Form target variant is invalid.')": {
+        "class": "integrity",
+        "count": 1
       }
     },
     "src/HtmlToBlocks/Style/FormStepTrackDetector.php": {
