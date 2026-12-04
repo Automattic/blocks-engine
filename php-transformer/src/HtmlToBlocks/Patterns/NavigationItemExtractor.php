@@ -93,6 +93,34 @@ final class NavigationItemExtractor
     }
 
     /**
+     * Whether chrome is the captured dialog opener of the element's only other
+     * child, a dialog panel retained as raw markup because it owns its close
+     * control. The pair is one opener/panel unit that only renders together.
+     */
+    private function opensRetainedSiblingDialog(DOMElement $chrome, DOMElement $element): bool
+    {
+        $key = trim(SourceDom::attr($chrome, CaptureEvidence::DIALOG_TRIGGER));
+        if ( '' === $key ) {
+            return false;
+        }
+        $panel = null;
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement && ! $child->isSameNode($chrome) ) {
+                if ( null !== $panel ) {
+                    return false;
+                }
+                $panel = $child;
+            } elseif ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent ?? '') ) {
+                return false;
+            }
+        }
+
+        return $panel instanceof DOMElement
+            && $key === trim(SourceDom::attr($panel, CaptureEvidence::DIALOG_PANEL))
+            && $this->discovery->containsDialogCloseTarget($panel);
+    }
+
+    /**
      * @param list<DOMElement>|null $directAnchors Collects, for the caller's
      *        one-to-one check, each direct anchor that became an item of its own.
      * @return array<int, array<string, mixed>>
@@ -176,6 +204,12 @@ final class NavigationItemExtractor
             }
 
             if ( $child instanceof DOMElement && $this->discovery->isNavigationChromeElement($child) ) {
+                // A captured dialog kept as raw markup still needs the opener
+                // beside it: dropping the opener as chrome would leave the
+                // retained dialog with nothing on the page to open it.
+                if ( $this->opensRetainedSiblingDialog($child, $element) ) {
+                    return array( $createBlock('core/html', array('content' => SourceDom::outerHtml($element)), array(), $element) );
+                }
                 if ( $this->discovery->containsDialogCloseTarget($child) ) {
                     $blocks[] = $createBlock('core/html', array('content' => SourceDom::outerHtml($child)), array(), $child);
                     continue;
