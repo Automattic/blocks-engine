@@ -32,8 +32,7 @@ use DOMXPath;
  *    one that would beat the child's own declaration refuses. A box
  *    declaration may only land where the child declares nothing that
  *    competes, and only for properties whose transfer reproduces the
- *    wrapper's box on a child whose box already equals it. A neutral type
- *    reset on a disappearing anonymous div does not need a new subject.
+ *    wrapper's box on a child whose box already equals it.
  *  - A rule that reached the child or a descendant through the wrapper
  *    (`.col .block`, `.col > .x`) gains a compound arm (`.col.block`) that
  *    restores the match. The arm is verified to match nothing new, here or
@@ -324,12 +323,7 @@ final class RestatedWrapperFold
             $outsideAfter = array_map(fn (DOMElement $node): array => $this->matched($node, $after, $tokenEntries, true), $outside);
 
             foreach ($wrapperRules as $key => $entry) {
-                if (isset($childAfter[$key])) continue;
-                if (self::isBareWrapperReset($entry, $wrapper, $evidence, array_diff_key($wrapperRules, $childBefore))) {
-                    unset($wrapperRules[$key]);
-                    continue;
-                }
-                return self::failure(self::WRAPPER_RULE_NOT_RESTATED, (string) $entry['selector']);
+                if (! isset($childAfter[$key])) return self::failure(self::WRAPPER_RULE_NOT_RESTATED, (string) $entry['selector']);
             }
             foreach ($childAfter as $key => $entry) {
                 if (! isset($childBefore[$key]) && ! isset($wrapperRules[$key])) return self::failure(self::SELECTOR_MATCH_CHANGED, 'gained:' . $entry['selector']);
@@ -493,46 +487,6 @@ final class RestatedWrapperFold
             }
         }
         return null;
-    }
-
-    /**
-     * A type reset on a vanished anonymous div has no subject to preserve.
-     * Drop only neutral resets, and only if no other declaration moving off
-     * the wrapper could win the cascade in the reset's absence.
-     *
-     * @param array<string, mixed> $entry
-     * @param array<string, array<string, mixed>> $wrapperOnlyRules
-     */
-    private static function isBareWrapperReset(array $entry, DOMElement $wrapper, BoxTreeWrapperEvidence $evidence, array $wrapperOnlyRules): bool
-    {
-        if ('div' !== strtolower(trim((string) $entry['selector']))
-            || '' !== SourceDom::attr($wrapper, 'class') || '' !== SourceDom::attr($wrapper, 'id')
-            || ! self::observedEverywhere($evidence, $wrapper, 'position', array('static'))
-            || ! self::observedEverywhere($evidence, $wrapper, 'float', array('none'))) return false;
-        foreach (array('margin', 'padding') as $spacing) {
-            foreach (array('top', 'right', 'bottom', 'left') as $side) {
-                if (! self::observedEverywhere($evidence, $wrapper, $spacing . '-' . $side, array('0', '0px'))) return false;
-            }
-        }
-
-        foreach ($entry['declarations'] as $property => $value) {
-            $value = CssValueInspector::comparable(CssValueInspector::withoutImportant((string) $value));
-            $neutral = match ($property) {
-                'margin', 'padding' => 1 === preg_match('/^0(?:px)?(?:\s+0(?:px)?){0,3}$/', $value),
-                'outline', 'border' => in_array($value, array('0', '0px', 'none'), true),
-                'background' => in_array($value, array('0 0', 'none', 'transparent'), true),
-                'vertical-align' => 'baseline' === $value,
-                default => false,
-            };
-            if (! $neutral) return false;
-            foreach ($wrapperOnlyRules as $other) {
-                if (0 === strcasecmp(trim((string) $other['selector']), 'div')) continue;
-                foreach (array_keys($other['declarations']) as $otherProperty) {
-                    if (self::covers($property, $otherProperty) || self::covers($otherProperty, $property)) return false;
-                }
-            }
-        }
-        return true;
     }
 
     private function isInherited(string $property): bool

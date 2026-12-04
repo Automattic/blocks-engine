@@ -333,12 +333,6 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     )
     {
         $this->sourceElementClassifier = new SourceElementClassifier();
-        $listStructure = new ListStructure(
-            $this->sourceElementClassifier,
-            fn (DOMElement $item, DOMElement $paragraph): bool => $this->session->boxTreeWrapperEvidence()->isNeutralListItemParagraph($item, $paragraph)
-                && ! $this->runtimeIslands->isRuntimeDomTarget($paragraph)
-                && $this->session->authorStyleAnalysis()->hasOnlyNeutralListParagraphRules($paragraph)
-        );
         $commercePattern = $this->createCommercePattern();
         $this->sourceElementDescription = new SourceElementDescription($this->sourceElementClassifier, $commercePattern);
         $this->session = new HtmlTransformerSession($this->runtime, $this->sourceElementDescription);
@@ -452,6 +446,12 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         );
         $pseudoFormAnalyzer = new PseudoFormAnalyzer($formControlMetadataBuilder);
         $this->runtimeIslands = new RuntimeIslandAnalyzer($this->session, $this->sourceElementClassifier, $pseudoFormAnalyzer);
+        $listStructure = new ListStructure(
+            $this->sourceElementClassifier,
+            fn (DOMElement $item, DOMElement $paragraph): bool => $this->session->boxTreeWrapperEvidence()->isNeutralListItemParagraph($item, $paragraph)
+                && ! $this->runtimeIslands->isRuntimeDomTarget($paragraph)
+                && $this->session->authorStyleAnalysis()->hasOnlyNeutralListParagraphRules($paragraph)
+        );
         $this->generatedComponents = new Elements\GeneratedComponentLowering($this->session, $this->runtimeIslands, $this, $this);
         $this->renderNeutral = new Elements\RenderNeutralElements($this->session, $this->sourceElementClassifier, $this->sourceElementDescription, $this->runtimeIslands, $this->emptyElementFootprint);
         $styledClassBoundaries = new Support\StyledSourceClassBoundary($this->session);

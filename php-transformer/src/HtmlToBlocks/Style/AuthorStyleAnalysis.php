@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Css\ClassAttributeSelectorProjection;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 use DOMElement;
@@ -282,6 +283,9 @@ final class AuthorStyleAnalysis
                     $parsed = CssSelectorMatcher::parse(self::withoutSimplePseudos($text));
                 }
                 if ( ! ($parsed['supported'] ?? false) ) {
+                    if ( $this->cannotMatchListParagraph($paragraph, $text) ) {
+                        continue;
+                    }
                     return false;
                 }
                 if ( ! CssSelectorMatcher::matches($paragraph, $parsed, true, $this->selectorMatchCache())['matches'] ) {
@@ -314,6 +318,38 @@ final class AuthorStyleAnalysis
             }
         }
         return true;
+    }
+
+    /**
+     * Unsupported pseudos still permit a negative proof from a mandatory
+     * type/class/id prefix. Only walk the subject and its ancestor chain:
+     * across a sibling combinator the prefix may refer to a different branch.
+     */
+    private function cannotMatchListParagraph(DOMElement $paragraph, string $selector): bool
+    {
+        $tokens = CssSelectorTokenizer::tokenize($selector);
+        if ( ! $tokens['supported'] ) {
+            return false;
+        }
+        $subject = count($tokens['compounds']) - 1;
+        for ( $index = $subject; $index >= 0; --$index ) {
+            if ( preg_match('/^((?:[a-z_][\w-]*)?(?:[.#][\w-]+)*)(?=:|$)/iD', $tokens['compounds'][$index], $match) && '' !== $match[1] ) {
+                $prefix = CssSelectorMatcher::parse($match[1]);
+                if ( $prefix['supported'] ) {
+                    $node = $index === $subject ? $paragraph : $paragraph->parentNode;
+                    while ( $node instanceof DOMElement && ! CssSelectorMatcher::matches($node, $prefix, true, $this->selectorMatchCache())['matches'] ) {
+                        $node = $index === $subject ? null : $node->parentNode;
+                    }
+                    if ( ! $node instanceof DOMElement ) {
+                        return true;
+                    }
+                }
+            }
+            if ( ! in_array($tokens['combinators'][$index - 1] ?? '', array(' ', '>'), true) ) {
+                break;
+            }
+        }
+        return false;
     }
 
     /** An attribute-free leaf cannot change a :has() test for a child with an id. */
