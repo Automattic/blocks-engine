@@ -210,30 +210,4 @@ foreach (array('hover', 'focus', 'focus-visible', 'visited', 'active') as $state
     rwf_assert($folded($compile($html, '.col{margin:0}.col:' . $state . ' .inner{color:blue}', $neutral)['markup']), 'dynamic ancestor selector should be proven: ' . $state);
 }
 
-// A type-only reset on an otherwise redundant div need not follow it
-// onto a different tag. The icon, its link and the styled ancestor survive.
-$iconPage = '<html><head><link rel="stylesheet" href="s.css"></head><body><main>'
-    . '<a class="action" href="/details/">Details<div class="icon" data-blocks-engine-node-id="host">'
-    . '<div data-blocks-engine-node-id="reset"><svg data-blocks-engine-node-id="icon" viewBox="0 0 20 20" width="20" height="20">'
-    . '<path d="M0 0h20v20H0Z"/></svg></div></div></a></main></body></html>';
-$iconBox = array('box' => array(8, 120, 20, 20));
-$iconNodes = array_fill_keys(array('host', 'reset', 'icon'), $iconBox);
-$resetCss = 'div{vertical-align:baseline;background:0 0;border:0;outline:0;margin:0;padding:0}'
-    . '.icon{display:block;width:20px;height:20px}.icon svg{display:block}.action:disabled .icon{color:gray}';
-$withReset = $compile($iconPage, $resetCss, $iconNodes)['markup'];
-$withoutProof = $compile($iconPage, $resetCss, null)['markup'];
-$withMargin = $compile($iconPage, $resetCss, array_replace($iconNodes, array(
-    'reset' => $iconBox + array('viewports' => array('mobile' => array('styles' => array('margin-top' => '4px')))),
-)))['markup'];
-$groups = static fn (string $markup): int => substr_count($markup, '<!-- wp:group');
-rwf_assert($groups($withoutProof) - 1 === $groups($withReset), 'the proven neutral div reset must not add a Group level');
-rwf_assert($groups($withMargin) === $groups($withoutProof), 'a reset wrapper must be neutral at every viewport');
-rwf_assert(str_contains($withReset, '<!-- wp:image') && str_contains($withReset, 'href="/details/"'), 'the icon and link must remain editable');
-
-// The reset div is also the previous sibling of a styled node. Folding it
-// would drop that match even though the SVG itself passes the box proof.
-$withSibling = str_replace('</svg></div></div>', '</svg></div><p class="caption">Caption</p></div>', $iconPage);
-$siblingCss = $resetCss . '.icon > div + .caption{color:blue}';
-rwf_assert($compile($withSibling, $siblingCss, $iconNodes)['markup'] === $compile($withSibling, $siblingCss, null)['markup'], 'a reset fold must not change sibling styling');
-
 echo "restated-wrapper-fold: ok\n";

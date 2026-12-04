@@ -302,18 +302,6 @@ final class RestatedWrapperFold
         $descendantsBefore = array_map(fn (DOMElement $node): array => $this->matched($node, $before, $tokenEntries), $descendants);
         $outsideBefore = array_map(fn (DOMElement $node): array => $this->matched($node, $before, $tokenEntries, true), $outside);
 
-        // Only waive restatement for an anonymous reset box directly around
-        // SVG artwork. With no moved tokens, the normal scan cannot detect
-        // structural changes elsewhere (for example, `div + p`).
-        $resetCandidates = array();
-        if (! $collapsed && 0 === $wrapper->attributes->length && 'svg' === strtolower($child->tagName)) {
-            foreach ($wrapperRules as $entry) {
-                if ('div' !== $entry['selector'] || ! self::onlyNeutralBlockResets($entry['declarations'])) continue;
-                if (! self::staticResetBoxes($wrapper, $child, $parent, $evidence)) break;
-                $resetCandidates = $this->resetOutsideMatches($wrapper, $before);
-                break;
-            }
-        }
 
         // Apply the fold to the source DOM, read, then restore it exactly.
         $childClass = $child->hasAttribute('class') ? $child->getAttribute('class') : null;
@@ -334,15 +322,8 @@ final class RestatedWrapperFold
             $descendantsAfter = array_map(fn (DOMElement $node): array => $this->matched($node, $after, $tokenEntries), $descendants);
             $outsideAfter = array_map(fn (DOMElement $node): array => $this->matched($node, $after, $tokenEntries, true), $outside);
 
-            $discardedReset = false;
             foreach ($wrapperRules as $key => $entry) {
-                if (isset($childAfter[$key])) continue;
-                if (array() !== $resetCandidates && 'div' === $entry['selector'] && self::onlyNeutralBlockResets($entry['declarations'])) {
-                    unset($wrapperRules[$key]);
-                    $discardedReset = true;
-                    continue;
-                }
-                return self::failure(self::WRAPPER_RULE_NOT_RESTATED, (string) $entry['selector']);
+                if (! isset($childAfter[$key])) return self::failure(self::WRAPPER_RULE_NOT_RESTATED, (string) $entry['selector']);
             }
             foreach ($childAfter as $key => $entry) {
                 if (! isset($childBefore[$key]) && ! isset($wrapperRules[$key])) return self::failure(self::SELECTOR_MATCH_CHANGED, 'gained:' . $entry['selector']);
@@ -363,16 +344,6 @@ final class RestatedWrapperFold
             }
             foreach ($outside as $index => $node) {
                 if (array_keys($outsideBefore[$index]) != array_keys($outsideAfter[$index])) return self::failure(self::SELECTOR_MATCH_CHANGED, 'sibling:' . implode(',', array_map(static fn (array $entry): string => (string) $entry['selector'], array_merge(array_diff_key($outsideBefore[$index], $outsideAfter[$index]), array_diff_key($outsideAfter[$index], $outsideBefore[$index])))));
-            }
-            // A reset-only fold has no identity to restate. Do not emit a
-            // selector repair as a side effect of removing the reset box.
-            if ($discardedReset) {
-                if (array() !== $lost) return self::failure(self::SELECTOR_MATCH_CHANGED, 'lost:' . $lost[0][1]['selector']);
-                foreach ($resetCandidates as [$node, $matches]) {
-                    if (array_keys($matches) !== array_keys($this->matched($node, $after, array()))) {
-                        return self::failure(self::SELECTOR_MATCH_CHANGED, 'outside_reset_wrapper');
-                    }
-                }
             }
             $entriesByKey = array();
             foreach ($lost as [$node, $entry]) {
@@ -516,56 +487,6 @@ final class RestatedWrapperFold
             }
         }
         return null;
-    }
-
-    /** @return list<array{DOMElement, array<string, array<string, mixed>>}> Empty when the document cannot be checked within budget. */
-    private function resetOutsideMatches(DOMElement $wrapper, CssSelectorMatchCache $cache): array
-    {
-        $root = $wrapper->ownerDocument?->documentElement;
-        if (! $root instanceof DOMElement) return array();
-        $elements = $root->getElementsByTagName('*');
-        if ($elements->length >= self::MAX_CHECKED_ELEMENTS) return array();
-        $matches = array(array($root, $this->matched($root, $cache, array())));
-        foreach ($elements as $node) {
-            if ($node === $wrapper || $wrapper->contains($node)) continue;
-            $matches[] = array($node, $this->matched($node, $cache, array()));
-        }
-        return $matches;
-    }
-
-    /** @param array<string, string> $declarations */
-    private static function onlyNeutralBlockResets(array $declarations): bool
-    {
-        $resets = array(
-            'vertical-align' => array('baseline'),
-            'background' => array('0 0', 'none', 'transparent'),
-            'border' => array('0', 'none'),
-            'outline' => array('0', 'none'),
-            'margin' => array('0', '0px'),
-            'padding' => array('0', '0px'),
-        );
-        foreach ($declarations as $property => $value) {
-            if (! in_array(CssValueInspector::comparable(CssValueInspector::withoutImportant($value)), $resets[$property] ?? array(), true)) return false;
-        }
-        return true;
-    }
-
-    private static function staticResetBoxes(DOMElement $wrapper, DOMElement $child, DOMNode $parent, BoxTreeWrapperEvidence $evidence): bool
-    {
-        if (! $parent instanceof DOMElement || ! self::observedEverywhere($evidence, $parent, 'display', array('block'))) return false;
-        foreach (array($wrapper, $child) as $element) {
-            if (! self::observedEverywhere($evidence, $element, 'display', array('block'))
-                || ! self::observedEverywhere($evidence, $element, 'position', array('static'))
-                || ! self::observedEverywhere($evidence, $element, 'float', array('none'))
-                || ! self::observedEverywhere($evidence, $element, 'clear', array('none'))
-                || ! self::observedEverywhere($evidence, $element, 'opacity', array('1', '1.0'))) return false;
-            foreach (array('top', 'right', 'bottom', 'left') as $side) {
-                foreach (array('margin-', 'padding-') as $prefix) {
-                    if (! self::observedEverywhere($evidence, $element, $prefix . $side, array('0px', '0'))) return false;
-                }
-            }
-        }
-        return true;
     }
 
     private function isInherited(string $property): bool
