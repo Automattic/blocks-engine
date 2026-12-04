@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+<head>
+<style>
+h1,h2{font-size:inherit;font-weight:inherit}
+:root{--card-size:31px}
+.hero h1{margin:0;font:500 clamp(54px,5.2vw,78px)/.96 Georgia,serif}
+.section-heading h2{margin:0;font:500 min(4vw,58px)/1.05 Georgia,serif}
+.card h2{margin:0;font:500 var(--card-size)/1.1 Georgia,serif}
+@media (max-width:540px){.hero h1{font-size:46px}.section-heading h2,.card h2{font-size:36px}}
+</style>
+</head>
+<body>
+<main>
+<section class="hero"><h1>Hero title</h1></section>
+<section class="section-heading"><h2>Section title</h2></section>
+<article class="card"><h2>Card title</h2></article>
+</main>
+</body>
+</html>
