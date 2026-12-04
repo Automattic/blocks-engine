@@ -37,6 +37,7 @@ final class InlineGeometry
      * @param Closure(DOMElement, list<string>): array{int, int, int} $authorNormalDeclarationSpecificity
      * @param Closure(DOMElement, list<string>): array{int, int, int} $authorImportantDeclarationSpecificity
      * @param Closure(DOMElement, array<int, string>): array<string, array<int, string>> $conditionalAuthorDeclaredPropertyValues
+     * @param Closure(DOMElement, array<int, string>): array<string, list<string>> $authorDeclaredValuesAtAnyViewport
      */
     public function __construct(
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession $session,
@@ -56,7 +57,8 @@ final class InlineGeometry
         private readonly Closure $hasConditionalGridTemplateColumns,
         private readonly Closure $authorNormalDeclarationSpecificity,
         private readonly Closure $authorImportantDeclarationSpecificity,
-        private readonly Closure $conditionalAuthorDeclaredPropertyValues
+        private readonly Closure $conditionalAuthorDeclaredPropertyValues,
+        private readonly Closure $authorDeclaredValuesAtAnyViewport
     ) {
     }
 
@@ -1181,7 +1183,7 @@ final class InlineGeometry
                 $layout['flexWrap'] = $flexWrap;
             }
 
-            return $this->withRowCrossAxisStretch($element, $layout, $inlineDeclarations, $mergedDeclarations);
+            return $this->withRowNoWrap($element, $this->withRowCrossAxisStretch($element, $layout, $inlineDeclarations, $mergedDeclarations));
         }
         $styleDeclarations = '' !== trim($mergedStyle) ? $mergedDeclarations : $inlineDeclarations;
         if ( $display($styleDeclarations, 'flex') && ! $vertical($styleDeclarations) ) {
@@ -1189,7 +1191,7 @@ final class InlineGeometry
                 return array();
             }
 
-            return $this->withRowCrossAxisStretch($element, array( 'type' => 'flex' ), $inlineDeclarations, $mergedDeclarations);
+            return $this->withRowNoWrap($element, $this->withRowCrossAxisStretch($element, array( 'type' => 'flex' ), $inlineDeclarations, $mergedDeclarations));
         }
         if ( $display($styleDeclarations, 'grid') ) {
             $trackList = (string) ($mergedDeclarations['grid-template-columns'] ?? $inlineDeclarations['grid-template-columns'] ?? '');
@@ -1403,6 +1405,42 @@ final class InlineGeometry
         }
 
         $layout['verticalAlignment'] = 'stretch';
+
+        return $layout;
+    }
+
+    /**
+     * Core's flex layout wraps its items (`.is-layout-flex{flex-wrap:wrap}`)
+     * unless `flexWrap` says `nowrap`. A source row's `flex-wrap` defaults to
+     * `nowrap`, so a row that never wraps keeps its items on one line and lets
+     * them shrink, while the converted row drops whole items to a second line
+     * once it runs out of room (a header's menu falling under its brand on a
+     * phone, Automattic/blocks-engine#7859). Such a row states `nowrap`.
+     *
+     * Only rows, like the cross-axis default above: a column wraps only under
+     * a fixed height. A row whose source wraps at any viewport keeps core's
+     * default, so a generated container rule cannot outrank the author's
+     * breakpoint.
+     *
+     * @param array<string, string> $layout
+     * @return array<string, string>
+     */
+    private function withRowNoWrap(DOMElement $element, array $layout): array
+    {
+        if ( isset($layout['flexWrap']) || 'vertical' === ($layout['orientation'] ?? '') ) {
+            return $layout;
+        }
+
+        foreach ( ($this->authorDeclaredValuesAtAnyViewport)($element, array( 'flex-direction', 'flex-wrap', 'flex-flow' )) as $values ) {
+            foreach ( $values as $value ) {
+                // A custom property can resolve to `wrap` or `column`; keep core's default.
+                if ( 1 === preg_match('/\b(?:column|column-reverse|wrap|wrap-reverse|var)\b/', CssValueInspector::comparable((string) $value)) ) {
+                    return $layout;
+                }
+            }
+        }
+
+        $layout['flexWrap'] = 'nowrap';
 
         return $layout;
     }

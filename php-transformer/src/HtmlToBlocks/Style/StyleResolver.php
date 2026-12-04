@@ -115,7 +115,8 @@ final class StyleResolver implements ElementPresentationResolver
             $this->conditionalStyle()->hasConditionalGridTemplateColumns(...),
             $this->authorNormalDeclarationSpecificity(...),
             $this->authorImportantDeclarationSpecificity(...),
-            $this->conditionalStyle()->conditionalAuthorDeclaredPropertyValues(...)
+            $this->conditionalStyle()->conditionalAuthorDeclaredPropertyValues(...),
+            $this->conditionalStyle()->authorDeclaredValuesAtAnyViewport(...)
         );
     }
 

@@ -82,6 +82,7 @@ $geometry = new InlineGeometry($session,
     static fn (DOMElement $element): bool => false,
     static fn (DOMElement $element, array $properties): array => array( 0, 0, 0 ),
     static fn (DOMElement $element, array $properties): array => array( 0, 0, 0 ),
+    static fn (DOMElement $element, array $properties): array => array(),
     static fn (DOMElement $element, array $properties): array => array()
 );
 

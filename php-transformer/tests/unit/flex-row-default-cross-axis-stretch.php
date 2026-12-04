@@ -2,7 +2,8 @@
 declare(strict_types=1);
 
 /**
- * A flex row without `align-items` keeps its items top-aligned and stretched.
+ * A flex row without `align-items` keeps its items top-aligned and stretched,
+ * and a row without `flex-wrap` keeps them on one line.
  *
  * The source's `align-items` is the initial `normal`, which flex items treat
  * as `stretch`. Core's horizontal flex layout centres items on the cross axis
@@ -47,6 +48,24 @@ $assert('stretch' === ($default['verticalAlignment'] ?? null), 'default-align ro
 $centered = $footerLayout('footer{display:flex;justify-content:space-between;align-items:center;padding:30px}');
 $assert('flex' === ($centered['type'] ?? null), 'centered row converts to a core flex layout', (string) json_encode($centered));
 $assert(! isset($centered['verticalAlignment']), 'centered row keeps core centre alignment', (string) json_encode($centered));
+
+// Core's flex layout wraps (`.is-layout-flex{flex-wrap:wrap}`) unless the
+// layout says nowrap; a source row only wraps when the author says so
+// (Automattic/blocks-engine#7859). A row whose source wraps, at any viewport,
+// or reads its wrap from a custom property, keeps core's default.
+$assert('nowrap' === ($default['flexWrap'] ?? null), 'a row with the initial flex-wrap states nowrap', (string) json_encode($default));
+foreach ( array(
+    'explicit nowrap'       => array( 'footer{display:flex;flex-wrap:nowrap}', 'nowrap' ),
+    'flex-flow row'         => array( 'footer{display:flex;flex-flow:row}', 'nowrap' ),
+    'authored wrap'         => array( 'footer{display:flex;flex-wrap:wrap}', null ),
+    'flex-flow wrap'        => array( 'footer{display:flex;flex-flow:row wrap}', null ),
+    'breakpoint wrap'       => array( 'footer{display:flex}@media(max-width:600px){footer{flex-wrap:wrap}}', null ),
+    'custom property wrap'  => array( ':root{--w:wrap}footer{display:flex;flex-wrap:var(--w)}', null ),
+) as $case => [ $css, $expected ] ) {
+    $layout = $footerLayout($css);
+    // A breakpoint that restates layout leaves the row to the author's CSS.
+    $assert(( null === $layout && null === $expected ) || $expected === ($layout['flexWrap'] ?? null), $case . ': flexWrap is ' . var_export($expected, true), (string) json_encode($layout));
+}
 
 // core/navigation and core/social-links own their item alignment and opt out
 // of the layout's verticalAlignment; core/group keeps it.
