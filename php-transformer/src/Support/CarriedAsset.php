@@ -6,24 +6,32 @@ namespace Automattic\BlocksEngine\PhpTransformer\Support;
 use DOMDocument;
 use DOMElement;
 
-/** File types permitted in artifact-backed theme and companion assets. */
+/**
+ * Write policy for artifact files carried into a theme or companion plugin.
+ *
+ * Any file type is carried except what a web server or WordPress could execute
+ * or reinterpret: server-executable extensions (anywhere in a multi-extension
+ * name), dot-files such as .htaccess, reserved device and server config names,
+ * and path tricks. Mime/extension coherence is only enforced where a mismatch
+ * would change how the file is rendered inline: SVG (whose content must also be
+ * passive, see passiveSvg()) and raster images.
+ */
 final class CarriedAsset
 {
-    private const TYPES = array(
-        'css' => array('text/css'),
-        'js' => array('application/javascript', 'text/javascript', 'application/ecmascript', 'text/ecmascript'),
-        'mjs' => array('application/javascript', 'text/javascript', 'application/ecmascript', 'text/ecmascript'),
-        'json' => array('application/json'),
-        'png' => array('image/png'), 'jpg' => array('image/jpeg'), 'jpeg' => array('image/jpeg'),
+    private const EXECUTABLE = '/\.(?:php[a-z\d]*|phtml|pht|phps|phar|cgi|fcgi|pl|asp|aspx|asa|ashx|asmx|jsp|jspx|shtml|shtm|stm)(?:\.|$)/i';
+
+    private const RESERVED = '/^(?:(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)|web\.config$)/iu';
+
+    /** Raster images: inline rendering trusts the declared type, so it must match the name. */
+    private const IMAGES = array(
+        'png' => array('image/png', 'image/apng'), 'apng' => array('image/apng', 'image/png'),
+        'jpg' => array('image/jpeg', 'image/pjpeg'), 'jpeg' => array('image/jpeg', 'image/pjpeg'),
+        'jpe' => array('image/jpeg', 'image/pjpeg'), 'jfif' => array('image/jpeg', 'image/pjpeg'),
         'gif' => array('image/gif'), 'webp' => array('image/webp'), 'avif' => array('image/avif'),
         'bmp' => array('image/bmp', 'image/x-ms-bmp'), 'ico' => array('image/x-icon', 'image/vnd.microsoft.icon'),
-        'svg' => array('image/svg+xml'),
-        'woff' => array('font/woff', 'application/font-woff'), 'woff2' => array('font/woff2', 'application/font-woff2'),
-        'ttf' => array('font/ttf', 'application/x-font-ttf'), 'otf' => array('font/otf', 'application/x-font-opentype'),
-        'eot' => array('application/vnd.ms-fontobject'),
-        'mp3' => array('audio/mpeg'), 'm4a' => array('audio/mp4'), 'wav' => array('audio/wav', 'audio/x-wav'),
-        'mp4' => array('video/mp4'), 'mov' => array('video/quicktime'), 'webm' => array('video/webm', 'audio/webm'),
-        'pdf' => array('application/pdf'),
+        'cur' => array('image/x-icon', 'image/vnd.microsoft.icon'),
+        'tif' => array('image/tiff'), 'tiff' => array('image/tiff'),
+        'heic' => array('image/heic'), 'heif' => array('image/heif'),
     );
 
     public static function allows(string $path, mixed $mime, bool $allowVariantDirectory = false): bool
@@ -35,15 +43,41 @@ final class CarriedAsset
             if ('' === $segment || (str_starts_with($segment, '.') && !$variantDirectory) || preg_match('/[\x00-\x1f:<>"|?*]|[. ]$/', $segment)) {
                 return false;
             }
-            if (preg_match('/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu', $segment)) {
+            if (preg_match(self::RESERVED, $segment)) {
                 return false;
             }
         }
-        $name = basename(str_replace('\\', '/', $path));
-        if (preg_match('/\.(?:php[a-z\d]*|phtml|pht|phar|cgi|pl|aspx?|jspx?|shtml)(?:\.|$)/i', $name)) {
+        $name = (string) end($segments);
+        if (preg_match(self::EXECUTABLE, $name)) {
             return false;
         }
-        return in_array($mime, self::TYPES[strtolower(pathinfo($name, PATHINFO_EXTENSION))] ?? array(), true);
+        $extension = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+        $type = self::mime($mime);
+        if (self::isSvg($path, $mime)) {
+            return 'svg' === $extension && 'image/svg+xml' === $type;
+        }
+        if (isset(self::IMAGES[$extension]) && null !== $type && !in_array($type, array('application/octet-stream', 'binary/octet-stream'), true)) {
+            return in_array($type, self::IMAGES[$extension], true);
+        }
+        if (null !== $type && str_starts_with($type, 'image/')) {
+            return in_array($type, self::IMAGES[$extension] ?? array(), true);
+        }
+        return true;
+    }
+
+    /** Whether the name or declared type makes this an SVG, whose content must be passive. */
+    public static function isSvg(string $path, mixed $mime): bool
+    {
+        return 'image/svg+xml' === self::mime($mime) || (bool) preg_match('/\.svgz?$/i', $path);
+    }
+
+    private static function mime(mixed $mime): ?string
+    {
+        if (!is_string($mime)) {
+            return null;
+        }
+        $type = strtolower(trim(explode(';', $mime, 2)[0]));
+        return '' === $type ? null : $type;
     }
 
     /** Check standalone SVG in its own XML context, not as an HTML fragment. */

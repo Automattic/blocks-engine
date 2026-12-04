@@ -416,7 +416,7 @@ final class CompanionPluginPayload
             $mime = $file['mime_type'] ?? null;
             if (!CarriedAsset::allows($relative, $mime) || ('' === $directory && !in_array($relative, $rootPaths, true))) continue;
             $content = $this->fileContent($file);
-            if ('image/svg+xml' !== $mime || CarriedAsset::passiveSvg($content)) $contents[$relative] = $content;
+            if (!CarriedAsset::isSvg($relative, $mime) || CarriedAsset::passiveSvg($content)) $contents[$relative] = $content;
         }
 
         return $contents;

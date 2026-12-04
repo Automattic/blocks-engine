@@ -162,7 +162,7 @@ final class CompiledAssets
         if (!str_starts_with($target, 'assets/') || !CarriedAsset::allows($target, $mime, allowVariantDirectory: true)) {
             return false;
         }
-        if ('image/svg+xml' !== $mime) {
+        if (!CarriedAsset::isSvg($target, $mime)) {
             return true;
         }
         $content = $asset['content'] ?? null;

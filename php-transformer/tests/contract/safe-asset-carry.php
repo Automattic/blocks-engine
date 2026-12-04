@@ -15,6 +15,12 @@ $files = array(
     'blocks/hero/block.json' => '{"name":"example/hero","render":"file:./render.php","style":"file:./style.css"}',
     'blocks/hero/style.css' => '.hero { color: red; }',
 );
+// Ordinary downloads keep converting: only executable or active files are refused.
+$downloads = array('media/download.zip', 'docs/report.docx', 'docs/sheet.xlsx', 'docs/data.csv', 'docs/notes.txt', 'docs/book.epub', 'docs/archive.tar.gz', 'img/photo.jpg');
+foreach ($downloads as $download) {
+    $files[$download] = 'fixture';
+}
+$files['index.html'] .= implode('', array_map(static fn(string $path): string => '<a href="' . $path . '">' . $path . '</a>', $downloads));
 $disallowed = array(
     'render.php' => '<?php /* static fixture */',
     'index.asset.php' => '<?php /* static fixture */',
@@ -23,18 +29,29 @@ $disallowed = array(
     'file.php.png' => 'fixture',
     'file.png.php' => 'fixture',
     'file.svg' => '<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>',
+    'web.config' => 'fixture',
+    '.user.ini' => 'fixture',
+    'script.cgi' => 'fixture',
+    'page.shtml' => 'fixture',
+    'tool.pl.zip' => 'fixture',
 );
 foreach ($disallowed as $name => $content) {
     $files['blocks/hero/' . $name] = $content;
 }
 $files[] = array('path' => 'mismatch.png', 'mime_type' => 'text/css', 'content' => 'main{}');
+$files[] = array('path' => 'labelled.svg', 'mime_type' => 'text/plain', 'content' => '<svg xmlns="http://www.w3.org/2000/svg"/>');
+$files[] = array('path' => 'disguised.png', 'mime_type' => 'image/svg+xml', 'content' => '<svg xmlns="http://www.w3.org/2000/svg"/>');
 $reports = (new ArtifactCompiler())->compile(array('files' => $files))->toArray()['source_reports'];
 $plan = $reports['wordpress_site_plan'] ?? null;
 if (!is_array($plan) || !in_array('theme.css', array_column($plan['writes'], 'source_path'), true)) {
     throw new RuntimeException('Expected a plan retaining the linked stylesheet.');
 }
+$written = array_column($plan['writes'], 'source_path');
+foreach ($downloads as $download) {
+    if (!in_array($download, $written, true)) throw new RuntimeException('Ordinary download was not carried: ' . $download);
+}
 foreach ($plan['writes'] as $write) {
-    if ('theme_asset' === $write['kind'] && (isset($disallowed[basename($write['target_path'])]) || 'mismatch.png' === $write['source_path'])) {
+    if ('theme_asset' === $write['kind'] && (isset($disallowed[basename($write['target_path'])]) || in_array($write['source_path'], array('mismatch.png', 'labelled.svg', 'disguised.png'), true))) {
         throw new RuntimeException('Disallowed theme asset: ' . $write['target_path']);
     }
 }

@@ -51,11 +51,11 @@ export function sourceStylesheet(root: string, href: string | undefined, baseDir
 
 export function unsafeSegment(segment: string): boolean {
   return /[\\/:\x00-\x1f<>"|?*]|[. ]$/.test(segment)
-    || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(segment);
+    || /^(?:(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)|web\.config$)/i.test(segment);
 }
 
 export function safeAssetName(path: string): boolean {
   const name = basename(path);
   return !unsafeSegment(name) && !name.startsWith('.')
-    && !/\.(?:php[a-z\d]*|phtml|pht|phar|cgi|pl|asp[x]?|jsp[x]?|shtml)(?:\.|$)/i.test(name);
+    && !/\.(?:php[a-z\d]*|phtml|pht|phps|phar|cgi|fcgi|pl|asp|aspx|asa|ashx|asmx|jsp|jspx|shtml|shtm|stm)(?:\.|$)/i.test(name);
 }
