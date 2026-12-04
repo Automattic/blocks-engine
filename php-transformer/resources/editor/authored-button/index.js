@@ -12,7 +12,14 @@
     function buttonType( value ) { return [ 'button', 'reset', 'submit' ].indexOf( value ) !== -1 ? value : 'submit'; }
     function pressed( value ) { return [ 'true', 'false', 'mixed' ].indexOf( String( value || '' ) ) !== -1 ? String( value ) : ''; }
     function checkable( attrs ) { return attrs.role === 'checkbox' && [ 'true', 'false' ].indexOf( attrs.ariaChecked ) !== -1; }
-    function safeIcon( value ) { value = String( value || '' ).trim(); if ( ! /^<svg[\s>]/i.test( value ) ) return ''; if ( /<\s*(?:script|style|foreignobject|iframe|object|embed|link)\b|\son[a-z]+\s*=|\shref\s*=|\sstyle\s*=|javascript\s*:|\burl\s*\(/i.test( value ) ) return ''; return value; }
+    function safeIcon( value ) {
+        value = String( value || '' ).trim();
+        if ( ! /^<svg[\s>]/i.test( value ) || /<[!?]|[\x00]|<\s*(?:script|style|foreignobject|iframe|object|embed|link|set|animate[a-z]*)\b|\son[a-z]+\s*=|\s(?:xlink:)?href\s*=|\sstyle\s*=|javascript\s*:|\burl\s*\(/i.test( value ) ) return '';
+        // SVG title and desc are HTML integration points. Do not pass through
+        // raw markup in their bodies, even when it looks inert to XML.
+        if ( /<(title|desc)\b[^>]*>(?:(?!<\/\1\s*>)[^<])*<(?!\/\1\s*>)/i.test( value ) ) return '';
+        return value;
+    }
     function sourceAttributes( attrs ) { var tag = String( attrs.tagName || 'button' ).toLowerCase(); return ( Array.isArray( attrs.sourceAttributes ) ? attrs.sourceAttributes : [] ).filter( function( item ) { if ( !item || !isSourceAttributeName( String( item.name || '' ) ) ) return false; if ( item.name === 'href' ) return tag === 'a' && !!safeHref( item.value ); return true; } ).map( function( item ) { return item.name === 'href' ? { name: item.name, value: safeHref( item.value ) } : item; } ).sort( function( a, b ) { return String( a.name ).localeCompare( String( b.name ) ); } ); }
     function labelWrappers( attrs ) { return ( Array.isArray( attrs.labelWrappers ) ? attrs.labelWrappers : [] ).slice( 0, 16 ).filter( function( wrapper ) { return wrapper && labelTags.indexOf( String( wrapper.tagName || '' ).toLowerCase() ) !== -1; } ); }
     function labelProps( wrapper ) { var props = {}; Object.keys( wrapper.attributes || {} ).forEach( function( name ) { if ( /^(?:class|id|style|data-(?!wp-)[a-z0-9_.:-]+)$/.test( name ) ) props[ name ] = String( wrapper.attributes[ name ] ); } ); return props; }

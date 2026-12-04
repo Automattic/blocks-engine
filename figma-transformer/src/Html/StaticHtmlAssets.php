@@ -714,7 +714,7 @@ final class StaticHtmlAssets
 
     private function labeledVectorSvgMarkup(string $svg, string $label): string
     {
-        $svg = preg_replace('/\saria-label="[^"]*"/', ' aria-label="' . $this->context->valueFormatter()->sanitizeAttribute($label) . '"', $svg, 1);
+        $svg = preg_replace_callback('/\saria-label="[^"]*"/', fn (): string => ' aria-label="' . $this->context->valueFormatter()->sanitizeAttribute($label) . '"', $svg, 1);
         return is_string($svg) ? $svg : '';
     }
 

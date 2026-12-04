@@ -182,7 +182,15 @@ $assert(! SourceDom::isSafeInlineSvgMarkup('<svg><a href="java&#x73;cript:alert(
 $assert(! SourceDom::isSafeInlineSvgMarkup('<svg><path d="M0 0"/></svg><div>extra root</div>'), 'SVG markup with an extra HTML root is rejected');
 $assert(! SourceDom::isSafeInlineSvgMarkup('<svg><animate attributeName="href" to="javascript:alert(1)"/></svg>'), 'scriptable SVG animation is rejected');
 $assert(! SourceDom::isSafeInlineSvgMarkup('<svg><set attributeName="href" to="javascript:alert(1)"/></svg>'), 'SVG mutation elements are rejected');
-$assert(! SourceDom::isSafeInlineSvgMarkup('<svg><image href="https://example.test/image.svg"/></svg>'), 'external SVG resources are rejected');
+foreach (array(
+    'external image' => array('<image href="https://example.test/image.svg"/>', false),
+    'page-relative sprite' => array('<g><use xlink:href="/icons.svg#mark"/></g>', false),
+    'local sprite' => array('<g><use xlink:href="#mark"/></g>', true),
+) as $case => [$body, $expected]) {
+    $markup = '<svg xmlns:xlink="http://www.w3.org/1999/xlink">' . $body . '</svg>';
+    $assert($expected === SourceDom::isSafeInlineSvgMarkup($markup), 'strict inline SVG reference policy: ' . $case);
+    $assert(SourceDom::isSafeSvgContent($markup), 'general SVG validation preserves safe references: ' . $case);
+}
 $assert(! SourceDom::isSafeInlineSvgMarkup('<svg><path fill="url(&#x68;ttps://example.test/paint.svg)" d="M0 0"/></svg>'), 'decoded external paint URLs are rejected');
 $assert(! SourceDom::isSafeInlineSvgMarkup('<!DOCTYPE svg [<!ENTITY payload SYSTEM "file:///etc/passwd">]><svg><path d="M0 0"/></svg>'), 'DOCTYPE and entity declarations are rejected');
 

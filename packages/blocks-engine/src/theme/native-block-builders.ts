@@ -218,7 +218,7 @@ export function ctaButton(
   let iconImg = '';
   if (button.icon && button.icon.kind === 'svg' && button.icon.markup) {
     let svg = sanitizeSvgAsset(button.icon.markup);
-    if (svg && /<svg[\s>]/i.test(svg)) {
+    if (svg) {
       const fillHex = button.color ? rgbToHex(button.color) : null;
       if (fillHex) svg = recolorSvg(svg, fillHex);
       const path = `assets/icon-${ctx.iconCounter++}.svg`;

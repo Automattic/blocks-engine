@@ -15,11 +15,11 @@ use Automattic\BlocksEngine\PhpTransformer\Css\AuthorCascadeLayerOrder;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgSanitizer;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentIdentityException;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ValidationException;
-use DOMDocument;
 use DOMElement;
 use DOMXPath;
 
@@ -310,16 +310,24 @@ final class ArtifactPageCompiler
         $html = $this->withoutMaterializedScriptTags($html, $entryPath, $files);
         $html = $this->withoutMaterializedStyleTags($html, $entryPath, $files);
         $html = $this->withInlinedSvgSpriteSymbols($html, $entryPath, $files);
-        $html = preg_replace_callback('/<img\s+[^>]*src\s*=\s*(["\'])([^"\']+)\1[^>]*>/i', function (array $matches) use ($entryPath, $files): string {
-            $asset = $this->fileIndex->findAssetByHtmlReference((string) $matches[2], $entryPath, $files);
-            if ( is_array($asset) && 'image/svg+xml' === ($asset['mime_type'] ?? '') && ! $this->assets->isSafeImageAsset($asset) ) {
-                return '';
+        if ( ! array_filter($files, static fn (array $file): bool => 'image/svg+xml' === ($file['mime_type'] ?? '')) ) {
+            return $html;
+        }
+        $parts = array();
+        $offset = 0;
+        foreach ( HtmlTagScanner::scan($html, 'img') as $image ) {
+            $src = HtmlTagScanner::attribute($image['attributes'], 'src');
+            $asset = '' !== $src ? $this->fileIndex->findAssetByHtmlReference($src, $entryPath, $files) : null;
+            if ( is_array($asset) && ! $this->assets->isSafeImageAsset($asset) ) {
+                $parts[] = substr($html, $offset, $image['offset'] - $offset);
+                $offset = $image['end_offset'];
             }
-
-            return (string) $matches[0];
-        }, $html) ?? $html;
-
-        return $html;
+        }
+        if ( array() === $parts ) {
+            return $html;
+        }
+        $parts[] = substr($html, $offset);
+        return implode('', $parts);
     }
 
     /**
@@ -344,8 +352,8 @@ final class ArtifactPageCompiler
             if ( ! array_key_exists($path, $sprites) ) {
                 $asset = $this->fileIndex->findAssetByHtmlReference($path, $entryPath, $files);
                 $content = is_array($asset) && 'image/svg+xml' === ($asset['mime_type'] ?? '') ? (string) ($asset['content'] ?? '') : '';
-                $sprite = new DOMDocument();
-                $sprites[$path] = '' !== $content && SourceDom::isSafeSvgContent($content) && $sprite->loadXML($content, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING) ? new DOMXPath($sprite) : null;
+                $sprite = SvgSanitizer::parse($content);
+                $sprites[$path] = null !== $sprite && SvgSanitizer::accepts($sprite) ? new DOMXPath($sprite) : null;
             }
             $xpath = $sprites[$path];
             $id = html_entity_decode($match[4], ENT_QUOTES | ENT_HTML5);
@@ -360,7 +368,7 @@ final class ArtifactPageCompiler
         }
 
         // One <defs> per definition, so an icon copies only what it uses.
-        $sprite = '<svg aria-hidden="true" style="display:none"><defs>' . implode('</defs><defs>', $definitions) . '</defs></svg>';
+        $sprite = SvgSanitizer::markup('<svg xmlns:xlink="http://www.w3.org/1999/xlink" aria-hidden="true" style="display:none"><defs>' . implode('</defs><defs>', $definitions) . '</defs></svg>');
         $count = 0;
         $html = preg_replace_callback('/<body\b[^>]*>/i', static fn (array $body): string => $body[0] . $sprite, $html, 1, $count) ?? $html;
 
@@ -378,7 +386,7 @@ final class ArtifactPageCompiler
         if ( ! $node instanceof DOMElement ) {
             return false;
         }
-        $definitions[$id] = (string) $node->ownerDocument?->saveXML($node);
+        $definitions[$id] = SvgSanitizer::fromElement($node);
         preg_match_all('/\burl\(\s*["\']?#([^\s"\')]+)|\bhref\s*=\s*["\']#([^"\']+)/i', $definitions[$id], $references, PREG_SET_ORDER);
         foreach ( $references as $reference ) {
             $this->collectSvgSpriteDefinition($xpath, '' !== $reference[1] ? $reference[1] : $reference[2], $definitions);
