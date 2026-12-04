@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use InvalidArgumentException;
 
 /**
@@ -72,7 +73,7 @@ final class SyncedPatternProjection
             $canonical = $occurrences[0];
             $identity = WordPressSitePlan::identity('synced_pattern', $canonical['source_path'], $contentHash);
             $sourcePath = self::SOURCE_PATH_PREFIX . self::token($identity);
-            $reference = '<!-- wp:block ' . json_encode(array('ref' => WordPressSitePlan::SYNCED_PATTERN_TOKEN_PREFIX . self::token($identity) . '}}'), JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . ' /-->';
+            $reference = '<!-- wp:block ' . BlockAttributes::encode(array('ref' => WordPressSitePlan::SYNCED_PATTERN_TOKEN_PREFIX . self::token($identity) . '}}'), JSON_THROW_ON_ERROR) . ' /-->';
             $patterns[] = array(
                 'identity' => $identity,
                 'title' => $canonical['title'],

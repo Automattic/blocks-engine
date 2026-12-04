@@ -1126,8 +1126,8 @@ JS;
 
 
     /**
-     * A carousel the engine already emitted, round-tripped through its own
-     * marker: its attributes are authoritative and each child is one slide.
+     * Captured slideshow settings can also appear in source HTML. Accept
+     * only settings that cannot supply saved markup or attribute names.
      *
      * @return array<string, mixed>|null
      */
@@ -1135,6 +1135,22 @@ JS;
     {
         $attributes = json_decode($element->getAttribute('data-blocks-engine-slideshow'), true);
         if (!is_array($attributes)) return null;
+        $settings = array('presentation' => 'slideshow');
+        foreach (array('itemsPerView', 'initialSlide', 'autoplayInterval') as $key) {
+            if (is_int($attributes[$key] ?? null) && $attributes[$key] >= 0) $settings[$key] = $attributes[$key];
+        }
+        foreach (array('showArrows', 'showDots', 'keyboard', 'swipe') as $key) {
+            if (is_bool($attributes[$key] ?? null)) $settings[$key] = $attributes[$key];
+        }
+        if (is_array($attributes['capturedViews'] ?? null)) {
+            $settings['capturedViews'] = array();
+            foreach ($attributes['capturedViews'] as $view) {
+                if (is_array($view) && is_int($view['width'] ?? null) && $view['width'] > 0
+                    && is_int($view['framesPerView'] ?? null) && $view['framesPerView'] > 0) {
+                    $settings['capturedViews'][] = array_intersect_key($view, array('width' => true, 'framesPerView' => true));
+                }
+            }
+        }
         $slides = array();
         foreach ($element->childNodes as $item) {
             if (!$item instanceof DOMElement) continue;
@@ -1144,7 +1160,9 @@ JS;
             else $slides[] = $createBlock->createBlock('core/group', array('layout' => array('type' => 'default')), $children, $item);
         }
         $registry->register(self::class, $this->definition($registry->namespace()));
-        return $this->carouselBlock($registry, $attributes, $slides);
+        // The saved dot count follows the actual slides, not a source-provided loop bound.
+        $settings['slideCount'] = count($slides);
+        return $this->carouselBlock($registry, $settings, $slides);
     }
 
     /**

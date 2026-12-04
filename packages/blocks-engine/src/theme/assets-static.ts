@@ -1,5 +1,6 @@
 import { statSync } from 'node:fs';
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { escapeHtmlAttr } from '../escape.js';
 import { themeAssetUrl } from './theme-asset-url.js';
 import type { AssetFile, SiteModel, SitePage } from './types.js';
 
@@ -73,7 +74,7 @@ export function rewriteHtmlImageSrcs(
   const replacements = new Map<string, string>();
   for (const ref of refs) {
     if (!replacements.has(ref.ref)) {
-      replacements.set(ref.ref, themeAssetUrl(themeSlug, ref.themeRel));
+      replacements.set(ref.ref, escapeHtmlAttr(themeAssetUrl(themeSlug, ref.themeRel)));
     }
   }
 

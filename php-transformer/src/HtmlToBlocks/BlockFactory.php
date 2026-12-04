@@ -1012,7 +1012,7 @@ final class BlockFactory
     {
         $href = (string) ($attrs['href'] ?? $attrs['url'] ?? '');
         $textLinkHref = (string) ($attrs['textLinkHref'] ?? $href);
-        $fileName = (string) ($attrs['fileName'] ?? ($href !== '' ? basename(parse_url($href, PHP_URL_PATH) ?: $href) : ''));
+        $fileName = (string) ($attrs['fileName'] ?? ($href !== '' ? HtmlSerialization::text(basename(parse_url($href, PHP_URL_PATH) ?: $href)) : ''));
         $linkAttrs = array(
             'href' => $textLinkHref,
         );

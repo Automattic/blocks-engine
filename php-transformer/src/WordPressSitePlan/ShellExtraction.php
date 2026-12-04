@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
@@ -734,7 +735,7 @@ final class ShellExtraction
                 $attrs['className'] = trim(preg_replace('/\bblocks-engine-(?:native-responsive-navigation|navigation-overlay-[a-f0-9]+)\b/', '', $attrs['className']) ?? $attrs['className']);
                 if ('' === $attrs['className']) unset($attrs['className']);
             }
-            return '<!-- wp:navigation ' . json_encode($attrs, JSON_UNESCAPED_SLASHES) . ' ' . ($match[2] ?? '') . '-->';
+            return '<!-- wp:navigation ' . BlockAttributes::encode($attrs) . ' ' . ($match[2] ?? '') . '-->';
         }, $markup) ?? $markup;
         return ChromeIdentity::markup($markup);
     }

@@ -235,7 +235,7 @@ final class PostChrome
             $attrs['className'] = implode(' ', array_diff($classes, array('wp-block-post-content')));
             if (array_intersect($classes, array('has-global-padding', 'is-layout-constrained'))) $attrs['layout'] = array('type' => 'constrained');
             unset($attrs['tagName']);
-            $template = substr_replace($markup, '<!-- wp:post-content ' . json_encode($attrs, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ' /-->', $content['offset'], $content['length']);
+            $template = substr_replace($markup, '<!-- wp:post-content ' . BlockAttributes::encode($attrs) . ' /-->', $content['offset'], $content['length']);
             // Reuse the normal title/date conversion, but never infer article
             // body from arbitrary chrome siblings once WordPress named it.
             $replacements = array();
@@ -1106,7 +1106,7 @@ final class PostChrome
                     if ('nav' === (PostBlocks::sourceAttributes($owner)['tagName'] ?? null)) {
                         $attrs = PostBlocks::sourceAttributes($slice);
                         $attrs['metadata']['bindings']['content'] = array('source' => 'core/post-data', 'args' => array('field' => 'title'));
-                        $bound = preg_replace('/^(<!-- wp:list-item)(?:\s+\{.*?\})?\s*-->/', '$1 ' . BlockAttributes::encode($attrs) . ' -->', $slice) ?? $slice;
+                        $bound = preg_replace_callback('/^(<!-- wp:list-item)(?:\s+\{.*?\})?\s*-->/', static fn (array $match): string => $match[1] . ' ' . BlockAttributes::encode($attrs) . ' -->', $slice) ?? $slice;
                         $slots[$leaf['offset']] = preg_replace('/(<li\b[^>]*>).*?(<\/li>)/s', '$1$2', $bound) ?? $bound;
                         continue 2;
                     }

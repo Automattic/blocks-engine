@@ -1,3 +1,4 @@
+import { load } from 'cheerio';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import cases from '../__fixtures__/cases.json' with { type: 'json' };
@@ -55,6 +56,28 @@ describe('conversion keeps what the page shows', () => {
     expect(missing(html, report.blockMarkup)).toEqual([]);
     // Converted blocks hold their content themselves; none rely on the
     // canonicalize guard keeping an invalid block.
+    expect(report.diagnostics.map((finding) => finding.code)).not.toContain('invalid_block_preserved');
+  });
+
+  it('keeps iframe URL punctuation as text in a valid embed', async () => {
+    const report = await convertReport(
+      '<iframe src="https://www.youtube.com/embed/abc?x=&lt;sample&gt;&amp;y=1"></iframe>',
+      { url: 'https://x.test/' }, { pool },
+    );
+    const $ = load(report.blockMarkup, null, false);
+    expect($('.wp-block-embed__wrapper').text().trim()).toBe('https://www.youtube.com/embed/abc?x=<sample>&y=1');
+    expect($('.wp-block-embed__wrapper').children()).toHaveLength(0);
+    expect(report.diagnostics.map((finding) => finding.code)).not.toContain('invalid_block_preserved');
+  });
+
+  it('keeps comment-shaped callout classes in a valid group', async () => {
+    const report = await convertReport(
+      '<div class="notice x} --&gt; sample"><p>Note</p></div>',
+      { url: 'https://x.test/' }, { pool },
+    );
+    const $ = load(report.blockMarkup, null, false);
+    expect($('.wp-block-group').attr('class')).toBe('wp-block-group notice x} --> sample');
+    expect($('.wp-block-group').text().trim()).toBe('Note');
     expect(report.diagnostics.map((finding) => finding.code)).not.toContain('invalid_block_preserved');
   });
 
