@@ -134,7 +134,7 @@ $assert(array() === array_values(array_filter($ambiguousGapResult['diagnostics']
 // A budget/scan limit is a different kind of incompleteness than one
 // exhaustively-identified ambiguous property: it can hide facts anywhere in
 // the graph, so it still fails closed and excludes the whole layout_graph
-// key from the manifest (see tests/contract/suites/forms.php for the matching
+// key from the manifest (see tests/contract/forms-suite.php for the matching
 // FormLayoutGraphBuilder-level rule/selector-limit assertion).
 $budgetLimitCss = str_repeat('.deep-form{display:grid}', 513);
 $budgetLimitHtml = '<main><form method="post" action="#" class="deep-form"><div class="field"><input name="first"></div><div class="field"><input name="last"></div><button type="submit">Send</button></form></main>';

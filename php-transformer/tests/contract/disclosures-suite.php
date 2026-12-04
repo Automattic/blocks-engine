@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+// Contract suite: shared setup ($assert, $compiler, assertion helpers) comes from the runner.
+require __DIR__ . '/support/Runner.php';
+
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
@@ -161,3 +164,5 @@ $assert('core/details' !== ($plainBlock['blockName'] ?? null), 'a plain heading 
 $plainInner = $plainBlock['innerBlocks'] ?? array();
 $assert('core/heading' === ($plainInner[0]['blockName'] ?? null), 'plain heading remains a core/heading');
 $assert('core/paragraph' === ($plainInner[1]['blockName'] ?? null), 'plain body text remains a core/paragraph');
+
+fwrite(STDOUT, "disclosures contract passed.\n");

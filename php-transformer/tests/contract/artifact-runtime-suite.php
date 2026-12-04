@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+// Contract suite: shared setup ($assert, $compiler, assertion helpers) comes from the runner.
+require __DIR__ . '/support/Runner.php';
+
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 $artifactInlineScript = $compiler->compile(
@@ -505,7 +508,7 @@ $assert('blocks-engine/php-transformer/runtime-island-package/v1' === \Automatti
 $assert(! str_contains(strtolower(\Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeIslandPackageBuilder::SCHEMA), 'static-site') && ! str_contains(strtolower(\Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeIslandPackageBuilder::SCHEMA), 'companion'), 'runtime-island package schema carries no consumer/product name');
 $assert(array() === $runtimeIslandPackageBuilder->fromRuntimeIslands(array()), 'runtime-island package is empty when there are no islands');
 
-$runtimeIslandFixture = json_decode((string) file_get_contents(dirname(__DIR__, 2) . '/fixtures/contract/runtime-island-package.json'), true);
+$runtimeIslandFixture = json_decode((string) file_get_contents(dirname(__DIR__) . '/fixtures/contract/runtime-island-package.json'), true);
 $assert('blocks-engine/php-transformer/runtime-island-package-fixture/v1' === ($runtimeIslandFixture['schema'] ?? ''), 'runtime-island package fixture exposes its schema');
 
 $findIslandByKind = static function (array $package, string $kind): array {
@@ -617,3 +620,5 @@ $repeatedInlineDocuments = $compiler->compile(array(
 ))->toWordPressSitePlanView();
 $repeatedThemeScripts = array_map(static fn (array $page): int => count($page['document_metadata']['scripts'] ?? array()), $repeatedInlineDocuments['wordpress_site_plan']['pages'] ?? array());
 $assert(array(1, 1) === $repeatedThemeScripts && array() === ($repeatedInlineDocuments['companion_plugin_payload']['preserved_js'] ?? array()), 'identical inline scripts in separate documents remain distinct theme declarations without multipage companion packaging');
+
+fwrite(STDOUT, "artifact-runtime contract passed.\n");
