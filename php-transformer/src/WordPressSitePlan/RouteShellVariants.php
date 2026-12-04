@@ -1048,8 +1048,13 @@ final class RouteShellVariants
             }
             return $rows;
         };
-        $design = static fn (array $candidate): string => hash('sha256', (string) preg_replace(array('/"className"\s*:\s*"[^"]*"|\sclass="[^"]*"/', '/[0-9]+/'), array('', '#'), (string) ($candidate['identity_markup'] ?? $candidate['markup'])));
-        $resting = array(); $held = array();
+        // A menu item's presentation is what route state repaints, so it is
+        // not part of the design: the item counts by its label and URL.
+        $design = static fn (array $candidate): string => hash('sha256', (string) preg_replace(array('/"className"\s*:\s*"[^"]*"|\sclass="[^"]*"/', '/[0-9]+/'), array('', '#'), (string) preg_replace_callback($item, static function (array $match): string {
+            $attrs = json_decode($match[3] ?? '', true);
+            return '' !== $match[1] || !is_array($attrs) ? $match[0] : '<!-- wp:navigation-' . $match[2] . ' ' . BlockAttributes::encode(array_intersect_key($attrs, array('label' => true, 'url' => true))) . ' ' . ($match[4] ?? '') . '-->';
+        }, (string) ($candidate['identity_markup'] ?? $candidate['markup']))));
+        $resting = array(); $held = array(); $exact = array();
         foreach ($pages as $page) {
             if (!empty($page['synthetic'])) continue;
             $route = (string) ($page['route']['path'] ?? '');
@@ -1061,7 +1066,11 @@ final class RouteShellVariants
                     // (an item's anchor or label semantic class) do not split it.
                     $look = BlockAttributes::encode($asIdentity($rest));
                     if ($row['holds']) $held[$row['key']][$look] = $rest;
-                    else $resting[$row['key']][$look] = $rest;
+                    else {
+                        $resting[$row['key']][$look] = $rest;
+                        // A look ignores inline presentation; the exact rest keeps it.
+                        $exact[$row['key']][ChromeIdentity::markup('<!-- wp:navigation-link ' . BlockAttributes::encode($rest) . ' /-->')] = true;
+                    }
                 }
             }
         }
@@ -1090,13 +1099,20 @@ final class RouteShellVariants
             });
             if (1 === count($base)) $resting[$key] = $base;
         }
-        foreach ($pages as &$page) {
+        // Each candidate's rested copy, and its identity view: a rested item
+        // read as the routes it does not name show it, without its current
+        // markers, so it keeps its own resting presentation rather than
+        // adopting its peers' (an item that rests unlike its peers, such as a
+        // site title link, would otherwise compare differently on its own route).
+        $plans = array(); $groups = array();
+        foreach ($pages as $pageIndex => $page) {
             if (!empty($page['synthetic']) || !is_array($page['shell_candidates'] ?? null)) continue;
             $route = (string) ($page['route']['path'] ?? '');
-            foreach ($page['shell_candidates'] as &$candidate) {
+            foreach ($page['shell_candidates'] as $candidateIndex => $candidate) {
                 $markup = $candidate['markup'];
-                $rested = $markup;
-                $rows = $items($markup, $design($candidate) . "\0" . $candidate['area'], $route);
+                $rested = $markup; $identityMarkup = $markup;
+                $group = $design($candidate) . "\0" . $candidate['area'];
+                $rows = $items($markup, $group, $route);
                 // Without an item naming the route, the navigation runtime marks
                 // the item naming its longest ancestor current (the served
                 // section), so that item's captured state rests too.
@@ -1107,7 +1123,7 @@ final class RouteShellVariants
                     }
                 }
                 foreach (array_reverse($rows, true) as $position => $row) {
-                    if (!$row['valid'] || !($row['current'] || $position === $section || ('submenu' === $row['kind'] && $row['holds']))) continue;
+                    if (!$row['valid']) continue;
                     // Only one resting look is evidence of the item's own presentation.
                     $rest = $resting[$row['key']] ?? array();
                     if (1 !== count($rest)) continue;
@@ -1118,27 +1134,63 @@ final class RouteShellVariants
                     // identity sees it, keeps its own copy: the stored rest is
                     // one route's raw attributes, and an evidence route's carry
                     // carriers and inline values no other route renders.
-                    if (BlockAttributes::encode($asIdentity($rest)) === BlockAttributes::encode($asIdentity($atRest($row['attrs'])))) continue;
+                    $wearsRest = BlockAttributes::encode($asIdentity($rest)) === BlockAttributes::encode($asIdentity($atRest($row['attrs'])));
+                    if (!($row['current'] || $position === $section || ('submenu' === $row['kind'] && $row['holds']))) continue;
+                    if ($wearsRest) {
+                        // The identity drops a current item's own presentation.
+                        // An item that wears exactly its one observed rest (a
+                        // site title link resting unlike its peers) is read
+                        // without its current markers, as the routes it does
+                        // not name show it, rather than in its peers' look.
+                        $exactRest = $exact[$row['key']] ?? array();
+                        if (array(ChromeIdentity::markup('<!-- wp:navigation-link ' . BlockAttributes::encode($atRest($row['attrs'])) . ' /-->') => true) === $exactRest) {
+                            $identityMarkup = substr_replace($identityMarkup, '<!-- wp:navigation-' . $row['kind'] . ' ' . BlockAttributes::encode($atRest($row['attrs'])) . ($row['closed'] ? ' /-->' : ' -->'), $row['offset'], $row['length']);
+                        }
+                        continue;
+                    }
                     $markers = array_values(array_filter($classes($row['attrs']), $isMarker));
                     if (array() !== $markers) $rest['className'] = trim(($rest['className'] ?? '') . ' ' . implode(' ', $markers));
                     $comment = '<!-- wp:navigation-' . $row['kind'] . ' ' . BlockAttributes::encode($rest) . ($row['closed'] ? ' /-->' : ' -->');
                     $rested = substr_replace($rested, $comment, $row['offset'], $row['length']);
+                    $identityMarkup = substr_replace($identityMarkup, $comment, $row['offset'], $row['length']);
                 }
-                if ($rested === $markup) continue;
-                // Recompute only copies this candidate's own derivation reproduces.
-                $identity = match ($candidate['identity_markup'] ?? null) {
-                    ChromeIdentity::markup($markup) => ChromeIdentity::markup($rested),
-                    ShellCandidateDiscovery::nestedChromeIdentity($markup) => ShellCandidateDiscovery::nestedChromeIdentity($rested),
-                    default => null,
-                };
-                if (null === $identity || ($candidate['template_part_markup'] ?? null) !== ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($markup), $candidate['area'])) continue;
-                $candidate['rest_markup'] = $rested;
-                $candidate['identity_markup'] = $identity;
-                $candidate['template_part_markup'] = ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($rested), $candidate['area']);
+                $plans[$pageIndex][$candidateIndex] = compact('group', 'rested', 'identityMarkup');
+                if ($identityMarkup !== $rested) $groups[$group] = true;
+            }
+        }
+        // Recompute only copies this candidate's own derivation reproduces.
+        $derive = static fn (array $candidate): ?\Closure => match ($candidate['identity_markup'] ?? null) {
+            ChromeIdentity::markup($candidate['markup']) => ChromeIdentity::markup(...),
+            ShellCandidateDiscovery::nestedChromeIdentity($candidate['markup']) => ShellCandidateDiscovery::nestedChromeIdentity(...),
+            default => null,
+        };
+        $derivations = array();
+        foreach ($plans as $pageIndex => $candidatePlans) foreach ($candidatePlans as $candidateIndex => $plan) {
+            if (!isset($groups[$plan['group']])) continue;
+            $derivation = $derive($pages[$pageIndex]['shell_candidates'][$candidateIndex]);
+            $derivations[$pageIndex][$candidateIndex] = $derivation;
+            // The identity view must reach every copy of a design or none: a
+            // copy whose identity came from elsewhere (an isolated source
+            // artifact) keeps it, so its peers keep their peer-adopting identity.
+            if (null === $derivation) $groups[$plan['group']] = false;
+        }
+        foreach ($plans as $pageIndex => $candidatePlans) foreach ($candidatePlans as $candidateIndex => $plan) {
+            $candidate = &$pages[$pageIndex]['shell_candidates'][$candidateIndex];
+            $markup = $candidate['markup'];
+            $identityView = true === ($groups[$plan['group']] ?? null);
+            $identitySource = $identityView ? $plan['identityMarkup'] : $plan['rested'];
+            if ($identitySource !== $markup) {
+                $derivation = $derivations[$pageIndex][$candidateIndex] ?? $derive($candidate);
+                if (null !== $derivation && ($candidate['template_part_markup'] ?? null) === ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($markup), $candidate['area'])) {
+                    $candidate['identity_markup'] = $derivation($identitySource);
+                    if ($plan['rested'] !== $markup) {
+                        $candidate['rest_markup'] = $plan['rested'];
+                        $candidate['template_part_markup'] = ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($plan['rested']), $candidate['area']);
+                    }
+                }
             }
             unset($candidate);
         }
-        unset($page);
         return $pages;
     }
 
