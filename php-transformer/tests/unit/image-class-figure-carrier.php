@@ -99,7 +99,9 @@ $assert(array() !== $rules($frontEnd, $figure, array( 'float:left', 'width:250px
 $assert(array() === $rules($frontEnd, $figure, array( 'margin:2.3em' )), 'the fixed margin is not replayed on the synthetic figure');
 $assert(array() !== $rules($frontEnd, '/^:where\(\s*#hero\s+:where\(figure\).*\.pic\.wp-block-image\s*>\s*img\s*\)/', array( 'margin:2.3em' )), 'the fixed margin follows the source class onto the image leaf', $frontEnd);
 // …and the <img> inside keeps filling that box through the existing bridge.
-$assert(array() !== $rules($frontEnd, '/^#hero\s+:where\(figure\)[^{,]*\.pic\.wp-block-image\s*>\s*img/', array( 'display:block', 'width:100%', 'height:100%' )), 'the image bridge still makes the <img> fill the figure box');
+// The fill is scoped away from box-less inline figures, which this page also has.
+$assert(array() !== $rules($frontEnd, '/^#hero\s+:where\(figure\)[^{,]*\.pic\.wp-block-image\s*>\s*img/', array( 'display:block' )), 'the image bridge still reaches the <img> in the figure box');
+$assert(array() !== $rules($frontEnd, '/^#hero\s+:where\(figure\)[^{,]*\.pic\.wp-block-image(?::not\(:where\(\.blocks-engine-synthetic-image-figure-inline\)\))?\s*>\s*img/', array( 'width:100%', 'height:100%' )), 'the image bridge still makes the <img> fill the figure box');
 
 // 3. A linked image: the figure now holds the link, so the rule names the figure the same way.
 $assert(array() !== $rules($frontEnd, '/^#linked\s+:where\(figure\)[^{,]*\.pic\.wp-block-image/', array( 'float:right' )), 'a class rule on a linked image reaches its figure');

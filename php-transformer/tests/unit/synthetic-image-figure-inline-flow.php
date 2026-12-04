@@ -13,7 +13,10 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 
 $failures = 0;
 $passes = 0;
@@ -86,8 +89,47 @@ $assert(
     $authored
 );
 
+// The declared value that wins on the emitted image, among unconditional rules.
+$leafValue = static function (string $blocks, string $css, string $property): string {
+    $document = new DOMDocument();
+    @$document->loadHTML('<!doctype html><html><body>' . $blocks . '</body></html>');
+    $image = $document->getElementsByTagName('img')->item(0);
+    if ( ! $image instanceof DOMElement ) {
+        return '';
+    }
+    $winner = array( -1, -1, -1, '' );
+    $order = 0;
+    ( new CssStylesheetTransformer() )->visitStyleRules($css, static function (string $prelude, string $body, array $conditions = array()) use ($image, $property, &$winner, &$order): void {
+        ++$order;
+        $value = SourceDeclarations::parse($body)[$property] ?? null;
+        if ( null === $value || array() !== $conditions ) {
+            return;
+        }
+        foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+            $parsed = CssSelectorMatcher::parse($selector);
+            if ( ! CssSelectorMatcher::matches($image, $parsed)['matches'] ) {
+                continue;
+            }
+            $rank = array( (int) str_contains($value, '!important'), CssSelectorMatcher::specificity($parsed), $order );
+            if ( $rank > array_slice($winner, 0, 3) ) {
+                $winner = array( ...$rank, trim(str_replace('!important', '', $value)) );
+            }
+        }
+    });
+
+    return $winner[3];
+};
+
 foreach (require dirname(__DIR__) . '/fixtures/synthetic-inline-image-percentage.php' as $fixture) {
     list($blocks, $css) = $transform('<style>' . $fixture['css'] . '</style>' . $fixture['html']);
+    if ( str_starts_with($fixture['name'], 'positioned') ) {
+        $assert(str_contains($blocks, $inlineClass), $fixture['name'] . ' uses the transparent inline figure', $blocks);
+        // The figure has no box, so the image is the one out-of-flow box. Its
+        // own height decides: only an authored fill stretches it.
+        $height = str_replace('auto', '', $leafValue($blocks, $css, 'height'));
+        $expected = 'positioned fill image' === $fixture['name'] ? '100%' : '';
+        $assert($expected === $height, $fixture['name'] . ' keeps the authored image height (' . ('' === $expected ? 'automatic' : $expected) . '), got ' . $height, $css);
+    }
     if (in_array($fixture['name'], array('clamped percentage width', 'percentage max-width'), true)) {
         $assert(str_contains($blocks, $inlineClass), $fixture['name'] . ' uses the transparent inline figure', $blocks);
         $assert(str_contains($css, '.' . $inlineClass . ':where(:not([hidden])){display:contents}'), $fixture['name'] . ' ships transparent sizing', $css);
