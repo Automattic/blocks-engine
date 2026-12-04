@@ -132,7 +132,7 @@ final class ScrollStateProjector
             // One element per responsive document scope; identity covers all.
             $parts = array();
             foreach ($found['elements'] as $element) {
-                if (!$digests->contains($element)) {
+                if (!isset($digests[$element])) {
                     $markup = $element->C14N();
                     $digests[$element] = is_string($markup) && strlen($markup) <= 262144 ? hash('sha256', $markup) : null;
                 }

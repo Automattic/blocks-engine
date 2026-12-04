@@ -149,8 +149,8 @@ final class ContentDecisions
         $collect = static function (\DOMElement $node, ?\DOMElement $card) use (&$collect, &$cards, $facts, $used): void {
             [$count, , , $target] = $facts[$node];
             if ($count > 0) $card = $node;
-            if (null !== $target && null !== $card && !in_array($card->nodeName, array('html', 'body'), true) && !$used->contains($card)) {
-                $used->attach($card);
+            if (null !== $target && null !== $card && !in_array($card->nodeName, array('html', 'body'), true) && !isset($used[$card])) {
+                $used[$card] = true;
                 [$cardCount, $time, $cardTarget] = $facts[$card];
                 if (1 === $cardCount && $target === $cardTarget) $cards[$target][] = PublicationDate::fromVisibleText((string) $time->textContent);
             }

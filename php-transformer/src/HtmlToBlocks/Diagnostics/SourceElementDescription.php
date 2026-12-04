@@ -28,7 +28,7 @@ final class SourceElementDescription
         $visited = array();
         $heading = '';
         for ($node = $element->previousSibling; null !== $node; $node = $node->previousSibling) {
-            if ($cache->contains($node)) {
+            if (isset($cache[$node])) {
                 $heading = $cache[$node];
                 break;
             }

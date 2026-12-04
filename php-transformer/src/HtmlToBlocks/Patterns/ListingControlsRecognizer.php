@@ -378,9 +378,9 @@ final class ListingControlsRecognizer
             return false;
         }
         $cache = $this->peerBranches ??= new \SplObjectStorage();
-        if (!$cache->contains($listing)) $cache[$listing] = new \SplObjectStorage();
+        if (!isset($cache[$listing])) $cache[$listing] = new \SplObjectStorage();
         $branches = $cache[$listing];
-        if ($branches->contains($branch)) return $branches[$branch];
+        if (isset($branches[$branch])) return $branches[$branch];
         return $branches[$branch] = $this->branchContainsPeer($branch, $listing);
     }
 
@@ -792,7 +792,7 @@ final class ListingControlsRecognizer
             $labelElement = '' !== $id && null !== $document ? $document->getElementById($id) : null;
             if (null === $labelElement && null !== $document) {
                 $cache = $this->labelIds ??= new \SplObjectStorage();
-                if (!$cache->contains($document)) {
+                if (!isset($cache[$document])) {
                     $ids = array();
                     foreach ($document->getElementsByTagName('*') as $candidate) {
                         $candidateId = $candidate->getAttribute('id');
@@ -821,7 +821,7 @@ final class ListingControlsRecognizer
             return false;
         }
         $cache = $this->submissionForms ??= new \SplObjectStorage();
-        if ($cache->contains($form)) return $cache[$form];
+        if (isset($cache[$form])) return $cache[$form];
         return $cache[$form] = $this->isSubmissionForm($form);
     }
 
@@ -853,9 +853,9 @@ final class ListingControlsRecognizer
     private function commonAncestor(DOMElement $a, DOMElement $b): DOMElement
     {
         $ancestors = new \SplObjectStorage();
-        for ($node = $a; $node instanceof DOMElement; $node = $node->parentNode) $ancestors->attach($node);
+        for ($node = $a; $node instanceof DOMElement; $node = $node->parentNode) $ancestors[$node] = true;
         for ($node = $b; $node instanceof DOMElement; $node = $node->parentNode) {
-            if ($ancestors->contains($node)) return $node;
+            if (isset($ancestors[$node])) return $node;
         }
         return $a;
     }

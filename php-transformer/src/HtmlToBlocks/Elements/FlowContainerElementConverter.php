@@ -477,7 +477,7 @@ final class FlowContainerElementConverter implements ElementConverter
     private function shouldDeferNavigationPatternToChildren(DOMElement $element): bool
     {
         $cache = $this->navigationDeferrals ??= new \SplObjectStorage();
-        if ($cache->contains($element)) return $cache[$element];
+        if (isset($cache[$element])) return $cache[$element];
         return $cache[$element] = $this->computeNavigationDeferral($element);
     }
 
@@ -541,7 +541,7 @@ final class FlowContainerElementConverter implements ElementConverter
     private function isInsideDisclosurePanel(?\DOMNode $node, DOMElement $container, array $panels, \SplObjectStorage $memo): bool
     {
         if (!$node instanceof DOMElement || $node->isSameNode($container)) return false;
-        if ($memo->contains($node)) return $memo[$node];
+        if (isset($memo[$node])) return $memo[$node];
         $previous = $node->previousElementSibling;
         $id = str_replace('"', '', $node->getAttribute('id'));
         return $memo[$node] = ('' !== $id && isset($panels[$id]))

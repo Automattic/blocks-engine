@@ -110,13 +110,13 @@ final class InertElements implements ElementConverter
     private function hiddenSvgStoreHasNonSvgConsumer(DOMElement $store): bool
     {
         $memo = $this->storeConsumers ??= new \SplObjectStorage();
-        if ($memo->contains($store)) return $memo[$store];
+        if (isset($memo[$store])) return $memo[$store];
         $document = $store->ownerDocument;
         if (!$document instanceof DOMDocument) return false;
         $cache = $this->fragmentConsumers ??= new \SplObjectStorage();
-        if (!$cache->contains($document)) $cache[$document] = $this->fragmentConsumerIndex($document);
+        if (!isset($cache[$document])) $cache[$document] = $this->fragmentConsumerIndex($document);
         [$index, $svgRanges] = $cache[$document];
-        if (!$svgRanges->contains($store)) return $memo[$store] = false;
+        if (!isset($svgRanges[$store])) return $memo[$store] = false;
         [$first, $last] = $svgRanges[$store];
         foreach ($store->getElementsByTagName('*') as $definition) {
             $id = trim(SourceDom::attr($definition, 'id'));

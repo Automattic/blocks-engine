@@ -38,6 +38,11 @@ describe('sanitize', () => {
     expect(out).toContain('<img src="/u/a.jpg"');
   });
 
+  it.each(['script', 'style'])('removes incomplete %s spans without swallowing later text', (tag) => {
+    const html = `<${tag}>`.repeat(2048) + '<p>Copy</p>';
+    expect(sanitize(html)).toBe('<p>Copy</p>');
+  });
+
   it('removes residual script/style and php open tags', () => {
     expect(sanitize('<script>oops<p>copy</p><style>x')).toBe('');
     expect(sanitize('<?php echo "x"; ?><p>copy</p><?')).toBe('<p>copy</p>');

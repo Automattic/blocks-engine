@@ -475,7 +475,7 @@ final class AuthorLayoutOwnership
     public function ownsPositioningGeometry(DOMElement $element): bool
     {
         $cache = $this->positioningGeometry ??= new \SplObjectStorage();
-        if ($cache->contains($element)) return $cache[$element];
+        if (isset($cache[$element])) return $cache[$element];
         return $cache[$element] = $this->computePositioningGeometry($element);
     }
 

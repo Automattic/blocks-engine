@@ -1895,7 +1895,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $cover = array(\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverPattern::class) === $allowed;
         if ($cover) {
             $declined = $this->declinedCovers ??= new \SplObjectStorage();
-            if (!$this->canSpeculate() || $declined->contains($element)) return null;
+            if (!$this->canSpeculate() || isset($declined[$element])) return null;
             ++$this->speculativeConversionDepth;
         }
         try {
@@ -1905,7 +1905,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         }
         // A nested attempt may have exhausted its speculative depth; do not
         // cache its result for a later, non-speculative attempt.
-        if ($cover && null === $result && 0 === $this->speculativeConversionDepth) $this->declinedCovers?->attach($element, true);
+        if (isset($declined) && null === $result && 0 === $this->speculativeConversionDepth) {
+            $declined[$element] = true;
+        }
         if (null === $result) return null;
         // Results own fallback payloads until their block wins the ordered stage.
         // Assign rather than mutating a variadic argument so reference-backed

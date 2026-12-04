@@ -854,7 +854,7 @@ final class FormControlMetadataBuilder
     public function label(DOMElement $control): string
     {
         $labels = $this->controlLabels ??= new \SplObjectStorage();
-        if ($labels->contains($control)) return $labels[$control];
+        if (isset($labels[$control])) return $labels[$control];
         return $labels[$control] = $this->readLabel($control);
     }
 

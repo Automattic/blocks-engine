@@ -137,6 +137,7 @@ final class RouteStateProjector
         foreach ($files as $index => $file) {
             if ('html' !== ($file['kind'] ?? null) || !is_string($file['content'] ?? null)) continue;
             $document = HtmlSerialization::parseFragment($file['content']);
+            if ($document->getElementsByTagName('a')->length > self::MAX_ROUTE_STATE_LINKS) continue;
             $documents[$index] = $document;
             foreach ((new DOMXPath($document))->query('//*[a[@href]]') ?: array() as $element) {
                 if (!$element instanceof DOMElement) continue;
@@ -1040,7 +1041,7 @@ final class RouteStateProjector
             if (!is_string($file['content'] ?? null)) continue;
             if ('css' === ($file['kind'] ?? null) || preg_match('/\.css$/i', (string) ($file['path'] ?? ''))) $sheets[] = $file['content'];
             elseif ('html' === ($file['kind'] ?? null)) {
-                foreach (\Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner::scan($file['content'], 'style') as $style) $sheets[] = $style['content'];
+                foreach (StyleTagScanner::scan($file['content']) as $style) $sheets[] = $style['content'];
             }
         }
         return array_values(array_map(static fn(string $css): string => CssSyntaxScanner::withoutComments($css), $sheets));
@@ -1399,7 +1400,7 @@ final class RouteStateProjector
      * Count all descendant links and those outside descendant list scopes.
      * @return \SplObjectStorage<DOMElement,array{int,int}>
      */
-    private static function linkCounts(DOMDocument $document): \SplObjectStorage
+    private static function linkCounts(\DOMDocument $document): \SplObjectStorage
     {
         $counts = new \SplObjectStorage();
         $visit = static function (DOMElement $element) use (&$visit, $counts): array {
