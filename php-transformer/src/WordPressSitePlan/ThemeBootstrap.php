@@ -599,6 +599,16 @@ PHP;
         if (array() !== $parts) {
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-shell-transport', false, array(), null ); wp_enqueue_style( 'blocks-engine-shell-transport' ); wp_add_inline_style( 'blocks-engine-shell-transport', " . var_export(self::FRONTEND_SHELL_TRANSPORT_CSS, true) . " ); } );";
         }
+        // Decorative boxes must remain direct DOM children of their frame:
+        // display:contents alone cannot preserve child or sibling selectors.
+        $unwrapped = array_column(array_filter($parts, static fn(array $part): bool => !empty($part['placement']['unwrap_frontend'])), 'slug');
+        if (array() !== $unwrapped) {
+            $slugs = var_export($unwrapped, true);
+            $lines[] = "add_filter( 'render_block_core/template-part', static function ( string \$content, array \$block ): string {";
+            $lines[] = "    if ( ! in_array( \$block['attrs']['slug'] ?? '', {$slugs}, true ) || 'blocks-engine-shell-transport' !== ( \$block['attrs']['className'] ?? '' ) ) return \$content;";
+            $lines[] = '    return preg_match( \'~^<div\\b[^>]*>(.*)</div>\\s*$~sD\', $content, $match ) ? $match[1] : $content;';
+            $lines[] = "}, 10, 2 );";
+        }
         // A page's layout frame sits in its template around post-content. Core's
         // post-content element would be an extra box in that layout, so the
         // marked block renders only its content.

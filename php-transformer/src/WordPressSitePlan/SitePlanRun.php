@@ -411,6 +411,7 @@ final class SitePlanRun
         $templates = $articleChrome['templates'];
         $parts = $articleChrome['parts'];
         ThemeTemplates::shareAuthoredTitle($templates, $parts, $pages);
+        ThemeTemplates::shareFrameDecorations($templates, $parts, $shellFrames['frames']);
         if (array() !== $parts) $themeProjection['theme']['templateParts'] = array_values(array_map(static fn(array $part): array => array('name' => $part['slug'], 'title' => $part['title'], 'area' => $part['area']), $parts));
         // Template-group lifting settles post bodies and can add featured images.
         $pages = $this->listings->materialize($pages, $runtimeDeclarations, $taxonomyProjection['entities'], true, $foldedListingRoutes, $foldedListingMarkup);
