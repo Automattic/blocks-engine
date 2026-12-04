@@ -4,6 +4,11 @@ All notable changes to `@automattic/blocks-engine` will be documented in this fi
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.11] - 2026-12-04
+
+### Fixed
+- One URL scheme check for every emitted link
+
 ## [0.3.10] - 2026-12-04
 
 ### Changed
