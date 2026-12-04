@@ -375,7 +375,7 @@ final class ButtonsPattern
 
         return $this->createBlock->createBlock('core/button', array_filter(array_merge($attrs, array(
             'text'       => $text,
-            'url'        => UrlSafety::sanitize($buttons->attribute($anchor, 'href')),
+            'url'        => UrlSafety::sanitize($buttons->attribute($anchor, 'href'), wordpressProtocols: true),
             'title'      => $title,
             'linkTarget' => $buttons->attribute($anchor, 'target'),
             'rel'        => $buttons->attribute($anchor, 'rel'),
