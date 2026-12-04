@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LinkUrlSanitizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMElement;
 
 /**
@@ -63,12 +64,14 @@ final class LinkCarrierLowering implements ElementConverter
             return null;
         }
 
+        // Stripping tags leaves already-escaped text from the serialized DOM.
+        // Attribute fallbacks instead come directly from decoded DOM values.
         $label = trim($this->runtime->stripAllTags($this->styleResolver->innerHtml($element)));
         if ( '' === $label ) {
-            $label = trim(SourceDom::attr($element, 'aria-label'));
+            $label = HtmlSerialization::text(trim(SourceDom::attr($element, 'aria-label')));
         }
         if ( '' === $label ) {
-            $label = trim(SourceDom::attr($element, 'title'));
+            $label = HtmlSerialization::text(trim(SourceDom::attr($element, 'title')));
         }
         if ( '' === $label ) {
             $label = 'Open link';

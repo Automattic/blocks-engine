@@ -164,6 +164,10 @@ result.warnings.forEach((warning) => console.warn(warning));
 
 `siteToTheme` ingests the source directory, builds the theme model, and writes it to `outDir` (defaulting to `<srcDir>/theme`), returning a `ThemeBuildResult` with the written file list, tallies, warnings, and diagnostics. Pass your own `pool` to reuse a worker pool across builds; otherwise it manages one internally.
 
+`siteToTheme` carries public remote images by default. Set `selfHostRemoteFonts: true` to also download remote font stylesheets and fonts. Both paths use the built-in pinned HTTP transport; `remoteAssetLookup` can supply DNS answers but cannot bypass address checks.
+
+`remoteAssetLimits` overrides the shared defaults: `maxRequests: 128` (including redirect hops), `maxTotalBytes: 33554432` (decoded body bytes), `deadlineMs: 30000`, and `maxFailuresPerHost: 3`. A request is also capped at 10 seconds and 10 MiB. Set `maxRequests: 0` to disable remote downloads. Skipped downloads produce warnings and keep the existing fallback behavior. The returned model references the written remote asset files by `sourcePath` rather than holding their bytes in memory.
+
 ## Which entry point do I use?
 
 - **`convert`** — the default. Async, worker-backed with composition fallback, and self-contained: it owns and stops its pool unless you supply one.
@@ -232,7 +236,7 @@ try {
 
 | Code | Thrown when | Fix |
 |------|-------------|-----|
-| `INJECTION_VECTORS_REMAIN` | The default HTML fallback sanitized input but unsafe vectors remained. | Pass a custom `htmlFallback` that emits safe markup, or pre-sanitize the input. |
+| `INJECTION_VECTORS_REMAIN` | Converted markup did not pass the injection scan. | Check the source and any custom conversion or fallback callbacks for unsafe HTML. |
 | `THEME_INGEST_DUPLICATE_SLUG` | Two source pages resolve to the same theme slug. | Rename or restructure the source pages so each maps to a unique slug. |
 | `THEME_INGEST_NO_HTML` | A theme build finds no `.html`/`.htm` pages under the source directory. | Point the build at a directory that contains at least one HTML page. |
 | `WORKER_CHILD_UNRESOLVED` | The worker pool can't locate its child file (typically running from source, or an incomplete build). | Run `npm run build` and run from the built `dist`; confirm the worker child file is present. |

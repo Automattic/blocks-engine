@@ -27,6 +27,12 @@ final class HtmlSerialization
 {
     private const HEADING_PARAGRAPH_MARKER = 'data-blocks-engine-heading-paragraph';
 
+    /** Escape decoded text for use as HTML, including literal entity-shaped text. */
+    public static function text(string $text): string
+    {
+        return htmlspecialchars($text, ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+
     /** A UTF-8 document parsed from HTML, with the implied html, body and doctype libxml adds. */
     public static function parseDocument(string $html): DOMDocument
     {

@@ -1,6 +1,6 @@
 {
   "name": "@automattic/blocks-engine",
-  "version": "0.3.6",
+  "version": "0.3.12",
   "packageManager": "pnpm@11.14.0",
   "description": "Convert HTML and static sites into WordPress block markup and block themes.",
   "keywords": ["wordpress", "blocks", "gutenberg", "block-theme", "html", "static-site"],
@@ -67,7 +67,10 @@
     "acorn": "^8.18.0",
     "cheerio": "1.2.0",
     "domhandler": "5.0.3",
-    "jsdom": "29.0.1"
+    "entities": "7.0.1",
+    "jsdom": "29.0.1",
+    "parse5": "8.0.1",
+    "saxes": "6.0.0"
   },
   "devDependencies": {
     "@types/node": "^26.0.0",

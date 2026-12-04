@@ -848,7 +848,17 @@ final class FormControlMetadataBuilder
         return null;
     }
 
+    /** @var \SplObjectStorage<DOMElement,string>|null */
+    private ?\SplObjectStorage $controlLabels = null;
+
     public function label(DOMElement $control): string
+    {
+        $labels = $this->controlLabels ??= new \SplObjectStorage();
+        if (isset($labels[$control])) return $labels[$control];
+        return $labels[$control] = $this->readLabel($control);
+    }
+
+    private function readLabel(DOMElement $control): string
     {
         $authoredAriaLabel = SourceDom::attr($control, 'aria-label');
         $ariaLabel = trim($authoredAriaLabel);
@@ -1772,6 +1782,8 @@ final class FormControlMetadataBuilder
 
     private function collapseRepeatedLabel(string $label): string
     {
+        // Deduplication is cosmetic; retain unusually long labels as written.
+        if (strlen($label) > 1024) return $label;
         if ( preg_match('/^\s*(.+?)[.!?]\s+\1\s*$/iu', $label, $match) ) {
             return trim($match[1]);
         }

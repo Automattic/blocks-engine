@@ -18,7 +18,8 @@ final class HtmlTransformer
     ) {}
 
     /**
-     * Convert HTML to blocks. Input that already carries block delimiters keeps
+     * Convert HTML to blocks. With preserve_block_markup explicitly enabled for
+     * trusted input, input that already carries block delimiters keeps
      * every parsed block as written; only HTML outside blocks, or loose inside a
      * container block, is converted and spliced back at its position.
      *
@@ -45,7 +46,7 @@ final class HtmlTransformer
     /** @param array<string, mixed> $options */
     private function transformDocument(string $html, array $options): TransformerResult
     {
-        if ( BlockMarkupInputCompilation::containsBlockDelimiters($html) ) {
+        if ( true === ($options['preserve_block_markup'] ?? false) && BlockMarkupInputCompilation::containsBlockDelimiters($html) ) {
             return (new BlockMarkupInputCompilation(
                 $this->runtime,
                 fn (string $fragment, array $fragmentOptions): TransformerResult => $this->transformHtml($fragment, $fragmentOptions)

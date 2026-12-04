@@ -89,6 +89,9 @@ $scannedScripts = HtmlTagScanner::scan('<head><script data-example=" > ">' . $sc
 $assert($scriptBody === ($scannedScripts[0]['content'] ?? null), 'script raw bytes and closing-tag name boundary are preserved');
 $assert(array('head', 'head', 'body') === array_column($scannedScripts, 'placement'), 'head examples in raw text do not shift placement');
 
+$unfinished = '<style>.complete{display:block}</style>' . str_repeat('<style>', 4096);
+$assert(array('.complete{display:block}') === array_column(StyleTagScanner::scan($unfinished), 'content'), 'An unfinished raw-text element does not prevent earlier complete styles from being returned.');
+
 if ($failures > 0) {
     exit(1);
 }

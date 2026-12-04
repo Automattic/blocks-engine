@@ -80,8 +80,30 @@ $assert('custom/theme-toggle' === ($sanitizedSvg['blocks'][0]['blockName'] ?? nu
 $unsafeOnly = (new HtmlTransformer())->transform(str_replace('<svg class="lucide lucide-sun" data-lucide="sun" viewBox="0 0 24 24"><path d="M12 1v2"></path></svg>', '<svg class="lucide lucide-sun"><script>alert(1)</script></svg>', $source), array('static_css' => $css))->toArray();
 $assert('custom/theme-toggle' !== ($unsafeOnly['blocks'][0]['blockName'] ?? null), 'a non-drawable hostile SVG fails closed instead of creating a theme companion');
 
+foreach ( array(
+    '<a href="/details"><path d="M1 1v2"/></a>',
+    '<set attributeName="href" to="#details"/><path d="M1 1v2"/>',
+) as $artwork ) {
+    $imported = (new HtmlTransformer())->transform(str_replace('<path d="M12 1v2"></path>', $artwork, $source), array('static_css' => $css))->toArray();
+    $importedToggle = $imported['blocks'][0] ?? array();
+    $importedIcon = (string) ($importedToggle['attrs']['lightIcon'] ?? '');
+    $assert('custom/theme-toggle' === ($importedToggle['blockName'] ?? null) && !preg_match('/<(?:a|set)\b|href/i', $importedIcon), 'conversion retains the theme control without non-passive artwork');
+}
+
 $unsafeMarkup = (new ThemeToggleBlockGenerator())->markup(array('lightIcon' => '<svg><script>alert(1)</script></svg>', 'darkIcon' => '<svg onload="alert(1)"><path d="M1 1"></path></svg>', 'labelMarker' => 'bad\" marker'), 'custom/theme-toggle');
 $assert(!str_contains($unsafeMarkup, '<script') && !str_contains($unsafeMarkup, 'onload=') && !str_contains($unsafeMarkup, 'bad\" marker'), 'PHP serialization rejects unsafe editable icon markup and malformed marker values');
+
+foreach ( array(
+    '<svg><a href="/details"><path d="M0 0"/></a></svg>' => false,
+    '<svg><animate attributeName="href" to="#details"/><path d="M0 0"/></svg>' => false,
+    '<svg><path fill="url(#paint)" d="M0 0"/></svg>' => true,
+) as $icon => $allowed ) {
+    $generator = new ThemeToggleBlockGenerator();
+    $single = $generator->markup(array( 'lightIcon' => $icon, 'darkIcon' => $icon ), 'custom/theme-toggle');
+    $selection = $generator->markup(array( 'groupTag' => 'div', 'selectionButtons' => array( array( 'mode' => 'light', 'icon' => $icon ) ) ), 'custom/theme-toggle');
+    $assert(($allowed ? 2 : 0) === substr_count($single, '<svg'), 'both toggle icons follow the passive SVG policy');
+    $assert(($allowed ? 1 : 0) === substr_count($selection, '<svg'), 'selection-button icons follow the passive SVG policy');
+}
 
 $threeWayDefinition = (new ThemeToggleBlockGenerator())->definition('custom');
 $threeWayMarkup = (new ThemeToggleBlockGenerator())->markup(array('themeModes' => array('light', 'system', 'dark')), 'custom/theme-toggle');

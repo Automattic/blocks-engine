@@ -401,6 +401,8 @@ final class RouteLinks
             $routePath = '/' . trim($value, '/');
             if ('/' === $value) $routePath = '/';
             if (isset($this->routeTargets[$routePath])) return $this->routeTargets[$routePath] . $suffix;
+            $encodedPath = PageRoute::utf8LinkPath($routePath);
+            if (isset($this->routeTargets[$encodedPath])) return $this->routeTargets[$encodedPath] . $suffix;
         }
         // A root-relative link (e.g. /contact.html) targets the site web root,
         // which is the entrypoint's packaging directory. Resolve it against that

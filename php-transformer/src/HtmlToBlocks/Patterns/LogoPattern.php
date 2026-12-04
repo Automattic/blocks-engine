@@ -56,7 +56,6 @@ final class LogoPattern implements PatternRecognizerInterface
             $element,
             $context->presentationAttributes(...),
             fn (DOMElement $source): string => $this->richTextMaterializer->content($source),
-            fn (DOMElement $source): string => SourceDom::outerHtml($source),
             fn (DOMElement $source, string $content): ?string => $this->richTextMaterializer->contentWithMaterializedSvgImages($source, $content),
             $this->createBlock->createBlock(...),
             $captureDroppedSvg
@@ -72,13 +71,12 @@ final class LogoPattern implements PatternRecognizerInterface
     /**
      * @param callable(DOMElement): array<string, mixed> $presentationAttributes
      * @param callable(DOMElement): string $innerHtml
-     * @param callable(DOMElement): string $outerHtml
      * @param callable(DOMElement, string): ?string $materializeSvgImages
      * @param callable(string, array<string, mixed>, array<int, array<string, mixed>>, DOMElement|null): array<string, mixed> $createBlock
      * @param Closure(DOMElement): void|null $captureDroppedSvg Invoked once per SVG the label cannot keep
      * @return array<string, mixed>|null
      */
-    public function match(DOMElement $element, callable $presentationAttributes, callable $innerHtml, callable $outerHtml, callable $materializeSvgImages, callable $createBlock, ?Closure $captureDroppedSvg = null): ?array
+    public function match(DOMElement $element, callable $presentationAttributes, callable $innerHtml, callable $materializeSvgImages, callable $createBlock, ?Closure $captureDroppedSvg = null): ?array
     {
         if ( ! $this->hasLogoSignal($element)
             || ( '' === trim($element->textContent ?? '') && 0 === $element->getElementsByTagName('svg')->length ) ) {
@@ -102,9 +100,17 @@ final class LogoPattern implements PatternRecognizerInterface
             }
             // Media is not button chrome. Keep the source anchor and its
             // layout in a native RichText host, without button theme defaults.
-            $html = $outerHtml($element);
-            $label = $materializeSvgImages($element, $innerHtml($element)) ?? $innerHtml($element);
-            $content = substr($html, 0, (int) strpos($html, '>') + 1) . $label . '</a>';
+            $label = $innerHtml($element);
+            $label = $materializeSvgImages($element, $label) ?? $label;
+            $href = SourceDom::safeNavigationUrl($element->getAttribute('href'));
+            $linkAttrs = array();
+            foreach ( $element->attributes as $attribute ) {
+                $name = $attribute->name;
+                if ( in_array($name, array('href', 'id', 'class', 'style', 'target', 'rel', 'title', 'aria-label', 'aria-labelledby', 'aria-describedby', 'aria-current'), true) ) {
+                    $linkAttrs[$name] = 'href' === $name ? $href : $attribute->value;
+                }
+            }
+            $content = '' === $href ? $label : '<a' . HtmlSerialization::attributes($linkAttrs) . '>' . $label . '</a>';
             $attrs = LoweredLinkHost::attributes($presentationAttributes($element), $element);
             // The carrier is boxless; the source anchor it keeps paints the
             // box. Box settings on the carrier would read as the block's own
@@ -186,8 +192,13 @@ final class LogoPattern implements PatternRecognizerInterface
      */
     private function logoLabelHtml(DOMElement $element, string $html, callable $materializeSvgImages, ?Closure $captureDroppedSvg = null): string
     {
-        $html = preg_replace('/<img\b[^>]*\balt\s*=\s*(["\'])(.*?)\1[^>]*>/is', '$2', $html) ?? $html;
-        $html = preg_replace('/<img\b[^>]*>/is', '', $html) ?? $html;
+        $fragment = $this->labelFragment($html);
+        if ( null !== $fragment ) {
+            foreach ( iterator_to_array($fragment->getElementsByTagName('img')) as $image ) {
+                $image->parentNode?->replaceChild($fragment->ownerDocument->createTextNode($image->getAttribute('alt')), $image);
+            }
+            $html = $this->fragmentHtml($fragment);
+        }
         $materialized = $materializeSvgImages($element, $html);
         if ( null === $materialized && null !== $captureDroppedSvg ) {
             // RichText cannot carry the raw markup and the materializer refused
@@ -199,8 +210,21 @@ final class LogoPattern implements PatternRecognizerInterface
                 }
             }
         }
-        $html = $materialized ?? (preg_replace('/<svg\b[^>]*>.*?<\/svg>/is', '', $html) ?? $html);
-        $html = preg_replace('/<([a-z][a-z0-9]*)\b[^>]*\baria-hidden\s*=\s*(["\'])?true\2[^>]*>\s*<\/\1>/i', '', $html) ?? $html;
+        $fragment = $this->labelFragment($materialized ?? $html);
+        if ( null !== $fragment ) {
+            if ( null === $materialized ) {
+                foreach ( iterator_to_array($fragment->getElementsByTagName('svg')) as $svg ) {
+                    $svg->parentNode?->removeChild($svg);
+                }
+            }
+            foreach ( iterator_to_array($fragment->getElementsByTagName('*')) as $child ) {
+                if ( SourceDom::isAriaHidden($child) && 0 === SourceDom::childElementCount($child)
+                    && '' === trim($child->textContent ?? '') && ! in_array($child->tagName, array('img', 'br'), true) ) {
+                    $child->parentNode?->removeChild($child);
+                }
+            }
+            $html = $this->fragmentHtml($fragment);
+        }
         $html = $this->semanticMarkerSpansAsMarks($html);
         $html = trim($html);
         $text = $this->plainText($html);

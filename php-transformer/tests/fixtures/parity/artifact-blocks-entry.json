@@ -30,6 +30,6 @@
     { "path": "source_reports.artifact.entry_path", "assert": "equals", "value": "content.blocks" },
     { "path": "source_reports.artifact.files_by_kind.blocks", "assert": "equals", "value": 1 },
     { "path": "diagnostics", "assert": "count", "count": 0 },
-    { "path": "serialized_blocks", "assert": "equals", "value": "<!-- wp:heading {\"level\":2} --><h2>Block artifact heading</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Block artifact body.</p><!-- /wp:paragraph -->" }
+    { "path": "serialized_blocks", "assert": "equals", "value": "<!-- wp:heading {\"level\":2} --><h2 class=\"wp-block-heading\">Block artifact heading</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Block artifact body.</p><!-- /wp:paragraph -->" }
   ]
 }

@@ -18,6 +18,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\RenderEquivalentMarkup;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PageRoute;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy;
+use DOMDocument;
 use DOMElement;
 use DOMXPath;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
@@ -59,6 +60,15 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
  */
 final class RouteStateProjector
 {
+    private const MAX_ROUTE_STATE_LINKS = 4096;
+    private const STACKING_TAG = '/<[a-z][^<>]*+>/i';
+    private const STACKING_STYLE = '/\sstyle="([^"<>]*+)"/i';
+    private const STACKING_INDEX = '/\bz-index\s*:\s*([+-]?\d+)/i';
+
+    private static function stackingIndex(string $tag): ?string
+    {
+        return preg_match(self::STACKING_STYLE, $tag, $style) && preg_match(self::STACKING_INDEX, $style[1], $match) ? $match[1] : null;
+    }
     /**
      * @param array<int, array<string, mixed>> $files
      * @return array{files:array<int, array<string, mixed>>}
@@ -94,10 +104,17 @@ final class RouteStateProjector
             // sibling order explicitly so removing generated class hashes from
             // shell identity cannot hide a genuine stacking reorder.
             $identity = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeStackingIdentity::normalize($file['content']);
-            preg_match_all('/<[^>]+style="[^"]*\bz-index\s*:\s*([+-]?\d+)[^"]*"[^>]*>/i', $identity, $stacking);
+            $stacking = array();
+            preg_replace_callback(self::STACKING_TAG, static function (array $match) use (&$stacking): string {
+                $rank = self::stackingIndex($match[0]);
+                if (null !== $rank) $stacking[] = $rank;
+                return '';
+            }, $identity);
             $position = 0;
-            $file['content'] = preg_replace_callback('/<[^>]+style="[^"]*\bz-index\s*:\s*([+-]?\d+)[^"]*"[^>]*>/i', static function (array $match) use ($stacking, &$position): string {
-                $rank = $stacking[1][$position++] ?? $match[1];
+            $file['content'] = preg_replace_callback(self::STACKING_TAG, static function (array $match) use ($stacking, &$position): string {
+                $rank = self::stackingIndex($match[0]);
+                if (null === $rank) return $match[0];
+                $rank = $stacking[$position++] ?? $rank;
                 $class = 'be-stacking-order-' . str_replace('-', 'negative-', $rank);
                 if (preg_match('/\bclass="/', $match[0])) return preg_replace('/\bclass="/', 'class="' . $class . ' ', $match[0], 1) ?? $match[0];
                 return substr_replace($match[0], ' class="' . $class . '"', -1, 0);
@@ -120,6 +137,7 @@ final class RouteStateProjector
         foreach ($files as $index => $file) {
             if ('html' !== ($file['kind'] ?? null) || !is_string($file['content'] ?? null)) continue;
             $document = HtmlSerialization::parseFragment($file['content']);
+            if ($document->getElementsByTagName('a')->length > self::MAX_ROUTE_STATE_LINKS) continue;
             $documents[$index] = $document;
             foreach ((new DOMXPath($document))->query('//*[a[@href]]') ?: array() as $element) {
                 if (!$element instanceof DOMElement) continue;
@@ -162,6 +180,7 @@ final class RouteStateProjector
         foreach ($files as $index => $file) {
             if ('html' !== ($file['kind'] ?? null) || !is_string($file['content'] ?? null) || !preg_match('/<nav\b|<header\b|\brole=["\']?(?:navigation|banner)\b/i', $file['content'])) continue;
             $document = HtmlSerialization::parseFragment($file['content']);
+            if ($document->getElementsByTagName('a')->length > self::MAX_ROUTE_STATE_LINKS) continue;
             $documents[$index] = $document;
             $xpath = new DOMXPath($document);
             // A menu is keyed by its place among the navigation landmarks of
@@ -181,10 +200,11 @@ final class RouteStateProjector
                 $menuKeys[$landmark] = $region . ':' . $ordinals[$region] . ':' . strtolower($landmark->tagName);
             }
             // A header's run of links is a menu too, even outside a navigation landmark.
+            $linkCounts = self::linkCounts($document);
             foreach ($xpath->query('//*[self::nav or @role="navigation" or self::header or @role="banner"]//a[@href]') ?: array() as $link) {
                 if (!$link instanceof DOMElement) continue;
                 $label = $link;
-                while ($label->parentNode instanceof DOMElement && !self::isNavigationLandmark($label->parentNode) && 'label' !== strtolower($label->tagName) && 1 === $label->parentNode->getElementsByTagName('a')->length) $label = $label->parentNode;
+                while ($label->parentNode instanceof DOMElement && !self::isNavigationLandmark($label->parentNode) && 'label' !== strtolower($label->tagName) && 1 === $linkCounts[$label->parentNode][0]) $label = $label->parentNode;
                 $nodes = array(); $shape = array(); $current = false;
                 foreach (SourceDom::subtreeElements($label) as $node) {
                     if ('input' === strtolower($node->tagName)) continue;
@@ -210,7 +230,7 @@ final class RouteStateProjector
                     // Outside a landmark, the menu is the run holding the item:
                     // three or more single-link items, apart from a brand link.
                     $navigation = $label->parentNode;
-                    if (!$navigation instanceof DOMElement || $navigation->getElementsByTagName('a')->length < 3) continue;
+                    if (!$navigation instanceof DOMElement || $linkCounts[$navigation][0] < 3) continue;
                     // A wrapped header link run can replay paint just like a nav landmark.
                     $landmark = MenuVocabulary::isHeaderLinkRun($navigation);
                 }
@@ -518,6 +538,7 @@ final class RouteStateProjector
         foreach ($files as $index => $file) {
             if ('html' !== ($file['kind'] ?? null) || !is_string($file['content'] ?? null) || 1 !== preg_match('/<nav\b|\brole=["\']?(?:navigation|menu|menubar)\b/i', $file['content'])) continue;
             $document = HtmlSerialization::parseFragment($file['content']);
+            if ($document->getElementsByTagName('a')->length > self::MAX_ROUTE_STATE_LINKS) continue;
             $documents[$index] = $document;
             $xpath = new DOMXPath($document);
             $positions = array();
@@ -528,7 +549,7 @@ final class RouteStateProjector
                 $scope = $xpath->query('ancestor::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '][1]', $navigation)?->item(0);
                 $scope = $scope instanceof DOMElement ? (int) $xpath->evaluate('count(preceding::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '])', $scope) : -1;
                 $position = $scope . ':' . ($positions[$scope] = ($positions[$scope] ?? -1) + 1);
-                $root = (string) $navigation->getNodePath();
+                $itemPaths = self::relativeItemPaths($navigation);
                 foreach ($xpath->query('.//li | .//a[not(ancestor::li)]', $navigation) ?: array() as $item) {
                     if (!$item instanceof DOMElement) continue;
                     $link = 'a' === strtolower($item->tagName) ? $item : null;
@@ -551,7 +572,7 @@ final class RouteStateProjector
                         }
                     }
                     if (null === $link) continue;
-                    $key = $position . substr((string) $item->getNodePath(), strlen($root)) . ':' . trim((string) preg_replace('/\s+/', ' ', $link->textContent));
+                    $key = $position . $itemPaths[$item] . ':' . trim((string) preg_replace('/\s+/', ' ', $link->textContent));
                     $items[$key][$index] = array('navigation' => $position, 'node' => $item, 'current' => $current, 'href' => trim($link->getAttribute('href')), 'classes' => $link->getAttribute('class'), 'section' => $item !== $link && null !== $xpath->query('.//ul | .//ol | .//*[@role="menu"]', $item)?->item(0));
                     if ($boxed) $items[$key][$index]['current'] = false;
                 }
@@ -673,7 +694,8 @@ final class RouteStateProjector
         if (count($documents) < 2) return $files;
         $changed = array();
         $elements = array();
-        $stylesheets = null;
+        $restingRules = null;
+        $rulesByClass = array();
         foreach (array_keys($documents) as $index) {
             $document = HtmlSerialization::parseFragment($files[$index]['content']);
             $documents[$index] = $document;
@@ -706,17 +728,35 @@ final class RouteStateProjector
                 if (1 !== count($rows)) continue 2;
                 $nodes[$index] = $rows[0];
             }
-            $sets = array_map(static fn(DOMElement $node): array => self::classes($node), $nodes);
-            $varying = array_values(array_diff(array_unique(array_merge(...array_values($sets))), array_intersect(...array_values($sets))));
-            if (array() === $varying) continue;
-            $stylesheets ??= self::stylesheets($files);
-            foreach ($varying as $token) {
+            $sets = array_map(static fn(DOMElement $node): array => array_fill_keys(self::classes($node), true), $nodes);
+            $union = array();
+            $common = reset($sets);
+            foreach ($sets as $set) {
+                $union += $set;
+                $common = array_intersect_key($common, $set);
+            }
+            $varying = array_diff_key($union, $common);
+            if (array() === $varying || count($varying) > 64) continue;
+            if (null === $restingRules) {
+                $restingRules = array();
+                foreach (self::stylesheets($files) as $css) {
+                    foreach (self::styleRules($css) as $rule) {
+                        $restingRules[] = $rule;
+                        if (preg_match_all('/\.([A-Za-z0-9_\x{80}-\x{10FFFF}-]+)/u', $rule['prelude'], $classes)) {
+                            foreach (array_unique($classes[1]) as $class) $rulesByClass[$class][] = $rule;
+                        }
+                    }
+                }
+            }
+            foreach (array_keys($varying) as $class) {
+                $token = (string) $class;
+                if (!isset($rulesByClass[$token])) continue;
                 foreach ($nodes as $index => $node) {
-                    if (in_array($token, $sets[$index], true) && !self::restsWithoutClass($token, $sets[$index], $stylesheets, $node)) continue 2;
+                    if (isset($sets[$index][$token]) && !self::restsWithoutClass($token, $sets[$index], $rulesByClass[$token], $restingRules, $node)) continue 2;
                 }
                 foreach ($nodes as $index => $node) {
-                    if (!in_array($token, $sets[$index], true)) continue;
-                    $sets[$index] = array_values(array_diff($sets[$index], array($token)));
+                    if (!isset($sets[$index][$token])) continue;
+                    unset($sets[$index][$token]);
                     // Only the token leaves; the rest keep their spelling (a builder may repeat one).
                     $kept = array_values(array_filter(SourceDom::tokens($node->getAttribute('class')), static fn(string $class): bool => $class !== $token));
                     if (array() === $kept) $node->removeAttribute('class');
@@ -848,7 +888,7 @@ final class RouteStateProjector
                 foreach (self::classes($element) as $class) $worn[$class] = true;
             }
         }
-        $sheetRules = array(); $namedHere = array(); $classRules = array();
+        $sheetRules = array(); $namedHere = array(); $classRules = array(); $overLimit = array();
         foreach (array_keys($documents) as $index) {
             // Each class's rules in this document's own sheets, in order.
             $rules = array(); $unaliasable = array();
@@ -856,19 +896,32 @@ final class RouteStateProjector
                 // A sheet reads the same in every document holding it.
                 if (!isset($sheetRules[$sheet])) {
                     $sheetRules[$sheet] = array(array(), array());
-                    $transformer->visitStyleRules(CssSyntaxScanner::withoutComments((string) $files[$sheet]['content']), static function (string $prelude, string $body, array $ancestors) use (&$sheetRules, $sheet, $classPattern, $named, $worn): void {
+                    $transformer->visitStyleRules(CssSyntaxScanner::withoutComments((string) $files[$sheet]['content']), static function (string $prelude, string $body, array $ancestors) use (&$sheetRules, &$overLimit, $sheet, $classPattern, $named, $worn): void {
                         foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
                             if (!preg_match_all($classPattern, $selector, $classes)) continue;
-                            foreach (array_unique($classes[1]) as $class) {
-                                $tokenized = CssSelectorTokenizer::tokenize(trim($selector));
-                                $alone = $tokenized['supported'];
-                                foreach ($tokenized['compounds'] ?? array() as $compound) {
-                                    if (preg_match($named($class), $compound) && (str_contains($compound, '(') || preg_match_all($classPattern, $compound) > 1)) $alone = false;
-                                }
-                                if (!$alone) { $sheetRules[$sheet][1][$class] = true; continue; }
+                            $names = array_unique($classes[1]);
+                            if (strlen($selector) > 4096 || count($classes[1]) > 32) {
+                                $overLimit += array_fill_keys($names, true);
+                                continue;
+                            }
+                            $tokenized = CssSelectorTokenizer::tokenize(trim($selector));
+                            if (!$tokenized['supported']) {
+                                $sheetRules[$sheet][1] += array_fill_keys($names, true);
+                                continue;
+                            }
+                            $blocked = array();
+                            foreach ($tokenized['compounds'] as $compound) {
+                                $count = preg_match_all($classPattern, $compound, $compoundClasses);
+                                if ($count > 1 || str_contains($compound, '(')) $blocked += array_fill_keys($compoundClasses[1], true);
+                            }
+                            $reading = self::selectorReading($selector);
+                            $context = implode("\0", $ancestors);
+                            $declarations = RenderEquivalentMarkup::canonicalStyle($body);
+                            foreach ($names as $class) {
+                                if (isset($blocked[$class])) { $sheetRules[$sheet][1][$class] = true; continue; }
                                 // Copies keep each route's own scope, so the slot only lets equal rules meet.
-                                $read = preg_replace_callback($classPattern, static fn(array $other): string => isset($worn[$other[1]]) ? $other[0] : ".\x02", (string) preg_replace($named($class), ".\x01", self::selectorReading($selector)));
-                                $sheetRules[$sheet][0][$class][] = array(implode("\0", $ancestors), $read, RenderEquivalentMarkup::canonicalStyle($body), trim($selector));
+                                $read = preg_replace_callback($classPattern, static fn(array $other): string => isset($worn[$other[1]]) ? $other[0] : ".\x02", (string) preg_replace($named($class), ".\x01", $reading));
+                                $sheetRules[$sheet][0][$class][] = array($context, $read, $declarations, trim($selector));
                             }
                         }
                     });
@@ -883,6 +936,12 @@ final class RouteStateProjector
                 $classRules[$index][$class] = $meaning;
                 $meanings[$index][$class] = self::classMeaning(self::ruleReadings($meaning));
             }
+        }
+        // A class named in an oversized selector is not safe to rewrite in
+        // any route, even if shorter rules elsewhere also name it.
+        foreach ($classRules as $index => $rules) {
+            $classRules[$index] = array_diff_key($rules, $overLimit);
+            $meanings[$index] = array_diff_key($meanings[$index], $overLimit);
         }
         // A rule that selects nothing in a document says nothing there about
         // what its class means. Copies of one panel carry different dead
@@ -1019,7 +1078,9 @@ final class RouteStateProjector
         foreach ($files as $file) {
             if (!is_string($file['content'] ?? null)) continue;
             if ('css' === ($file['kind'] ?? null) || preg_match('/\.css$/i', (string) ($file['path'] ?? ''))) $sheets[] = $file['content'];
-            elseif ('html' === ($file['kind'] ?? null) && preg_match_all('/<style\b[^>]*>(.*?)<\/style\s*>/is', $file['content'], $matches)) array_push($sheets, ...$matches[1]);
+            elseif ('html' === ($file['kind'] ?? null)) {
+                foreach (StyleTagScanner::scan($file['content']) as $style) $sheets[] = $style['content'];
+            }
         }
         return array_values(array_map(static fn(string $css): string => CssSyntaxScanner::withoutComments($css), $sheets));
     }
@@ -1032,18 +1093,18 @@ final class RouteStateProjector
      * root's `box-shadow:none`) that no other rule or inline style gives the
      * element, so the element computes that value with or without it.
      *
-     * @param list<string> $classes
-     * @param list<string> $stylesheets
+     * @param array<string, true> $classes
+     * @param list<array{prelude:string,body:?string}> $namedRules
+     * @param list<array{prelude:string,body:?string}> $rules
      */
-    private static function restsWithoutClass(string $token, array $classes, array $stylesheets, ?DOMElement $element = null): bool
+    private static function restsWithoutClass(string $token, array $classes, array $namedRules, array $rules, DOMElement $element): bool
     {
         $resets = array();
         $pattern = '/\.' . preg_quote($token, '/') . '(?![A-Za-z0-9_\x{80}-\x{10FFFF}-])/u';
         $named = false;
-        foreach ($stylesheets as $css) {
-            if (!str_contains($css, $token)) continue;
-            foreach (self::styleRules($css) as $rule) {
+        foreach ($namedRules as $rule) {
                 if (!preg_match($pattern, $rule['prelude'])) continue;
+                if (strlen($rule['prelude']) > 8192) return false;
                 $named = true;
                 if (null === $rule['body']) return false;
                 $selectors = CssStylesheetTransformer::splitSelectorList($rule['prelude']);
@@ -1059,18 +1120,17 @@ final class RouteStateProjector
                         // A functional pseudo-class can match without the classes it names.
                         if (str_contains($compound, '(')) return false;
                         preg_match_all('/\.(-?[A-Za-z_\x{80}-\x{10FFFF}][A-Za-z0-9_\x{80}-\x{10FFFF}-]*)/u', $compound, $required);
-                        if (array() !== array_diff($required[1], $classes, array($token))) $unmatched = true;
+                        if (array() !== array_diff_key(array_fill_keys($required[1], true), $classes)) $unmatched = true;
                     }
                     if ($unmatched) continue;
                     $timingOnly ??= self::setsOnlyTransitionTiming($rule['body']);
                     if ($timingOnly) continue;
-                    $initial = null === $element ? null : self::initialValueProperties($rule['body']);
+                    $initial = self::initialValueProperties($rule['body']);
                     if (null === $initial) return false;
                     $resets += $initial;
                 }
-            }
         }
-        return $named && (array() === $resets || self::onlyResetsState($token, array_keys($resets), $stylesheets, $element));
+        return $named && (array() === $resets || self::onlyResetsState($token, array_keys($resets), $rules, $element));
     }
 
     /**
@@ -1138,23 +1198,20 @@ final class RouteStateProjector
      * matches it. A selector the matcher cannot read may match, so it counts.
      *
      * @param list<string> $properties
-     * @param list<string> $stylesheets
+     * @param list<array{prelude:string,body:?string}> $rules
      */
-    private static function onlyResetsState(string $token, array $properties, array $stylesheets, ?DOMElement $element): bool
+    private static function onlyResetsState(string $token, array $properties, array $rules, DOMElement $element): bool
     {
-        if (null === $element) return false;
         $property = '/(?<![A-Za-z0-9-])(?:' . implode('|', array_map(static fn(string $name): string => preg_quote($name, '/'), $properties)) . ')\s*:/i';
         if (preg_match($property, $element->getAttribute('style'))) return false;
         $named = '/\.' . preg_quote($token, '/') . '(?![A-Za-z0-9_\x{80}-\x{10FFFF}-])/u';
-        foreach ($stylesheets as $css) {
-            if (!preg_match($property, $css)) continue;
-            foreach (self::styleRules($css) as $rule) {
-                if (null === $rule['body'] || !preg_match($property, $rule['body']) || preg_match($named, $rule['prelude'])) continue;
-                foreach (CssStylesheetTransformer::splitSelectorList($rule['prelude']) ?? array($rule['prelude']) as $selector) {
-                    if (!self::subjectCanMatch(trim($selector), $element)) continue;
-                    $parsed = CssSelectorMatcher::parse(trim($selector));
-                    if (!($parsed['supported'] ?? false) || array() !== CssSelectorMatcher::filterMatching(array($element), $parsed, true)) return false;
-                }
+        foreach ($rules as $rule) {
+            if (null === $rule['body'] || !preg_match($property, $rule['body']) || preg_match($named, $rule['prelude'])) continue;
+            if (strlen($rule['prelude']) > 8192) return false;
+            foreach (CssStylesheetTransformer::splitSelectorList($rule['prelude']) ?? array($rule['prelude']) as $selector) {
+                if (!self::subjectCanMatch(trim($selector), $element)) continue;
+                $matched = CssSelectorMatcher::matches($element, CssSelectorMatcher::parse(trim($selector)), true);
+                if (!$matched['supported'] || $matched['matches']) return false;
             }
         }
         return true;
@@ -1233,16 +1290,20 @@ final class RouteStateProjector
                 $changed = true;
             }
         }
+        if ($document->getElementsByTagName('a')->length > self::MAX_ROUTE_STATE_LINKS) {
+            return $changed ? HtmlSerialization::documentHtml($document) : $html;
+        }
         $current = array();
         $resting = array();
+        $linkCounts = self::linkCounts($document);
         foreach ($xpath->query('//a[@href]') ?: array() as $link) {
             if (! $link instanceof DOMElement) {
                 continue;
             }
             if (self::isCurrent($link)) {
-                $current[] = self::chain($link);
+                $current[] = self::chain($link, $linkCounts);
             } else {
-                $resting[] = self::chain($link);
+                $resting[] = self::chain($link, $linkCounts);
             }
         }
         if (array() === $current) {
@@ -1327,9 +1388,10 @@ final class RouteStateProjector
      * The link and the wrappers that hold only it, innermost first, up to
      * the enclosing navigation.
      *
+     * @param \SplObjectStorage<DOMElement,array{int,int}> $linkCounts
      * @return list<DOMElement>
      */
-    private static function chain(DOMElement $link): array
+    private static function chain(DOMElement $link, \SplObjectStorage $linkCounts): array
     {
         $chain = array($link);
         for ($cursor = $link->parentNode; $cursor instanceof DOMElement; $cursor = $cursor->parentNode) {
@@ -1337,7 +1399,7 @@ final class RouteStateProjector
             if (in_array($tag, array('nav', 'body', 'html', 'header', 'footer', 'main'), true) || 'navigation' === strtolower($cursor->getAttribute('role'))) {
                 break;
             }
-            if (1 !== self::ownLinkCount($cursor)) {
+            if (1 !== $linkCounts[$cursor]['li' === $tag ? 1 : 0]) {
                 break;
             }
             $chain[] = $cursor;
@@ -1346,26 +1408,49 @@ final class RouteStateProjector
         return $chain;
     }
 
-    /**
-     * Links an element holds. A menu item holding a submenu owns one link,
-     * its label; the submenu's links belong to the submenu's own items.
-     */
-    private static function ownLinkCount(DOMElement $element): int
+    /** @return \SplObjectStorage<DOMElement,string> */
+    private static function relativeItemPaths(DOMElement $root): \SplObjectStorage
     {
-        if ('li' !== strtolower($element->tagName)) {
-            return $element->getElementsByTagName('a')->length;
-        }
-        $count = 0;
-        foreach ($element->getElementsByTagName('a') as $link) {
-            for ($cursor = $link->parentNode; $cursor instanceof DOMElement && $cursor !== $element; $cursor = $cursor->parentNode) {
-                if (in_array(strtolower($cursor->tagName), array('ul', 'ol'), true)) {
-                    continue 2;
-                }
+        $paths = new \SplObjectStorage();
+        $walk = static function (DOMElement $parent, string $prefix) use (&$walk, $paths): void {
+            $totals = $seen = array();
+            for ($child = $parent->firstElementChild; null !== $child; $child = $child->nextElementSibling) {
+                $tag = $child->nodeName;
+                $totals[$tag] = ($totals[$tag] ?? 0) + 1;
             }
-            ++$count;
-        }
+            for ($child = $parent->firstElementChild; null !== $child; $child = $child->nextElementSibling) {
+                $tag = $child->nodeName;
+                $seen[$tag] = ($seen[$tag] ?? 0) + 1;
+                $path = $prefix . '/' . $tag . ($totals[$tag] > 1 ? '[' . $seen[$tag] . ']' : '');
+                if ('li' === $tag || 'a' === $tag) $paths[$child] = $path;
+                $walk($child, $path);
+            }
+        };
+        $walk($root, '');
+        return $paths;
+    }
 
-        return $count;
+    /**
+     * Count all descendant links and those outside descendant list scopes.
+     * @return \SplObjectStorage<DOMElement,array{int,int}>
+     */
+    private static function linkCounts(\DOMDocument $document): \SplObjectStorage
+    {
+        $counts = new \SplObjectStorage();
+        $visit = static function (DOMElement $element) use (&$visit, $counts): array {
+            $all = $own = 0;
+            for ($child = $element->firstElementChild; null !== $child; $child = $child->nextElementSibling) {
+                [$descendantLinks, $ownLinks] = $visit($child);
+                $tag = strtolower($child->tagName);
+                $all += $descendantLinks + (int) ('a' === $tag);
+                if (!in_array($tag, array('ul', 'ol'), true)) $own += $ownLinks + (int) ('a' === $tag);
+            }
+            return $counts[$element] = array($all, $own);
+        };
+        foreach ($document->childNodes as $root) {
+            if ($root instanceof DOMElement) $visit($root);
+        }
+        return $counts;
     }
 
     /**
@@ -1381,8 +1466,25 @@ final class RouteStateProjector
             $value = 1 === preg_match('/^-?[A-Za-z_][A-Za-z0-9_-]*$/', $value) ? $value : '"' . addcslashes($value, '"\\') . '"';
             return '[' . $match[1] . $match[2] . $value . (isset($match[6]) ? ' ' . strtolower(trim($match[6])) : '') . ']';
         }, trim($selector));
-        $selector = (string) preg_replace('/\s*([>+~])\s*(?![^\[]*\])/', '$1', $selector);
-        return (string) preg_replace('/\s+/', ' ', $selector);
+        $state = CssSyntaxScanner::state();
+        $reading = '';
+        $space = '';
+        for ($offset = 0, $length = strlen($selector); $offset < $length;) {
+            $combinator = 0 === $state['brackets'] && '' === $state['quote'] && str_contains('>+~', $selector[$offset]);
+            $next = CssSyntaxScanner::consume($selector, $offset, $state) ?? ($offset + 1);
+            if ($combinator) {
+                $reading .= $selector[$offset];
+                $space = '';
+                $next += strspn($selector, " \t\r\n\v\f", $next);
+            } elseif ($next === $offset + 1 && str_contains(" \t\r\n\v\f", $selector[$offset])) {
+                $space = ' ';
+            } else {
+                $reading .= $space . substr($selector, $offset, $next - $offset);
+                $space = '';
+            }
+            $offset = $next;
+        }
+        return (string) preg_replace('/\s+/', ' ', $reading . $space);
     }
 
     /**

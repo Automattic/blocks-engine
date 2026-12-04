@@ -52,7 +52,7 @@ The neutral contract fails on trunk and passes on the fix. The responsive icon
 box, nested-list inventory, icon-label artwork, and navigation compilation
 contracts pass. The compilation fingerprint changed only because the site plan
 embeds the updated navigation runtime; its blocks and menu entities are unchanged.
-The full `tests/contract/run.php` also passes; full-suite verification is left
+The `tests/contract/*-suite.php` contract suites also pass; full-suite verification is left
 to the declared Homeboy gates.
 
 The direct ArtifactCompiler output on this checkout already had content classes,

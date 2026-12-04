@@ -125,6 +125,28 @@ $assert(! str_contains($content, '2pxsolid'), 'the rendered link has no collapse
 $assert(str_contains($content, 'padding:2px 4px'), 'the rendered item keeps a valid padding shorthand', $content);
 $assert(str_contains($content, 'border:1px dotted #999'), 'the rendered wrapper box keeps a valid border shorthand', $content);
 
+foreach (array('navigation-link' => 'a', 'navigation-submenu' => 'button') as $name => $tag) {
+    $filter = $GLOBALS['filters']['render_block_core/' . $name][0];
+    $content = '<' . $tag . ' class="wp-block-navigation-item__content">Contact</' . $tag . '>';
+    $base = array(
+        'boxes' => array(array('tag' => 'span', 'marker' => 'blocks-engine-navigation-box-0123456789ab-1')),
+        'siblings' => array(array('tag' => 'span')),
+    );
+    $render = static fn ($presentation): string => $filter($content, array('attrs' => array('metadata' => array('blocksEngineNavigationAnchor' => $presentation))));
+    $assert($content !== $render($base), 'Valid anchor wrappers still render');
+    foreach (array(array('entry'), array('field' => 'value'), 1, true, null) as $value) {
+        $assert($content === $render($value), 'Malformed anchor metadata leaves Core content alone');
+        foreach (array('boxes' => array('marker', 'className', 'style'), 'siblings' => array('className', 'style', 'after')) as $group => $fields) {
+            foreach ($fields as $field) {
+                if ('after' === $field && true === $value) continue;
+                $changed = $base;
+                $changed[$group][0][$field] = $value;
+                $assert(('marker' === $field ? $content : $render($base)) === $render($changed), $name . ' ignores malformed ' . $field);
+            }
+        }
+    }
+}
+
 if ( $failures > 0 ) {
     exit(1);
 }

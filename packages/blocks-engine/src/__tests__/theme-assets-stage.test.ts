@@ -1,3 +1,5 @@
+import { requestPinned } from '../theme/remote-asset-transport.js';
+import { publicLookup, remoteResponse } from './helpers/remote-asset-response.js';
 import { join } from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
@@ -22,37 +24,27 @@ function fixtureCtx(): StageCtx {
   };
 }
 
-function textResponse(body: string): Response {
-  return new Response(body, {
-    status: 200,
-    headers: { 'content-type': 'text/css' },
-  }) as Response;
-}
+vi.mock('../theme/remote-asset-transport.js', () => ({ requestPinned: vi.fn() }));
 
-function bytesResponse(bytes: Uint8Array): Response {
-  return new Response(bytes, {
-    status: 200,
-    headers: { 'content-type': 'font/woff2' },
-  }) as Response;
-}
+const textResponse = (body: string) => remoteResponse(body, 'text/css');
+const bytesResponse = (body: Uint8Array) => remoteResponse(body, 'font/woff2');
 
-function routeFetch(routes: Record<string, Response>): {
-  fetchImpl: typeof fetch;
-  fetchMock: ReturnType<typeof vi.fn>;
+function routeFetch(routes: Record<string, () => ReturnType<typeof remoteResponse>>): {
+  fetchMock: typeof requestPinned;
 } {
-  const fetchMock = vi.fn(async (input: Parameters<typeof fetch>[0]) => {
+  const fetchMock = vi.mocked(requestPinned).mockReset().mockImplementation(async (input) => {
     const url = String(input);
     const response = routes[url];
     if (!response) throw new Error(`Unexpected fetch: ${url}`);
 
-    return response.clone();
+    return response();
   });
 
-  return { fetchImpl: fetchMock as unknown as typeof fetch, fetchMock };
+  return { fetchMock };
 }
 
 describe('theme assets stage', () => {
-  it('returns static inventory and no font CSS without fetchImpl', async () => {
+  it('returns static inventory and no font CSS without opt-in', async () => {
     const result = await assets(fixtureCtx(), {});
 
     expect(result.inventory.assets).toEqual(
@@ -65,7 +57,7 @@ describe('theme assets stage', () => {
     expect(result.fontCss).toBe('');
   });
 
-  it('self-hosts fixture Google fonts when fetchImpl is provided', async () => {
+  it('self-hosts fixture Google fonts when opted in', async () => {
     const fontBytes = new Uint8Array([5, 6, 7, 8]);
     const googleCss = `
       @font-face {
@@ -75,12 +67,12 @@ describe('theme assets stage', () => {
         font-style: normal;
       }
     `;
-    const { fetchImpl, fetchMock } = routeFetch({
-      [googleCssUrl]: textResponse(googleCss),
-      [gstaticFontUrl]: bytesResponse(fontBytes),
+    const { fetchMock } = routeFetch({
+      [googleCssUrl]: () => textResponse(googleCss),
+      [gstaticFontUrl]: () => bytesResponse(fontBytes),
     });
 
-    const result = await assets(fixtureCtx(), { fetchImpl });
+    const result = await assets(fixtureCtx(), { selfHostRemoteFonts: true, remoteAssetLookup: publicLookup });
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(result.inventory.assets).toEqual(

@@ -26,6 +26,7 @@ final class CssCascade
      */
     public static function mediaConditionApplies(string $condition, float $viewportWidth, float $rootFontSize = 16.0, ?float $viewportHeight = null): bool
     {
+        if (strlen($condition) > 4096) return false;
         return (bool) \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache::memo(
             'media:' . serialize(array($viewportWidth, $rootFontSize, $viewportHeight)),
             $condition,
@@ -68,7 +69,11 @@ final class CssCascade
      */
     public static function supportsConditionApplies(string $condition): bool
     {
-        return true === self::booleanConditionValue($condition, static fn (string $term): ?bool => self::supportsTermValue($term));
+        if (strlen($condition) > 4096) return false;
+        static $results = array();
+        if (isset($results[$condition])) return $results[$condition];
+        if (count($results) >= 512) $results = array();
+        return $results[$condition] = true === self::booleanConditionValue($condition, self::supportsTermValue(...));
     }
 
     /** Whether a single `property: value` support test is known true, or null when unknown. */
@@ -151,17 +156,18 @@ final class CssCascade
     }
 
     /** @param callable(string): ?bool $termValue */
-    private static function booleanConditionValue(string $condition, callable $termValue): ?bool
+    private static function booleanConditionValue(string $condition, callable $termValue, int $depth = 0): ?bool
     {
+        if ($depth >= 24) return null;
         $condition = self::stripBooleanOuterParentheses(trim($condition));
-        if ('' === $condition) return null;
+        if (null === $condition || '' === $condition) return null;
         foreach (array( 'or', 'and' ) as $operator) {
             $terms = self::splitTopLevelBooleanOperator($condition, $operator);
             if (null === $terms) return null;
             if (1 < count($terms)) {
                 $result = 'and' === $operator ? true : false;
                 foreach ($terms as $term) {
-                    $value = self::booleanConditionValue($term, $termValue);
+                    $value = self::booleanConditionValue($term, $termValue, $depth + 1);
                     if ('and' === $operator && false === $value) return false;
                     if ('or' === $operator && true === $value) return true;
                     if (null === $value) $result = null;
@@ -170,13 +176,13 @@ final class CssCascade
             }
         }
         if (1 === preg_match('/^not\b\s*/i', $condition, $match)) {
-            $value = self::booleanConditionValue(substr($condition, strlen($match[0])), $termValue);
+            $value = self::booleanConditionValue(substr($condition, strlen($match[0])), $termValue, $depth + 1);
             return null === $value ? null : ! $value;
         }
         return $termValue($condition);
     }
 
-    private static function stripBooleanOuterParentheses(string $condition): string
+    private static function stripBooleanOuterParentheses(string $condition): ?string
     {
         while (str_starts_with($condition, '(') && str_ends_with($condition, ')')) {
             $state = CssSyntaxScanner::state();
@@ -184,6 +190,7 @@ final class CssCascade
             for ($offset = 0, $length = strlen($condition); $offset < $length; ) {
                 $next = CssSyntaxScanner::consume($condition, $offset, $state);
                 if (null === $next) return $condition;
+                if ($state['parens'] > 24) return null;
                 if (0 === $state['parens']) { $closing = $next - 1; break; }
                 $offset = $next;
             }

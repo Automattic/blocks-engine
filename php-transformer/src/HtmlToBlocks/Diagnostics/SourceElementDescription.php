@@ -19,16 +19,39 @@ final class SourceElementDescription
     ) {
     }
 
+    /** @var \SplObjectStorage<\DOMNode,string>|null */
+    private ?\SplObjectStorage $headings = null;
+
+    private function previousHeading(DOMElement $element): string
+    {
+        $cache = $this->headings ??= new \SplObjectStorage();
+        $visited = array();
+        $heading = '';
+        for ($node = $element->previousSibling; null !== $node; $node = $node->previousSibling) {
+            if (isset($cache[$node])) {
+                $heading = $cache[$node];
+                break;
+            }
+            $visited[] = $node;
+            if ($node instanceof DOMElement && preg_match('/^h[1-6]$/i', $node->tagName)) {
+                $heading = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\Utf8Text::prefix(trim(preg_replace('/\s+/', ' ', $node->textContent ?? '') ?? ''), 500);
+                break;
+            }
+        }
+        foreach ($visited as $node) $cache[$node] = $heading;
+        return $heading;
+    }
+
     /**
      * @return array<string, mixed>
      */
     public function sourceContext(DOMElement $element, bool $includeStructureSignals = true, bool $retainLinkTabindex = false): array
     {
-        return array_filter(array(
+        return ReportBounds::record(array_filter(array(
             'selector'                => SourceDom::elementSelector($element),
             'parent_tag'              => $element->parentNode instanceof DOMElement && 'body' !== strtolower($element->parentNode->tagName) ? strtolower($element->parentNode->tagName) : '',
             'ancestor_tags'           => SourceDom::ancestorTags($element),
-            'nearest_heading'         => SourceDom::nearestPreviousHeadingText($element),
+            'nearest_heading'         => $this->previousHeading($element),
             'role'                    => SourceDom::attr($element, 'role'),
             'id'                      => SourceDom::attr($element, 'id'),
             'class_names'             => SourceDom::classNames($element),
@@ -36,18 +59,21 @@ final class SourceElementDescription
             'data_attributes'         => SourceDom::safeDataAttributes($element),
             'structure_signals'       => $includeStructureSignals ? $this->structureSignals($element, array()) : array(),
             'interactive_attributes'  => $this->interactiveAttributes($element, $retainLinkTabindex),
-        ), static fn (mixed $value): bool => '' !== $value && array() !== $value);
+        ), static fn (mixed $value): bool => '' !== $value && array() !== $value));
     }
 
     /** @return list<string> */
     private function ancestorClassNames(DOMElement $element): array
     {
         $classes = array();
-        for ( $ancestor = $element->parentNode; $ancestor instanceof DOMElement && 'body' !== strtolower($ancestor->tagName); $ancestor = $ancestor->parentNode ) {
-            array_push($classes, ...SourceDom::classNames($ancestor));
+        for ($ancestor = $element->parentNode, $depth = 0; $depth < 32 && $ancestor instanceof DOMElement && 'body' !== strtolower($ancestor->tagName); $ancestor = $ancestor->parentNode, ++$depth) {
+            $tokens = preg_split('/\s+/', trim(substr(SourceDom::attr($ancestor, 'class'), 0, 4096)), -1, PREG_SPLIT_NO_EMPTY) ?: array();
+            foreach ($tokens as $class) {
+                if (!in_array($class, $classes, true)) $classes[] = $class;
+                if (count($classes) >= 64) return $classes;
+            }
         }
-
-        return array_values(array_unique($classes));
+        return $classes;
     }
 
     /**

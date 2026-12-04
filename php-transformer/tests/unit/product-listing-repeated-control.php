@@ -32,4 +32,10 @@ $assert(2 === count($sortBindings), 'Each sort placement keeps its own anchor: '
 foreach ($listings[0]['bindings'] as $binding) {
     $assert('commerce_listing' === $binding['role'] || in_array($binding['control'] ?? '', $ids, true), 'Every control binding names a declared control.');
 }
+$document = new DOMDocument();
+$document->loadHTML('<div><article>Catalog card</article></div>', LIBXML_NOERROR | LIBXML_NOWARNING);
+$listing = $document->getElementsByTagName('div')->item(0);
+$cardElement = $document->getElementsByTagName('article')->item(0);
+$recognizer = new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ListingControlsRecognizer();
+$assert(null === $recognizer->recognize($listing, array_fill(0, 257, $cardElement), array()), 'Oversized card inventories do not infer listing controls.');
 echo "product-listing-repeated-control: ok\n";

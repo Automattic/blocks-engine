@@ -11,14 +11,16 @@ $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
 };
 $footer = '<footer class="site-footer"><h2>Contact our studio</h2>';
-foreach (range(1, 40) as $item) $footer .= '<p>Our <span class="footer-text">studio</span>: <a href="https://example.com/contact/' . $item . '">Contact our studio about project number ' . $item . '</a></p>';
+// RepeatedSubtrees journals subtrees from 2 KiB; 16 items clear it.
+foreach (range(1, 16) as $item) $footer .= '<p>Our <span class="footer-text">studio</span>: <a href="https://example.com/contact/' . $item . '">Contact our studio about project number ' . $item . '</a></p>';
 $footer .= '<canvas width="20" height="20"></canvas></footer>';
-// Match the dependency surface of captured Wix posts, not a style-only toy.
+// Match the dependency kinds of captured Wix posts, not a style-only toy:
+// two of each at-rule are enough for every changed page to differ in one.
 $wixCss = '@charset "UTF-8"; @import url("https://static.example.com/site.css");';
-foreach (range(1, 107) as $item) $wixCss .= '@font-face { font-family: wix' . $item . '; src: url("https://static.example.com/font' . $item . '.woff2") format("woff2"); }';
-foreach (range(1, 51) as $item) $wixCss .= '@keyframes wix' . $item . ' { from { opacity: 0; } to { opacity: 1; } }';
-foreach (range(1, 38) as $item) $wixCss .= '@container footer (min-width: ' . $item . 'px) { .site-footer { padding-left: ' . $item . 'px; } }';
-foreach (range(1, 12) as $item) {
+foreach (range(1, 2) as $item) $wixCss .= '@font-face { font-family: wix' . $item . '; src: url("https://static.example.com/font' . $item . '.woff2") format("woff2"); }';
+foreach (range(1, 2) as $item) $wixCss .= '@keyframes wix' . $item . ' { from { opacity: 0; } to { opacity: 1; } }';
+foreach (range(1, 2) as $item) $wixCss .= '@container footer (min-width: ' . $item . 'px) { .site-footer { padding-left: ' . $item . 'px; } }';
+foreach (range(1, 2) as $item) {
     $wixCss .= '@property --wix' . $item . ' { syntax: "<color>"; inherits: true; initial-value: teal; }';
     $wixCss .= '@layer wix' . $item . ' { .site-footer { border-color: teal; } }';
 }
@@ -40,7 +42,7 @@ foreach (array('one', 'two', 'three', 'font', 'animation', 'container', 'propert
         'animation' => str_replace('opacity: 0', 'opacity: .5', $wixCss),
         'container' => str_replace('padding-left: 1px', 'padding-left: 99px', $wixCss),
         'property' => str_replace('initial-value: teal', 'initial-value: red', $wixCss),
-        'layer' => '@layer wix12, wix1;' . $wixCss,
+        'layer' => '@layer wix2, wix1;' . $wixCss,
         'import' => str_replace('/site.css', '/changed.css', $wixCss),
         'charset' => str_replace('UTF-8', 'ISO-8859-1', $wixCss),
         'image' => str_replace('footer.jpg', 'changed.jpg', $wixCss),
@@ -96,13 +98,15 @@ $journals = $property->getValue($store->inner);
 $assert(1 === count($journals), 'Pages differing only in unrelated CSS must share one footer key.');
 $assert(array() !== reset($journals)['bound_markers'], 'The footer must refer to markers prepared before it, which replay rebases.');
 $third = $compiler->preparePage($artifact, $shared, $pagePath('three'));
-foreach (array(1, 2) as $_) $assert($compile($third) === $compile($third, $store), 'Relevant footer CSS must preserve the unshared receipt.');
+$unshared = $compile($third);
+foreach (array(1, 2) as $_) $assert($unshared === $compile($third, $store), 'Relevant footer CSS must preserve the unshared receipt.');
 $assert(0 === $store->hits, 'Matching footer CSS must not hit the journal.');
 $assert(2 === count($property->getValue($store->inner)), 'Matching footer CSS must reach and record a different key.');
 foreach (array('font', 'animation', 'container', 'property', 'layer', 'import', 'charset', 'image') as $page) {
     $changed = $compiler->preparePage($artifact, $shared, $pagePath($page));
     $before = count($property->getValue($store->inner));
-    foreach (array(1, 2) as $_) $assert($compile($changed) === $compile($changed, $store), $page . ': dependency change must preserve the unshared receipt.');
+    $unshared = $compile($changed);
+    foreach (array(1, 2) as $_) $assert($unshared === $compile($changed, $store), $page . ': dependency change must preserve the unshared receipt.');
     $assert(0 === $store->hits, $page . ': dependency change must miss.');
     $assert($before + 1 === count($property->getValue($store->inner)), $page . ': dependency change must record a new key.');
 }

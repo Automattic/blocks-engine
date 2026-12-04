@@ -123,17 +123,40 @@ final class ContentDecisions
         if ('' === trim($html) || array() === $childRoutes) return array();
         $dom = HtmlSerialization::parseDocument($html);
         $xpath = new \DOMXPath($dom);
+        $times = $xpath->query('//time');
+        if (!$times || 0 === $times->length || !$dom->documentElement instanceof \DOMElement) return array();
+        $facts = new \SplObjectStorage();
+        // null: no target; false: multiple targets. Keep only the first time
+        // and saturate its count at two, where a card is already ambiguous.
+        $scan = static function (\DOMElement $node) use (&$scan, $facts, $route, $childRoutes): array {
+            $time = 'time' === $node->nodeName ? $node : null;
+            $count = null === $time ? 0 : 1;
+            $target = 'a' === $node->nodeName && $node->hasAttribute('href') ? self::hrefRoute($node->getAttribute('href'), $route) : null;
+            if (!isset($childRoutes[$target ?? ''])) $target = null;
+            $ownTarget = $target;
+            for ($child = $node->firstElementChild; null !== $child; $child = $child->nextElementSibling) {
+                [$childCount, $childTime, $childTarget] = $scan($child);
+                $count = min(2, $count + $childCount);
+                $time ??= $childTime;
+                if (null !== $childTarget) $target = null === $target || $target === $childTarget ? $childTarget : false;
+            }
+            $facts[$node] = array($count, $time, $target, $ownTarget);
+            return $facts[$node];
+        };
+        $scan($dom->documentElement);
         $cards = array();
-        foreach ($xpath->query('//a[@href]') ?: array() as $anchor) {
-            $target = self::hrefRoute((string) $anchor->getAttribute('href'), $route);
-            if (null === $target || !isset($childRoutes[$target])) continue;
-            $card = $anchor;
-            while ($card instanceof \DOMElement && 0 === ($xpath->query('descendant-or-self::time', $card)->length ?? 0)) $card = $card->parentNode;
-            if (!$card instanceof \DOMElement || 'body' === $card->nodeName || 'html' === $card->nodeName) continue;
-            if (null === self::datedCardTarget($card, $xpath, $route, $childRoutes)) continue;
-            $times = $xpath->query('descendant-or-self::time', $card);
-            $cards[$target][] = PublicationDate::fromVisibleText((string) $times->item(0)->textContent);
-        }
+        $used = new \SplObjectStorage();
+        $collect = static function (\DOMElement $node, ?\DOMElement $card) use (&$collect, &$cards, $facts, $used): void {
+            [$count, , , $target] = $facts[$node];
+            if ($count > 0) $card = $node;
+            if (null !== $target && null !== $card && !in_array($card->nodeName, array('html', 'body'), true) && !isset($used[$card])) {
+                $used[$card] = true;
+                [$cardCount, $time, $cardTarget] = $facts[$card];
+                if (1 === $cardCount && $target === $cardTarget) $cards[$target][] = PublicationDate::fromVisibleText((string) $time->textContent);
+            }
+            for ($child = $node->firstElementChild; null !== $child; $child = $child->nextElementSibling) $collect($child, $card);
+        };
+        $collect($dom->documentElement, null);
         $dates = array();
         // Several links in one card (image, title, date) name the same entry.
         foreach ($cards as $target => $found) if (1 === count(array_unique($found))) $dates[$target] = $found[0];

@@ -63,6 +63,8 @@ $schemaCard = $element(
 $schemaProduct = $recognizer->productCardData($schemaCard);
 $assert(is_array($schemaProduct) && 'Desk Lamp' === ($schemaProduct['name'] ?? null), 'schema.org Product microdata qualifies a card');
 $assert('$48' === ($schemaProduct['price'] ?? null), 'schema.org price is extracted');
+$wideCard = $element('<article itemscope itemtype="https://schema.org/Product"><h3 itemprop="name">Desk Lamp</h3><span itemprop="price">$48</span>' . str_repeat('<span></span>', 128) . '</article>');
+$assert(null === $recognizer->productCardData($wideCard), 'Oversized product candidates decline before subtree recognition.');
 
 $triadCard = $element(
     '<article><h3>Tour Tee</h3><div class="price">$30</div><button class="add-to-cart">Add to cart</button></article>'
@@ -164,7 +166,11 @@ $assert(! $compilation->hasMethod('appendCommerceControlsFallbacks'), 'appendCom
 
 $recognizerSource = (string) file_get_contents((new ReflectionClass(CommerceStructureRecognizer::class))->getFileName());
 $assert(! str_contains($recognizerSource, 'HtmlCompilation'), 'CommerceStructureRecognizer has no HtmlCompilation reference');
-$reporterSource = (string) file_get_contents((new ReflectionClass(CommerceFallbackReporter::class))->getFileName());
+$reporterClass = new ReflectionClass(CommerceFallbackReporter::class);
+$reporter = $reporterClass->newInstanceWithoutConstructor();
+$wideMarkup = str_repeat('<!-- wp:paragraph --><p>Copy</p><!-- /wp:paragraph -->', 129);
+$assert(array() === $reporter->itemTemplate(array($wideMarkup, $wideMarkup), array(array(), array())), 'Wide card templates decline before building block alignment data.');
+$reporterSource = (string) file_get_contents($reporterClass->getFileName());
 $assert(! str_contains($reporterSource, 'HtmlCompilation'), 'CommerceFallbackReporter has no HtmlCompilation reference');
 
 if ( $failures ) {

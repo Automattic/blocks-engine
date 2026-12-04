@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTree;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 
@@ -24,7 +25,8 @@ final class CssStylesheetChunker
         $chunks = array();
         $content = '';
         $records = 0;
-        foreach ($this->units($stylesheet, $maxSelectorRecords) as $unit) {
+        $tree = \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache::parse($stylesheet, $this->ruleTrees ??= new \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache());
+        foreach ($this->units($tree, $maxSelectorRecords, -1, strlen($stylesheet)) as $unit) {
             if ('' !== $content && $records + $unit['records'] > $maxSelectorRecords) {
                 $chunks[] = $content;
                 $content = '';
@@ -61,38 +63,29 @@ final class CssStylesheetChunker
     }
 
     /** @return list<array{css:string,records:int}> */
-    private function units(string $css, int $maxSelectorRecords): array
+    private function units(CssRuleTree $tree, int $maxSelectorRecords, int $scope, int $limit, int $depth = 0): array
     {
+        $css = $tree->source;
         $units = array();
-        $offset = 0;
-        $length = strlen($css);
-        while ($offset < $length) {
-            $boundary = $this->nextBoundary($css, $offset);
-            if (null === $boundary) {
-                $units[] = array('css' => substr($css, $offset), 'records' => 0);
-                break;
-            }
+        $offset = $scope + 1;
+        foreach ($tree->rules($scope) as ['boundary' => $boundary, 'end' => $end]) {
             if (';' === $css[$boundary]) {
                 $units[] = array('css' => substr($css, $offset, $boundary - $offset + 1), 'records' => 0);
                 $offset = $boundary + 1;
                 continue;
             }
-            $end = $this->matchingBrace($css, $boundary);
-            if (null === $end) {
-                return array(array('css' => $css, 'records' => 0));
-            }
             $prelude = substr($css, $offset, $boundary - $offset);
-            $body = substr($css, $boundary + 1, $end - $boundary - 1);
-            if ('@' === $this->firstSignificantCharacter($prelude) && $this->walksNestedRules($prelude)) {
-                foreach ($this->units($body, $maxSelectorRecords) as $unit) {
+            if ($depth < 16 && '@' === $this->firstSignificantCharacter($prelude) && $this->walksNestedRules($prelude)) {
+                foreach ($this->units($tree, $maxSelectorRecords, $boundary, $end, $depth + 1) as $unit) {
                     $units[] = array('css' => $prelude . '{' . $unit['css'] . '}', 'records' => $unit['records']);
                 }
             } elseif ('@' === $this->firstSignificantCharacter($prelude)) {
                 $units[] = array('css' => substr($css, $offset, $end - $offset + 1), 'records' => 0);
             } else {
+                $body = substr($css, $boundary + 1, $end - $boundary - 1);
                 $selectors = CssStylesheetTransformer::splitSelectorList($prelude);
                 if (null === $selectors) {
-                    return array(array('css' => $css, 'records' => 0));
+                    return array(array('css' => substr($css, $scope + 1, $limit - $scope - 1), 'records' => 0));
                 }
                 foreach (array_chunk($selectors, $maxSelectorRecords) as $selectorChunk) {
                     $units[] = array('css' => implode(',', $selectorChunk) . '{' . $body . '}', 'records' => count($selectorChunk));
@@ -100,17 +93,13 @@ final class CssStylesheetChunker
             }
             $offset = $end + 1;
         }
+        if ($offset < $limit) $units[] = array('css' => substr($css, $offset, $limit - $offset), 'records' => 0);
         return $units;
     }
 
     private function nextBoundary(string $css, int $offset): ?int
     {
         return \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache::parse($css, $this->ruleTrees ??= new \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache())->nextBoundary($offset);
-    }
-
-    private function matchingBrace(string $css, int $openingBrace): ?int
-    {
-        return \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache::parse($css, $this->ruleTrees ??= new \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache())->blockEnd($openingBrace);
     }
 
     private function firstSignificantCharacter(string $value): string

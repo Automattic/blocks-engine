@@ -60,49 +60,10 @@ trait DomHelpersTrait
     /**
      * Sanitize inline SVG markup for safe inline preservation.
      *
-     * Strips only the genuinely-unsafe parts of an inline SVG — `<script>` /
-     * `<style>` elements, `<foreignObject>` (which can embed arbitrary HTML and
-     * scripts), event-handler attributes, and `javascript:` URLs — while keeping
-     * the SVG shape and structure markup (`svg`/`path`/`circle`/`rect`/`g`/
-     * `text`/`polygon`/...) intact so the artwork still renders. This preserves
-     * the graphic rather than dropping the whole SVG when a single unsafe
-     * attribute or element is present.
      */
     private function sanitizeInlineSvgMarkup(DOMElement $element): string
     {
-        // Work on a clone so admission and sanitization share the namespace
-        // policy without changing source DOM evidence. Collect first: removing
-        // a declaration must not affect resolution of descendant attributes.
-        $element = $element->cloneNode(true);
-        $removals = array();
-        foreach ( array_merge(array($element), iterator_to_array($element->getElementsByTagName('*'), false)) as $node ) {
-            foreach ( SourceDom::htmlAttributes($node) as $name => $value ) {
-                if ( SvgMaterializer::isForeignSvgAttribute($node, $name, $value) ) {
-                    $removals[] = array($node, $name);
-                }
-            }
-        }
-        foreach ( $removals as [$node, $name] ) {
-            $node->removeAttribute($name);
-        }
-
-        // safeFallbackHtml() already removes <script>/<style> elements, on*
-        // handlers, javascript: in href/src/xlink:href, and srcdoc.
-        $html = $this->safeFallbackHtml($element);
-
-        // foreignObject can carry arbitrary embedded HTML (iframes, objects,
-        // embeds) that shape markup never needs; drop it entirely (DOMDocument
-        // lowercases the tag name when serializing parsed HTML).
-        $html = preg_replace('@<foreignobject\b[^>]*>.*?</foreignobject>@si', '', $html) ?? $html;
-        $html = preg_replace('@<foreignobject\b[^>]*/?>@si', '', $html) ?? $html;
-        $html = preg_replace('@<link\b[^>]*\/?>@si', '', $html) ?? $html;
-
-        // Neutralize any residual javascript: carried in remaining attributes
-        // (e.g. a style attribute), dropping the whole attribute so the shape
-        // it belongs to survives.
-        $html = preg_replace('/\s+[a-zA-Z_:][\w:.-]*\s*=\s*("[^"]*javascript:[^"]*"|\'[^\']*javascript:[^\']*\'|[^\s>]*javascript:[^\s>]*)/i', '', $html) ?? $html;
-
-        return trim($html);
+        return SvgSanitizer::fromElement($this->sourceTagProjectedClone($element) ?? $element);
     }
 
 }

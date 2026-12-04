@@ -135,7 +135,7 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         $inline = SourceDeclarations::inline($element);
         foreach (array_keys($declarations) as $property) {
             $family = ResponsivePropertyFamily::of($property);
-            if (! isset($conditionalFamilies[$family]) || ($this->inlineStyle)()->inlineOwnsResponsiveProperty($property, $family, $inline)) {
+            if (! ResponsivePropertyFamily::inPlay($property, $conditionalFamilies) || ($this->inlineStyle)()->inlineOwnsResponsiveProperty($property, $family, $inline)) {
                 continue;
             }
             unset($declarations[$property]);
@@ -188,7 +188,7 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         $inline = SourceDeclarations::inline($element);
         foreach (array_keys($declarations) as $property) {
             $family = ResponsivePropertyFamily::of($property);
-            if (! isset($responsiveFamilies[$family]) || ($this->inlineStyle)()->inlineOwnsResponsiveProperty($property, $family, $inline)) {
+            if (! ResponsivePropertyFamily::inPlay($property, $responsiveFamilies) || ($this->inlineStyle)()->inlineOwnsResponsiveProperty($property, $family, $inline)) {
                 continue;
             }
             unset($declarations[$property]);

@@ -1,3 +1,4 @@
+import { load } from 'cheerio';
 import { describe, expect, it } from 'vitest';
 
 import { buildEmbedBlock, guessEmbedProvider } from '../embed';
@@ -29,6 +30,19 @@ describe('guessEmbedProvider', () => {
 });
 
 describe('buildEmbedBlock', () => {
+  it.each(['a&b', '<sample>', '" -->'])(
+    'round-trips URL punctuation as text and serialized attributes: %s',
+    (suffix) => {
+      const url = `https://www.youtube.com/embed/${suffix}`;
+      const markup = buildEmbedBlock(url);
+      const attrs = /^<!-- wp:embed (\{.*\}) -->/.exec(markup)?.[1];
+      expect(attrs).not.toMatch(/[<>&]|--/);
+      expect(JSON.parse(attrs!).url).toBe(url);
+      const $ = load(markup, null, false);
+      expect($('.wp-block-embed__wrapper').text().trim()).toBe(url);
+      expect($('.wp-block-embed__wrapper').children()).toHaveLength(0);
+    },
+  );
   it('emits a video embed with 16:9 aspect classes for youtube', () => {
     const out = buildEmbedBlock('https://www.youtube.com/embed/abc');
     expect(out).toContain('<!-- wp:embed');

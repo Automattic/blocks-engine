@@ -192,7 +192,8 @@ $assert(
 $assert(
     array_reduce($portableGallery['innerBlocks'] ?? array(), static fn(bool $valid, array $slide): bool => $valid && 'core/image' === ($slide['blockName'] ?? null) && str_starts_with((string) ($slide['attrs']['url'] ?? ''), '/media/'), true)
         && array_reduce($portableGallery['innerBlocks'] ?? array(), static fn(bool $valid, array $slide): bool => $valid && !isset($slide['attrs']['anchor']), true)
-        && str_contains($portableGalleryMarkup, 'actions.previous') && str_contains($portableGalleryMarkup, 'actions.next')
+        && str_contains($portableGalleryMarkup, 'data-wp-on--click="actions.previous"')
+        && str_contains($portableGalleryMarkup, 'data-wp-on--click="actions.next"')
         && !str_contains($portableGalleryMarkup, 'core/html') && !str_contains($portableGalleryMarkup, 'wp-block-freeform')
         && !in_array('core/html', $portableBlockNames, true) && !in_array('core/freeform', $portableBlockNames, true)
         && str_contains($portableGalleryMarkup, 'data-blocks-engine-capture-gallery=""')
@@ -207,6 +208,7 @@ $assert(
 foreach (array('data-wp-watch' => 'callbacks.sourceOnly', 'data-wp-on--click' => 'actions.sourceOnly') as $directive => $value) {
     $assert(!str_contains($portableGalleryMarkup, $directive . '="' . $value . '"'), 'portable gallery drops source ' . $directive);
 }
+$assert(!str_contains($portableGalleryMarkup, '<!-- leading slot -->'), 'portable gallery does not serialize borrowed comments');
 $assert(
     !str_contains($portableGalleryMarkup, 'data-blocks-engine-capture-gallery-direction') && true === ($portableGallery['attrs']['wrap'] ?? null) && 0 === ($portableGallery['attrs']['initialSlide'] ?? null),
     'native src-swap navigation owns the controls: it wraps from the captured index 0 like the gallery runtime, which no longer binds them'

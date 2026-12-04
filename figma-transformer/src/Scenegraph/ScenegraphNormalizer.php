@@ -419,6 +419,9 @@ final class ScenegraphNormalizer
      */
     private function normalizeNode(array $node, array &$diagnostics, array $blobs = array(), array $paintStyles = array(), array $textStyles = array(), array $options = array()): array
     {
+        // Clip and mask declarations are derived only during layer composition.
+        unset($node['_figma_css_clip_path'], $node['_figma_css_mask_image_path']);
+
         $id = (string) ($node['id'] ?? '');
         $type = strtoupper((string) ($node['type'] ?? ''));
 

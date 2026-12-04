@@ -1,3 +1,4 @@
+import { load } from 'cheerio';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import cases from '../__fixtures__/cases.json' with { type: 'json' };
@@ -58,6 +59,28 @@ describe('conversion keeps what the page shows', () => {
     expect(report.diagnostics.map((finding) => finding.code)).not.toContain('invalid_block_preserved');
   });
 
+  it('keeps iframe URL punctuation as text in a valid embed', async () => {
+    const report = await convertReport(
+      '<iframe src="https://www.youtube.com/embed/abc?x=&lt;sample&gt;&amp;y=1"></iframe>',
+      { url: 'https://x.test/' }, { pool },
+    );
+    const $ = load(report.blockMarkup, null, false);
+    expect($('.wp-block-embed__wrapper').text().trim()).toBe('https://www.youtube.com/embed/abc?x=<sample>&y=1');
+    expect($('.wp-block-embed__wrapper').children()).toHaveLength(0);
+    expect(report.diagnostics.map((finding) => finding.code)).not.toContain('invalid_block_preserved');
+  });
+
+  it('keeps comment-shaped callout classes in a valid group', async () => {
+    const report = await convertReport(
+      '<div class="notice x} --&gt; sample"><p>Note</p></div>',
+      { url: 'https://x.test/' }, { pool },
+    );
+    const $ = load(report.blockMarkup, null, false);
+    expect($('.wp-block-group').attr('class')).toBe('wp-block-group notice x} --> sample');
+    expect($('.wp-block-group').text().trim()).toBe('Note');
+    expect(report.diagnostics.map((finding) => finding.code)).not.toContain('invalid_block_preserved');
+  });
+
   it('keeps a card class the site styles and invents no block style', async () => {
     const report = await convertReport(card, { url: 'https://x.test/' }, { pool });
 
@@ -94,6 +117,15 @@ describe('canonicalize keeps an invalid block whose re-save drops content', () =
 
     expect(result.html).toContain('<p class="lead">Hello there</p>');
     expect(result.preservedBlocks).toEqual([]);
+  });
+
+  it('does not treat a group containing source block directives as saved markup', async () => {
+    const markup = '<!-- wp:group --><div class="wp-block-group"><!-- wp:example/dynamic /--><p>Keep</p></div><!-- /wp:group -->';
+    const report = await convertReport(markup, { url: '' }, { pool });
+
+    expect(report.blockMarkup).toContain('Keep');
+    expect(report.blockMarkup).not.toContain('wp:example/dynamic');
+    expect(report.diagnostics.map(({ code }) => code)).not.toContain('invalid_block_preserved');
   });
 
   it('reports a kept block as a warning', async () => {

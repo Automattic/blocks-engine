@@ -46,4 +46,31 @@ final class ResponsivePropertyFamily
 
         return $property;
     }
+
+    /**
+     * Longhand families the `font` shorthand resets. It is the one shorthand
+     * whose members keep their own families above, so a breakpoint restating
+     * `font-size` and a resting `font` must still meet.
+     */
+    private const FONT_LONGHANDS = array('font-family', 'font-size', 'font-stretch', 'font-style', 'font-variant', 'font-weight', 'line-height');
+
+    /**
+     * Whether a declaration of $property competes with a responsive rule in
+     * one of the $families in play: its own family, or across the `font`
+     * shorthand/longhand boundary in either direction.
+     *
+     * @param array<string, true> $families
+     */
+    public static function inPlay(string $property, array $families): bool
+    {
+        $family = self::of($property);
+        if (isset($families[$family])) {
+            return true;
+        }
+        if ('font' === $family) {
+            return array() !== array_intersect_key($families, array_flip(self::FONT_LONGHANDS));
+        }
+
+        return isset($families['font']) && in_array($family, self::FONT_LONGHANDS, true);
+    }
 }

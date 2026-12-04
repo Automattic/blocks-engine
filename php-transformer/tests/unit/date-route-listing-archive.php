@@ -5,6 +5,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ContentDecisions;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 $assert = static function (bool $condition, string $message): void { if (!$condition) { fwrite(STDERR, "FAIL: {$message}\n"); exit(1); } };
@@ -58,6 +59,16 @@ foreach (array(
             }
         }
         $assert(str_contains($pages['index.html']['canonical_block_markup'], 'href="/' . $route . '/"'), "{$name}: captured archive link resolves to the native route");
+    }
+}
+
+foreach (array(0, 100) as $depth) {
+    $links = str_repeat('<a href="/posts/1/">Entry</a>', 512);
+    foreach (array(false, true) as $dated) {
+        $listing = '<section>' . str_repeat('<div>', $depth) . $links . str_repeat('</div>', $depth)
+            . ($dated ? '<time>2026-10-16</time>' : '') . '</section>';
+        $document = array('source_path' => 'posts/archives/2026/10/index.html', 'html' => $listing);
+        $assert($dated === ContentDecisions::isDateArchive($document), 'A shared container supplies a date only when it contains a time.');
     }
 }
 

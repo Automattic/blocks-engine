@@ -8,6 +8,7 @@ import { sanitizeSvgAsset } from '../page-reconstruct-helpers.js';
 import type { SectionSpec } from '../section-spec.js';
 import { InstanceStyleSheet } from './instance-styles.js';
 import { buildHtmlFallbackBlock } from '../html-fallback.js';
+import { safeLinkUrl } from '../url-safety.js';
 
 /** Wrap an un-convertible element's verbatim source as a nested core/html island
  *  (sanitized, same opener marker as section-level islands). Keeps the element's
@@ -81,8 +82,8 @@ function inlineHtml($: CheerioAPI, el: Element): string {
         const inner = inlineHtml($, node);
         const clsAttr = cls ? ` class="${escapeHtml(cls)}"` : '';
         if (tag === 'a') {
-          const href = escapeHtml($(node).attr('href') ?? '');
-          out += `<a${clsAttr} href="${href}">${inner}</a>`;
+          const href = safeLinkUrl($(node).attr('href') ?? '');
+          out += `<a${clsAttr}${href === null ? '' : ` href="${escapeHtml(href)}"`}>${inner}</a>`;
         } else {
           const styleAttr = styleA ? ` style="${escapeHtml(styleA)}"` : '';
           out += `<${tag}${clsAttr}${styleAttr}>${inner}</${tag}>`;

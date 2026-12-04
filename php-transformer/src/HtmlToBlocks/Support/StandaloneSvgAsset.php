@@ -25,7 +25,8 @@ final class StandaloneSvgAsset
             libxml_use_internal_errors($previous);
         }
         $root = $document->documentElement;
-        if ( ! $loaded || ! $root instanceof DOMElement || 'svg' !== $root->tagName || 'http://www.w3.org/2000/svg' !== $root->namespaceURI ) {
+        // The byte check above cannot see declarations in other encodings.
+        if ( ! $loaded || null !== $document->doctype || ! $root instanceof DOMElement || 'svg' !== $root->tagName || 'http://www.w3.org/2000/svg' !== $root->namespaceURI ) {
             return array( 'status' => 'invalid_svg' );
         }
         // A standalone SVG renders as its own image document, so its own CSS
@@ -61,6 +62,12 @@ final class StandaloneSvgAsset
             }
         }
         if ( ! SvgMaterializer::isPassiveSvgMarkup($root) || ! SourceDom::svgHasDrawableContent($root) ) {
+            return array( 'status' => 'unsupported_svg_content' );
+        }
+        // The passive check runs on a copy without editor metadata. The shared
+        // SVG policy also checks the original bytes, including that metadata.
+        $strict = SvgSanitizer::parse($bytes);
+        if ( null === $strict || ! SvgSanitizer::accepts($strict) ) {
             return array( 'status' => 'unsupported_svg_content' );
         }
         $width = self::length($root->getAttribute('width'));

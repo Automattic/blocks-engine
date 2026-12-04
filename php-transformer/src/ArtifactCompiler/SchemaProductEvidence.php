@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
+use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
 
@@ -17,7 +18,7 @@ final class SchemaProductEvidence
 
     public static function productSlug(string $value): string
     {
-        return \Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug::segment(trim($value));
+        return RouteSlug::segment(trim($value));
     }
 
     public static function productPrice(mixed $value): string
@@ -445,7 +446,15 @@ final class SchemaProductEvidence
     {
         $relativeSource = self::entryRelative($source, $entryRoot);
         $route = self::urlRoute($url, $relativeSource);
-        return '/' . implode('/', array_map(self::productSlug(...), explode('/', $route)));
+        return '/' . implode('/', array_map(static function (string $segment): string {
+            $decoded = rawurldecode($segment);
+            // Page ownership uses public slugs, not product identifiers. Keep
+            // the existing ASCII evidence spelling, including escaped punctuation.
+            if (preg_match('/[\x80-\xff]/', $decoded) && preg_match('//u', $decoded) && !preg_match('~[/\\\\\x00]~', $decoded)) {
+                return RouteSlug::publicSegment($decoded);
+            }
+            return self::productSlug($segment);
+        }, explode('/', $route)));
     }
 
     /** Source path relative to the entrypoint directory. */

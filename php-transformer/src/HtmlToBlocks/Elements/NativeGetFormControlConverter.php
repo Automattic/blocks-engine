@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NativeControlState;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\PassiveInlineHtml;
 use DOMElement;
 
 /** Lowers native GET-form controls while the form builder is converting children. */
@@ -118,7 +119,7 @@ final class NativeGetFormControlConverter implements ElementConverter
             return $this->createBlock->createBlock('core/button', array_merge($this->styleResolver->presentationAttributes($element), array(
                 'tagName' => 'button',
                 'type' => $type,
-                'text' => SourceDom::innerHtml($element),
+                'text' => trim(PassiveInlineHtml::content($element)),
             )), array(), $element);
         }
         return null;

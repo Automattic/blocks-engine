@@ -27,6 +27,15 @@ foreach ( array(
         ++$failures;
     }
 }
+$copy = str_repeat('Subscription preferences ', 24);
+$label = $copy . 'and updates. ' . $copy . 'and updates';
+$html = '<form method="post"><label for="email">' . $label . '</label><input id="email" name="email" type="email"><input type="submit" value="Send"></form>';
+$result = (new HtmlTransformer())->transform($html)->toArray();
+$fallback = current(array_filter($result['fallbacks'], static fn (array $finding): bool => 'html_form_fallback' === ($finding['diagnostic_code'] ?? null)));
+if (!is_array($fallback) || ($fallback['controls'][0]['label'] ?? null) !== $label) {
+    fwrite(STDERR, "Long form labels should keep their authored text.\n");
+    ++$failures;
+}
 if ( 0 < $failures ) {
     exit(1);
 }

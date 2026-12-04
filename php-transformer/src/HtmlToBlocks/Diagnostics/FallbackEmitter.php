@@ -664,7 +664,7 @@ final class FallbackEmitter
     public function recordRuntimeIsland(DOMElement $element, string $kind, string $reason, string $runtimeRequirement, array $metadata, RuntimeDomState $runtimeDom): void
     {
         $boundedHtml = SourceDom::boundedFallbackHtml($this->safeFallbackHtml($element));
-        $island = FallbackDiagnostic::withGenericFindingMetadata(array_filter(array_merge(array(
+        $island = ReportBounds::record(FallbackFindingNormalizer::normalize(array_filter(array_merge(array(
             'kind'                => $kind,
             'selector'            => SourceDom::runtimeIslandSelector($element),
             'tag'                 => strtolower($element->tagName),
@@ -681,7 +681,7 @@ final class FallbackEmitter
             'context'             => $this->sourceElementDescription->sourceContext($element),
             'required_assets'     => array(),
             'required_scripts'    => array(),
-        ), $metadata), static fn (mixed $value): bool => null !== $value && '' !== $value && array() !== $value));
+        ), $metadata), static fn (mixed $value): bool => null !== $value && '' !== $value && array() !== $value)));
 
         // Identical forms may share a styling selector and markup; their source
         // positions must stay distinct when runtime records are deduplicated.

@@ -550,6 +550,10 @@ $assert('.a{color:#00ff00;border-color:var(--wp--preset--color--contrast,#111111
 $assert('.a{font-size:var(--wp--preset--font-size--large,1.5rem)}' === $sheet('.a{font-size:1.5rem}'), 'a font size equal to a preset length binds');
 $assert('.a{font-size:24.4px}' === $sheet('.a{font-size:24.4px}'), 'a font size within tolerance but not equal stays, so no layout moves');
 $assert(':root{--brand:var(--wp--preset--color--' . $slug . ',#e11d48)}' === $sheet(':root{--brand:#e11d48}'), 'a custom property that is a token colour binds, so every utility reading it follows');
+foreach (array(17, 1200) as $depth) {
+    $gradient = '.a{background:' . str_repeat('linear-gradient(#111111,', $depth) . '#e11d48' . str_repeat(')', $depth) . '}';
+    $assert($gradient === $sheet($gradient), 'gradient binding preserves declarations beyond its depth or byte budget');
+}
 $sourceRead = $sheet(':root{--wp--preset--color--accent-2:#e11d48}.a{color:var(--wp--preset--color--accent-2)}');
 $assert(str_contains($sourceRead, '--be--source--preset--color--accent-2:var(--wp--preset--color--' . $slug . ',#e11d48)'), 'a source preset definition matching a token follows it under a source-owned name');
 $assert(str_contains($sourceRead, '.a{color:var(--wp--preset--color--' . $slug . ',var(--be--source--preset--color--accent-2))}'), 'a resolved source preset read binds to the generated token with a source-owned fallback');

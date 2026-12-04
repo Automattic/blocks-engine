@@ -486,7 +486,8 @@ final class StaticHtmlLinks
 
         if ( 'url' === $type ) {
             $this->context->linkState->increment('url_links');
-            $href = $this->sanitizeLinkUrl((string) ($link['url'] ?? ''));
+            $href = UrlSafety::sanitize((string) ($link['url'] ?? ''));
+            $href = '' === $href ? '#' : $href;
             $resolved = '#' !== $href;
         } elseif ( 'node' === $type ) {
             $this->context->linkState->increment('node_links');
@@ -712,30 +713,6 @@ final class StaticHtmlLinks
         }
 
         return $this->context->pageState->tocHrefByText[$text];
-    }
-
-    private function sanitizeLinkUrl(string $url): string
-    {
-        $url = trim($url);
-        if ( '' === $url ) {
-            return '#';
-        }
-
-        if ( str_starts_with($url, '#') || str_starts_with($url, '/') || str_starts_with($url, '?') ) {
-            return $url;
-        }
-
-        if ( 1 === preg_match('/^(https?:|mailto:|tel:)/i', $url) ) {
-            return $url;
-        }
-
-        // Reject unsafe or unsupported schemes (javascript:, data:, etc.).
-        if ( 1 === preg_match('#^[a-z][a-z0-9+.\-]*:#i', $url) ) {
-            return '#';
-        }
-
-        // Schemeless relative reference (e.g. about.html, ../contact/).
-        return $url;
     }
 
     private function linkHrefWithHash(string $href, string $anchorId): string
