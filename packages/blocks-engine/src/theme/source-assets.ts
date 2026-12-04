@@ -12,9 +12,10 @@
 // enqueue source JS in this slice. The reveal neutralizer exists because the
 // source reveal JS is absent.
 //
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { buildAdminBarAccommodationCss } from './admin-bar-accommodation.js';
+import { flatCssRules } from './flat-css-rules.js';
 import { buildRevealNeutralizerCss } from './reveal-neutralizer.js';
 import { themeAssetUrl } from './theme-asset-url.js';
 
@@ -294,6 +295,16 @@ export function collectSourceAssets(
   // resolve correctly (a bare `img/x.jpg` means assets/img/x.jpg in
   // assets/site.css but img/x.jpg in a root inline style).
   const cssParts: Array<{ css: string; baseDir: string }> = [];
+  let cssBytesRemaining = 16 * 1024 * 1024;
+  const carryCss = (css: string, baseDir: string): boolean => {
+    const bytes = Buffer.byteLength(css) + 2;
+    if (bytes > cssBytesRemaining) return false;
+    cssBytesRemaining -= bytes;
+    cssParts.push({ css, baseDir });
+    return true;
+  };
+  const carryCssFile = (path: string, baseDir: string): boolean =>
+    statSync(path).size + 2 <= cssBytesRemaining && carryCss(readFileSync(path, 'utf8'), baseDir);
   const jsParts: string[] = [];
 
   // Pass 1: linked assets in DOCUMENT order — the page's <link rel=stylesheet>
@@ -304,6 +315,7 @@ export function collectSourceAssets(
   const seenJs = new Set<string>();
   const seenInline = new Set<string>();
   const pageHtmls: Array<{ html: string; relPath: string }> = [];
+  let linkedCssCount = 0;
   for (const page of pages) {
     const html =
       page.html ||
@@ -318,8 +330,8 @@ export function collectSourceAssets(
       seenCss.add(rel);
       const absPath = join(dir, rel);
       if (existsSync(absPath)) {
-        cssFiles.push(rel);
-        cssParts.push({ css: readFileSync(absPath, 'utf8'), baseDir: posix.dirname(rel) });
+        linkedCssCount++;
+        if (carryCssFile(absPath, posix.dirname(rel))) cssFiles.push(rel);
       }
     }
     for (const m of html.matchAll(/<script[^>]+src=["']([^"']+)|<script[^>]+src=([^\s>]+)/gi)) {
@@ -347,7 +359,6 @@ export function collectSourceAssets(
   // Snapshot the LINKED counts before the loop — the gate must not trip on
   // fallback files added by this very loop (multiple unlinked files in the
   // no-linked case all collect, as before).
-  const linkedCssCount = cssFiles.length;
   const linkedJsCount = jsFiles.length;
   for (const name of readdirSync(dir).sort()) {
     if (name.endsWith('.css') && !seenCss.has(name)) {
@@ -356,8 +367,7 @@ export function collectSourceAssets(
         continue;
       }
       seenCss.add(name);
-      cssFiles.push(name);
-      cssParts.push({ css: readFileSync(join(dir, name), 'utf8'), baseDir: '.' });
+      if (carryCssFile(join(dir, name), '.')) cssFiles.push(name);
     } else if (name.endsWith('.js') && !seenJs.has(name)) {
       if (linkedJsCount > 0) {
         skippedUnlinked.push(name);
@@ -377,8 +387,7 @@ export function collectSourceAssets(
     for (const m of html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)) {
       const body = m[1].trim();
       if (body && !seenInline.has(body)) {
-        seenInline.add(body);
-        cssParts.push({ css: body, baseDir: posix.dirname(relPath) });
+        if (carryCss(body, posix.dirname(relPath))) seenInline.add(body);
       }
     }
   }
@@ -439,11 +448,11 @@ export function collectSourceAssets(
 
 export function buildNavigationAnchorCompatCss(sourceCss: string): string {
   const rules: string[] = [];
-  for (const match of sourceCss.matchAll(/([^{}@][^{}]*)\{([^{}]*)\}/g)) {
-    const body = match[2]?.trim();
+  for (const [prelude, declarations] of flatCssRules(sourceCss, true)) {
+    const body = declarations.trim();
     if (!body) continue;
 
-    const mappedSelectors = splitSelectorList(match[1] ?? '').flatMap(mapNavigationAnchorSelector);
+    const mappedSelectors = splitSelectorList(prelude).flatMap(mapNavigationAnchorSelector);
     if (mappedSelectors.length === 0) continue;
 
     rules.push(`${Array.from(new Set(mappedSelectors)).join(', ')} { ${body} }`);

@@ -90,13 +90,17 @@ $probeCss = '.probe{color:red}';
 $probeSheet = array( array( 'content' => $probeCss, 'source_path' => 'probe.css', 'source_hash' => hash('sha256', $probeCss) ) );
 $analyzeProbe = static fn(): array => (new CssRuleAnalyzer())->analyze($probeSheet, '', array( 'color' ), 2097152, 10, 10, 4);
 $analyzeProbe();
-for ( $i = 0; $i < 60; ++$i ) {
-    $copy = '.copy-' . $i . ':is(' . implode(',', array_map(static fn(int $arm): string => '.arm-' . $arm, range(1, 2000))) . '){color:red}';
+// Keep the selectors within the parser's size limit so the cache holds
+// the parsed arms, not just a short unsupported result for each stream.
+$arms = implode(',', array_map(static fn(int $arm): string => '.arm-' . $arm, range(1, 800)));
+$assert(CssSelectorMatcher::parse('.copy-0:is(' . $arms . ')')['supported'], 'eviction fixture must exercise parsed selector arms');
+for ( $i = 0; $i < 110; ++$i ) {
+    $copy = '.copy-' . $i . ':is(' . $arms . '){color:red}';
     (new CssRuleAnalyzer())->analyze(array( array( 'content' => $copy, 'source_path' => "copy-{$i}.css", 'source_hash' => hash('sha256', $copy) ) ), '', array( 'color' ), 2097152, 100, 100, 4);
 }
 $evictionStart = CssRuleAnalyzer::stylesheetWalks();
 $analyzeProbe();
-$assert(1 === CssRuleAnalyzer::stylesheetWalks() - $evictionStart, 'sixty streams of 2,000-arm selector lists evict an older stream instead of all staying cached');
+$assert(1 === CssRuleAnalyzer::stylesheetWalks() - $evictionStart, 'large parsed selector lists evict an older stream instead of all staying cached');
 
 $selectors = static fn(array $analysis): array => array_column($analysis['rules'], 'selector');
 $limited = (new CssRuleAnalyzer())->analyze($sheet, '', array( 'color' ), 100000, 2, 10, 4, $keepAll, 10);

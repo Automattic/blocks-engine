@@ -673,7 +673,8 @@ final class RouteStateProjector
         if (count($documents) < 2) return $files;
         $changed = array();
         $elements = array();
-        $stylesheets = null;
+        $restingRules = null;
+        $rulesByClass = array();
         foreach (array_keys($documents) as $index) {
             $document = HtmlSerialization::parseFragment($files[$index]['content']);
             $documents[$index] = $document;
@@ -706,17 +707,35 @@ final class RouteStateProjector
                 if (1 !== count($rows)) continue 2;
                 $nodes[$index] = $rows[0];
             }
-            $sets = array_map(static fn(DOMElement $node): array => self::classes($node), $nodes);
-            $varying = array_values(array_diff(array_unique(array_merge(...array_values($sets))), array_intersect(...array_values($sets))));
-            if (array() === $varying) continue;
-            $stylesheets ??= self::stylesheets($files);
-            foreach ($varying as $token) {
+            $sets = array_map(static fn(DOMElement $node): array => array_fill_keys(self::classes($node), true), $nodes);
+            $union = array();
+            $common = reset($sets);
+            foreach ($sets as $set) {
+                $union += $set;
+                $common = array_intersect_key($common, $set);
+            }
+            $varying = array_diff_key($union, $common);
+            if (array() === $varying || count($varying) > 64) continue;
+            if (null === $restingRules) {
+                $restingRules = array();
+                foreach (self::stylesheets($files) as $css) {
+                    foreach (self::styleRules($css) as $rule) {
+                        $restingRules[] = $rule;
+                        if (preg_match_all('/\.([A-Za-z0-9_\x{80}-\x{10FFFF}-]+)/u', $rule['prelude'], $classes)) {
+                            foreach (array_unique($classes[1]) as $class) $rulesByClass[$class][] = $rule;
+                        }
+                    }
+                }
+            }
+            foreach (array_keys($varying) as $class) {
+                $token = (string) $class;
+                if (!isset($rulesByClass[$token])) continue;
                 foreach ($nodes as $index => $node) {
-                    if (in_array($token, $sets[$index], true) && !self::restsWithoutClass($token, $sets[$index], $stylesheets, $node)) continue 2;
+                    if (isset($sets[$index][$token]) && !self::restsWithoutClass($token, $sets[$index], $rulesByClass[$token], $restingRules, $node)) continue 2;
                 }
                 foreach ($nodes as $index => $node) {
-                    if (!in_array($token, $sets[$index], true)) continue;
-                    $sets[$index] = array_values(array_diff($sets[$index], array($token)));
+                    if (!isset($sets[$index][$token])) continue;
+                    unset($sets[$index][$token]);
                     // Only the token leaves; the rest keep their spelling (a builder may repeat one).
                     $kept = array_values(array_filter(SourceDom::tokens($node->getAttribute('class')), static fn(string $class): bool => $class !== $token));
                     if (array() === $kept) $node->removeAttribute('class');
@@ -848,7 +867,7 @@ final class RouteStateProjector
                 foreach (self::classes($element) as $class) $worn[$class] = true;
             }
         }
-        $sheetRules = array(); $namedHere = array(); $classRules = array();
+        $sheetRules = array(); $namedHere = array(); $classRules = array(); $overLimit = array();
         foreach (array_keys($documents) as $index) {
             // Each class's rules in this document's own sheets, in order.
             $rules = array(); $unaliasable = array();
@@ -856,19 +875,32 @@ final class RouteStateProjector
                 // A sheet reads the same in every document holding it.
                 if (!isset($sheetRules[$sheet])) {
                     $sheetRules[$sheet] = array(array(), array());
-                    $transformer->visitStyleRules(CssSyntaxScanner::withoutComments((string) $files[$sheet]['content']), static function (string $prelude, string $body, array $ancestors) use (&$sheetRules, $sheet, $classPattern, $named, $worn): void {
+                    $transformer->visitStyleRules(CssSyntaxScanner::withoutComments((string) $files[$sheet]['content']), static function (string $prelude, string $body, array $ancestors) use (&$sheetRules, &$overLimit, $sheet, $classPattern, $named, $worn): void {
                         foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
                             if (!preg_match_all($classPattern, $selector, $classes)) continue;
-                            foreach (array_unique($classes[1]) as $class) {
-                                $tokenized = CssSelectorTokenizer::tokenize(trim($selector));
-                                $alone = $tokenized['supported'];
-                                foreach ($tokenized['compounds'] ?? array() as $compound) {
-                                    if (preg_match($named($class), $compound) && (str_contains($compound, '(') || preg_match_all($classPattern, $compound) > 1)) $alone = false;
-                                }
-                                if (!$alone) { $sheetRules[$sheet][1][$class] = true; continue; }
+                            $names = array_unique($classes[1]);
+                            if (strlen($selector) > 4096 || count($classes[1]) > 32) {
+                                $overLimit += array_fill_keys($names, true);
+                                continue;
+                            }
+                            $tokenized = CssSelectorTokenizer::tokenize(trim($selector));
+                            if (!$tokenized['supported']) {
+                                $sheetRules[$sheet][1] += array_fill_keys($names, true);
+                                continue;
+                            }
+                            $blocked = array();
+                            foreach ($tokenized['compounds'] as $compound) {
+                                $count = preg_match_all($classPattern, $compound, $compoundClasses);
+                                if ($count > 1 || str_contains($compound, '(')) $blocked += array_fill_keys($compoundClasses[1], true);
+                            }
+                            $reading = self::selectorReading($selector);
+                            $context = implode("\0", $ancestors);
+                            $declarations = RenderEquivalentMarkup::canonicalStyle($body);
+                            foreach ($names as $class) {
+                                if (isset($blocked[$class])) { $sheetRules[$sheet][1][$class] = true; continue; }
                                 // Copies keep each route's own scope, so the slot only lets equal rules meet.
-                                $read = preg_replace_callback($classPattern, static fn(array $other): string => isset($worn[$other[1]]) ? $other[0] : ".\x02", (string) preg_replace($named($class), ".\x01", self::selectorReading($selector)));
-                                $sheetRules[$sheet][0][$class][] = array(implode("\0", $ancestors), $read, RenderEquivalentMarkup::canonicalStyle($body), trim($selector));
+                                $read = preg_replace_callback($classPattern, static fn(array $other): string => isset($worn[$other[1]]) ? $other[0] : ".\x02", (string) preg_replace($named($class), ".\x01", $reading));
+                                $sheetRules[$sheet][0][$class][] = array($context, $read, $declarations, trim($selector));
                             }
                         }
                     });
@@ -883,6 +915,12 @@ final class RouteStateProjector
                 $classRules[$index][$class] = $meaning;
                 $meanings[$index][$class] = self::classMeaning(self::ruleReadings($meaning));
             }
+        }
+        // A class named in an oversized selector is not safe to rewrite in
+        // any route, even if shorter rules elsewhere also name it.
+        foreach ($classRules as $index => $rules) {
+            $classRules[$index] = array_diff_key($rules, $overLimit);
+            $meanings[$index] = array_diff_key($meanings[$index], $overLimit);
         }
         // A rule that selects nothing in a document says nothing there about
         // what its class means. Copies of one panel carry different dead
@@ -1032,18 +1070,18 @@ final class RouteStateProjector
      * root's `box-shadow:none`) that no other rule or inline style gives the
      * element, so the element computes that value with or without it.
      *
-     * @param list<string> $classes
-     * @param list<string> $stylesheets
+     * @param array<string, true> $classes
+     * @param list<array{prelude:string,body:?string}> $namedRules
+     * @param list<array{prelude:string,body:?string}> $rules
      */
-    private static function restsWithoutClass(string $token, array $classes, array $stylesheets, ?DOMElement $element = null): bool
+    private static function restsWithoutClass(string $token, array $classes, array $namedRules, array $rules, DOMElement $element): bool
     {
         $resets = array();
         $pattern = '/\.' . preg_quote($token, '/') . '(?![A-Za-z0-9_\x{80}-\x{10FFFF}-])/u';
         $named = false;
-        foreach ($stylesheets as $css) {
-            if (!str_contains($css, $token)) continue;
-            foreach (self::styleRules($css) as $rule) {
+        foreach ($namedRules as $rule) {
                 if (!preg_match($pattern, $rule['prelude'])) continue;
+                if (strlen($rule['prelude']) > 8192) return false;
                 $named = true;
                 if (null === $rule['body']) return false;
                 $selectors = CssStylesheetTransformer::splitSelectorList($rule['prelude']);
@@ -1059,18 +1097,17 @@ final class RouteStateProjector
                         // A functional pseudo-class can match without the classes it names.
                         if (str_contains($compound, '(')) return false;
                         preg_match_all('/\.(-?[A-Za-z_\x{80}-\x{10FFFF}][A-Za-z0-9_\x{80}-\x{10FFFF}-]*)/u', $compound, $required);
-                        if (array() !== array_diff($required[1], $classes, array($token))) $unmatched = true;
+                        if (array() !== array_diff_key(array_fill_keys($required[1], true), $classes)) $unmatched = true;
                     }
                     if ($unmatched) continue;
                     $timingOnly ??= self::setsOnlyTransitionTiming($rule['body']);
                     if ($timingOnly) continue;
-                    $initial = null === $element ? null : self::initialValueProperties($rule['body']);
+                    $initial = self::initialValueProperties($rule['body']);
                     if (null === $initial) return false;
                     $resets += $initial;
                 }
-            }
         }
-        return $named && (array() === $resets || self::onlyResetsState($token, array_keys($resets), $stylesheets, $element));
+        return $named && (array() === $resets || self::onlyResetsState($token, array_keys($resets), $rules, $element));
     }
 
     /**
@@ -1138,23 +1175,20 @@ final class RouteStateProjector
      * matches it. A selector the matcher cannot read may match, so it counts.
      *
      * @param list<string> $properties
-     * @param list<string> $stylesheets
+     * @param list<array{prelude:string,body:?string}> $rules
      */
-    private static function onlyResetsState(string $token, array $properties, array $stylesheets, ?DOMElement $element): bool
+    private static function onlyResetsState(string $token, array $properties, array $rules, DOMElement $element): bool
     {
-        if (null === $element) return false;
         $property = '/(?<![A-Za-z0-9-])(?:' . implode('|', array_map(static fn(string $name): string => preg_quote($name, '/'), $properties)) . ')\s*:/i';
         if (preg_match($property, $element->getAttribute('style'))) return false;
         $named = '/\.' . preg_quote($token, '/') . '(?![A-Za-z0-9_\x{80}-\x{10FFFF}-])/u';
-        foreach ($stylesheets as $css) {
-            if (!preg_match($property, $css)) continue;
-            foreach (self::styleRules($css) as $rule) {
-                if (null === $rule['body'] || !preg_match($property, $rule['body']) || preg_match($named, $rule['prelude'])) continue;
-                foreach (CssStylesheetTransformer::splitSelectorList($rule['prelude']) ?? array($rule['prelude']) as $selector) {
-                    if (!self::subjectCanMatch(trim($selector), $element)) continue;
-                    $parsed = CssSelectorMatcher::parse(trim($selector));
-                    if (!($parsed['supported'] ?? false) || array() !== CssSelectorMatcher::filterMatching(array($element), $parsed, true)) return false;
-                }
+        foreach ($rules as $rule) {
+            if (null === $rule['body'] || !preg_match($property, $rule['body']) || preg_match($named, $rule['prelude'])) continue;
+            if (strlen($rule['prelude']) > 8192) return false;
+            foreach (CssStylesheetTransformer::splitSelectorList($rule['prelude']) ?? array($rule['prelude']) as $selector) {
+                if (!self::subjectCanMatch(trim($selector), $element)) continue;
+                $matched = CssSelectorMatcher::matches($element, CssSelectorMatcher::parse(trim($selector)), true);
+                if (!$matched['supported'] || $matched['matches']) return false;
             }
         }
         return true;
@@ -1381,8 +1415,25 @@ final class RouteStateProjector
             $value = 1 === preg_match('/^-?[A-Za-z_][A-Za-z0-9_-]*$/', $value) ? $value : '"' . addcslashes($value, '"\\') . '"';
             return '[' . $match[1] . $match[2] . $value . (isset($match[6]) ? ' ' . strtolower(trim($match[6])) : '') . ']';
         }, trim($selector));
-        $selector = (string) preg_replace('/\s*([>+~])\s*(?![^\[]*\])/', '$1', $selector);
-        return (string) preg_replace('/\s+/', ' ', $selector);
+        $state = CssSyntaxScanner::state();
+        $reading = '';
+        $space = '';
+        for ($offset = 0, $length = strlen($selector); $offset < $length;) {
+            $combinator = 0 === $state['brackets'] && '' === $state['quote'] && str_contains('>+~', $selector[$offset]);
+            $next = CssSyntaxScanner::consume($selector, $offset, $state) ?? ($offset + 1);
+            if ($combinator) {
+                $reading .= $selector[$offset];
+                $space = '';
+                $next += strspn($selector, " \t\r\n\v\f", $next);
+            } elseif ($next === $offset + 1 && str_contains(" \t\r\n\v\f", $selector[$offset])) {
+                $space = ' ';
+            } else {
+                $reading .= $space . substr($selector, $offset, $next - $offset);
+                $space = '';
+            }
+            $offset = $next;
+        }
+        return (string) preg_replace('/\s+/', ' ', $reading . $space);
     }
 
     /**

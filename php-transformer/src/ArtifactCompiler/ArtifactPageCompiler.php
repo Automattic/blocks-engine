@@ -221,7 +221,7 @@ final class ArtifactPageCompiler
             'step_timings'      => $result->metrics['step_timings'] ?? array(),
             'blocks'            => $result->blocks,
             'serialized_blocks' => $result->serializedBlocks,
-            'diagnostics'       => $result->diagnostics,
+            'diagnostics'       => array_merge($result->diagnostics, $this->stylesheets->takeImportDiagnostics()),
             'fallbacks'         => $result->fallbacks,
             'core_html_fallback_evidence' => $blockCompilationOutput->coreHtmlFallbackEvidence,
             'runtime_block_paths' => $blockCompilationOutput->runtimeBlockPaths,
