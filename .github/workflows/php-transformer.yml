@@ -2,6 +2,11 @@ name: PHP Transformer
 
 on:
   workflow_dispatch:
+    inputs:
+      opcache-file-cache:
+        description: Share an opcache file cache across package test processes (turn off to compare shard wall times)
+        type: boolean
+        default: true
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
     paths:
@@ -21,8 +26,8 @@ on:
       - "fixtures/websites/**"
 
 jobs:
-  validate:
-    name: Composer validate and test (PHP ${{ matrix.php-version }})
+  lint:
+    name: Composer validate and lint (PHP ${{ matrix.php-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -53,12 +58,52 @@ jobs:
       - name: Verify library lint correctness and rejection contract
         run: composer lint && composer test:lint
 
-      - name: Run package tests
-        run: composer test
-
       - name: Run repository acceptance matrix contract
         working-directory: .
         run: php tests/contract/production-acceptance-matrix.php
+
+  test:
+    # Each shard runs one deterministic, duration-balanced quarter of
+    # tests/run.php (balanced by tests/durations.json); together the shards run
+    # every unit and contract test on every PHP version.
+    name: Package tests (PHP ${{ matrix.php-version }}, shard ${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ["8.3", "8.4", "8.5"]
+        shard: [1, 2, 3, 4]
+
+    defaults:
+      run:
+        working-directory: php-transformer
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240  # 2.37.2
+        with:
+          php-version: ${{ matrix.php-version }}
+          coverage: none
+          tools: composer:v2
+
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      # The shared opcache file cache lowers shard wall and CPU time; see
+      # BLOCKS_ENGINE_TEST_OPCACHE in tests/run.php. Pull requests and pushes keep it on.
+      - name: Run package test shard
+        env:
+          BLOCKS_ENGINE_TEST_OPCACHE: ${{ (github.event_name == 'workflow_dispatch' && !inputs.opcache-file-cache) && '0' || '1' }}
+        run: php tests/run.php --shard=${{ matrix.shard }}/4
+
+      # The rest of `composer test`, once per PHP version. The two extra
+      # test:scripts files are tests/contract scripts, so a shard already runs them.
+      - name: Run parity fixtures and packaging proofs
+        if: matrix.shard == 1
+        run: composer test:parity && composer test:packaging
 
   topology:
     name: Source topology baseline (shard ${{ matrix.shard }}/4)
