@@ -2,7 +2,7 @@
 // whether the source panel was a modal or a dropdown; a dropdown opens without
 // making the page inert, its source trigger toggles it, Escape closes it and
 // returns focus, and it gets no generated Close control. Modals are unchanged.
-// Run `php tests/unit/captured-dialog-dropdown-panel.php` first for fixtures.
+// Run `php tests/unit/captured-dialog-panels.php` first for fixtures.
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';

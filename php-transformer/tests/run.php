@@ -5,7 +5,9 @@
  * Each script is its own process and signals failure with a nonzero exit
  * code. Files ending in `-fixture.php` are builders that tests require, not
  * tests, and are skipped. Files ending in `-scaling.php` compare their own
- * timings, so they run one at a time after the parallel batch.
+ * timings, so they run one at a time after the parallel batch. The parallel
+ * batch starts unmeasured tests first, then the longest measured tests, using
+ * timings saved in the system temp directory for this checkout.
  *
  * Usage: php tests/run.php [--jobs=N] [dir ...]
  * Defaults: tests/contract tests/unit. The job count is `--jobs`, else
@@ -23,8 +25,10 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/Support/TestJobBudget.php';
+require_once __DIR__ . '/Support/TestSchedule.php';
 
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\TestJobBudget;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\TestSchedule;
 
 $root = dirname(__DIR__);
 $jobs = 0;
@@ -51,6 +55,7 @@ foreach ( $dirs as $dir ) {
 sort($tests);
 $php = child_php_command($root);
 $scaling = array_values(array_filter($tests, static fn (string $test): bool => str_ends_with($test, '-scaling.php')));
+$parallel = TestSchedule::order(array_values(array_diff($tests, $scaling)), TestSchedule::load($root));
 
 /**
  * The PHP command each test runs under: this binary plus a shared opcache file
@@ -153,10 +158,11 @@ function run_tests(array $tests, int $jobs, string $root, array $php): array
 }
 
 $started = microtime(true);
-[$durations, $failures] = run_tests(array_values(array_diff($tests, $scaling)), $jobs, $root, $php);
+[$durations, $failures] = run_tests($parallel, $jobs, $root, $php);
 [$scalingDurations, $scalingFailures] = run_tests($scaling, 1, $root, $php);
 $durations += $scalingDurations;
 $failures += $scalingFailures;
+TestSchedule::save($root, $durations);
 
 arsort($durations);
 echo "Slowest:\n";

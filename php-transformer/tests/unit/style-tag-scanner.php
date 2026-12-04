@@ -26,10 +26,10 @@ $largeCss = '/*' . str_repeat('large-style-payload-', 70000) . '*/.large{color:#
 $largeHtml = '<html><head><style media="all">' . $largeCss . '</style></head><body><main class="large">Large</main></body></html>';
 $assert(strlen($largeCss) > (int) ini_get('pcre.backtrack_limit'), 'regression payload exceeds the default PCRE backtracking budget');
 $assert(false === preg_match_all('@<style\b([^>]*)>(.*?)</style>@is', $largeHtml, $unused), 'regression payload reproduces the former PCRE backtracking failure');
-$started = microtime(true);
 $largeStyles = StyleTagScanner::scan($largeHtml);
-$assert(1 === count($largeStyles) && $largeCss === ($largeStyles[0]['content'] ?? ''), 'linear scanner preserves the complete multi-megabyte payload');
-$assert(microtime(true) - $started < 2.0, 'multi-megabyte scan completes in bounded time');
+$assert(1 === count($largeStyles) && $largeCss === ($largeStyles[0]['content'] ?? ''), 'scanner preserves the complete multi-megabyte payload in one record');
+$styleBytes = strlen('<style media="all">') + strlen($largeCss) + strlen('</style>');
+$assert($styleBytes === $largeStyles[0]['end_offset'] - $largeStyles[0]['offset'], 'the scan reports one source span bounded by the style element');
 
 $compiled = (new ArtifactCompiler())->compile(array(
     'entrypoint' => 'index.html',

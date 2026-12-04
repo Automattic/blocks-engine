@@ -27,19 +27,10 @@ $report = array('schema' => CaptureEvidence::CAPTURED_INTERACTIONS_SCHEMA, 'page
 $files[] = array('path' => 'interaction-states.json', 'content' => json_encode($report));
 
 $count = new ReflectionProperty(CapturedComponentStates::class, 'resolutions');
-if (!getenv('BE_SHARED_CACHE_BENCHMARK')) {
-    $assert(array() === CapturedInteractionReport::diagnostics($files), 'valid report has no reader diagnostics');
-    $assert(0 === $count->getValue(), 'cold diagnostics do not resolve shared evidence');
-}
+$assert(array() === CapturedInteractionReport::diagnostics($files), 'valid report has no reader diagnostics');
+$assert(0 === $count->getValue(), 'cold diagnostics do not resolve shared evidence');
 
-// A fresh process can benchmark exactly this fixture against either reader implementation.
-$started = hrtime(true);
 (new ArtifactCompiler())->prepareShared(array('entrypoint' => 'page-1.html', 'files' => $files));
-$elapsed = (hrtime(true) - $started) / 1000000;
-if (getenv('BE_SHARED_CACHE_BENCHMARK')) {
-    echo sprintf("prepareShared: %.3f ms\n", $elapsed);
-    return;
-}
 
 $assert(1 === $count->getValue(), 'prepareShared resolves identical shared-evidence inputs only once');
 $first = CapturedInteractionReport::read($files);

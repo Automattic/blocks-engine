@@ -137,7 +137,7 @@ final class ListingQueryLoops
             // A page can list the same posts again (a "most recent" scroller
             // beside the main list); each further list becomes its own loop.
             for ($next = $replaced; null !== $next && null === $sectionRoute;) {
-                $next = $this->replaceMarkup($next, $posts, $fields, isset($postsByArchive[$page['source_path']]), null, $foldedListingRoutes[$page['source_path']] ?? array(), $consumedMenus);
+                $next = $this->replaceMarkup($next, $posts, $fields, isset($postsByArchive[$page['source_path']]), null, $foldedListingRoutes[$page['source_path']] ?? array(), $consumedMenus, true);
                 if (null !== $next && $next !== $replaced) $replaced = $next; else break;
             }
             if (null === $replaced || $replaced === $page['canonical_block_markup']) {
@@ -316,10 +316,12 @@ final class ListingQueryLoops
     }
 
     /** @param array<int,array<string,mixed>> $posts */
-    private function replaceMarkup(string $markup, array $posts, array &$fields = array(), bool $inheritQuery = false, ?string $sectionSlug = null, array $foldedRoutes = array(), array &$consumedMenus = array()): ?string
+    private function replaceMarkup(string $markup, array $posts, array &$fields = array(), bool $inheritQuery = false, ?string $sectionSlug = null, array $foldedRoutes = array(), array &$consumedMenus = array(), bool $furtherList = false): ?string
     {
         $documentIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup);
-        $cards = $this->cardRanges($documentIndex, $posts, $inheritQuery ? 1 : 2);
+        // A further list repeats several of the listed posts; one remaining
+        // post link (a sidebar archive entry) is not a list.
+        $cards = $this->cardRanges($documentIndex, $posts, $inheritQuery && !$furtherList ? 1 : 2);
         if (null === $cards) {
             return $this->replaceArchives($markup, $posts);
         }
@@ -425,10 +427,16 @@ final class ListingQueryLoops
             // listed post nothing else bounds the card, so a range holding a
             // menu (the archive's own category menu) is not the card either.
             if (preg_match('/<main\b|<!-- wp:search\b/i', $slice) || (1 === count($routes) && str_contains($slice, '<!-- wp:navigation'))) continue;
+            $anchors = $this->anchors($slice);
+            // Nor is a range that links to the site's home page: a status
+            // bar's "show all posts", a pager's home link or a breadcrumb sits
+            // beside the card. A page without <main> has no other bound, and
+            // that range would carry the sidebar beside it too.
+            if (1 === count($routes) && array() !== array_filter($anchors, fn(array $anchor): bool => $this->linksHome($anchor['href']))) continue;
             // A materialized query loop, and everything in it, is not a card
             // of a further listing.
             if (str_contains($slice, '<!-- wp:query ') || array_filter($queryRanges, static fn(array $query): bool => $range['offset'] >= $query['offset'] && $range['offset'] < $query['offset'] + $query['length'])) continue;
-            $rangeAnchors[$index] = $this->anchors($slice);
+            $rangeAnchors[$index] = $anchors;
         }
         // A range is a card for a route when every anchor that addresses any
         // listed route addresses that route. Resolve each anchor to the routes
@@ -516,17 +524,29 @@ final class ListingQueryLoops
                 $fields[$card['post']['source_path']][$key] = null === $row ? '' : ListingFieldProjection::content($row['paragraphs']);
             }
         }
-        $literalFields = $this->literalFields($markup, $templateCards, $fields);
-        if (null === $literalFields) return null;
+        $bodySlots = array();
+        foreach ($templateCards as $card) {
+            $cardIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex(substr($markup, $card['offset'], $card['length']));
+            $bodySlots[$card['offset']] = $this->postBodyRanges($cardIndex, $card['post'], $card['route']);
+        }
+        $literalFields = $this->literalFields($markup, $templateCards, $fields, $bodySlots);
+        if (null === $literalFields) return $this->fullArticleTemplate($documentIndex, $cards);
         $boundGroups += $literalFields;
         $sharedText = null;
         foreach ($cards as $card) {
             $texts = array();
             $cardMarkup = substr($markup, $card['offset'], $card['length']);
             $cardIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($cardMarkup);
+            // A card's rendering of its own post body is never chrome shared
+            // by the cards, even when one card is all the evidence there is.
+            $bodies = $bodySlots[$card['offset']];
+            $bodyEnd = -1;
             foreach ($cardIndex->ranges() as $leaf) {
+                if (isset($bodies[$leaf['offset']])) $bodyEnd = max($bodyEnd, $leaf['offset'] + $leaf['length']);
                 if (array() !== $cardIndex->children($leaf)) continue;
-                $texts[self::leafIdentity(substr($cardMarkup, $leaf['offset'], $leaf['length']))] = true;
+                $slice = substr($cardMarkup, $leaf['offset'], $leaf['length']);
+                if ($leaf['offset'] < $bodyEnd && '' !== ListingExcerptProjection::text($slice)) continue;
+                $texts[self::leafIdentity($slice)] = true;
             }
             $sharedText = null === $sharedText ? $texts : array_intersect_key($sharedText, $texts);
         }
@@ -542,9 +562,11 @@ final class ListingQueryLoops
             $this->authoredExcerpts += $authored;
         }
         $compact = !array_filter($cards, fn(array $card): bool => !$this->isExcerptCard($markup, $card, $sharedText ?? array()));
-        $transformed = $this->transformRange($documentIndex, new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($first['post']['canonical_block_markup']), $first, $first['post'], $first['route'], $compact ? ListingExcerptProjection::length($cards) : 0, $boundGroups, false, $sharedText ?? array());
+        $bodyOffsets = array();
+        foreach ($bodySlots[$first['offset']] as $offset => $slot) $bodyOffsets[$first['offset'] + $offset] = $slot;
+        $transformed = $this->transformRange($documentIndex, new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($first['post']['canonical_block_markup']), $first, $first['post'], $first['route'], $compact ? ListingExcerptProjection::length($cards) : 0, $boundGroups, false, $sharedText ?? array(), $bodyOffsets);
         if (null === $transformed || !$transformed['title'] || '' === $transformed['markup']) {
-            return null;
+            return $this->fullArticleTemplate($documentIndex, $cards);
         }
         $template = UnreferencedEngineClasses::without($transformed['markup'], self::perCardPlacement($markup, $cards));
         // An id that some card lacks names the template card's own instance
@@ -565,22 +587,66 @@ final class ListingQueryLoops
     }
 
     /**
+     * When Blogger's dated article rows differ in footer or widget shape,
+     * fall back to the proven article slots rather than repeat one post's
+     * labels, admin controls, or ad placeholders.
+     *
+     * @param list<array{offset:int,length:int,route:string,post:array<string,mixed>}> $cards
+     */
+    private function fullArticleTemplate(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $cards): ?string
+    {
+        $template = null;
+        foreach ($cards as $card) {
+            $markup = substr($index->markup, $card['offset'], $card['length']);
+            $cardIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup);
+            $classes = self::blockClasses($markup);
+            if (!in_array('date-outer', $classes, true)) return null;
+            if (!str_contains($markup, 'date-posts')) return null;
+            $body = self::articleBody($cardIndex);
+            if (null === $body || !isset($this->postBodyRanges($cardIndex, $card['post'], $card['route'])[$body['offset']])) return null;
+            $postIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($card['post']['canonical_block_markup']);
+            $title = null;
+            $date = null;
+            foreach ($cardIndex->ranges() as $range) {
+                if ($range['offset'] >= $body['offset']) break;
+                if (array() !== $cardIndex->children($range)) continue;
+                $slice = substr($markup, $range['offset'], $range['length']);
+                $classes = self::blockClasses($slice);
+                if (in_array('entry-title', $classes, true) && 'title' === $this->classifyCardBlock($slice, $card['post'], $card['route'], $postIndex)) $title = PostBlocks::title($slice);
+                if (in_array('date-header', $classes, true) && 'date' === $this->classifyCardBlock($slice, $card['post'], $card['route'], $postIndex)) $date = PostBlocks::date($slice);
+            }
+            if (null === $title || null === $date) return null;
+            $template ??= $date . $title . '<!-- wp:post-content /-->';
+        }
+        return $template;
+    }
+
+    /** @return list<string> */
+    private static function blockClasses(string $slice): array
+    {
+        return preg_split('/\s+/', trim((string) (PostBlocks::sourceAttributes($slice)['className'] ?? ''))) ?: array();
+    }
+
+    /**
      * Bind short, plain paragraph literals only at corresponding structural slots.
      * Empty labels are values too; they must not freeze the first card's label.
      *
      * @param list<array<string,mixed>> $cards
      * @param array<string,array<string,string>> $fields
+     * @param array<int,array<int,true>> $bodySlots Body offsets by card offset.
      * @return array<int,string>|null Null when rows cannot be safely aligned.
      */
-    private function literalFields(string $markup, array $cards, array &$fields): ?array
+    private function literalFields(string $markup, array $cards, array &$fields, array $bodySlots): ?array
     {
         $rows = array();
         $trees = array();
+        $slotted = array();
         foreach ($cards as $card) {
             $row = array();
             $slice = substr($markup, $card['offset'], $card['length']);
             $sliceIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($slice);
-            $postBodies = $this->postBodyRanges($sliceIndex, $card['post'], $card['route']);
+            $postBodies = $bodySlots[$card['offset']];
+            $slotted[] = array() !== $postBodies;
             foreach ($sliceIndex->ranges() as $range) {
                 // The card's rendering of its own post body is one opaque
                 // post-content slot: bodies of different posts never share a
@@ -674,8 +740,10 @@ final class ListingQueryLoops
                     continue 2;
                 }
                 // Do not turn an actual article paragraph into listing metadata.
-                // A metadata line may repeat the post's metadata row as a whole.
-                foreach ($postIndex->ranges() as $bodyRange) {
+                // When the article is already slotted, matching text outside
+                // it can be chrome, even if the post document repeats that line.
+                foreach ($slotted[$cardIndex] ? array() : $postIndex->ranges() as $bodyRange) {
+                    // A metadata line may repeat the post's metadata row as a whole.
                     if ($metadataLine && array() !== $postIndex->children($bodyRange)) continue;
                     $body = substr($postIndex->markup, $bodyRange['offset'], $bodyRange['length']);
                     if ('' !== $text && $text === ListingExcerptProjection::text($body)) {
@@ -701,8 +769,8 @@ final class ListingQueryLoops
 
     /**
      * The outermost card containers that render only the card's own post body:
-     * every leaf in them is a leaf of the post's article (the evidence
-     * classifyCardBlock() uses for 'body'), and at least one carries text.
+     * their article payload matches the post's own, or every leaf is proven
+     * to be an article leaf by classifyCardBlock() and at least one has text.
      * transformRange() renders such a container as core/post-content.
      *
      * @param array<string,mixed> $post
@@ -711,6 +779,14 @@ final class ListingQueryLoops
     private function postBodyRanges(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $cardIndex, array $post, string $route): array
     {
         $postIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex((string) ($post['canonical_block_markup'] ?? ''));
+        // A matching article boundary owns the entire payload, including
+        // prose that resembles card metadata and empty layout blocks.
+        $cardBody = self::articleBody($cardIndex);
+        if (null !== $cardBody && 0 !== $cardBody['offset']) {
+            $postBody = self::articleBody($postIndex);
+            $payload = self::articlePayload($cardIndex, $cardBody);
+            if (array() !== $payload && $payload === self::articlePayload($postIndex, $postBody)) return array($cardBody['offset'] => true);
+        }
         $articleLeaves = array();
         foreach ($postIndex->ranges() as $range) {
             if (array() !== $postIndex->children($range)) continue;
@@ -852,10 +928,12 @@ final class ListingQueryLoops
      * @param array{offset:int,length:int} $range
      * @param array<string,mixed> $post
      * @param array<string,true> $sharedText
+     * @param array<int,true> $bodyOffsets Proven body offsets in the document index.
      * @return array{markup:string,title:bool,content:bool}|null
      */
-    private function transformRange(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $postIndex, array $range, array $post, string $route, int $excerptLength = 0, array $boundGroups = array(), bool $linkedContainer = false, array $sharedText = array()): ?array
+    private function transformRange(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $postIndex, array $range, array $post, string $route, int $excerptLength = 0, array $boundGroups = array(), bool $linkedContainer = false, array $sharedText = array(), array $bodyOffsets = array()): ?array
     {
+        if (isset($bodyOffsets[$range['offset']])) return array('markup' => '<!-- wp:post-content /-->', 'title' => false, 'content' => true);
         $markup = $index->markup;
         $slice = substr($markup, $range['offset'], $range['length']);
         if (isset($boundGroups[$range['offset']])) return array('markup' => $boundGroups[$range['offset']], 'title' => false, 'content' => false);
@@ -937,7 +1015,7 @@ final class ListingQueryLoops
         $emittedContent = false;
         $replacements = array();
         foreach ($children as $child) {
-            $transformed = $this->transformRange($index, $postIndex, $child, $post, $route, $excerptLength, $boundGroups, $linkedContainer, $sharedText);
+            $transformed = $this->transformRange($index, $postIndex, $child, $post, $route, $excerptLength, $boundGroups, $linkedContainer, $sharedText, $bodyOffsets);
             if (null === $transformed) return null;
             $foundTitle = $foundTitle || $transformed['title'];
             if ($transformed['content'] && $emittedContent) {
@@ -1194,6 +1272,9 @@ final class ListingQueryLoops
         if ('' === $text && array() !== $anchors && !array_filter($anchors, static fn(array $anchor): bool => !self::hrefMatchesRoute($anchor['href'], $route))) {
             return 'skip';
         }
+        // An empty named target (a `<a name>` bookmark carrying the post's
+        // own id) renders nothing, and its id belongs to one post only.
+        if ('' === $text && self::isBookmarkTarget($slice)) return 'skip';
         // A separator class marks a divider only while it renders no words;
         // Blogger also names authored text wrappers "separator".
         if ('' === $text || in_array($name, array('separator', 'spacer'), true) || (preg_match('/\bseparator\b/', (string) (PostBlocks::sourceAttributes($slice)['className'] ?? '')) && !preg_match('/[\p{L}\p{N}]/u', $text))) {
@@ -1215,6 +1296,70 @@ final class ListingQueryLoops
         // authored summary. Summary cards must never infer body ownership from
         // an otherwise unrecognized text leaf.
         return ListingExcerptProjection::matches($slice, $post) || ('paragraph' === $name && null === ListingExcerptProjection::description($post)) ? 'body' : 'unbound';
+    }
+
+    /** @return array{offset:int,length:int}|null A unique microformat article body. */
+    public static function articleBody(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index): ?array
+    {
+        $body = null;
+        foreach ($index->ranges() as $range) {
+            if (array() === $index->children($range)) continue;
+            $slice = substr($index->markup, $range['offset'], $range['length']);
+            if (!in_array('entry-content', self::blockClasses($slice), true)) continue;
+            // A generic entry-content wrapper alone is not an article boundary.
+            for ($parent = $index->parent($range); null !== $parent; $parent = $index->parent($parent)) {
+                if (in_array('hentry', self::blockClasses(substr($index->markup, $parent['offset'], $parent['length'])), true)) break;
+            }
+            if (null === $parent) continue;
+            if (null !== $body) return null;
+            $body = $range;
+        }
+        return $body;
+    }
+
+    /** @param array{offset:int,length:int}|null $range @return list<string> */
+    private static function articlePayload(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, ?array $range): array
+    {
+        $leaves = array();
+        $hasText = false;
+        foreach ($index->ranges() as $leaf) {
+            if (null !== $range && ($leaf['offset'] <= $range['offset'] || $leaf['offset'] >= $range['offset'] + $range['length'])) continue;
+            if (array() !== $index->children($leaf)) continue;
+            $body = substr($index->markup, $leaf['offset'], $leaf['length']);
+            $text = ListingExcerptProjection::text($body);
+            $name = PostBlocks::sourceBlockName($body);
+            if ('' === $text && in_array($name, array('spacer', 'separator'), true)) continue;
+            $links = array();
+            foreach (HtmlMarkupParser::htmlMarkupNodes($body) as $node) {
+                if ('tag' !== ($node['kind'] ?? null)) continue;
+                $tag = $node['name'] ?? '';
+                $attrs = $node['attributes'] ?? array();
+                if ('a' === $tag && isset($attrs['href'])) $links[] = array('a', $attrs['href']);
+                if (in_array($tag, array('img', 'picture', 'video', 'audio', 'source', 'iframe'), true)) {
+                    $links[] = array($tag, $attrs['src'] ?? '', $attrs['srcset'] ?? '', $attrs['poster'] ?? '');
+                }
+            }
+            // The same HTML can lower into one paragraph or several (for
+            // example, when whitespace styles split a run of line breaks).
+            // Compare prose and ordered media/link targets, not capture CSS.
+            if ('' === $text && array() === $links && in_array($name, array('group', 'paragraph'), true)
+                && !preg_match('~<(?!/?(?:div|p|span|mark|em|strong|b|i|br)\b|!--)[a-z/]~i', $body)) continue;
+            $hasText = $hasText || '' !== $text;
+            if ('' !== $text) $leaves['text'][] = $text;
+            foreach ($links as $link) $leaves['links'][] = $link;
+            if ('' === $text && array() === $links) $leaves['other'][] = self::leafIdentity($body);
+        }
+        return $hasText ? array(implode(' ', $leaves['text']), serialize($leaves['links'] ?? array()), serialize($leaves['other'] ?? array())) : array();
+    }
+
+    /** An empty block that only names a fragment target: no box, no content. */
+    private static function isBookmarkTarget(string $slice): bool
+    {
+        $attrs = PostBlocks::sourceAttributes($slice);
+        if (!is_string($attrs['anchor'] ?? null) || '' === $attrs['anchor']) return false;
+        $classes = preg_split('/\s+/', trim((string) ($attrs['className'] ?? ''))) ?: array();
+        if (array_diff(array_filter($classes), array('blocks-engine-empty-visual-group')) || array_diff(array_keys($attrs), array('anchor', 'className', 'metadata'))) return false;
+        return 1 === preg_match('~^<!-- wp:group \{.*?\} --><div\b[^>]*></div><!-- /wp:group -->$~s', trim($slice));
     }
 
     /** @param array<int,array<string,mixed>> $posts */
@@ -1383,6 +1528,21 @@ final class ListingQueryLoops
     private static function hrefMatchesRoute(string $href, string $route): bool
     {
         return in_array($route, self::routeKeys($href), true);
+    }
+
+    /** Whether a link addresses this site's home page. */
+    private function linksHome(string $href): bool
+    {
+        $href = trim($href);
+        if ('' === $href || str_starts_with($href, '#')) return false;
+        $parts = parse_url($href);
+        if (!is_array($parts)) return false;
+        if (isset($parts['host']) || isset($parts['scheme'])) {
+            $origin = parse_url($this->sourceOrigin);
+            if (!isset($parts['host'], $origin['host']) || strtolower($parts['host']) !== strtolower($origin['host'])) return false;
+        }
+        $path = '/' . trim((string) ($parts['path'] ?? ''), '/');
+        return '/' === $path || '/index.html' === $path;
     }
 
     /** @return list<string> The listing route paths an href addresses. */

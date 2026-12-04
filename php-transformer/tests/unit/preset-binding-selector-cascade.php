@@ -1,0 +1,105 @@
+<?php
+declare(strict_types=1);
+
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DesignSystem;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PresetBinding;
+
+$systemFor = static function (string $color): DesignSystem {
+    $system = DesignSystem::fromUsage(array('index.html' => array(
+        'schema' => DesignSystem::USAGE_SCHEMA,
+        'text' => array(array('color' => $color, 'weight' => 100, 'count' => 1)),
+    )));
+    if (null === $system) throw new RuntimeException('Expected a design system for ' . $color);
+    return $system;
+};
+$importantSystem = $systemFor('#111111');
+$slug = $importantSystem->colorSlug('#111111');
+if (null === $slug) throw new RuntimeException('The palette names #111111.');
+$heading = '<!-- wp:heading {"level":3,"style":{"color":{"text":"rgb(17, 17, 17)"}}} --><h3 class="wp-block-heading has-text-color" style="color:rgb(17, 17, 17)">Kracht</h3><!-- /wp:heading -->';
+$paragraph = '<!-- wp:paragraph {"className":"lead","style":{"color":{"text":"rgb(17, 17, 17)"}}} --><p class="lead has-text-color" style="color:rgb(17, 17, 17)">Copy</p><!-- /wp:paragraph -->';
+
+$compoundSystem = $systemFor('#2a493b');
+$compoundSlug = $compoundSystem->colorSlug('#2a493b');
+$compound = ':where(.blocks-engine-role-richtext.blocks-engine-subject.blocks-engine-subject-class-1):not(.be-c-0){color:#6c757d!important}';
+$group = static fn(string $classes): string => '<!-- wp:group {"className":"' . $classes . '","style":{"color":{"text":"#2A493B"}}} --><div class="wp-block-group has-text-color ' . $classes . '" style="color:#2A493B"><!-- wp:paragraph --><p>Card</p><!-- /wp:paragraph --></div><!-- /wp:group -->';
+
+// #6763: contextual rules that outrank the added preset class keep painting
+// wherever they match. Lower or equal specificity still needs the guard.
+$outranks = array('contains' => array('"textColor":"' . $slug . '"', 'has-' . $slug . '-color'), 'omits' => array('rgb(17, 17, 17)'), 'totalRefusals' => 0);
+$guarded = array('unchanged' => true, 'importantRefusals' => 1);
+
+// Style readers and bare important type rules must match the actual link,
+// not just a class shared by a different element.
+$linkSystem = $systemFor('#116dff');
+$button = '<!-- wp:button {"className":"blocks-engine-subject","style":{"color":{"text":"#116dff"}}} --><div class="wp-block-button blocks-engine-subject"><a class="wp-block-button__link has-text-color wp-element-button" style="color:#116dff">Continue</a></div><!-- /wp:button -->';
+$bindings = array();
+foreach (array(
+    'contextual heading rule outranks' => array($heading, $importantSystem, '.booking h3{color:#fff!important}', $outranks),
+    'contextual where/not rule outranks' => array($paragraph, $importantSystem, '.booking :where(.lead,.label):not(be-t-0){color:#fff!important}', $outranks),
+    'compound in selector list outranks' => array($paragraph, $importantSystem, 'h3#title,p.lead.intro{color:#fff!important}', $outranks),
+    'bare heading rule needs guard' => array($heading, $importantSystem, 'h3{color:#fff!important}', $guarded),
+    'zero-specificity context needs guard' => array($heading, $importantSystem, ':where(.booking) h3{color:#fff!important}', $guarded),
+    'equal-specificity class needs guard' => array($paragraph, $importantSystem, '.lead{color:#fff!important}', $guarded),
+    'partial compound subject binds' => array($group('blocks-engine-role-semantic blocks-engine-subject'), $compoundSystem, $compound, array('contains' => array('"textColor":"' . $compoundSlug . '"'), 'omits' => array('#2A493B'))),
+    'whole compound subject needs guard' => array($group('blocks-engine-role-richtext blocks-engine-subject blocks-engine-subject-class-1'), $compoundSystem, $compound, $guarded),
+    'span style reader does not guard link' => array($button, $linkSystem, 'span.blocks-engine-subject[style*="color"]{color:red}', array('contains' => array('"textColor":'), 'omits' => array('color:#116dff'))),
+    'anchor style reader guards link' => array($button, $linkSystem, 'a.blocks-engine-subject[style*="color"]{color:red}', array('contains' => array('color:#116dff'))),
+    'span important rule does not guard link' => array($button, $linkSystem, 'span{color:red!important}', array('omits' => array('color:#116dff'))),
+    'anchor important rule guards link' => array($button, $linkSystem, 'a{color:red!important}', array('contains' => array('color:#116dff'))),
+) as $name => [$markup, $system, $css, $expected]) {
+    $assert = static function (bool $condition, string $message) use ($name, $css): void {
+        if (!$condition) throw new RuntimeException($name . ': ' . $message . ' Rule: ' . $css);
+    };
+    $binding = $bindings[spl_object_id($system)][$css] ??= new PresetBinding($system, array(array('kind' => 'css', 'content' => $css)));
+    $bound = $binding->bind($markup);
+    foreach ($expected['contains'] ?? array() as $fragment) {
+        $assert(str_contains($bound, $fragment), 'Missing markup fragment ' . $fragment);
+    }
+    foreach ($expected['omits'] ?? array() as $fragment) {
+        $assert(!str_contains($bound, $fragment), 'Unexpected markup fragment ' . $fragment);
+    }
+    if ($expected['unchanged'] ?? false) {
+        $assert($bound === $markup, 'The guarded markup must keep its literal unchanged.');
+    }
+    if (isset($expected['importantRefusals'])) {
+        $assert($expected['importantRefusals'] === $binding->refusals(array($markup))['important'], 'Unexpected important refusal count.');
+    }
+    if (isset($expected['totalRefusals'])) {
+        $assert($expected['totalRefusals'] === array_sum($binding->refusals(array($markup))), 'Unexpected total refusal count.');
+    }
+}
+
+// #7227: a projected hover rule names its own control's wrapper; it must
+// not count as a hover colour for other button links.
+$html = '<html><head><link rel="stylesheet" href="s.css"></head><body><main><section>'
+    . '<div class="text-center"><p>Still have questions?</p><a class="inline-flex rounded-md bg-primary px-6 py-2 text-cream hover:bg-primary/90" href="/contact">Contact Us</a></div>'
+    . '<div class="text-center"><a class="inline-flex rounded-md bg-white px-6 py-2 text-ink hover:text-primary" href="/menu">See menu</a></div>'
+    . '</section></main></body></html>';
+$css = 'body{color:#15281f;background:#faf8f5}a{color:inherit;text-decoration:inherit}.text-center{text-align:center}'
+    . '.inline-flex{display:inline-flex}.rounded-md{border-radius:10px}.px-6{padding-left:1.5rem;padding-right:1.5rem}.py-2{padding-top:.5rem;padding-bottom:.5rem}'
+    . '.bg-primary{background-color:#1c362b}.bg-white{background-color:#ffffff}.text-cream{color:#faf8f5}.text-ink{color:#15281f}'
+    . '.hover\:bg-primary\/90:hover{background-color:rgb(28 54 43 / .9)}.hover\:text-primary:hover{color:#1c362b}';
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    array('path' => 'index.html', 'content' => $html),
+    array('path' => 's.css', 'content' => $css),
+)))->toArray();
+$markup = implode('', array_column($result['source_reports']['wordpress_site_plan']['pages'], 'canonical_block_markup'));
+$buttons = array();
+preg_match_all('/<!-- wp:button (\{.*?\}) -->\s*<div[^>]*>\s*<a ([^>]*)>([^<]*)<\/a>/s', $markup, $matches, PREG_SET_ORDER);
+foreach ($matches as $match) $buttons[$match[3]] = array(json_decode($match[1], true, 512, JSON_THROW_ON_ERROR), $match[2]);
+foreach (array(
+    'Contact Us' => array(true, 'A link without a hover colour owns its class text colour natively.'),
+    'See menu' => array(false, 'A link with a hover colour keeps its text colour class-owned.'),
+) as $text => [$native, $expectation]) {
+    if (!isset($buttons[$text])) throw new RuntimeException($text . ': Missing button block: ' . $markup);
+    [$attrs, $link] = $buttons[$text];
+    $hasTextColorClass = $native ? 1 === preg_match('/class="[^"]*\bhas-text-color\b/', $link) : str_contains($link, 'has-text-color');
+    if ($native !== isset($attrs['textColor']) || $native !== $hasTextColorClass) {
+        throw new RuntimeException($text . ': ' . $expectation . ' Markup: ' . $markup);
+    }
+}
+
+echo "Preset binding selector and cascade cases passed.\n";

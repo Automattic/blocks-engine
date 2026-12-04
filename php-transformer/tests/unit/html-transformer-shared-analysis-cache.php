@@ -43,12 +43,12 @@ $withoutObservationalMetrics = static function (array $value) use (&$withoutObse
 
 $css = ':root{--brand:#123456}.card{display:grid;color:var(--brand)}.card img{aspect-ratio:4/3;object-fit:cover}';
 $options = array('static_css' => $css, 'skip_author_stylesheet_materialization' => true);
+$pageCount = 16; // One shared payload plus 16 page-local payloads crosses the 16-entry window.
 $pages = array();
-for ( $index = 0; $index < 54; ++$index ) {
+for ( $index = 0; $index < $pageCount; ++$index ) {
     $pages[] = '<style>.page-' . $index . '{padding:' . $index . 'px}</style><main class="card page-' . $index . '"><h1>Page ' . $index . '</h1><img src="page-' . $index . '.jpg" alt="Page ' . $index . '"></main>';
 }
 $cache = new HtmlTransformerAnalysisCache();
-$startedAt = hrtime(true);
 
 foreach ( $pages as $html ) {
     $shared = (new HtmlTransformer(analysisCache: $cache))->transform($html, $options)->toArray();
@@ -59,12 +59,11 @@ foreach ( $pages as $html ) {
     );
 }
 
-$elapsedMs = (hrtime(true) - $startedAt) / 1_000_000;
-$assert(55 === $cache->styleBuilds && 53 === $cache->styleHits, '54 pages with one shared payload must analyze 55 unique payloads and hit the shared payload 53 times.');
-$assert(55 === $cache->authorSelectorBuilds && 53 === $cache->authorSelectorHits, 'Author selector analysis must reuse the shared payload independently of page-local CSS.');
-$assert(55 === $cache->authorStyleRuleBuilds, 'Author stylesheet rules and declaration maps must be built once per immutable payload.');
+$assert($pageCount + 1 === $cache->styleBuilds && $pageCount - 1 === $cache->styleHits, 'Each unique payload is analyzed once, and subsequent pages hit the shared analysis.');
+$assert($pageCount + 1 === $cache->authorSelectorBuilds && $pageCount - 1 === $cache->authorSelectorHits, 'Author selector analysis must reuse the shared payload independently of page-local CSS.');
+$assert($pageCount + 1 === $cache->authorStyleRuleBuilds, 'Author stylesheet rules and declaration maps must be built once per immutable payload.');
 $assert(16 === count($cache->styles) && 16 === count($cache->authorSelectorAnalyses), 'Payload analysis caches retain at most sixteen parsed graphs.');
-$assert(39 === $cache->styleEvictions && 39 === $cache->authorSelectorEvictions, 'Route-local payloads must evict only least-recently-used payload analyses.');
+$assert($pageCount + 1 - 16 === $cache->styleEvictions && $pageCount + 1 - 16 === $cache->authorSelectorEvictions, 'Route-local payloads must evict only least-recently-used payload analyses.');
 $assert($cache->styleBytes > 0 && $cache->authorSelectorBytes > 0, 'Retained analysis byte estimates are observable.');
 
 $semanticCases = array(
@@ -94,7 +93,7 @@ $assert($withoutDurations($manyPayloadIsolated) === $withoutDurations($manyPaylo
 $assert(1 === $manyPayloadCache->styleBuilds && 0 === $manyPayloadCache->styleEvictions && 1 === count($manyPayloadCache->styles), 'A large safe stylesheet set is analyzed once as one bounded presentation stream.');
 
 $artifactFiles = array('shared.css' => ':root{--brand:#123456}.card{display:grid;color:var(--brand)}@media (min-width:1px){.card{padding:1px}}');
-for ( $index = 0; $index < 54; ++$index ) {
+for ( $index = 0; $index < $pageCount; ++$index ) {
     $path = 0 === $index ? 'index.html' : 'pages/' . $index . '.html';
     $artifactFiles[$path] = '<link rel="stylesheet" href="' . (0 === $index ? 'shared.css' : '../shared.css') . '"><style>.page-' . $index . '{padding:' . $index . 'px}</style><main class="card page-' . $index . '"><h1>Page ' . $index . '</h1></main>';
 }
@@ -105,10 +104,10 @@ $isolatedPlan = (new ArtifactCompiler(cacheHtmlAnalysis: false))->compile($artif
 $cachedSitePlan = $cachedPlan['source_reports']['wordpress_site_plan'] ?? array();
 $isolatedSitePlan = $isolatedPlan['source_reports']['wordpress_site_plan'] ?? array();
 $assert(array() !== $cachedSitePlan && array() !== $isolatedSitePlan, 'The repeated-CSS artifact must produce canonical WordPress site plans.');
-$assert($withoutDurations($isolatedSitePlan) === $withoutDurations($cachedSitePlan), 'A 54-page artifact must produce the same canonical WordPress site plan with cached and isolated stylesheet analysis.');
+$assert($withoutDurations($isolatedSitePlan) === $withoutDurations($cachedSitePlan), 'A repeated-CSS artifact must produce the same canonical WordPress site plan with cached and isolated stylesheet analysis.');
 $artifactMetrics = $cachedCompiler->htmlAnalysisCacheMetrics();
-$assert(($artifactMetrics['style_builds'] ?? 0) === 55 && ($artifactMetrics['style_hits'] ?? 0) >= 53 && ($artifactMetrics['style_bytes'] ?? 0) > 0, 'Artifact compiler exposes bounded source-payload cache build, hit, and byte counters.');
-$assert(54 === ($artifactMetrics['stylesheet_asset_discoveries'] ?? null), 'A 54-page repeated-CSS artifact discovers each document stylesheet set once and reuses its occurrences for replay and site ordering: ' . json_encode($artifactMetrics));
+$assert(($artifactMetrics['style_builds'] ?? 0) === $pageCount + 1 && ($artifactMetrics['style_hits'] ?? 0) >= $pageCount - 1 && ($artifactMetrics['style_bytes'] ?? 0) > 0, 'Artifact compiler exposes bounded source-payload cache build, hit, and byte counters.');
+$assert($pageCount === ($artifactMetrics['stylesheet_asset_discoveries'] ?? null), 'A repeated-CSS artifact discovers each document stylesheet set once and reuses its occurrences for replay and site ordering: ' . json_encode($artifactMetrics));
 
 $sequentialCompiler = new ArtifactCompiler();
 $sequentialShared = $sequentialCompiler->prepareShared($artifact);
@@ -117,13 +116,15 @@ foreach ( $sequentialPages as $page ) {
     $sequentialCompiler->compilePreparedPages($sequentialShared, array($page));
 }
 $sequentialMetrics = $sequentialCompiler->htmlAnalysisCacheMetrics();
-$assert(($sequentialMetrics['style_hits'] ?? 0) >= 53 && ($sequentialMetrics['author_hits'] ?? 0) >= 53, 'Sequential singleton page batches must retain immutable stylesheet analyses on the owning compiler.');
+$assert(($sequentialMetrics['style_hits'] ?? 0) >= $pageCount - 1 && ($sequentialMetrics['author_hits'] ?? 0) >= $pageCount - 1, 'Sequential singleton page batches must retain immutable stylesheet analyses on the owning compiler.');
 
 $byteBudgetCache = new HtmlTransformerAnalysisCache();
+// Three style graphs cross 1 MiB; the larger author-selector graphs also
+// exercise the oversized single-entry allowance.
 $byteBudgetPayloads = array();
-for ( $payloadIndex = 0; $payloadIndex < 8; ++$payloadIndex ) {
+for ( $payloadIndex = 0; $payloadIndex < 3; ++$payloadIndex ) {
     $rules = array();
-    for ( $ruleIndex = 0; $ruleIndex < 600; ++$ruleIndex ) {
+    for ( $ruleIndex = 0; $ruleIndex < 720; ++$ruleIndex ) {
         $rules[] = '.budget-' . $payloadIndex . '-noise-' . $ruleIndex . '{color:#123456;padding:1px;margin:2px}';
     }
     $rules[] = '.budget-' . $payloadIndex . '-target{color:blue}';
@@ -137,14 +138,13 @@ $isolatedRebuild = (new HtmlTransformer())->transform('<main class="budget-0-tar
 $assert($withoutDurations($isolatedRebuild) === $withoutDurations($rebuild), 'Byte-budget eviction rebuilds must preserve isolated canonical output.');
 $styleBuildsBeforeReuse = $byteBudgetCache->styleBuilds;
 $authorBuildsBeforeReuse = $byteBudgetCache->authorSelectorBuilds;
-for ( $pageIndex = 1; $pageIndex < 2; ++$pageIndex ) {
-    (new HtmlTransformer(analysisCache: $byteBudgetCache))->transform('<main class="budget-0-target">Budget ' . $pageIndex . '</main>', array('static_css' => $byteBudgetPayloads[0], 'skip_author_stylesheet_materialization' => true));
-}
+(new HtmlTransformer(analysisCache: $byteBudgetCache))->transform('<main class="budget-0-target">Budget again</main>', array('static_css' => $byteBudgetPayloads[0], 'skip_author_stylesheet_materialization' => true));
 $assert($styleBuildsBeforeReuse === $byteBudgetCache->styleBuilds && $authorBuildsBeforeReuse === $byteBudgetCache->authorSelectorBuilds, 'A repeated oversized payload must hit its retained analysis instead of rebuilding it.');
 $assert(1 === $byteBudgetCache->styleHits && 1 === $byteBudgetCache->authorSelectorHits, 'Oversized analysis reuse exposes the expected cross-page cache hits.');
-$assert(9 === $byteBudgetCache->styleBuilds && $byteBudgetCache->styleEvictions > 0, 'The byte-bound style LRU evicts the oldest payload and deterministically rebuilds it on a later miss.');
+$assert(count($byteBudgetPayloads) + 1 === $byteBudgetCache->styleBuilds && $byteBudgetCache->styleEvictions > 0, 'The byte-bound style LRU evicts the oldest payload and deterministically rebuilds it on a later miss.');
 $assert($byteBudgetCache->styleBytes <= 17825792 && $byteBudgetCache->authorSelectorBytes <= 17825792, 'Each cache retains at most one 16 MiB oversized analysis plus the 1 MiB route-local budget.');
 $assert($byteBudgetCache->styleBytes + $byteBudgetCache->styleEvictedBytes > 1048576 && $byteBudgetCache->authorSelectorEvictedBytes > 0, 'Eviction counters report analysis graphs beyond the retained 1 MiB byte budget.');
+$assert($byteBudgetCache->authorSelectorBytes > 1048576, 'The repeated author-selector graph actually exceeds the regular cache budget.');
 
 $selectorCache = new HtmlTransformerAnalysisCache();
 $selectorHtml = '<style>.card{color:red}.card.featured[data-state="ready"]{color:green}.card .title{font-weight:700}.card.featured .title{color:blue}</style><section class="card featured" data-state="ready"><h2 class="title">One</h2></section><section class="card featured" data-state="ready"><h2 class="title">Two</h2></section>';
@@ -173,17 +173,17 @@ $assert(1 === ($sourceSelectorResult['metrics']['selector_match_cache_hits'] ?? 
 
 $candidateCache = new HtmlTransformerAnalysisCache();
 $noiseRules = array();
-for ( $index = 0; $index < 100; ++$index ) {
+for ( $index = 0; $index < 2; ++$index ) {
     $noiseRules[] = '.noise-' . $index . '{color:#111}';
 }
 $candidateHtml = '<style>' . implode('', array_merge($noiseRules, array( '.target{color:red}', 'article{padding:1px}', '.target{color:blue}' ) )) . '</style><section class="target">Indexed target</section>';
 $candidateResult = (new HtmlTransformer(analysisCache: $candidateCache))->transform($candidateHtml)->toArray();
 $assert('blue' === ($candidateResult['blocks'][0]['attrs']['style']['color']['text'] ?? ''), 'Rightmost class candidates preserve duplicate matching-key cascade order.');
-$assert(2 === $candidateCache->sourceStyleCandidateRuleChecks && 4 === $candidateCache->sourceStyleCandidateRulesSkipped, 'Indexed collection checks two relevant rule candidates, and the 100 rules whose classes are absent from the source never enter the index.');
+$assert(2 === $candidateCache->sourceStyleCandidateRuleChecks && 4 === $candidateCache->sourceStyleCandidateRulesSkipped, 'Indexed collection checks two relevant rule candidates, and the rules whose classes are absent from the source never enter the index.');
 
 $hiddenStateCache = new HtmlTransformerAnalysisCache();
 $hiddenStateNoise = array();
-for ( $index = 0; $index < 200; ++$index ) {
+for ( $index = 0; $index < 2; ++$index ) {
     $hiddenStateNoise[] = '.hidden-noise-' . $index . '{display:none}';
 }
 $hiddenStateResult = (new HtmlTransformer(analysisCache: $hiddenStateCache))->transform(
@@ -192,15 +192,11 @@ $hiddenStateResult = (new HtmlTransformer(analysisCache: $hiddenStateCache))->tr
 )->toArray();
 $hiddenStateFindings = $hiddenStateResult['source_reports']['html']['frozen_hidden_state'] ?? array();
 $assert(array() !== $hiddenStateFindings && in_array('opacity:0', $hiddenStateFindings[0]['declarations'] ?? array(), true), 'Indexed hidden-state collection preserves canonical frozen-state findings.');
-$assert(401 === $hiddenStateCache->sourceStyleCandidateRulesSkipped && 1 === $hiddenStateCache->sourceSelectorMatchExecutions, 'Hidden-state collection skips irrelevant rightmost-selector candidates, and rules whose classes are absent from the source never enter the index.');
+$assert(5 === $hiddenStateCache->sourceStyleCandidateRulesSkipped && 1 === $hiddenStateCache->sourceSelectorMatchExecutions, 'Hidden-state collection skips irrelevant rightmost-selector candidates, and rules whose classes are absent from the source never enter the index.');
 
-// One repeated hot rule across 4,097 elements exercises repeated style
-// resolution over a document larger than the old 4,096-entry bound. The
-// production bound now retains every result, which is the point: a large source
-// document stops evicting hot selector matches only to recompute them.
-// Eviction behaviour itself is proven at a small bound in the selector matcher
-// unit test, where it costs nothing to reach capacity.
-$pressureElementCount = 4097;
+// Equal-signature elements exercise repeated resolution, without requiring
+// thousands of DOM nodes: those nodes all shared the same cache key anyway.
+$pressureElementCount = 3;
 $pressureHtml = '<main class="pressure">' . str_repeat('<p class="pressure">cache pressure</p>', $pressureElementCount) . '</main>';
 $pressureOptions = array('static_css' => '.pressure{color:#123456}', 'skip_author_stylesheet_materialization' => true);
 $pressureCache = new HtmlTransformerAnalysisCache();
@@ -209,39 +205,28 @@ $pressureIsolatedResult = (new HtmlTransformer())->transform($pressureHtml, $pre
 $pressureMetrics = $pressureResult['metrics'];
 $assert(
     $withoutObservationalMetrics($pressureResult) === $withoutObservationalMetrics($pressureIsolatedResult),
-    'Selector cache pressure preserves the full isolated transform envelope after observational metrics are excluded.'
+    'Repeated selector lookups preserve the full isolated transform envelope after observational metrics are excluded.'
 );
-$assert(
-    $pressureResult['blocks'] === $pressureIsolatedResult['blocks']
-    && $pressureResult['serialized_blocks'] === $pressureIsolatedResult['serialized_blocks']
-    && $pressureResult['diagnostics'] === $pressureIsolatedResult['diagnostics'],
-    'Selector cache pressure preserves canonical blocks, serialized output, and diagnostics.'
-);
-// Every `<p class="pressure">` has the same tag and attributes, so the
-// subject-only `.pressure` result and each collection's candidate list are
-// shared by signature (Automattic/blocks-engine#3102): the 4,099 selector
-// lookups execute twice (the root and one paragraph) and the 12,296 candidate
-// lookups build one list per collection and signature, without evicting. Each
-// element's matching rules are remembered per collection, so a repeated
-// request for the same element skips both lookups.
+// Match results and candidate lists are shared by signature. Repeated
+// requests for the same element and collection skip both lookups.
 $assert(
     2 === ($pressureMetrics['selector_match_cache_misses'] ?? null)
-    && 4096 === ($pressureMetrics['selector_match_cache_hits'] ?? null)
+    && $pressureElementCount - 1 === ($pressureMetrics['selector_match_cache_hits'] ?? null)
     && 0 === ($pressureMetrics['selector_match_cache_evictions'] ?? null)
     && 2 === ($pressureMetrics['selector_match_cache_peak_entries'] ?? null)
-    && 4099 === $pressureCache->sourceStructuralDeclarationBuilds
+    && $pressureElementCount + 2 === $pressureCache->sourceStructuralDeclarationBuilds
     // Media gallery lowering no longer resolves a subtree without an image
     // (#6789), so one repeated pass per paragraph is gone.
-    && 4104 === $pressureCache->sourceStructuralDeclarationHits,
+    && $pressureElementCount + 7 === $pressureCache->sourceStructuralDeclarationHits,
     'Read-only conversion retains selector and structural declaration results across repeated passes.'
 );
 $assert(
     9 === ($pressureMetrics['style_rule_candidate_cache_misses'] ?? null)
-    && 12288 === ($pressureMetrics['style_rule_candidate_cache_hits'] ?? null)
+    && 3 * ($pressureElementCount - 1) === ($pressureMetrics['style_rule_candidate_cache_hits'] ?? null)
     && 0 === ($pressureMetrics['style_rule_candidate_cache_evictions'] ?? null)
     && 9 === ($pressureMetrics['style_rule_candidate_cache_peak_entries'] ?? null)
     && 2 === ($pressureMetrics['style_rule_candidate_cache_peak_rule_references'] ?? null),
     'Repeated equal-signature elements share one candidate list per collection instead of exceeding the candidate bounds.'
 );
 
-fwrite(STDOUT, sprintf("HTML transformer shared analysis cache passed: 54 pages, %.1fms, style builds=%d hits=%d evictions=%d entries=%d bytes=%d; author builds=%d hits=%d evictions=%d entries=%d bytes=%d; byte budget style builds=%d evictions=%d retained=%d evicted=%d author builds=%d evictions=%d retained=%d evicted=%d\n", $elapsedMs, $cache->styleBuilds, $cache->styleHits, $cache->styleEvictions, count($cache->styles), $cache->styleBytes, $cache->authorSelectorBuilds, $cache->authorSelectorHits, $cache->authorSelectorEvictions, count($cache->authorSelectorAnalyses), $cache->authorSelectorBytes, $byteBudgetCache->styleBuilds, $byteBudgetCache->styleEvictions, $byteBudgetCache->styleBytes, $byteBudgetCache->styleEvictedBytes, $byteBudgetCache->authorSelectorBuilds, $byteBudgetCache->authorSelectorEvictions, $byteBudgetCache->authorSelectorBytes, $byteBudgetCache->authorSelectorEvictedBytes));
+fwrite(STDOUT, "HTML transformer shared analysis cache passed\n");

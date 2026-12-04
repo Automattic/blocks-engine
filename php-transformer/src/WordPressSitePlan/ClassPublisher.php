@@ -157,6 +157,12 @@ final class ClassPublisher
         $cssClasses = self::selectorClasses($sheets);
         $runtimeText = $bootstrap . "\n" . implode("\n", $scripts);
         $pinned = self::idents((string) json_encode(array($plan['runtime_declarations'], $plan['runtime_records'] ?? array(), $plan['runtime_entity_records'], $plan['theme']['document_roots'] ?? array(), $plan['visual_repair'], array_column($plan['pages'], 'document_metadata'), array_column($plan['template_parts'], 'document_metadata')), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+        // Single-template slots replay route-owned HTML from protected post
+        // metadata. Its stylesheet hooks must keep their original names.
+        foreach ($plan['pages'] as $page) {
+            $fragments = $page['metadata']['post_meta'][EntryContentTemplates::META] ?? null;
+            if (is_string($fragments)) $pinned += self::idents($fragments);
+        }
         $predicates = self::predicates(ClassAttributeSelectorProjection::withoutEngineFree($cssText . "\n" . $runtimeText));
 
         // What block content carries.

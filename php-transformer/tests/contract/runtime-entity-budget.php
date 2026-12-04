@@ -95,11 +95,15 @@ WordPressSitePlan::assertValid($deepPlan);
 
 // 4. Events are declared by the plan, one per detail page. Each Event field is
 // bounded, but a site's Events together can exceed one inline payload.
-$eventPages = 90;
+// Fill bounded fields with characters that escape to six bytes in canonical
+// JSON. Compute the smallest page count whose escaped filler alone exceeds
+// the cap, without taking field names or per-entity metadata into account.
+$shortFiller = str_repeat("\x01", 500);
+$descriptionFiller = str_repeat("\x01", 8180);
+$eventPages = 1 + intdiv(RuntimeDeclarations::MAX_PAYLOAD_BYTES, 6 * (strlen($descriptionFiller) + 7 * strlen($shortFiller)));
 $files = array('index.html' => '<main><h1>Events</h1><ul>' . implode('', array_map(static fn (int $event): string => '<li><a href="event-' . $event . '.html">Event ' . $event . '</a></li>', range(0, $eventPages - 1))) . '</ul></main>');
 for ($event = 0; $event < $eventPages; ++$event) {
-    // Control characters escape to six bytes each in canonical JSON.
-    $ld = array('@context' => 'https://schema.org', '@type' => 'Event', 'name' => 'Event ' . $event . str_repeat("\x01", 500), 'startDate' => '2026-05-01T19:00:00Z', 'endDate' => '2026-05-01T22:00:00Z', 'description' => 'Event ' . $event . str_repeat("\x01", 8000), 'location' => array('name' => 'Hall ' . $event . str_repeat("\x01", 500), 'address' => array('streetAddress' => 'Street' . str_repeat("\x01", 500), 'addressLocality' => 'City' . str_repeat("\x01", 500))));
+    $ld = array('@context' => 'https://schema.org', '@type' => 'Event', 'name' => 'Event ' . $event . $shortFiller, 'startDate' => '2026-05-01T19:00:00Z', 'endDate' => '2026-05-01T22:00:00Z', 'description' => 'Event ' . $event . $descriptionFiller, 'location' => array('name' => 'Hall ' . $event . $shortFiller, 'address' => array('streetAddress' => 'Street' . $shortFiller, 'addressLocality' => 'City' . $shortFiller, 'addressRegion' => 'Region' . $shortFiller, 'postalCode' => 'ZIP' . $shortFiller, 'addressCountry' => 'Country' . $shortFiller)));
     $files['event-' . $event . '.html'] = '<html><head><title>Event ' . $event . '</title><script type="application/ld+json">' . json_encode($ld) . '</script></head><body><main><h1>Event ' . $event . '</h1><p>Details.</p></main></body></html>';
 }
 $calendar = $compile($files);
@@ -188,10 +192,10 @@ $assertStatic($cascadePlan);
 // A compiled entity manifest that is dropped takes its records with it. The
 // records arrive with the compiled site, so only the reference check removes them.
 $rows = array($eventRow);
-for ($i = 2; $i <= 3000; ++$i) $rows[] = array('id' => 'event-' . $i, 'title' => 'Event ' . $i, 'description' => str_repeat('d', 2048));
+for ($i = 2; $i <= 3; ++$i) $rows[] = array('id' => 'event-' . $i, 'title' => 'Event ' . $i, 'description' => str_repeat('d', intdiv(RuntimeDeclarations::MAX_PAYLOAD_BYTES, 2)));
 $manifestPlan = $composePlan(array(array_merge($events, array('payload' => array('schema' => 'generic/events/v1', 'entities' => $rows)))));
 $manifest = $manifestPlan['runtime_declarations'][0];
-$assert(RuntimeEntityManifest::SCHEMA === $manifest['payload']['schema'] && 3000 === count($manifestPlan['runtime_entity_records']), 'An events collection over the payload limit is a manifest of records.');
+$assert(RuntimeEntityManifest::SCHEMA === $manifest['payload']['schema'] && 3 === count($manifestPlan['runtime_entity_records']), 'An events collection over the payload limit is a manifest of records.');
 $orphanInput = $siteInput;
 $orphanInput['source_reports']['compiled_site']['runtime_declarations'] = RuntimeDeclarations::normalizeForComposition(array($manifest, $requiredCatalog));
 $orphanInput['source_reports']['compiled_site']['runtime_entity_records'] = $manifestPlan['runtime_entity_records'];
