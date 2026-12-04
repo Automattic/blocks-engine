@@ -161,12 +161,17 @@ final class PresetThemeStyles
                 // font. Preset binding alone would keep the author declaration
                 // winning when the user edits styles.color rather than a preset.
                 // Never lift route/state/conditional selectors or a shorthand reset.
+                // A `background` shorthand is that paint only when it is the
+                // rule's sole background declaration and resolves to one colour
+                // (CssColor::hex rejects images, gradients and layer lists), so
+                // dropping it cannot reset or reveal another background longhand.
                 if ('body' === $tag) {
                     $declarations = PresetValues::declarationPairs($kept);
                     $hasReset = null !== PresetValues::declared($declarations, 'all');
-                    $retained = array_values(array_filter($declarations, function (array $pair) use ($declarations, $hasReset): bool {
+                    $backgrounds = count(array_filter($declarations, static fn(array $pair): bool => str_starts_with($pair[0], 'background')));
+                    $retained = array_values(array_filter($declarations, function (array $pair) use ($declarations, $hasReset, $backgrounds): bool {
                         [$property, $literal] = $pair;
-                        $expected = $this->bodyColorDefaults[$property] ?? null;
+                        $expected = 'background' === $property && 1 === $backgrounds ? ($this->bodyColorDefaults['background-color'] ?? null) : ($this->bodyColorDefaults[$property] ?? null);
                         if ($hasReset || null === $expected || ('background-color' === $property && null !== PresetValues::declared($declarations, 'background'))) return true;
                         return CssColor::hex($this->values->resolve($literal)) !== CssColor::hex($expected);
                     }));
