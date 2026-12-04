@@ -226,6 +226,12 @@ final class AuthorSelectorSemanticPreparer
                 if ( $listItem instanceof DOMElement && ! $structuralListItem && self::richTextSelectorNeedsHook($parsed) ) {
                     $marker = $projections->ensureRichTextMarker($path);
                     $element->setAttribute('data-blocks-engine-richtext-marker', $marker);
+                } elseif ( 'span' === $inlineTag && $this->isPhrasingWithinSummary($element) && self::richTextSelectorNeedsHook($parsed) ) {
+                    // A summary's content becomes core's RichText summary or
+                    // accordion title, never blocks of its own, whatever
+                    // layout the source summary gave its children.
+                    $marker = $projections->ensureRichTextMarker($path);
+                    $element->setAttribute('data-blocks-engine-richtext-marker', $marker);
                 } elseif ( 'span' === $inlineTag
                     && SourceDom::ancestorElement($element, 'label') instanceof DOMElement
                     && self::richTextSelectorNeedsHook($parsed)
@@ -269,6 +275,7 @@ final class AuthorSelectorSemanticPreparer
                 if ( '' !== $path
                     && $this->context->authorLayoutOwnership->requiresStandaloneInlineLayoutLeaf($element)
                     && ! $this->isPhrasingWithinHeading($element)
+                    && ! $this->isPhrasingWithinSummary($element)
                     && ! $this->isPhrasingWithinPhrasingQuote($element)
                     && ! $this->isQuoteCitation($element)
                     && ! $projections->isControlPath($parentPath)
@@ -988,6 +995,22 @@ final class AuthorSelectorSemanticPreparer
      * inline element of the heading, so its rules must not be scoped behind a
      * carrier paragraph that is never emitted.
      */
+    /** Phrasing content of a `<summary>`, which lowers to RichText. */
+    private function isPhrasingWithinSummary(DOMElement $element): bool
+    {
+        for ( $parent = $element->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
+            $tag = strtolower($parent->tagName);
+            if ( 'summary' === $tag ) {
+                return true;
+            }
+            if ( ! $this->sourceElementClassifier->isInlineContentElement($tag) ) {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
     private function isPhrasingWithinHeading(DOMElement $element): bool
     {
         for ( $parent = $element->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
