@@ -171,9 +171,12 @@ $wiredDropdownFiles = static function (string $panelClass, string $ancestorJson,
 
 $wiredOptions = array('site' => array('name' => 'Wired Site', 'slug' => 'wired-site')) + array('entrypoint' => 'website/index.html');
 
-$unsafe = $ancestorState;
-$unsafe[0]['opened'] = array('onclick' => 'alert(1)');
-$unsafe[0]['closed'] = array('onclick' => '');
+$unsafeAncestor = static function (string $name) use ($ancestorState): array {
+    $unsafe = $ancestorState;
+    $unsafe[0]['opened'][$name] = 'sample';
+    $unsafe[0]['closed'][$name] = '';
+    return $unsafe;
+};
 
 $indexFiles = static fn (string $html): array => array(array('path' => 'index.html', 'content' => $html));
 
@@ -416,9 +419,21 @@ $panelCases = array(
         $wiredModal = render_core_dialogs((string) ($result['serialized_blocks'] ?? ''));
         $assert(str_contains($wiredModal, '<dialog') && ! str_contains($wiredModal, 'data-blocks-engine-presentation') && ! str_contains($wiredModal, 'ancestor-state'), 'a wired modal panel without the dropdown marker or ancestor state is left alone', $wiredModal);
     }),
-    array('unsafe ancestor attributes', $wiredDropdownFiles('data-blocks-engine-capture-dialog data-blocks-engine-capture-dropdown', json_encode($unsafe)), $wiredOptions, static function (array $result, array $files) use ($assert): void {
+    array('unsafe ancestor attribute onclick', $wiredDropdownFiles('data-blocks-engine-capture-dialog data-blocks-engine-capture-dropdown', json_encode($unsafeAncestor('onclick'))), $wiredOptions, static function (array $result, array $files) use ($assert): void {
         $wiredUnsafe = (string) ($result['serialized_blocks'] ?? '');
-        $assert(! str_contains($wiredUnsafe, 'ancestor') && ! str_contains($wiredUnsafe, 'onclick'), 'ancestor state outside class, style and hidden is dropped, not replayed', $wiredUnsafe);
+        $assert(! str_contains($wiredUnsafe, 'ancestor-state') && false === stripos($wiredUnsafe, 'onclick'), 'ancestor rows with excluded attributes are dropped', $wiredUnsafe);
+    }),
+    array('unsafe ancestor attribute data-wp-interactive', $wiredDropdownFiles('data-blocks-engine-capture-dialog data-blocks-engine-capture-dropdown', json_encode($unsafeAncestor('data-wp-interactive'))), $wiredOptions, static function (array $result, array $files) use ($assert): void {
+        $wiredUnsafe = (string) ($result['serialized_blocks'] ?? '');
+        $assert(! str_contains($wiredUnsafe, 'ancestor-state') && false === stripos($wiredUnsafe, 'data-wp-interactive'), 'ancestor rows with excluded attributes are dropped', $wiredUnsafe);
+    }),
+    array('unsafe ancestor attribute DATA-WP-CONTEXT', $wiredDropdownFiles('data-blocks-engine-capture-dialog data-blocks-engine-capture-dropdown', json_encode($unsafeAncestor('DATA-WP-CONTEXT'))), $wiredOptions, static function (array $result, array $files) use ($assert): void {
+        $wiredUnsafe = (string) ($result['serialized_blocks'] ?? '');
+        $assert(! str_contains($wiredUnsafe, 'ancestor-state') && false === stripos($wiredUnsafe, 'DATA-WP-CONTEXT'), 'ancestor rows with excluded attributes are dropped', $wiredUnsafe);
+    }),
+    array('unsafe ancestor attribute data-wp-bind--title', $wiredDropdownFiles('data-blocks-engine-capture-dialog data-blocks-engine-capture-dropdown', json_encode($unsafeAncestor('data-wp-bind--title'))), $wiredOptions, static function (array $result, array $files) use ($assert): void {
+        $wiredUnsafe = (string) ($result['serialized_blocks'] ?? '');
+        $assert(! str_contains($wiredUnsafe, 'ancestor-state') && false === stripos($wiredUnsafe, 'data-wp-bind--title'), 'ancestor rows with excluded attributes are dropped', $wiredUnsafe);
     }),
     array('existing dropdown snapshot', $indexFiles($existingHtml), $indexOptions, static function (array $result, array $files) use ($assert, $projector, &$browserDropdown): void {
         $existingProjection = $projector->project($files);
@@ -496,6 +511,27 @@ $assetCases = array(
         $assert(str_contains($view, 'getKeyframes') && str_contains($css, 'backdrop-filter:var(--blocks-engine-dropdown-backdrop'), 'the panel takes the settled paint and backdrop of its painted ancestor', $css);
 
         $assert(str_contains($view, 'dialog.show()') && str_contains($view, 'dialog.showModal()'), 'the view script opens dropdowns non-modally and keeps modals modal', $view);
+
+        $mountHarness = <<<'JS'
+const attrs = new Map();
+const header = { tagName: 'HEADER', getAttribute: name => attrs.get(name) ?? null, setAttribute: (name, value) => attrs.set(name, value) };
+const trigger = { parentElement: header, matches: () => true, getAttribute: () => null, setAttribute() {}, addEventListener() {} };
+const directives = ['data-wp-interactive', 'DATA-WP-CONTEXT', 'data-wp-bind--title'];
+const rows = directives.map(name => ({ tag: 'header', closed: { [name]: 'sample' }, opened: { [name]: 'sample' } }));
+rows.push({ tag: 'header', closed: { 'data-hook': 'kept' }, opened: { 'data-hook': 'opened' } });
+const props = { 'data-blocks-engine-triggers': 'trigger', 'data-blocks-engine-ancestor-state': JSON.stringify(rows) };
+const dialog = { dataset: {}, getAttribute: name => props[name] ?? null, addEventListener() {} };
+const document = { readyState: 'complete', getElementById: () => trigger, querySelectorAll: () => [dialog] };
+JS;
+        $process = proc_open(array('node'), array(0 => array('pipe', 'r'), 1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes);
+        if (!is_resource($process)) throw new RuntimeException('Cannot start dialog mount test.');
+        fwrite($pipes[0], $mountHarness . "\n" . $view . "\nconsole.log(JSON.stringify([...attrs]));");
+        fclose($pipes[0]);
+        $mounted = stream_get_contents($pipes[1]);
+        $error = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $assert(0 === proc_close($process) && array(array('data-hook', 'kept')) === json_decode($mounted, true), 'The generated view mounts only passive ancestor state.', $error);
     }),
     array('source modal box reset', 'test/captured-dialog', array(), static function (array $definition, string $css, string $view) use ($assert): void {
         $assert(

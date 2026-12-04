@@ -19,6 +19,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttribu
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CommentTextRunBoundaries;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NativeControlState;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use Automattic\BlocksEngine\PhpTransformer\Support\SourceAttribute;
 use Closure;
@@ -27,9 +28,6 @@ use DOMElement;
 /** Converts native input, select, textarea, and button controls into editable block representations. */
 final class AuthoredFormControlBlockConverter
 {
-    /** Text-entry types whose only editable content is a single line of text. */
-    private const NATIVE_TEXT_INPUT_TYPES = array('text', 'email', 'search', 'tel', 'url', 'password', 'number');
-
     /** @var Closure(DOMElement): string */
     private readonly Closure $richTextLabelContent;
     /** @var Closure(DOMElement): string */
@@ -369,7 +367,7 @@ final class AuthoredFormControlBlockConverter
      */
     private function nativeTextInput(array $attrs, DOMElement $input): ?array
     {
-        if (!in_array($attrs['type'] ?? '', self::NATIVE_TEXT_INPUT_TYPES, true) || array_key_exists('initialValue', $attrs) || array_key_exists('initialChecked', $attrs) || !empty($attrs['indeterminate'])) {
+        if (!in_array($attrs['type'] ?? '', RenderMetadataVocabulary::NATIVE_TEXT_INPUT_TYPES, true) || array_key_exists('initialValue', $attrs) || array_key_exists('initialChecked', $attrs) || !empty($attrs['indeterminate'])) {
             return null;
         }
         $placeholder = (string) ($attrs['placeholder'] ?? '');

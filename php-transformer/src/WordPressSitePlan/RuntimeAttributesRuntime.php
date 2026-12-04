@@ -29,7 +29,7 @@ final class RuntimeAttributesRuntime
     public static function source(): string
     {
         return str_replace(array('__DEVICE_INLINE__', '__DEVICE_CLASS__', '__VIEWPORT_ENTRANCE__', '__RESPONSIVE_FRAGMENT__', '__SUBJECT_BASE__', '__SUBJECT_CLASS_PREFIX__'), array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT, EngineMarker::SUBJECT_BASE_CLASS, EngineMarker::SUBJECT_CLASS_PREFIX), <<<'PHP'
-add_filter( 'render_block', static function ( string $content, array $block ): string {
+add_filter( 'render_block', static function ( string $content, array $block ) use ( $blocks_engine_attribute ): string {
     // RichText stays editable without introducing a published label box.
     if ( 'core/paragraph' === ( $block['blockName'] ?? '' ) && ! empty( $block['attrs']['metadata']['blocksEngineControlLabel'] ) ) {
         return preg_replace( '/^<p\b[^>]*>(.*)<\/p>\s*$/s', '$1', trim( $content ) );
@@ -42,11 +42,12 @@ add_filter( 'render_block', static function ( string $content, array $block ): s
         if ( $processor->next_tag() ) {
             $classes = preg_split( '/\s+/', (string) $processor->get_attribute( 'class' ) );
             $markers = array_filter( $classes, static fn ( string $class ): bool => str_starts_with( $class, 'blocks-engine-' ) || str_starts_with( $class, 'be-inline-geometry-' ) );
-            $box['class'] = trim( ( $box['class'] ?? '' ) . ' ' . implode( ' ', $markers ) );
+            $box['class'] = trim( ( is_string( $box['class'] ?? null ) ? $box['class'] : '' ) . ' ' . implode( ' ', $markers ) );
             $processor->remove_attribute( 'class' );
             $processor->remove_attribute( 'style' );
             foreach ( $box as $name => $value ) {
-                if ( is_string( $name ) && is_string( $value ) && preg_match( '/^(?:class|style|id|type|name|title|tabindex|disabled|hidden|role|data-(?!wp-)[a-z0-9_.:-]+|aria-[a-z-]+)$/D', $name ) ) $processor->set_attribute( $name, $value );
+                if ( ! is_string( $value ) || ! $blocks_engine_attribute( $name, array( 'class', 'style', 'id', 'type', 'name', 'title', 'tabindex', 'disabled', 'hidden', 'role' ), true, true, true ) ) continue;
+                $processor->set_attribute( $name, 'style' === $name ? safecss_filter_attr( $value ) : $value );
             }
             $content = $processor->get_updated_html();
             if ( ! empty( $block['attrs']['metadata']['blocksEngineControlLabel'] ) ) {
@@ -120,7 +121,7 @@ add_filter( 'render_block', static function ( string $content, array $block ): s
         elseif ( $state !== json_decode( $entrance, true ) ) $attributes['__VIEWPORT_ENTRANCE__'] = wp_json_encode( $state );
     }
     foreach ( $attributes as $name => $value ) {
-        if ( ! is_string( $name ) || ! is_string( $value ) || ! preg_match( '/^(?:data-[a-z0-9_.:-]+|aria-[a-z]+|role|hidden)$/D', $name ) || ( str_starts_with( $name, 'data-blocks-engine-' ) && ! in_array( $name, array( '__DEVICE_INLINE__', '__DEVICE_CLASS__', '__VIEWPORT_ENTRANCE__', '__RESPONSIVE_FRAGMENT__' ), true ) ) ) continue;
+        if ( ! is_string( $value ) || ! $blocks_engine_attribute( $name, array( 'role', 'hidden', '__DEVICE_INLINE__', '__DEVICE_CLASS__', '__VIEWPORT_ENTRANCE__', '__RESPONSIVE_FRAGMENT__' ), true, true ) ) continue;
         if ( null === $processor->get_attribute( $name ) ) $processor->set_attribute( $name, '' === $value ? true : $value );
     }
     return $processor->get_updated_html();

@@ -28,7 +28,7 @@ function esc_attr($text) { return htmlspecialchars((string) $text, ENT_QUOTES | 
 function esc_html($text) { return esc_attr($text); }
 function wp_json_encode($data, $flags = 0) { return json_encode($data, $flags); }
 function wp_kses_post($text) { return $text; }
-eval(NativeTextareaRuntime::source());
+eval(\Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy::source() . NativeTextareaRuntime::source(array(array('block_markup' => $result['serialized_blocks']))));
 [$hook, $render] = $GLOBALS['textarea_filter'];
 $assert('render_block_core/preformatted' === $hook, 'Renderer filters core preformatted blocks');
 $html = $render($block['innerHTML'], $block);

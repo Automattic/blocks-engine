@@ -565,7 +565,7 @@ final class RuntimeIslandAnalyzer implements RuntimeDomTargets
         if (! $this->isRuntimeDomTarget($element)) return $attributes;
         foreach ($element->attributes ?? array() as $attribute) {
             $name = strtolower($attribute->nodeName);
-            if (str_starts_with($name, 'data-blocks-engine-') || ! preg_match('/^(?:data-[a-z0-9_.:-]+|aria-(?!label$)[a-z]+|role)$/', $name)) continue;
+            if (str_starts_with($name, 'data-blocks-engine-') || ! preg_match('/^(?:data-(?!wp-)[a-z0-9_.:-]+|aria-(?!label$)[a-z]+|role)$/D', $name)) continue;
             $value = (string) $attribute->nodeValue;
             if (strlen($value) > 300 || preg_match('/javascript\s*:/i', $value)) continue;
             $attributes[$name] = $value;

@@ -98,7 +98,8 @@ function get_post_type(int $id): string { return 'page'; }
 function get_page_uri(int $id): string { return trim($GLOBALS['served'], '/'); }
 function get_permalink(int $id): string { return $GLOBALS['served']; }
 $assert(str_contains($content, 'data-blocks-engine-route-state'), 'The shared part binds its items to the served route.');
-eval(NavigationAnchorRuntime::retainedLabelSource());
+function safecss_filter_attr(string $value): string { return $value; }
+eval(\Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy::source() . NavigationAnchorRuntime::retainedLabelSource());
 foreach (array('/' => '/', '/about' => '/about', '/contact' => '/contact', '/elsewhere' => null) as $served => $expected) {
     $GLOBALS['served'] = $served;
     $html = $content;

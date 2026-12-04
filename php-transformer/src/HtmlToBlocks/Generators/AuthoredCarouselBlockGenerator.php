@@ -735,13 +735,13 @@ JS;
         }
         if (!empty($attributes['capturedViews'])) $identityAttributes .= ' data-carousel-views="' . htmlspecialchars(json_encode($attributes['capturedViews'], JSON_THROW_ON_ERROR), ENT_QUOTES) . '"';
         foreach (ArrayField::array($attributes, 'sourceIdentityAttributes') as $name => $value) {
-            if (is_string($name) && preg_match('/^(?:(?:data|aria)-[a-zA-Z0-9_-]+|id)$/D', $name) && is_string($value)) {
+            if (is_string($name) && preg_match('/^(?!(?i:data-wp-))(?:(?:data|aria)-[a-zA-Z0-9_-]+|id)$/D', $name) && is_string($value)) {
                 $identityAttributes .= ' ' . $name . '="' . htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
             }
         }
         $controlIdentityAttributes = '';
         foreach (ArrayField::array($attributes, 'sourceControlAttributes') as $name => $value) {
-            if (is_string($name) && preg_match('/^(?:data|aria)-[a-zA-Z0-9_-]+$/D', $name) && is_string($value)) {
+            if (is_string($name) && preg_match('/^(?!(?i:data-wp-))(?:data|aria)-[a-zA-Z0-9_-]+$/D', $name) && is_string($value)) {
                 $controlIdentityAttributes .= ' ' . $name . '="' . htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
             }
         }
@@ -1194,9 +1194,15 @@ JS;
             if (null === $slide || 'core/image' !== ($slide['blockName'] ?? null)) return null;
             $slides[] = $slide;
         }
-        $sourceClone = $element->cloneNode(true);
-        if (!$sourceClone instanceof DOMElement) return null;
-        foreach ($sourceClone->getElementsByTagName('button') as $control) {
+        // Sanitize the borrowed markup before adding the carousel's own directives.
+        $sourceMarkup = '';
+        foreach ($element->childNodes as $child) $sourceMarkup .= $element->ownerDocument?->saveHTML($child) ?: '';
+        $sourceMarkup = SourceDom::safeFallbackHtmlString($sourceMarkup);
+        $sourceMarkup = preg_replace('/<!--.*?-->/s', '', $sourceMarkup) ?? $sourceMarkup;
+        $sourceDocument = HtmlSerialization::parseFragment('<div>' . $sourceMarkup . '</div>');
+        $sourceRoot = $sourceDocument->documentElement;
+        if (!$sourceRoot instanceof DOMElement) return null;
+        foreach ($sourceRoot->getElementsByTagName('button') as $control) {
             if (!$control instanceof DOMElement) continue;
             $direction = trim($control->getAttribute(CaptureEvidence::GALLERY_DIRECTION));
             if (!in_array($direction, array('-1', '1'), true)) continue;
@@ -1206,9 +1212,7 @@ JS;
             $control->removeAttribute(CaptureEvidence::GALLERY_DIRECTION);
         }
         $sourceMarkup = '';
-        foreach ($sourceClone->childNodes as $child) $sourceMarkup .= $sourceClone->ownerDocument?->saveHTML($child) ?: '';
-        $sourceMarkup = SourceDom::safeFallbackHtmlString($sourceMarkup);
-        $sourceMarkup = preg_replace('/<!--.*?-->/s', '', $sourceMarkup) ?? $sourceMarkup;
+        foreach ($sourceRoot->childNodes as $child) $sourceMarkup .= $sourceDocument->saveHTML($child) ?: '';
         $sourceMarkup .= '<!-- blocks-engine-src-swap-sequence -->';
         $sourceIdentityAttributes = array();
         foreach ($element->attributes as $attribute) {

@@ -51,7 +51,8 @@ class WP_HTML_Tag_Processor
     public function get_updated_html(): string { return $this->dom->saveHTML($this->root); }
 }
 function add_filter(string $hook, callable $callback, int $priority, int $arguments): void { $GLOBALS['hiddenFormRenderFilter'] = $callback; }
-eval(RuntimeAttributesRuntime::source());
+function safecss_filter_attr(string $value): string { return $value; }
+eval(\Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy::source() . RuntimeAttributesRuntime::source());
 $root = $hidden['fallbacks'][0]['readable_blocks'][0];
 $rendered = $GLOBALS['hiddenFormRenderFilter']($root['innerHTML'], $root);
 $dom = new DOMDocument();

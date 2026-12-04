@@ -53,7 +53,8 @@ function get_queried_object_id(): int { return 1; }
 function is_front_page(): bool { return false; }
 function get_post_type(int $id): string { return 'page'; }
 function get_page_uri(int $id): string { return $GLOBALS['served']; }
-eval(NavigationAnchorRuntime::retainedLabelSource());
+function safecss_filter_attr(string $value): string { return $value; }
+eval(\Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy::source() . NavigationAnchorRuntime::retainedLabelSource());
 foreach (array('shop/laptops' => 'Laptops', 'contact' => 'Contact') as $served => $label) {
     $GLOBALS['served'] = $served; $current = array();
     preg_match_all('~<!-- wp:(paragraph|list-item)\b[^>]*?-->(.*?)<!-- /wp:\1 -->~s', $markup, $blocks, PREG_SET_ORDER);

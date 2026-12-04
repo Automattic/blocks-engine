@@ -23,8 +23,14 @@ function esc_html($text) { return esc_attr($text); }
 function wp_strip_all_tags($text) { return strip_tags($text); }
 function wp_json_encode($data, $flags = 0) { return json_encode($data, $flags); }
 function wp_kses_post($text) { return $text; }
-eval(NativeSelectRuntime::source());
+eval(\Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy::source() . NativeSelectRuntime::source(array(array('block_markup' => $result['serialized_blocks']))));
 $render = $GLOBALS['select_filter'];
+foreach (array('form', 'option') as $change) {
+    $edited = $block;
+    if ('form' === $change) $edited['attrs']['metadata']['blocksEngineSelect']['form'] = 'another-form';
+    else $edited['innerBlocks'][0]['attrs']['metadata']['blocksEngineSelectOption']['value'] = 'different';
+    $assert('Core list' === $render('Core list', $edited), 'Unrecorded select metadata keeps Core list output');
+}
 $html = $render('', $block);
 $assert(str_contains($html, '<select id="plan" name="plan" required multiple data-hook="yes"'), 'Native identity, form semantics and hooks survive');
 $assert(str_contains($html, '<optgroup label="Plans"><option value="" selected></option><option value="pro" disabled>Pro &amp; Plus</option>'), 'Groups, blank values and disabled choices survive');

@@ -23,7 +23,7 @@ final class NavigationAnchorRuntime
     public static function retainedLabelSource(): string
     {
         return <<<'PHP'
-add_filter( 'render_block', static function ( string $content, array $block ): string {
+add_filter( 'render_block', static function ( string $content, array $block ) use ( $blocks_engine_route_attribute ): string {
     // A generated component keeps a whole menu as markup: each bound item
     // resolves against its own link rather than the block's first link.
     $component = is_string( $block['attrs']['content'] ?? null );
@@ -49,9 +49,17 @@ add_filter( 'render_block', static function ( string $content, array $block ): s
         if ( $own && 'next' === ( $binding['link'] ?? null ) ) for ( $url = null, $next = $position + 1; $next < count( $tags ) && null === $url; ++$next ) $url = $tags[ $next ];
         if ( $own && 'previous' === ( $binding['link'] ?? null ) ) for ( $url = null, $previous = $position - 1; $previous >= 0 && null === $url; --$previous ) $url = $tags[ $previous ];
         $current = $is_current( $url );
-        foreach ( array_replace( $binding[ $current ? 'current' : 'rest' ] ?? array(), $binding['routes'][ $served ?? '' ] ?? array() ) as $name => $value ) {
-            if ( ! in_array( $name, array( 'class', 'style', 'aria-current' ), true ) && ! preg_match( '/^data-[a-z0-9_.:-]+$/D', $name ) ) continue;
-            if ( null === $value ) $processor->remove_attribute( $name ); else $processor->set_attribute( $name, $value );
+        $state = $binding[ $current ? 'current' : 'rest' ] ?? array();
+        $routes = $binding['routes'] ?? array();
+        $route = is_array( $routes ) ? ( $routes[ $served ?? '' ] ?? array() ) : null;
+        if ( is_array( $state ) && is_array( $route ) ) foreach ( array_replace( $state, $route ) as $name => $value ) {
+            if ( ! $blocks_engine_route_attribute( $name ) ) continue;
+            // Null represents an intentionally absent attribute in the capture.
+            if ( null === $value ) $processor->remove_attribute( $name );
+            elseif ( is_string( $value ) ) {
+                if ( 'style' === $name && '' !== $value && '' === ( $value = safecss_filter_attr( $value ) ) ) continue;
+                $processor->set_attribute( $name, $value );
+            }
         }
         $processor->remove_attribute( 'data-blocks-engine-route-state' );
     }

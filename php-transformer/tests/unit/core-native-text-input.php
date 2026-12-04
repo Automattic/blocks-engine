@@ -24,8 +24,13 @@ function add_filter($name, $callback, ...$args) { $GLOBALS['input_filter'] = $ca
 function esc_attr($text) { return htmlspecialchars((string) $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
 function esc_html($text) { return esc_attr($text); }
 function wp_kses_post($text) { return $text; }
-eval(NativeInputRuntime::source());
+eval(\Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy::source() . NativeInputRuntime::source(array(array('block_markup' => $result['serialized_blocks']))));
 $render = $GLOBALS['input_filter'];
+foreach (array(array('type' => 'password'), array('type' => 'hidden'), array('type' => 'submit'), array('form' => 'another-form')) as $changes) {
+    $edited = $fields[0];
+    $edited['attrs']['metadata']['blocksEngineInput'] = $changes + $edited['attrs']['metadata']['blocksEngineInput'];
+    $assert('Core search' === $render('Core search', $edited), 'Unrecorded control metadata keeps Core search output');
+}
 $html = $render('', $fields[0]);
 $assert('<label class="block"><span class="eyebrow">Your vehicle</span><input type="text" value="" placeholder="Make, model &amp; year" class="field" minlength="2" maxlength="300" required></label>' === $html, 'Native field, label and constraints render on the front end: ' . $html);
 $fields[0]['attrs']['placeholder'] = 'Edited & editable';

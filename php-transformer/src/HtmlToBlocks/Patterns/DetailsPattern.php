@@ -153,7 +153,7 @@ final class DetailsPattern implements PatternRecognizerInterface
         $attributes = array();
         foreach (SourceDom::htmlAttributes($summary) as $name => $value) {
             $lowerName = strtolower($name);
-            if ('class' === $lowerName || 'style' === $lowerName || 'title' === $lowerName || str_starts_with($lowerName, 'data-')) {
+            if ('class' === $lowerName || 'style' === $lowerName || 'title' === $lowerName || (str_starts_with($lowerName, 'data-') && !str_starts_with($lowerName, 'data-wp-'))) {
                 $attributes[$name] = $value;
             }
         }

@@ -45,7 +45,7 @@ class CapturedDialogBlockContract
             foreach (array('closed', 'opened') as $side) {
                 if (count($binding[$side]) > self::MAX_ANCESTOR_ATTRIBUTES) continue 2;
                 foreach ($binding[$side] as $name => $value) {
-                    if (! is_string($name) || 1 !== preg_match('/' . self::ANCESTOR_ATTRIBUTE_PATTERN . '/', $name) || (null !== $value && ! is_string($value)) || strlen((string) $value) > self::MAX_ANCESTOR_VALUE_BYTES) continue 3;
+                    if (! is_string($name) || 1 !== preg_match('/' . self::ANCESTOR_ATTRIBUTE_PATTERN . '/D', $name) || (null !== $value && ! is_string($value)) || strlen((string) $value) > self::MAX_ANCESTOR_VALUE_BYTES) continue 3;
                     $sides[$side][$name] = $value;
                 }
             }
@@ -178,7 +178,17 @@ class CapturedDialogBlockContract
     // Each trigger's ancestors, resolved once. Like the capture runtime on
     // load, every bound ancestor starts with its recorded closed attributes.
     function boundAncestors( dialog, trigger ) {
-        var bound = JSON.parse( dialog.getAttribute( 'data-blocks-engine-ancestor-state' ) || '[]' ).map( function( binding ) { return { binding: binding, node: ancestorFor( trigger, binding ) }; } ).filter( function( entry ) { return entry.node; } );
+        var rows;
+        try { rows = JSON.parse( dialog.getAttribute( 'data-blocks-engine-ancestor-state' ) || '[]' ); } catch ( error ) { return []; }
+        if ( ! Array.isArray( rows ) ) return [];
+        function safeSide( side ) {
+            return side && typeof side === 'object' && ! Array.isArray( side ) && Object.keys( side ).every( function( name ) {
+                return ATTRIBUTE.test( name ) && ! /\s/.test( name ) && ( null === side[ name ] || 'string' === typeof side[ name ] );
+            } );
+        }
+        var bound = rows.filter( function( binding ) {
+            return binding && typeof binding.tag === 'string' && safeSide( binding.closed ) && safeSide( binding.opened );
+        } ).map( function( binding ) { return { binding: binding, node: ancestorFor( trigger, binding ) }; } ).filter( function( entry ) { return entry.node; } );
         bound.forEach( function( entry ) { replayAttributes( entry.node, entry.binding.closed ); } );
         return bound;
     }

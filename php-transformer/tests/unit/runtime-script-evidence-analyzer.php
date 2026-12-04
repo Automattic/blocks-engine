@@ -51,6 +51,10 @@ $assert('second.html' === $secondOwner['source_path'], 'Memoized evidence keeps 
 
 $directTheme = $analyzer->themePreferenceOwnership('const key="theme";localStorage.getItem("theme");localStorage.setItem("theme","dark");document.documentElement.classList.toggle("dark");matchMedia("(prefers-color-scheme: dark)");');
 $assert(is_array($directTheme) && 'theme' === $directTheme['storageKey'] && array('dark') === $directTheme['rootClassValues'], 'Direct root class ownership and matching literal storage key are recognized.');
+foreach (array('onload' => 'sample', 'style' => 'sample', 'href' => 'sample', 'data-wp-context' => 'sample', 'data-theme' => 'two tokens') as $name => $value) {
+    $script = 'const root=document.documentElement;localStorage.getItem("theme");localStorage.setItem("theme","dark");root.setAttribute(' . json_encode($name) . ',' . json_encode($value) . ');matchMedia("(prefers-color-scheme: dark)");';
+    $assert(null === $analyzer->themePreferenceOwnership($script), 'Root mutations outside the passive theme contract are rejected.');
+}
 $aliasTheme = $analyzer->themePreferenceOwnership('const root=document.documentElement;const key="theme";const config={storageKey:key};localStorage.getItem(key);localStorage.setItem(key,"dark");root.setAttribute("data-theme","dark");matchMedia("(prefers-color-scheme: dark)");');
 $assert(is_array($aliasTheme) && 'theme' === $aliasTheme['storageKey'] && 'data-theme' === $aliasTheme['rootAttribute'] && 'dark' === $aliasTheme['rootAttributeValue'], 'Root alias and storageKey-config variable ownership are recognized.');
 $nextThemes = $analyzer->themePreferenceOwnership('const provider=({storageKey:l="theme"})=>{let root=document.documentElement;let [mode,setMode]=useState(()=>h(l,"system"));const h=(key,fallback)=>localStorage.getItem(key)||fallback;const apply=value=>{root.classList.remove(...["dark"]);root.classList.add(value)};const change=value=>{setMode(value);apply(value);localStorage.setItem(l,value)};window.matchMedia("(prefers-color-scheme: dark)")};');
