@@ -787,7 +787,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->sourceVisibility->startsHidden(...),
             $this->sourceElementDescription
         );
-        $this->textlessMedia = new Elements\TextlessMediaLowering($visualIframeGenerator, $this->paragraphImages);
+        $this->textlessMedia = new Elements\TextlessMediaLowering($visualIframeGenerator, $this->paragraphImages, $mediaLowering);
         $customBlockGenerator = new CustomBlockGenerator(
             $this->sourceElementClassifier,
             $this->styleResolver,
