@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use DOMElement;
 
 final class NavigationUnderlineColorResolver
@@ -39,8 +40,13 @@ final class NavigationUnderlineColorResolver
                 continue;
             }
 
-            $matchedPseudoElement = true;
             $declarations = $rule['declarations'];
+            // A pseudo-element that generates no box paints no indicator.
+            if ( CssValueInspector::hidesBox($declarations) || in_array(CssValueInspector::declared($declarations, 'content'), array( 'none', 'normal' ), true) ) {
+                continue;
+            }
+
+            $matchedPseudoElement = true;
             foreach ( array( 'background-color', 'background', 'border-bottom-color', 'border-color', 'color' ) as $property ) {
                 $color = $this->usableCssColor((string) ($declarations[ $property ] ?? ''));
                 if ( '' !== $color ) {
