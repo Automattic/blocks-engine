@@ -1,22 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { compose } from '../compose';
-import { BlocksEngineError } from '../index';
 
 const ctx = { url: 'https://x.test/' };
 
 describe('compose default htmlFallback injection guard', () => {
-  it('throws when sanitized fallback html still contains a quote-adjacent event handler', () => {
-    try {
-      compose('<img src="x"onerror="alert(1)">', ctx, {});
-      throw new Error('Expected compose to throw');
-    } catch (error) {
-      expect(error).toBeInstanceOf(BlocksEngineError);
-      expect(error).toMatchObject({
-        code: 'INJECTION_VECTORS_REMAIN',
-        hint: expect.stringContaining('htmlFallback'),
-      });
-    }
+  it('removes a quote-adjacent event handler before preserving fallback HTML', () => {
+    const output = compose('<img src="x"onerror="run()">', ctx, {});
+    expect(output).toContain('<img src="x">');
+    expect(output).not.toContain('onerror');
   });
 
   it('keeps clean unconvertible html in the coverage island', () => {

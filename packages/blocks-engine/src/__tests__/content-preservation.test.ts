@@ -119,6 +119,15 @@ describe('canonicalize keeps an invalid block whose re-save drops content', () =
     expect(result.preservedBlocks).toEqual([]);
   });
 
+  it('does not treat a group containing source block directives as saved markup', async () => {
+    const markup = '<!-- wp:group --><div class="wp-block-group"><!-- wp:example/dynamic /--><p>Keep</p></div><!-- /wp:group -->';
+    const report = await convertReport(markup, { url: '' }, { pool });
+
+    expect(report.blockMarkup).toContain('Keep');
+    expect(report.blockMarkup).not.toContain('wp:example/dynamic');
+    expect(report.diagnostics.map(({ code }) => code)).not.toContain('invalid_block_preserved');
+  });
+
   it('reports a kept block as a warning', async () => {
     const markup = lossy[0][1];
     const report = await convertReport(markup, { url: '' }, { pool });

@@ -116,11 +116,10 @@ final class ArtifactPageCompiler
     private function compileHtmlDocumentBlocksWithCssRuleTrees(string $html, string $sourcePath, array $files, string $sourceScope, string $generatedBlockNamespace, bool $extractGlobalShell, array $runtimeDeclarations, int $globalShellContextDepth): array
     {
         ++$this->htmlDocumentTransformCount;
-        $preserveBlockMarkup = ArtifactInput::isBlockMarkup($html);
-        if ( $preserveBlockMarkup || '' === trim($html) ) {
+        if ( '' === trim($html) ) {
             return array(
                 'blocks'            => array(),
-                'serialized_blocks' => $preserveBlockMarkup ? $html : '',
+                'serialized_blocks' => '',
                 'diagnostics'       => array(),
                 'fallbacks'         => array(),
                 'assets'            => array(),
@@ -713,9 +712,6 @@ final class ArtifactPageCompiler
     {
         if ( '' === trim($html) ) {
             return '';
-        }
-        if ( ArtifactInput::isBlockMarkup($html) ) {
-            return $html;
         }
 
         $result = ( new HtmlTransformer() )->transform($html, array(

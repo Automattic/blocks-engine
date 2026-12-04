@@ -82,15 +82,18 @@ final class LayoutShellLowering
             $attributes['class'] = $className;
         }
         foreach ( $attributes as $name => $value ) {
+            $safe = SourceDom::safeSourceAttribute($element, $name, $value);
+            if ( null === $safe || ! preg_match('/^[a-z_:][a-z0-9_.:-]*$/i', $name) ) {
+                unset($attributes[$name]);
+                continue;
+            }
+            $attributes[$name] = $safe;
             if ( LayoutShellBlockGenerator::isBooleanAttribute($name) ) {
                 $attributes[$name] = true;
             }
         }
         $opening = '<' . $tagName;
         foreach ( $attributes as $name => $value ) {
-            if ( ! preg_match('/^[a-z_:][a-z0-9_.:-]*$/i', $name) ) {
-                continue;
-            }
             $opening .= true === $value
                 ? ' ' . $name . '=""'
                 : ' ' . $name . '="' . htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';

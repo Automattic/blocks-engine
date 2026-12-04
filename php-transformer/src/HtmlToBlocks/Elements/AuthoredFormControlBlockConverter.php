@@ -105,6 +105,23 @@ final class AuthoredFormControlBlockConverter
                 'content' => (string) ($attrs['content'] ?? ''),
             ), static fn (string $value): bool => '' !== $value), array(), $label);
         }
+        // Explicitly associated labels carrying static data predicates are
+        // native CSS subjects. Keep the existing projection for other labels.
+        $hasStaticData = false;
+        foreach ( array_keys($attrs['sourceAttributes'] ?? array()) as $name ) {
+            if ( str_starts_with($name, 'data-') ) {
+                $hasStaticData = true;
+                break;
+            }
+        }
+        $tagMarker = $this->session->authorSelectorProjectionState()->tagMarker('label');
+        if ( $hasStaticData && isset($attrs['htmlFor'], $attrs['className']) && '' !== $tagMarker ) {
+            $classes = preg_split('/[\t\n\f\r ]+/', $attrs['className'], -1, PREG_SPLIT_NO_EMPTY) ?: array();
+            $attrs['className'] = implode(' ', array_diff($classes, array( $tagMarker )));
+            if ( '' === $attrs['className'] ) {
+                unset($attrs['className']);
+            }
+        }
         $markup = $generator->markup($attrs);
         $registry = $this->session->requireGeneratedBlockRegistry();
         $registry->register(AuthoredLabelBlockGenerator::class, $generator->definition($registry->namespace()));

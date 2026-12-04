@@ -66,6 +66,25 @@ final class BlockFactory
     public function create(string $name, array $attrs = array(), array $innerBlocks = array()): array
     {
         $attrs = $this->normalizeAttrsForBlock($name, $attrs);
+        // Recognizers can supply preserved source markup directly. Filter it
+        // before either the block attributes or saved HTML can carry it out.
+        if ( 'core/html' === $name && is_string($attrs['content'] ?? null) ) {
+            $attrs['content'] = SourceDom::safeFallbackHtmlString($attrs['content']);
+        }
+        if ( in_array($name, array( 'core/navigation-link', 'core/navigation-submenu' ), true) && is_string($attrs['label'] ?? null) ) {
+            $attrs['label'] = SourceDom::safeFallbackHtmlString($attrs['label'], false, true);
+        }
+        if ( 'core/table' === $name ) {
+            foreach ( array( 'head', 'body', 'foot' ) as $section ) {
+                foreach ( $attrs[$section] ?? array() as $rowIndex => $row ) {
+                    foreach ( $row['cells'] ?? array() as $cellIndex => $cell ) {
+                        if ( is_string($cell['content'] ?? null) ) {
+                            $attrs[$section][$rowIndex]['cells'][$cellIndex]['content'] = SourceDom::safeFallbackHtmlString($cell['content'], false);
+                        }
+                    }
+                }
+            }
+        }
         $innerHtml = $this->blockHtml($name, $attrs, $innerBlocks);
         if ( is_array($innerHtml) ) {
             $innerContent = array( $innerHtml['opening'] );
@@ -118,6 +137,12 @@ final class BlockFactory
         // registered schema (or bundled core snapshot) identifies these values
         // generically, including URL, alt, title, target and rel attributes.
         foreach ( ($this->runtime()->blockMetadata($name)['attributes'] ?? array()) as $attribute => $schema ) {
+            if ( in_array($schema['source'] ?? null, array( 'html', 'rich-text' ), true) && is_string($attrs[$attribute] ?? null) ) {
+                // Button, disclosure and quotation saves can contain flow markup
+                // and decorative CSS subjects in their saved fragments.
+                $inline = 'rich-text' === ($schema['source'] ?? null) && ! in_array($name, array( 'core/button', 'core/details', 'core/pullquote', 'core/quote' ), true);
+                $attrs[$attribute] = SourceDom::safeFallbackHtmlString($attrs[$attribute], false, $inline);
+            }
             if ( 'attribute' === ($schema['source'] ?? null) && is_string($attrs[$attribute] ?? null) ) {
                 $attrs[$attribute] = $this->runtime()->normalizeAttributeValue($attrs[$attribute]);
             }
@@ -541,7 +566,7 @@ final class BlockFactory
         }
 
         if ( 'core/shortcode' === $name ) {
-            return '<div class="wp-block-shortcode">' . ($attrs['text'] ?? '') . '</div>';
+            return '<div class="wp-block-shortcode">' . htmlspecialchars((string) ($attrs['text'] ?? ''), ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</div>';
         }
 
         if ( 'core/cover' === $name ) {
