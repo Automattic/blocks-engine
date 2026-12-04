@@ -37,6 +37,13 @@ $assert('Home' === ($named['index.html'] ?? null), 'the entry page takes its own
 $assert('About' === ($named['about.html'] ?? null), 'a page takes its own title segment, not its heading', json_encode($named));
 $assert('Contact' === ($named['contact.html'] ?? null), 'any common separator splits the site name', json_encode($named));
 
+$longBrand = implode(' | ', array_fill(0, 160, 'Example Studio'));
+$oversized = $titles(array(
+    'index.html' => $page('Home | ' . $longBrand, 'Welcome'),
+    'about.html' => $page('About | ' . $longBrand, 'Meet the team'),
+));
+$assert('About' !== ($oversized['about.html'] ?? null), 'oversized titles do not vote for a shared brand run');
+
 $branded = $titles(array(
     'index.html' => $page('A | Site | Tagline', 'Welcome'),
     'about.html' => $page('B | Site | Tagline', 'Meet the team'),

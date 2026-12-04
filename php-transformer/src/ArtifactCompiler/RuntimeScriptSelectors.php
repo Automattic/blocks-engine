@@ -8,7 +8,6 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CaptureReplayScr
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
-use Automattic\BlocksEngine\PhpTransformer\Support\RuntimeSelectorVocabulary;
 use DOMElement;
 
 /**
@@ -163,38 +162,8 @@ final class RuntimeScriptSelectors
             }
         }
 
-        $combinedScripts = implode("\n", $scripts);
-        if ( 1 === preg_match('/\.\s*getContext\s*\(/', $combinedScripts) ) {
-            foreach ( $this->scriptCanvasArgumentSelectors($combinedScripts) as $selector ) {
-                if ( isset($canvasSelectors[$selector]) ) {
-                    $selectors[$selector] = true;
-                }
-            }
-        }
-
-        return array_keys($selectors);
-    }
-
-    /**
-     * @return array<int, string>
-     */
-    private function scriptCanvasArgumentSelectors(string $script): array
-    {
-        $selectors = array();
-        if ( preg_match_all('/\b[A-Za-z_$][A-Za-z0-9_$]*(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*)*\s*\([^;)]*document\s*\.\s*getElementById\s*\(\s*(["\'])([A-Za-z][A-Za-z0-9_-]*)\1\s*\)/', $script, $matches) ) {
-            foreach ( $matches[2] as $id ) {
-                $selectors['#' . (string) $id] = true;
-            }
-        }
-
-        if ( preg_match_all('/(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*document\s*\.\s*(?:getElementById\s*\(\s*(["\'])([A-Za-z][A-Za-z0-9_-]*)\2\s*\)|querySelector\s*\(\s*(["\'])(' . RuntimeSelectorVocabulary::scriptSelectorPattern() . ')\4\s*\))/', $script, $assignments, PREG_SET_ORDER) ) {
-            foreach ( $assignments as $assignment ) {
-                $variable = (string) $assignment[1];
-                if ( ! preg_match('/(?:\bnew\s+)?\b[A-Za-z_$][A-Za-z0-9_$]*(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*)*\s*\([^;)]*\b' . preg_quote($variable, '/') . '\b/', $script) ) {
-                    continue;
-                }
-                $selectors['' !== (string) ($assignment[3] ?? '') ? '#' . (string) $assignment[3] : (string) $assignment[5]] = true;
-            }
+        foreach (RuntimeCanvasArguments::selectors($scripts) as $selector) {
+            if (isset($canvasSelectors[$selector])) $selectors[$selector] = true;
         }
 
         return array_keys($selectors);

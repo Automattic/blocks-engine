@@ -173,7 +173,8 @@ final class PresetStylesheetBinding
             $important = '!important';
             $value = trim(substr($value, 0, -strlen($match[0])));
         }
-        if ('' === $value) return $declaration;
+        // Token binding is optional; keep oversized or deeply nested values intact.
+        if ('' === $value || strlen($value) > 16384 || !self::withinFunctionDepth($value)) return $declaration;
         if ('font' === $property) {
             // Bind only the family tail: expanding the shorthand into longhands
             // would lose its resets and could change the source cascade.
@@ -282,6 +283,27 @@ final class PresetStylesheetBinding
         if (!$this->derivedNearShade) return $rewritten;
         $this->derivedDeclarations[] = $rewritten;
         return $source;
+    }
+
+    private static function withinFunctionDepth(string $value): bool
+    {
+        $depth = 0;
+        $quote = '';
+        for ($index = 0, $length = strlen($value); $index < $length; ++$index) {
+            $byte = $value[$index];
+            if ('\\' === $byte) {
+                ++$index;
+            } elseif ('' !== $quote) {
+                if ($quote === $byte) $quote = '';
+            } elseif ('"' === $byte || "'" === $byte) {
+                $quote = $byte;
+            } elseif ('(' === $byte) {
+                if (++$depth > 16) return false;
+            } elseif (')' === $byte) {
+                $depth = max(0, $depth - 1);
+            }
+        }
+        return true;
     }
 
     /**

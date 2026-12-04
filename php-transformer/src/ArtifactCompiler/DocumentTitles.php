@@ -44,7 +44,7 @@ final class DocumentTitles
                 continue;
             }
             $declarations = HtmlTagScanner::scan((string) ($file['content'] ?? ''), 'title');
-            if ( isset($declarations[0]) ) {
+            if ( isset($declarations[0]) && strlen($declarations[0]['content']) <= 2048 ) {
                 $title = trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($declarations[0]['content']), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? '');
                 if ( '' !== $title ) {
                     $titles[] = $title;
@@ -69,7 +69,7 @@ final class DocumentTitles
                 if ( count($segments) < 2 ) {
                     continue;
                 }
-                for ( $length = 1, $total = count($segments); $length <= $total; ++$length ) {
+                for ( $length = 1, $total = min(16, count($segments)); $length <= $total; ++$length ) {
                     $run = implode("\0", $leading ? array_slice($segments, 0, $length) : array_slice($segments, $length * -1));
                     $counts[$length][$run] = ($counts[$length][$run] ?? 0) + 1;
                 }
@@ -102,6 +102,7 @@ final class DocumentTitles
      */
     private static function siteNameEdgeRun(array $segments, array $siteNameSegments, bool $trailing): int
     {
+        if (count($segments) > 128 || count($siteNameSegments) > 16) return 0;
         $fold = static fn (array $values): array => array_map(static fn (string $value): string => mb_strtolower(trim($value)), $values);
         $segments = $fold($segments);
         $siteName = $fold($siteNameSegments);

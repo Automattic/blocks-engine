@@ -44,7 +44,7 @@ final class CapturedSelectableSetProjector
     public function project(array $files, array $consumedBindings = array()): array
     {
         $result = $this->projectReportFiles($files, $consumedBindings);
-        $result['diagnostics'] = array_merge(CapturedInteractionReport::diagnostics($files), $result['diagnostics']);
+        $result['diagnostics'] = CapturedInteractionReport::mergeDiagnostics(CapturedInteractionReport::diagnostics($files), $result['diagnostics']);
         return $result;
     }
 
@@ -65,7 +65,7 @@ final class CapturedSelectableSetProjector
             return array('files' => $files, 'diagnostics' => array(), 'projected_count' => 0);
         }
         if (!CapturedInteractionReport::valid($report) || ! is_array($report['pages'] ?? null)) {
-            return array('files' => $files, 'diagnostics' => array(), 'projected_count' => 0);
+            return array('files' => $files, 'diagnostics' => $report['_reader_diagnostics'] ?? array(), 'projected_count' => 0);
         }
 
         $hasSelectableSets = false;
@@ -140,12 +140,14 @@ final class CapturedSelectableSetProjector
             $index = $routes->pathIndex($path);
             if (null === $index) continue;
             $file = &$files[$index];
-            $document = HtmlSerialization::parseDocument($file['content']);
+            $document = $bindings = null;
             $changed = false;
-            $bindings = new ScriptOccurrenceBindings($document);
             foreach (array_slice($page['components'] ?? array(), 0, self::MAX_SETS_PER_PAGE) as $component) {
                 if ('tabs' !== ($component['kind'] ?? null) || !in_array($component['status'] ?? null, array('captured', 'partial'), true)
-                    || !is_array($component['states'] ?? null) || array() !== CapturedComponentStates::evidence(array($component), array('tabs'))) continue;
+                    || !is_array($component['states'] ?? null) || !is_string($component['selector'] ?? null)
+                    || array() !== CapturedComponentStates::evidence(array($component), array('tabs'))) continue;
+                $document ??= HtmlSerialization::parseDocument($file['content']);
+                $bindings ??= new ScriptOccurrenceBindings($document);
                 foreach ($this->documentScopes($document) as $scope) {
                     $roots = $this->selectorMatches($scope, (string) ($component['selector'] ?? ''));
                     if (1 !== count($roots) || 'tablist' !== $roots[0]->getAttribute('role')) continue;

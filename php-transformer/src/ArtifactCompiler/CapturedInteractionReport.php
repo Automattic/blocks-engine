@@ -8,6 +8,21 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 /** Canonical, content-cached reader; never rewrites the captured sidecar. */
 final class CapturedInteractionReport
 {
+    private const MAX_PAGES = ArtifactNormalizer::DEFAULT_MAX_FILES;
+    public const MAX_COMPONENTS_PER_PAGE = 64;
+    public const MAX_COMPONENTS = 1024;
+    public const MAX_EXPANDED_BYTES = ArtifactNormalizer::DEFAULT_MAX_REPORT_FILE_BYTES;
+
+    public static function rejected(): array
+    {
+        return array('_reader_diagnostics' => array(array(
+            'code' => 'captured_interaction_report_limit_exceeded',
+            'severity' => 'warning',
+            'message' => 'The captured interaction report exceeded its entry or expanded size limits.',
+            'source' => self::class,
+        )));
+    }
+
     /** Keep a bounded cache across projector instances and repeated route work. */
     private static array $cache = array();
 
@@ -21,7 +36,7 @@ final class CapturedInteractionReport
         $key = CapturedComponentStates::inputKey($report, $files);
         if (array_key_exists($key, self::$resolvedCache)) return self::$resolvedCache[$key];
         $report = CapturedComponentStates::shareEvidence($report, $files);
-        self::cleanMarkup($report);
+        if (self::valid($report)) self::cleanMarkup($report);
         if (4 <= count(self::$resolvedCache)) array_shift(self::$resolvedCache);
         return self::$resolvedCache[$key] = $report;
     }
@@ -49,7 +64,7 @@ final class CapturedInteractionReport
             && is_array($report['pages'] ?? null);
     }
 
-    /** Reader warnings depend only on decode/reference expansion, never on shared HTML evidence. */
+    /** Reader warnings from decoding and reference expansion, without resolving shared HTML evidence. */
     public static function diagnostics(array $files): array
     {
         return array_merge(CaptureReceiptReport::diagnostics($files), self::decoded($files)['_reader_diagnostics'] ?? array());
@@ -62,7 +77,7 @@ final class CapturedInteractionReport
         $readerSeen = array();
         foreach ($groups as $group) foreach ($group as $diagnostic) {
             $code = $diagnostic['code'] ?? '';
-            if (in_array($code, array('captured_interaction_ref_unresolved', 'capture_receipt_rejected'), true)) {
+            if (in_array($code, array('captured_interaction_ref_unresolved', 'captured_interaction_report_limit_exceeded', 'capture_receipt_rejected'), true)) {
                 if (isset($readerSeen[$code])) continue;
                 $readerSeen[$code] = true;
             }
@@ -104,13 +119,21 @@ final class CapturedInteractionReport
 
     private static function decode(string $content): ?array
     {
+        if (strlen($content) > self::MAX_EXPANDED_BYTES) return self::rejected();
         $report = json_decode($content, true);
         if (!is_array($report)) return null;
         $report['_reader_diagnostics'] = array();
         if (!self::valid($report)) return $report;
+        if (count($report['pages']) > self::MAX_PAGES) return self::rejected();
+        $bytes = strlen($content);
+        $sizes = array();
+        $count = 0;
         $missing = array();
         foreach ($report['pages'] as &$page) {
             if (!is_array($page) || !is_array($page['components'] ?? null)) continue;
+            $entries = count($page['components']);
+            $count += $entries;
+            if ($entries > self::MAX_COMPONENTS_PER_PAGE || $count > self::MAX_COMPONENTS) return self::rejected();
             $components = array();
             foreach ($page['components'] as $component) {
                 if (is_array($component) && array_key_exists('ref', $component)) {
@@ -120,6 +143,8 @@ final class CapturedInteractionReport
                         $missing[] = array('source_url' => $page['sourceUrl'] ?? null, 'ref' => $ref);
                         continue;
                     }
+                    $bytes += $sizes[$ref] ??= strlen(serialize($shared));
+                    if ($bytes > self::MAX_EXPANDED_BYTES) return self::rejected();
                     $component = $shared;
                 }
                 $components[] = $component;

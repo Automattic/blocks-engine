@@ -11,6 +11,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 final class SvgPathCoverage
 {
     private const CURVE_STEPS = 16;
+    private const MAX_PATH_BYTES = 8192;
+    private const MAX_SEGMENTS = 256;
 
 
     /** Cells across the viewBox: finer than the 24-48px an icon renders at. */
@@ -33,6 +35,7 @@ final class SvgPathCoverage
      */
     public static function maxCellDifference(string $a, string $aRule, string $b, string $bRule, array $viewBox): ?float
     {
+        if (strlen($a) > self::MAX_PATH_BYTES || strlen($b) > self::MAX_PATH_BYTES) return null;
         // Pages repeat the same icons, so the same comparison recurs across
         // documents. Results are scalars, so a small bounded memo is cheap.
         $key = hash('xxh128', serialize(array($a, $aRule, $b, $bRule, $viewBox)));
@@ -54,10 +57,11 @@ final class SvgPathCoverage
             $y = $viewBox[1] + ($row + 0.5) * $viewBox[3] / $samples;
             $left = self::crossings($first, $y);
             $right = self::crossings($second, $y);
+            $leftIndex = $rightIndex = $leftWinding = $rightWinding = 0;
             $cellRow = intdiv($row, self::SUPERSAMPLE) * self::CELLS;
             for ($column = 0; $column < $samples; ++$column) {
                 $x = $viewBox[0] + ($column + 0.5) * $viewBox[2] / $samples;
-                $sign = (int) self::filled($left, $x, $aRule) - (int) self::filled($right, $x, $bRule);
+                $sign = (int) self::filled($left, $x, $aRule, $leftIndex, $leftWinding) - (int) self::filled($right, $x, $bRule, $rightIndex, $rightWinding);
                 if (0 !== $sign) $difference[$cellRow + intdiv($column, self::SUPERSAMPLE)] += $sign;
             }
         }
@@ -75,9 +79,10 @@ final class SvgPathCoverage
         $x = $y = $startX = $startY = 0.0;
         $command = '';
         $controlX = $controlY = null;
-        while (true) {
+        for ($segments = 0; ; ++$segments) {
             self::skipSeparators($data, $offset);
             if ($offset >= $length) break;
+            if ($segments >= self::MAX_SEGMENTS) return null;
             if (ctype_alpha($data[$offset])) {
                 $command = $data[$offset++];
             } elseif ('' === $command || 'z' === strtolower($command)) {
@@ -281,7 +286,8 @@ final class SvgPathCoverage
                 [$ax, $ay] = $points[$index];
                 [$bx, $by] = $points[($index + 1) % $count];
                 if (($ay <= $y) === ($by <= $y)) continue;
-                $crossings[] = array($ax + ($y - $ay) * ($bx - $ax) / ($by - $ay), $by > $ay ? 1 : -1);
+                $crossing = $ax + ($y - $ay) * ($bx - $ax) / ($by - $ay);
+                if (is_finite($crossing)) $crossings[] = array($crossing, $by > $ay ? 1 : -1);
             }
         }
         usort($crossings, static fn (array $left, array $right): int => $left[0] <=> $right[0]);
@@ -290,16 +296,12 @@ final class SvgPathCoverage
     }
 
     /** @param array<int,array{0:float,1:int}> $crossings */
-    private static function filled(array $crossings, float $x, string $rule): bool
+    private static function filled(array $crossings, float $x, string $rule, int &$index, int &$winding): bool
     {
-        $winding = 0;
-        $count = 0;
-        foreach ($crossings as [$crossing, $direction]) {
-            if ($crossing >= $x) break;
-            $winding += $direction;
-            ++$count;
+        while (isset($crossings[$index]) && $crossings[$index][0] < $x) {
+            $winding += $crossings[$index++][1];
         }
 
-        return 'evenodd' === $rule ? 1 === $count % 2 : 0 !== $winding;
+        return 'evenodd' === $rule ? 1 === $index % 2 : 0 !== $winding;
     }
 }

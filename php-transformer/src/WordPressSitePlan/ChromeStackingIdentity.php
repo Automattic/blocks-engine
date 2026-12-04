@@ -11,7 +11,7 @@ final class ChromeStackingIdentity
     public static function normalize(string $markup): string
     {
         // Keep block comments opaque: their label HTML is a separate fragment.
-        $markup = preg_replace_callback('/<!--.*?-->/s', static function (array $match): string {
+        $markup = preg_replace_callback('/<!--.*?(?:-->|\z)/s', static function (array $match): string {
             if (!preg_match('/^(<!--\s*wp:\S+\s+)(\{.*\})(\s*\/?-->\s*)$/s', $match[0], $parts)) return $match[0];
             $attrs = json_decode($parts[2], true);
             if (!is_array($attrs)) return $match[0];
@@ -21,7 +21,7 @@ final class ChromeStackingIdentity
             unset($value);
             return $parts[1] . BlockAttributes::encode($attrs) . $parts[3];
         }, $markup) ?? $markup;
-        preg_match_all('/<!--.*?-->|<\/?([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*>/s', $markup, $tags, PREG_OFFSET_CAPTURE);
+        preg_match_all('/<!--.*?(?:-->|\z)|<\/?([a-zA-Z][a-zA-Z0-9-]*+)\b[^<>]*+>/s', $markup, $tags, PREG_OFFSET_CAPTURE);
         $stack = array(0); $next = 0; $groups = array();
         foreach ($tags[0] as [$tag, $offset]) {
             if (str_starts_with($tag, '<!--')) continue;
@@ -38,18 +38,23 @@ final class ChromeStackingIdentity
         foreach ($groups as $rows) {
             $values = array_values(array_unique(array_column($rows, 'value')));
             sort($values, SORT_NUMERIC);
+            $ranks = array();
+            $negative = -count(array_filter($values, static fn (int $value): bool => $value < 0));
+            $positive = 1;
+            foreach ($values as $value) $ranks[$value] = (string) ($value < 0 ? $negative++ : ($value > 0 ? $positive++ : 0));
             foreach ($rows as $row) {
-                $sign = $row['value'] <=> 0;
-                // Rank within the sign class preserves ties and ordering without
-                // letting a page's unrelated counter magnitude enter identity.
-                $peers = array_values(array_filter($values, static fn(int $value): bool => ($value <=> 0) === $sign));
-                $rank = array_search($row['value'], $peers, true);
-                $row['replacement'] = 0 === $sign ? '0' : (string) ($sign < 0 ? $rank - count($peers) : $rank + 1);
+                $row['replacement'] = $ranks[$row['value']];
                 $replacements[] = $row;
             }
         }
-        usort($replacements, static fn(array $a, array $b): int => $b['offset'] <=> $a['offset']);
-        foreach ($replacements as $row) $markup = substr_replace($markup, $row['replacement'], $row['offset'], $row['length']);
-        return $markup;
+        if (array() === $replacements) return $markup;
+        usort($replacements, static fn(array $a, array $b): int => $a['offset'] <=> $b['offset']);
+        $result = '';
+        $offset = 0;
+        foreach ($replacements as $row) {
+            $result .= substr($markup, $offset, $row['offset'] - $offset) . $row['replacement'];
+            $offset = $row['offset'] + $row['length'];
+        }
+        return $result . substr($markup, $offset);
     }
 }

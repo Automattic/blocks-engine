@@ -12,7 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ThemeRootState;
  */
 final class RuntimeScriptEvidenceAnalyzer
 {
-    private const MAX_SCRIPT_BYTES = 1048576;
+    public const MAX_SCRIPT_BYTES = 1048576;
 
     /** @var array<string, array<string, mixed>> */
     private array $cache = array();
