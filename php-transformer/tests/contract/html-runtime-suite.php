@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+// Contract suite: shared setup ($assert, $compiler, assertion helpers) comes from the runner.
+require __DIR__ . '/support/Runner.php';
+
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
@@ -290,7 +293,7 @@ $assertNormalizedFallbackDiagnostic($diagnosticsByCode['html_iframe_embed_fallba
 $assert(! isset($diagnosticsByCode['html_inline_svg_fallback']), 'safe inline SVGs convert to inline core/html blocks instead of fallback diagnostics');
 $assert(! isset($diagnosticsByCode['html_canvas_runtime_fallback']), 'non-runtime canvas does not emit runtime canvas fallback diagnostics');
 
-$coffeeFixturePath = dirname(__DIR__, 4) . '/fixtures/websites/2-onepager-coffee/index.html';
+$coffeeFixturePath = dirname(__DIR__, 3) . '/fixtures/websites/2-onepager-coffee/index.html';
 $coffeeFixtureHtml = (string) file_get_contents($coffeeFixturePath);
 $coffeeResult = ( new HtmlTransformer() )->transform($coffeeFixtureHtml)->toArray();
 $coffeeScriptIslands = array_values(array_filter($coffeeResult['source_reports']['runtime_islands'] ?? array(), static fn (array $island): bool => 'script' === ($island['kind'] ?? '')));
@@ -578,3 +581,5 @@ $assert(array() === $behaviorLossCollect($foldedNavToggle), 'a hamburger toggle 
 assertSame(array(), $runtimeCanvasResult['fallbacks'], 'runtime-targeted canvas elements should be preserved without fallback diagnostics.');
 assertSame('custom/canvas', $runtimeCanvasResult['blocks'][0]['blockName'], 'runtime-targeted canvas elements should be materialized as an editable companion block.');
 $assert(str_contains((string) ($runtimeCanvasResult['serialized_blocks'] ?? ''), 'id="fixture-canvas"'), 'runtime-targeted canvas serialized output should preserve the native target.');
+
+fwrite(STDOUT, "html-runtime contract passed.\n");

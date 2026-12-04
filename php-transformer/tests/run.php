@@ -7,19 +7,27 @@
  * tests, and are skipped. Files ending in `-scaling.php` compare their own
  * timings, so they run one at a time after the parallel batch. The parallel
  * batch starts unmeasured tests first, then the longest measured tests, using
- * timings saved in the system temp directory for this checkout.
+ * timings saved in the system temp directory for this checkout, else those in
+ * the committed tests/durations.json manifest.
  *
- * Usage: php tests/run.php [--jobs=N] [dir ...]
+ * Usage: php tests/run.php [--jobs=N] [--shard=I/N] [--write-durations=PATH] [dir ...]
  * Defaults: tests/contract tests/unit. The job count is `--jobs`, else
  * BLOCKS_ENGINE_TEST_JOBS, else the CPUs this process may run on (affinity
  * mask and cgroup quota, not the host count); see TestJobBudget.
+ *
+ * `--shard=I/N` runs only shard I of N. Every selected test, `-scaling.php`
+ * tests included, belongs to exactly one shard, balanced by the committed
+ * tests/durations.json manifest (see TestSchedule::shards).
+ * `--write-durations=PATH` records this run's timings in a manifest at PATH,
+ * keeping the entries of tests that still exist but did not run; regenerate
+ * tests/durations.json with `php tests/run.php --jobs=4 --write-durations=tests/durations.json`.
  *
  * Every script still runs in its own process, so a fatal error or exit in one
  * cannot hide another's failure. Set BLOCKS_ENGINE_TEST_OPCACHE=1 to have
  * children share an opcache file cache, so the autoloader and source classes
  * compile once per change instead of once per script. It is opt-in because
- * every child also maps its own opcache shared memory, which exhausts memory
- * on small CI runners.
+ * every child also maps its own opcache shared memory, which adds up at high
+ * job counts; CI turns it on for its four-job shards.
  */
 
 declare(strict_types=1);
@@ -33,9 +41,22 @@ use Automattic\BlocksEngine\PhpTransformer\Tests\Support\TestSchedule;
 $root = dirname(__DIR__);
 $jobs = 0;
 $dirs = array();
+$shard = null;
+$writeDurations = null;
 foreach ( array_slice($argv, 1) as $arg ) {
     if ( str_starts_with($arg, '--jobs=') ) {
         $jobs = (int) substr($arg, 7);
+    } elseif ( str_starts_with($arg, '--shard=') ) {
+        if ( 1 !== preg_match('/^([1-9][0-9]*)\/([1-9][0-9]*)$/', substr($arg, 8), $match) || (int) $match[1] > (int) $match[2] ) {
+            fwrite(STDERR, "--shard must be I/N with 1 <= I <= N, got " . substr($arg, 8) . "\n");
+            exit(2);
+        }
+        $shard = array((int) $match[1], (int) $match[2]);
+    } elseif ( str_starts_with($arg, '--write-durations=') && '' !== substr($arg, 18) ) {
+        $writeDurations = substr($arg, 18);
+    } elseif ( str_starts_with($arg, '--') ) {
+        fwrite(STDERR, "Unknown option {$arg}\n");
+        exit(2);
     } else {
         $dirs[] = $arg;
     }
@@ -53,9 +74,14 @@ foreach ( $dirs as $dir ) {
     }
 }
 sort($tests);
+$manifest = TestSchedule::readDurations($root . '/tests/durations.json');
+if ( null !== $shard ) {
+    $tests = TestSchedule::shards($tests, $manifest, $shard[1])[$shard[0]];
+    printf("Shard %d/%d: %d tests\n", $shard[0], $shard[1], count($tests));
+}
 $php = child_php_command($root);
 $scaling = array_values(array_filter($tests, static fn (string $test): bool => str_ends_with($test, '-scaling.php')));
-$parallel = TestSchedule::order(array_values(array_diff($tests, $scaling)), TestSchedule::load($root));
+$parallel = TestSchedule::order(array_values(array_diff($tests, $scaling)), TestSchedule::load($root) + $manifest);
 
 /**
  * The PHP command each test runs under: this binary plus a shared opcache file
@@ -163,6 +189,8 @@ $started = microtime(true);
 $durations += $scalingDurations;
 $failures += $scalingFailures;
 TestSchedule::save($root, $durations);
+$manifestWritten = null === $writeDurations
+    || TestSchedule::writeManifest(str_starts_with($writeDurations, '/') ? $writeDurations : getcwd() . '/' . $writeDurations, $root, $durations);
 
 arsort($durations);
 echo "Slowest:\n";
@@ -182,4 +210,7 @@ printf(
     $jobs,
     count($php) > 1 ? 'on' : 'off'
 );
-exit(array() === $failures ? 0 : 1);
+if ( !$manifestWritten ) {
+    fwrite(STDERR, "Could not write durations to {$writeDurations}\n");
+}
+exit(array() === $failures && $manifestWritten ? 0 : 1);

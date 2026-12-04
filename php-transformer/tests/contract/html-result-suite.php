@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+// Contract suite: shared setup ($assert, $compiler, assertion helpers) comes from the runner.
+require __DIR__ . '/support/Runner.php';
+
 use Automattic\BlocksEngine\PhpTransformer\Contract\TransformerResult;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
@@ -15,7 +18,7 @@ $assertInvalidCanonicalEnvelope = static function (array $result, string $expect
     $assert(false, $message, 'Canonical envelope validation unexpectedly passed.');
 };
 
-$fixture = file_get_contents(dirname(__DIR__, 2) . '/fixtures/simple-html.html');
+$fixture = file_get_contents(dirname(__DIR__) . '/fixtures/simple-html.html');
 $result  = ( new HtmlTransformer() )->transform($fixture . "\n<ul><li>One</li><li><strong>Two</strong></li></ul><canvas>Fallback</canvas>")->toArray();
 
 $assert(TransformerResult::SCHEMA === $result['schema'], 'result exposes schema');
@@ -104,3 +107,5 @@ if ( ! str_contains($result['serialized_blocks'], '<!-- wp:heading {"level":1} -
     fwrite(STDERR, "Serialized blocks did not include the expected heading block.\n");
     exit(1);
 }
+
+fwrite(STDOUT, "html-result contract passed.\n");

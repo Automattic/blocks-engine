@@ -83,6 +83,11 @@ it.
   CPU available to the process (affinity and cgroup quota); `--jobs=N`
   overrides both. `BLOCKS_ENGINE_TEST_OPCACHE=1` opts children into a shared
   opcache file cache (off by default: each child maps its own opcache memory).
+- CI runs the suite as `php tests/run.php --shard=I/4` per PHP version, with
+  the opcache file cache on. Shards
+  are balanced by the committed `tests/durations.json`; new tests are spread
+  round-robin until it is regenerated with
+  `php tests/run.php --jobs=4 --write-durations=tests/durations.json`.
 - Parity fixtures in `tests/fixtures/parity` pin end-to-end output. When a
   change alters output, update the fixture and explain the difference in the
   pull request.

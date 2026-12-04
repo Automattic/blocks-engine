@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+// Contract suite: shared setup ($assert, $compiler, assertion helpers) comes from the runner.
+require __DIR__ . '/support/Runner.php';
+
 use Automattic\BlocksEngine\PhpTransformer\Contract\HtmlValidationOutcome;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\FormatBridge\FormatBridge;
@@ -231,3 +234,5 @@ $assert(
         && $ownershipPaths['visual'] === $ownershipOutput->visualBlockPaths,
     'compiler ownership paths retain root and empty strings, reject malformed paths, and drive artifact handoff identically'
 );
+
+fwrite(STDOUT, "compilation-boundary contract passed.\n");
