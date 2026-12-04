@@ -71,8 +71,9 @@ final class NavigationOpenerPresentation
         if (null === $this->svgMarkup) return null;
         $svg = $this->icon($control);
         if (!$svg instanceof DOMElement) return $this->barArtwork($control);
-        if (!SvgMaterializer::isPassiveSvgMarkup($svg) || !SourceDom::svgHasDrawableContent($svg)) return null;
-        foreach ($svg->getElementsByTagName('*') as $node) {
+        $resting = self::withoutScriptStartedAnimation($svg);
+        if (!SvgMaterializer::isPassiveSvgMarkup($resting) || !SourceDom::svgHasDrawableContent($resting)) return null;
+        foreach ($resting->getElementsByTagName('*') as $node) {
             if (!in_array(strtolower($node->tagName), array('title', 'desc', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon'), true)) return null;
         }
         $markup = ($this->svgMarkup)($svg);
@@ -122,6 +123,24 @@ final class NavigationOpenerPresentation
         $icon['']['fill'] ??= 'black';
         $icon['']['stroke'] ??= 'none';
         return array('artwork' => $markup, 'button' => $button, 'icon' => $icon);
+    }
+
+    /**
+     * The icon as it rests without its source runtime. A SMIL animation with
+     * `begin="indefinite"` starts only when script calls it, and the inline
+     * SVG sanitizer drops it, so it never changes the painted resting icon.
+     */
+    private static function withoutScriptStartedAnimation(DOMElement $svg): DOMElement
+    {
+        $resting = $svg->cloneNode(true);
+        if (!$resting instanceof DOMElement) return $svg;
+        foreach (iterator_to_array($resting->getElementsByTagName('*')) as $node) {
+            if (in_array(strtolower($node->tagName), array('animate', 'animatemotion', 'animatetransform', 'set'), true)
+                && 'indefinite' === strtolower(trim($node->getAttribute('begin')))) {
+                $node->parentNode?->removeChild($node);
+            }
+        }
+        return $resting;
     }
 
     /** Materialize a passive, text-free stack of painted CSS bars as the native icon. */

@@ -126,6 +126,14 @@ final class NavigationPattern implements PatternRecognizerInterface
             return null;
         }
 
+        // A captured dialog opener projected onto a menu owns its slot even
+        // after the source runtime is gone. Let recursion reach it instead of
+        // turning the wrapper around opener and panel into a separate menu that
+        // drops the opener and leaves the dialog as raw HTML.
+        if ( $this->wrapsProjectedCapturedDialogOpener($element, $navigationContext) ) {
+            return null;
+        }
+
         // Image-only links are brand content, even when alt text supplies an
         // accessible name. Defer the whole candidate to linked image conversion;
         // mixed menus still keep their logo item alongside the text links.
@@ -852,6 +860,35 @@ final class NavigationPattern implements PatternRecognizerInterface
         }
 
         return $createBlock('core/group', $carrierAttrs, $children, $element);
+    }
+
+    /**
+     * Whether the candidate wraps both a captured dialog opener and the panel
+     * it opens, with the panel holding the menu that opener projects onto.
+     */
+    private function wrapsProjectedCapturedDialogOpener(DOMElement $element, NavigationPatternContext $navigationContext): bool
+    {
+        $toggles = $navigationContext->toggleSuppressor();
+        if ( null === $toggles ) {
+            return false;
+        }
+        foreach ( $element->getElementsByTagName('*') as $control ) {
+            if ( ! $control instanceof DOMElement || ! $control->hasAttribute(CaptureEvidence::DIALOG_TRIGGER) ) {
+                continue;
+            }
+            $key = trim($control->getAttribute(CaptureEvidence::DIALOG_TRIGGER));
+            $panel = '' === $key ? null : $control->ownerDocument?->getElementById($key);
+            if ( ! $panel instanceof DOMElement || $key !== $panel->getAttribute(CaptureEvidence::DIALOG_PANEL)
+                || ! SourceDom::elementContains($element, $panel) ) {
+                continue;
+            }
+            $navigation = $toggles->projectedNavigationTargetForControl($control);
+            if ( $navigation instanceof DOMElement && SourceDom::elementContains($panel, $navigation) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
