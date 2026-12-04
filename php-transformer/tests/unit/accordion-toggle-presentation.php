@@ -206,6 +206,25 @@ $variableIcon = $transform('<style>.scope{--shift:0px;--angle:0deg}.expanded-mar
 $variableCss = $supportCss($variableIcon);
 $assert(str_contains($variableCss, '[aria-expanded="true"]>.wp-block-accordion-heading__toggle-icon{transform:translateX(0px) rotate(180deg);rotate:none}'), 'expanded transform resolves state-local and ancestor custom properties before source classes disappear', $variableCss);
 
+// A grid summary whose own text is the question, beside an index prefix and
+// an aria-hidden `<i>+</i>` icon in their own tracks (#7869).
+$faqItem = static fn (string $index, string $question): string =>
+    '<details><summary><span>' . $index . '</span>' . $question . '<i aria-hidden="true">+</i></summary><p>Answer.</p></details>';
+$faq = $transform('<style>.faq summary{display:grid;grid-template-columns:32px 1fr 24px;align-items:center;gap:13px;padding:20px 5px;color:#121210;font:600 20px/1.2 Georgia,serif;list-style:none}'
+    . '.faq summary>span{color:#b99a5a;font:500 9px/1 Arial,sans-serif}.faq summary i{width:22px;height:22px;color:#b99a5a;font:20px/1 Arial,sans-serif}</style>'
+    . '<main><div class="faq">' . $faqItem('01', 'First question?') . $faqItem('02', 'Second question?') . '</div></main>');
+$faqCss = $supportCss($faq);
+$faqTitle = '/>\.wp-block-accordion-heading__toggle-title\{([^}]*)\}/';
+preg_match($faqTitle, $faqCss, $faqTitleRule);
+$assert(! str_contains($faqTitleRule[1] ?? '', 'font-size:9px') && ! str_contains($faqTitleRule[1] ?? '', 'color:#b99a5a'), 'an index prefix beside the summary\'s own question text does not restyle the whole title', $faqCss);
+$assert(1 === preg_match('/>\.wp-block-accordion-heading__toggle\{[^}]*display:grid[^}]*grid-template-columns:32px 1fr 24px/', $faqCss), 'a grid summary keeps its source tracks on the toggle', $faqCss);
+$assert(str_contains($faqTitleRule[1] ?? '', 'display:contents'), 'core\'s title span yields the prefix and question to their own grid tracks', $faqCss);
+$assert(! str_contains($faqCss, '>.wp-block-accordion-heading__toggle-icon{display:none}'), 'an aria-hidden `<i>+</i>` icon keeps core\'s icon slot visible', $faqCss);
+$assert(1 === preg_match('/>\.wp-block-accordion-heading__toggle-icon\{[^}]*width:22px;height:22px;color:#b99a5a/', $faqCss), 'the native icon slot carries the source glyph box and paint', $faqCss);
+$faqBlocks = (string) ( $faq['serialized_blocks'] ?? '' );
+$assert(1 === preg_match('/<span [^>]*data-blocks-engine-richtext-marker="(blocks-engine-richtext-[0-9a-f]+-\d+)"[^>]*>01<\/span>/', $faqBlocks, $indexMarker), 'the grid summary\'s index prefix stays an addressable RichText run in the title', $faqBlocks);
+$assert(1 === preg_match('/span\[data-blocks-engine-richtext-marker="' . preg_quote($indexMarker[1] ?? 'missing', '/') . '"\][^{]*\{color:#b99a5a;font:500 9px\/1 Arial,sans-serif\}/', $faqCss), 'the author rule for the index prefix reaches that run, not a carrier paragraph that is never emitted', $faqCss);
+
 if ( $failures > 0 ) {
     fwrite(STDERR, "Accordion toggle presentation: {$failures} failed, {$passes} passed\n");
     exit(1);

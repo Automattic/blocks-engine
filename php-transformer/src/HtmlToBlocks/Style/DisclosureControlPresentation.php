@@ -29,6 +29,9 @@ final class DisclosureControlPresentation
 {
     public const SUMMARY_CONTENT_CARRIER_CLASS = 'blocks-engine-summary-content-carrier';
 
+    /** Text that is only whitespace or a disclosure glyph is not label text. */
+    private const GLYPH_PATTERN = '/^[\s+−–—×✕⌄⌃›‹❯❮]*$/u';
+
     public function __construct(
         private readonly StyleResolver $styles,
         private readonly GeneratedSupportStylesheetState $support,
@@ -84,7 +87,7 @@ final class DisclosureControlPresentation
      */
     private function accordionIconPosition(DOMElement $control, ?DOMElement $row): string
     {
-        $glyph = '/^[\s+−–—×✕⌄⌃›‹❯❮]*$/u';
+        $glyph = self::GLYPH_PATTERN;
         foreach ( array( $control, $row ) as $scope ) {
             if ( ! $scope instanceof DOMElement ) {
                 continue;
@@ -309,10 +312,18 @@ final class DisclosureControlPresentation
         $conditionalPresentation = $this->conditionalPresentation($control, $isSummary);
         $titleCss = str_starts_with($prefix, 'blocks-engine-accordion-toggle-')
             ? $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($this->disclosureSummaryLabelTypography($control)) : '';
-        if ( '' !== $titleCss && in_array($this->styles->resolvedPresentationDeclarations($control)['display'] ?? '', array('flex', 'inline-flex'), true) ) {
+        $controlDisplay = CssValueInspector::declared($this->styles->resolvedPresentationDeclarations($control), 'display');
+        if ( '' !== $titleCss && in_array($controlDisplay, array('flex', 'inline-flex'), true) ) {
             // The retained source label was a flex item. Core's extra title
             // span must not turn it into inline text and change its wrapping.
             $titleCss .= ';display:contents';
+        }
+        if ( $isAccordionToggle && in_array($controlDisplay, array('grid', 'inline-grid'), true) ) {
+            // A grid control places each label part and its icon in its own
+            // track. Core's title span would gather the label parts into one
+            // grid item, so it yields its children to the restated tracks.
+            $titleCss = ( '' !== $titleCss ? $titleCss . ';' : '' ) . 'display:contents';
+            $css = $this->accordionToggleGridTracksCss($control, $css);
         }
         if ( '' === $css && '' === $carrierCss && array() === $conditionalDisplay && array() === $conditionalPresentation && array() === $icon ) {
             return array('className' => '', 'iconSvg' => '');
@@ -403,6 +414,22 @@ final class DisclosureControlPresentation
         return $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge($box, $carried));
     }
 
+    /** The source control's grid tracks, restated with its carried box. */
+    private function accordionToggleGridTracksCss(DOMElement $control, string $css): string
+    {
+        $properties = array('grid-template-columns', 'grid-template-rows', 'grid-template-areas', 'grid-auto-columns', 'grid-auto-rows', 'grid-auto-flow', 'justify-items');
+        $tracks = $this->styles->resolvedPresentationDeclarations($control, $this->styles->authorViewport->reference($control, $properties));
+        $tracks = array_filter(
+            array_intersect_key($tracks, array_flip($properties)),
+            static fn (string $value): bool => '' !== trim($value)
+        );
+        if ( array() === $tracks ) {
+            return $css;
+        }
+
+        return $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge(SourceDeclarations::parse($css), $tracks));
+    }
+
     private static function isSummaryListItem(string $display): bool
     {
         return '' === $display || in_array('list-item', SourceDom::tokens($display), true);
@@ -484,10 +511,12 @@ final class DisclosureControlPresentation
         if ( 0 === $icons->length && ! in_array('wp-block-accordion-heading__toggle', preg_split('/\s+/', $control->getAttribute('class')) ?: array(), true) ) {
             // Core's text icon has a fixed 1.2em box. A source using the same
             // glyph with an intrinsic box must not acquire that minimum height.
-            foreach ( $control->getElementsByTagName('span') as $span ) {
+            // Core saves the same `+` glyph in its icon slot, whichever
+            // element (a span, an `<i>`) the source drew it with.
+            foreach ( $control->getElementsByTagName('*') as $span ) {
                 if ( 'true' !== $span->getAttribute('aria-hidden') || '+' !== trim($span->textContent) ) continue;
                 $declarations = $this->styles->stylesheetRuleAnalyzer()->safeVisualDeclarations($this->styles->resolvedPresentationDeclarations($span));
-                $box = array_intersect_key($declarations, array_flip(array('width', 'height', 'min-width', 'min-height', 'font-size', 'line-height')));
+                $box = array_intersect_key($declarations, array_flip(array('width', 'height', 'min-width', 'min-height', 'font-size', 'line-height', 'color', 'font-family')));
                 $css = $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge(array('width' => 'auto', 'height' => 'auto'), $box));
                 return array('closed' => $css, 'open' => $css);
             }
@@ -677,6 +706,14 @@ final class DisclosureControlPresentation
      */
     private function disclosureSummaryLabelTypography(DOMElement $summary): array
     {
+        // A control that holds the label text itself is the label: a nested
+        // element beside that text (an index prefix, a badge) is not, and its
+        // type must not be restated over the whole title.
+        foreach ( $summary->childNodes as $child ) {
+            if ( XML_TEXT_NODE === $child->nodeType && 1 !== preg_match(self::GLYPH_PATTERN, (string) $child->textContent) ) {
+                return array();
+            }
+        }
         $label = null;
         foreach ( $summary->getElementsByTagName('*') as $descendant ) {
             if ( ! $descendant instanceof DOMElement ) {
