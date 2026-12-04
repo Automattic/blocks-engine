@@ -884,6 +884,15 @@ final class AuthorStylesheetProjector
      * Core's flex layout (`body .is-layout-flex`) would otherwise take the
      * host out of the source table row, so its percentage width resolves
      * against an anonymous cell and the items wrap.
+     *
+     * Every lifted arm gains the same (0,2,0), so the authored cascade among
+     * the host's display rules holds. A class compound takes the `:root
+     * .wp-block-navigation` prefix. Any other selector whose subject is a class
+     * compound (`.js .nav:not(.open)`, a closed state gated on a root class)
+     * cannot take that prefix, because its leftmost compound may be the root
+     * itself; its subject takes `.wp-block-navigation` twice instead. Without
+     * it, the lifted `.nav{display:flex}` outranks the authored closed rule
+     * and the collapsed menu renders open.
      */
     private function directNavigationHostRule(string $prelude, array $declarations, AuthorStylesheetProjectionContext $context): string
     {
@@ -892,19 +901,22 @@ final class AuthorStylesheetProjector
         $tableCell = 'table-cell' === CssValueInspector::declared($declarations, 'display');
         $targets = $cellTargets = array();
         foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
-            // Class compounds only (`.menus`, `.menus.res`): every lifted rule
-            // gains the same prefix, so their relative specificity holds.
-            if (!preg_match('/^(?:\.(?:\\\\.|[A-Za-z0-9_-])+)+$/', trim($selector), $match)) continue;
+            $selector = trim($selector);
+            $compound = 1 === preg_match('/^(?:\.(?:\\\\.|[A-Za-z0-9_-])+)+$/', $selector, $match);
+            $subject = $compound ? null : self::classSubjectOffset($selector);
+            if (!$compound && null === $subject) continue;
             $parsed = $context->sourceStyles->parsedSelector($selector);
             if (!$parsed['supported']) continue;
             foreach ($this->selectors->matchingSourceElements($selector, $parsed, $context) as $element) {
                 // A current-page link run lowers to core/navigation whatever its tag.
                 if (('nav' === strtolower($element->tagName) && 0 === $element->getElementsByTagName('ul')->length && 0 === $element->getElementsByTagName('ol')->length)
                     || \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary::isCurrentPageLinkRun($element)) {
-                    $targets[] = ':root .wp-block-navigation' . $match[0];
+                    $targets[] = $compound
+                        ? ':root .wp-block-navigation' . $match[0]
+                        : substr($selector, 0, (int) $subject) . '.wp-block-navigation.wp-block-navigation' . substr($selector, (int) $subject);
                     break;
                 }
-                if ($tableCell && $this->navigationRootCarriesClasses($match[0], $context->emittedMarkup)) {
+                if ($compound && $tableCell && $this->navigationRootCarriesClasses($match[0], $context->emittedMarkup)) {
                     $cellTargets[] = ':root .wp-block-navigation' . $match[0];
                 }
             }
@@ -912,6 +924,24 @@ final class AuthorStylesheetProjector
         $cellTargets = array_diff(array_unique($cellTargets), $targets);
         return (array() === $targets ? '' : implode(',', array_unique($targets)) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($lifted) . '}')
             . (array() === $cellTargets ? '' : implode(',', $cellTargets) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString(array('display' => $declarations['display'])) . '}');
+    }
+
+    /**
+     * Offset of a selector's subject compound when that compound is classes
+     * with pseudo-classes or ancestors (`.js .nav:not(.open)`,
+     * `.nav:not(.open)`); null for a type or id subject or a pseudo-element.
+     */
+    private static function classSubjectOffset(string $selector): ?int
+    {
+        if (str_contains($selector, '::') || 1 !== preg_match('/^((?:.*?[\s>+~])?)(\.(?:\\\\.|[A-Za-z0-9_-])+(?:\.(?:\\\\.|[A-Za-z0-9_-])+|:[A-Za-z-]+(?:\([^()]*\))?)*)$/s', $selector, $match)) {
+            return null;
+        }
+        // The combinator must sit outside any parenthesis or attribute bracket.
+        $prefix = $match[1];
+        if (substr_count($prefix, '(') !== substr_count($prefix, ')') || substr_count($prefix, '[') !== substr_count($prefix, ']')) {
+            return null;
+        }
+        return strlen($prefix);
     }
 
     /** Whether an emitted core/navigation root carries every class of a class compound (`.a.b`). */
