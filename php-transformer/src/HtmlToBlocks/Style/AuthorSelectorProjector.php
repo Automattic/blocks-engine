@@ -1902,9 +1902,7 @@ final class AuthorSelectorProjector
                 // arm contributes none, including inside a :not() list.
                 $value = ($typeSpan['negated'] ?? false)
                     ? ':is(' . substr($selector, $typeSpan['start'], $typeSpan['end'] - $typeSpan['start']) . ',:where(.' . $marker . '))'
-                    : ('label' === strtolower((string) $typeSpan['name'])
-                        ? ':is(label,:where(.' . $marker . '))'
-                        : ':where(.' . $marker . ')' . $this->typeSpecificityShim($context));
+                    : ':where(.' . $marker . ')' . $this->typeSpecificityShim($context);
                 $replacements[$typeSpan['start']] = array( 'end' => $typeSpan['end'], 'value' => $value );
             } elseif ( $bridgeAnchors && 'a' === strtolower((string) $typeSpan['name']) ) {
                 // Block-child links lower to groups but retain their source

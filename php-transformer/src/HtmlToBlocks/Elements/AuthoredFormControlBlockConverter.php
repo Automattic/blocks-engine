@@ -80,11 +80,7 @@ final class AuthoredFormControlBlockConverter
             return null;
         }
         $generator = new AuthoredLabelBlockGenerator();
-        $lowerToParagraph = ! $preserveHost && FormControlClassifier::isDanglingCaptionLabel($label);
-        // Explicitly associated native labels already match the native selector arm.
-        $projected = $lowerToParagraph || '' === SourceDom::attr($label, 'for')
-            ? (($this->projectSourceTags)($label) ?? $label)
-            : $label;
+        $projected = ($this->projectSourceTags)($label) ?? $label;
         $attrs = array_filter(array(
             'htmlFor' => SourceDom::attr($label, 'for'),
             'id' => SourceDom::attr($label, 'id'),
@@ -93,7 +89,7 @@ final class AuthoredFormControlBlockConverter
             'content' => $this->labelContent($label),
             'sourceAttributes' => SourceAttribute::staticAttributes(SourceDom::htmlAttributes($label), array_values(AuthoredLabelBlockGenerator::HOST_ATTRIBUTES)),
         ), static fn (mixed $value): bool => is_array($value) ? array() !== $value : '' !== $value);
-        if ($lowerToParagraph) {
+        if (! $preserveHost && FormControlClassifier::isDanglingCaptionLabel($label)) {
             // Caption text, not an association: the caption is the core
             // paragraph's own box, carrying the label's classes and its text as
             // core RichText (a <label> inside RichText is structural markup the
