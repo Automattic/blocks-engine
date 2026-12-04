@@ -256,7 +256,7 @@ final class RichTextStylingHookNormalizer
                 $attributes['class'] = $attribute->nodeValue ?? '';
             } elseif ( 'id' === $name && '' !== SourceDom::safeAnchor($attribute->nodeValue ?? '') ) {
                 $attributes['id'] = SourceDom::safeAnchor($attribute->nodeValue ?? '');
-            } elseif ( str_starts_with($name, 'data-') && 'data-blocks-engine-richtext-marker' !== $name ) {
+            } elseif ( str_starts_with($name, 'data-') && ! str_starts_with($name, 'data-wp-') && 'data-blocks-engine-richtext-marker' !== $name ) {
                 $attributes[$name] = $attribute->nodeValue ?? '';
             }
         }

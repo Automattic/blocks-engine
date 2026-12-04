@@ -4,60 +4,100 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\Path;
 
 /**
- * Derives one canonical route segment from one source path segment.
+ * Derives WordPress public slugs and ASCII-only identities from path segments.
  *
- * These segments become WordPress `post_name` slugs, so the rule follows
- * WordPress's own title sanitization (`remove_accents()` then
- * `sanitize_title_with_dashes()` in `wp-includes/formatting.php`): fold Latin
- * diacritics onto ASCII, lowercase, and turn every run of remaining
- * non-alphanumeric bytes into a single `-`.
- *
- * Folding rather than deleting is the point. Deleting a disallowed character
- * makes the rule non-injective in a way the source never was: `Para ellos` and
- * `paraellos`, or `manana` and `manana` written with a tilde, are distinct
- * pages that collapse onto one slug, and a segment written entirely outside
- * ASCII (CJK, Cyrillic, Greek, Arabic) deletes down to nothing and collapses
- * its whole route onto `/`. Folding keeps the separator and the letter, so
- * distinct words stay distinct and the slug stays readable.
- *
- * WordPress percent-encodes what it cannot fold, which the canonical route
- * grammar (`[a-z0-9_-]`) cannot carry. A segment that folds away to nothing
- * therefore keeps a stable token derived from its own bytes, the same way
- * WordPress falls back to the post ID when a title sanitizes to an empty slug.
- * That token is deterministic: the same segment always derives the same route.
+ * Both share the existing accent and separator folding. Public slugs retain
+ * UTF-8 as lowercase percent octets; ASCII identities keep the legacy fold
+ * and deterministic fallback token.
  */
 final class RouteSlug
 {
-    /** Marks a segment whose characters the ASCII route grammar cannot carry. */
+    /** Marks a segment that folds to an empty ASCII identity. */
     private const DERIVED_TOKEN_PREFIX = 'segment-';
     private const DERIVED_TOKEN_LENGTH = 12;
+    private const WORDPRESS_SLUG_LENGTH = 200;
 
-    /**
-     * Fold one source path segment into a canonical route segment. Returns ''
-     * only for an empty input segment, so a non-empty segment never silently
-     * disappears from a route.
-     *
-     * The pipeline is `sanitize_title_with_dashes()`'s, in its order: fold
-     * accents, lowercase, turn the separators an author writes (dots, the
-     * non-breaking space, the dashes a word processor substitutes) into `-`,
-     * drop the punctuation WordPress drops, collapse whitespace runs, and trim.
-     * Underscores stay: WordPress keeps them in post slugs, and rewriting one
-     * moves a source URL that still answers. One departure remains, forced by
-     * the canonical route grammar (`[a-z0-9_-]`): what WordPress would
-     * percent-encode is dropped here and recovered as a derived token when it
-     * was the whole segment. WordPress's HTML-entity pass is left out: a source
-     * path segment is a file name, not markup, and that pass would eat every
-     * character between a literal `&` and the next `;`.
-     */
+    /** Fold an internal identity under the legacy ASCII grammar. */
     public static function segment(string $segment): string
+    {
+        return self::fold($segment, false);
+    }
+
+    /** Convert a canonical public route into a relative path for internal identities. */
+    public static function identityPath(string $path): string
+    {
+        return implode('/', array_map(self::identitySegment(...), explode('/', trim($path, '/'))));
+    }
+
+    /** ASCII segments are already folded; Unicode segments use the legacy rule. */
+    public static function identitySegment(string $slug): string
+    {
+        return str_contains($slug, '%') ? self::segment(rawurldecode($slug)) : $slug;
+    }
+
+    /** Fold a decoded source path segment into a public WordPress slug. */
+    public static function publicSegment(string $segment): string
+    {
+        return self::fold($segment, true);
+    }
+
+    /** Check the stored spelling and byte limit of a WordPress public slug. */
+    public static function isPublicSlug(string $slug): bool
+    {
+        return strlen($slug) <= self::WORDPRESS_SLUG_LENGTH && self::isPublicSegment($slug);
+    }
+
+    /** Terms retain their narrower ASCII grammar while permitting encoded UTF-8. */
+    public static function isPublicTermSlug(string $slug): bool
+    {
+        return self::isPublicSlug($slug) && !str_contains($slug, '_') && !str_starts_with($slug, '-');
+    }
+
+    /** Check route segment spelling without imposing a storage length limit. */
+    public static function isPublicSegment(string $segment): bool
+    {
+        return 1 === preg_match('/\A(?:[a-z0-9_-]|%[89a-f][0-9a-f])+\z/', $segment)
+            && (!str_contains($segment, '%') || 1 === preg_match('//u', rawurldecode($segment)));
+    }
+
+    private static function fold(string $segment, bool $public): string
     {
         if ('' === $segment) return '';
         $folded = strtolower(self::removeAccents($segment));
         $folded = str_replace(array('.', "\u{00a0}", "\u{2011}", "\u{2013}", "\u{2014}"), '-', $folded);
-        $folded = (string) preg_replace('/[^a-z0-9 _-]/', '', $folded);
+        if ($public && preg_match('/[\x80-\xff]/', $folded) && preg_match('//u', $folded)) {
+            // WordPress's save-context substitutions for non-ASCII punctuation,
+            // spacing and formatting marks (sanitize_title_with_dashes()). Paths
+            // are not HTML, and any literal '%' left after decoding is punctuation.
+            $folded = mb_strtolower($folded, 'UTF-8');
+            $folded = (string) preg_replace('/[\x{00ad}¡¿«»‹›‘’“”‚‛„‟•©®°…™´ˊ\x{0300}\x{0301}\x{0304}\x{030c}\x{0341}\x{200b}-\x{200f}\x{202a}-\x{202e}\x{feff}\x{fffc}]/u', '', $folded);
+            $folded = (string) preg_replace('/[\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}]/u', '-', $folded);
+            $folded = str_replace('×', 'x', $folded);
+            $folded = (string) preg_replace('/[^a-z0-9 _\x80-\xff-]/', '', $folded);
+            $folded = self::encodeUtf8($folded);
+            $folded = self::fitWordPressSlug($folded);
+        } else {
+            $folded = (string) preg_replace('/[^a-z0-9 _-]/', '', $folded);
+        }
         $folded = (string) preg_replace('/\s+/', '-', $folded);
         $folded = trim((string) preg_replace('/-+/', '-', $folded), '-');
         return '' === $folded ? self::DERIVED_TOKEN_PREFIX . substr(hash('sha256', $segment), 0, self::DERIVED_TOKEN_LENGTH) : $folded;
+    }
+
+    /** Leave room for a collision suffix without cutting an encoded character. */
+    public static function fitWordPressSlug(string $slug, string $suffix = ''): string
+    {
+        if (strlen($slug . $suffix) <= self::WORDPRESS_SLUG_LENGTH || !str_contains($slug, '%')) return $slug . $suffix;
+        $slug = substr($slug, 0, self::WORDPRESS_SLUG_LENGTH - strlen($suffix));
+        $slug = (string) preg_replace('/%(?:[0-9a-f])?$/D', '', $slug);
+        while (1 !== preg_match('//u', rawurldecode($slug))) $slug = substr($slug, 0, -3);
+        return rtrim($slug, '-') . $suffix;
+    }
+
+    /** Encode non-ASCII UTF-8 bytes only, as WordPress's utf8_uri_encode() does. */
+    public static function encodeUtf8(string $value): string
+    {
+        return (string) preg_replace_callback('/[\x80-\xff]+/', static fn(array $bytes): string => strtolower(rawurlencode($bytes[0])), $value);
     }
 
     /**

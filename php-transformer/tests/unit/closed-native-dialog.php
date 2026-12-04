@@ -51,7 +51,8 @@ function esc_attr(string $value): string
 {
     return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
-eval(CapturedDialogRuntime::bootstrap());
+function safecss_filter_attr(string $value): string { return $value; }
+eval(\Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy::source() . CapturedDialogRuntime::bootstrap());
 $rendered = $filters['render_block_core/group']('<div class="wp-block-group"><p>Hi</p></div>', $panel);
 $assert('<dialog><p>Hi</p></dialog>' === $rendered, 'Frontend must preserve the native closed dialog and its hidden default');
 

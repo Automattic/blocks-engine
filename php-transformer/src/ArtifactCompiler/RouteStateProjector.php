@@ -17,6 +17,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\RenderEquivalentMarkup;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PageRoute;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy;
 use DOMElement;
 use DOMXPath;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
@@ -189,7 +190,7 @@ final class RouteStateProjector
                     if ('input' === strtolower($node->tagName)) continue;
                     $nodes[] = $node; $shape[] = $node->tagName;
                     foreach ($node->attributes as $attribute) {
-                        if (('class' === $attribute->name || str_starts_with($attribute->name, 'data-')) && !str_starts_with($attribute->name, 'data-blocks-engine-') && MenuVocabulary::containsCurrentStateToken($attribute->value)) $current = true;
+                        if (('class' === $attribute->name || str_starts_with($attribute->name, 'data-')) && 1 === preg_match(RenderMetadataPolicy::ROUTE_ATTRIBUTES, $attribute->name) && MenuVocabulary::containsCurrentStateToken($attribute->value)) $current = true;
                         if ('aria-current' === $attribute->name && !in_array(strtolower($attribute->value), array('', 'false'), true)) $current = true;
                     }
                 }
@@ -249,8 +250,7 @@ final class RouteStateProjector
                 $binding = array('rest' => array(), 'current' => array());
                 $restingItem = array('rest' => array(), 'current' => array());
                 foreach (array_keys($names) as $name) {
-                    if (!in_array($name, array('class', 'style', 'aria-current'), true) && !str_starts_with($name, 'data-')) continue;
-                    if (str_starts_with($name, 'data-blocks-engine-')) continue;
+                    if (1 !== preg_match(RenderMetadataPolicy::ROUTE_ATTRIBUTES, $name)) continue;
                     if (!$rows[0]['retained'] && $rows[0]['landmark'] && 'style' !== $name) {
                         $restingState = self::restingState($rows, $position, $name);
                         if (null !== $restingState) {
@@ -464,6 +464,7 @@ final class RouteStateProjector
             if (null === $link) continue;
             $binding = array('rest' => array(), 'current' => array());
             foreach ($state['rest'] as $name => $value) {
+                if (1 !== preg_match(RenderMetadataPolicy::ROUTE_ATTRIBUTES, (string) $name)) continue;
                 if ('class' === $name) {
                     $restTokens = array_map('strval', (array) $value);
                     $currentTokens = array_map('strval', (array) ($state['current']['class'] ?? array()));
@@ -472,8 +473,10 @@ final class RouteStateProjector
                     $binding['current']['class'] = implode(' ', array_values(array_unique(array_merge(array_diff($classes, $restTokens), $currentTokens))));
                     continue;
                 }
+                $current = $state['current'][$name] ?? null;
+                if ((null !== $value && !is_string($value)) || (null !== $current && !is_string($current))) continue;
                 $binding['rest'][$name] = $value;
-                $binding['current'][$name] = $state['current'][$name] ?? null;
+                $binding['current'][$name] = $current;
             }
             foreach ($binding['rest'] as $name => $value) {
                 if (null === $value || '' === $value && 'class' === $name) $node->removeAttribute($name); else $node->setAttribute($name, (string) $value);

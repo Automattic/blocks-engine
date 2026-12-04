@@ -372,7 +372,7 @@ type CompileOnlyThemeContractAssignments = {
       variationHoist: false;
       foundationAggregates: FoundationAggregates;
       hooks: SiteToThemeHooks;
-      fetchImpl: typeof fetch;
+      selfHostRemoteFonts: boolean;
       coverageFloor: number;
       themeMeta: Partial<ThemeMeta>;
     }

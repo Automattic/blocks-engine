@@ -31,14 +31,15 @@ export function compose(
   ctx: ConversionContext,
   opts?: { converters?: Converter[]; htmlFallback?: HtmlFallback },
 ): string {
+  const source = sanitize(html);
   for (const converter of opts?.converters ?? []) {
-    const out = converter(html, ctx);
+    const out = converter(source, ctx);
     if (out != null && out.trim()) return out;
   }
 
   const htmlFallback = normalizeHtmlFallback(opts?.htmlFallback);
-  const catalog = genericHtmlToBlocks(html, ctx, htmlFallback);
+  const catalog = genericHtmlToBlocks(source, ctx, htmlFallback);
   if (catalog != null && catalog.trim()) return catalog;
 
-  return htmlFallback(html);
+  return htmlFallback(source);
 }

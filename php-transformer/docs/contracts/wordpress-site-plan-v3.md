@@ -77,12 +77,13 @@ declared synthetic pages, so materializers create the same hierarchy without inf
 or manually reparenting pages. A physical directory index replaces the corresponding
 synthetic parent; route collisions fail closed. A safe lowercase `metadata.route_path`
 is preserved when the source contract declares an explicit canonical route.
-A percent sequence inside a source path segment is the author's title punctuation that
-the source CMS slugified into a filename, so each segment is decoded once before it is
-slugified and an encoded path resolves to the route its decoded literal spelling
-produces. That single decode may not give a path structure the undecoded path did not
-have: an encoded separator, dot segment, or NUL byte fails closed on the same rules
-that reject their literal spellings.
+Each source path segment is decoded once before slugification. Public routes and
+`create_page` slugs keep WordPress's lowercase UTF-8 percent octets for characters
+that do not fold to ASCII. Literal UTF-8 and percent-encoded spellings of a captured
+URL resolve to the same public route. This does not allow escaped ASCII delimiters
+in a canonical route: encoded path separators, dot segments, and NUL still fail
+closed during source path decoding. Internal template identities remain ASCII;
+when needed, an emitted ASCII template override is explicitly assigned to its page.
 The canonical route map is computed before page, link, metadata, operation, resolver,
 report, and script-scope projection. It rewrites relative and root-relative document
 links while preserving query and fragment suffixes; declared asset references continue
@@ -338,10 +339,12 @@ these occurrence-owned regions. Top-level shells can still bind through template
 heterogeneous responsive bundles retain their explicit viewport-partition contract.
 
 Generated templates can share byte-identical empty visual boxes from their
-captured frames via an uncategorized `shared_template_content` part. Each
-reference stays in the original box position, and `unwrap_frontend` tells the
-generated bootstrap to remove the transport element so child and sibling
-selectors still see the original frontend structure.
+captured frames via an uncategorized `shared_template_content` part. This
+happens after stylesheet delivery and selector pruning, so those passes still
+see each box in its original template context. Each reference stays in the
+original box position, and `unwrap_frontend` tells the generated bootstrap to
+remove the transport element so child and sibling selectors still see the
+original frontend structure.
 
 Navigation entities use the producer-owned `explicit_refs/v1` contract declared in
 `reference_semantics.navigation_entities`. Every factored `core/navigation` host

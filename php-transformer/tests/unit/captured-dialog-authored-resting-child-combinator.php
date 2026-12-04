@@ -83,7 +83,7 @@ function esc_attr(string $value): string
 {
     return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
-eval(CapturedDialogRuntime::bootstrap());
+eval(\Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy::source() . CapturedDialogRuntime::bootstrap());
 $shell = null;
 if (1 === preg_match('/<!-- wp:group (\{"metadata":\{"blocksEngineDialog":\{"adopt":true.*?\}) -->/', $markup, $match)) $shell = json_decode($match[1], true);
 $assert(is_array($shell) && !isset($shell['anchor']) && !isset($shell['className']), 'the adopted shell holds neither the panel anchor nor its classes', $markup);

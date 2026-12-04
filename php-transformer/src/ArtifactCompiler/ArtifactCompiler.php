@@ -308,7 +308,7 @@ final class ArtifactCompiler
         $runtimeDeclarationDiagnostics = array();
         $runtimeEntityRecords = array();
         $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->cartLinkRuntimeDeclarations($normalized['runtime_declarations'], $allDiagnostics, $entryPath);
-        $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->runtimeDeclarationsFromFallbacks($normalized['runtime_declarations'], $allFallbacks, $entryPath, $normalized['files'], fn (): bool => $this->pages->sourceHasPurchaseAffordance($normalized['files']), $runtimeDeclarationDiagnostics, $runtimeEntityRecords);
+        $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->runtimeDeclarationsFromFallbacks($normalized['runtime_declarations'], $allFallbacks, $entryPath, $normalized['files'], fn (): bool => $this->pages->sourceHasPurchaseAffordance($normalized['files']), $runtimeDeclarationDiagnostics, $runtimeEntityRecords, fn (string $html, string $source): array => $this->stylesheets->authorStylesheetAssetsWithImports($this->stylesheets->stylesheetAssetsForSource($html, $source, $normalized['files']), $normalized['files']));
         $normalized['runtime_declarations'] = $this->runtimeDeclarationPromotion->withoutCartLinksInsideCartScopes($normalized['runtime_declarations'], $runtimeEntityRecords, $runtimeDeclarationDiagnostics);
         // Internal fallback markers are consumed above and never part of the
         // published contract. Ambiguous description candidates were used to

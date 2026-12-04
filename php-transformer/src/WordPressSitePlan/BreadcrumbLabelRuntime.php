@@ -74,8 +74,23 @@ final class BreadcrumbLabelRuntime
         return $trails;
     }
 
+    /** @return array<string, list<array{label: string, route: string|null}>> */
+    public static function commerceTrails(array $pages): array
+    {
+        $trails = array();
+        foreach ($pages as $page) {
+            $trail = $page['metadata']['commerce_breadcrumb_trail'] ?? array();
+            if (!$trail) continue;
+            $route = $page['route']['path'] ?? '';
+            $identity = $page['reconciliation_identity'] ?? '';
+            if ('' !== $identity) $trails[$identity] = $trail;
+            if ('' !== $route) $trails[self::route($route)] = $trail;
+        }
+        return $trails;
+    }
+
     /** @return list<array<string, mixed>> The source trail recorded on a document's breadcrumb blocks. */
-    public static function trail(array $document): array
+    public static function trail(array $document, bool $commerce = false): array
     {
         $markup = (string) ($document['canonical_block_markup'] ?? $document['block_markup'] ?? '');
         if (! str_contains($markup, 'blocksEngineBreadcrumbTrail')) {
@@ -85,7 +100,8 @@ final class BreadcrumbLabelRuntime
         preg_match_all('/<!-- wp:breadcrumbs (\{.*?\}) \/-->/s', $markup, $matches);
         foreach ($matches[1] as $json) {
             $attributes = json_decode($json, true);
-            foreach (is_array($attributes) ? ($attributes['metadata']['blocksEngineBreadcrumbTrail'] ?? array()) : array() as $crumb) {
+            if (($attributes['metadata']['blocksEngineCommerceBreadcrumb'] ?? false) !== $commerce) continue;
+            foreach ($attributes['metadata']['blocksEngineBreadcrumbTrail'] ?? array() as $crumb) {
                 if (is_array($crumb)) {
                     $trail[] = $crumb;
                 }
@@ -99,17 +115,33 @@ final class BreadcrumbLabelRuntime
      * @param array<string, string>                                              $labels
      * @param array<string, list<array{label: string, route: string|null}>> $trails
      */
-    public static function source(array $labels, array $trails = array()): string
+    public static function source(array $labels, array $trails = array(), array $commerceTrails = array()): string
     {
-        return '$blocks_engine_breadcrumb_labels = ' . var_export($labels, true) . ';' . "\n"
-            . '$blocks_engine_breadcrumb_post_trails = ' . var_export($trails, true) . ';' . "\n" . <<<'PHP'
-add_filter( 'block_core_breadcrumbs_items', static function ( array $items ) use ( $blocks_engine_breadcrumb_labels, $blocks_engine_breadcrumb_post_trails ): array {
+        $declarations = '$blocks_engine_breadcrumb_labels = ' . var_export($labels, true) . ';' . "\n"
+            . '$blocks_engine_breadcrumb_post_trails = ' . var_export($trails, true) . ';' . "\n";
+        $captures = '$blocks_engine_breadcrumb_labels, $blocks_engine_breadcrumb_post_trails';
+        $body = <<<'PHP'
     if ( is_singular( 'post' ) && array() !== $blocks_engine_breadcrumb_post_trails ) {
         $post_route = (string) get_post_meta( get_queried_object_id(), '_blocks_engine_reconciliation_identity', true );
         if ( isset( $blocks_engine_breadcrumb_post_trails[ $post_route ] ) ) {
             return array_map( static fn ( array $crumb ): array => null === $crumb['route'] ? array( 'label' => $crumb['label'] ) : array( 'label' => $crumb['label'], 'url' => home_url( $crumb['route'] ) ), $blocks_engine_breadcrumb_post_trails[ $post_route ] );
         }
     }
+PHP;
+        if ($commerceTrails) {
+            $declarations .= '$blocks_engine_commerce_breadcrumb_trails = ' . var_export($commerceTrails, true) . ';' . "\n";
+            $captures .= ', $blocks_engine_commerce_breadcrumb_trails';
+            $body = <<<'PHP'
+    global $wp;
+    $identity = is_singular() ? (string) get_post_meta( get_queried_object_id(), '_blocks_engine_reconciliation_identity', true ) : '';
+    $path = trim( (string) ( $wp->request ?? '' ), '/' );
+    $trail = $blocks_engine_commerce_breadcrumb_trails[ $identity ] ?? $blocks_engine_commerce_breadcrumb_trails[ '' === $path ? '/' : '/' . $path . '/' ] ?? null;
+    if ( null !== $trail ) {
+        return array_map( static fn ( array $crumb ): array => null === $crumb['route'] ? array( 'label' => $crumb['label'] ) : array( 'label' => $crumb['label'], 'url' => home_url( $crumb['route'] ) ), $trail );
+    }
+PHP . "\n" . $body;
+        }
+        return $declarations . "add_filter( 'block_core_breadcrumbs_items', static function ( array \$items ) use ( {$captures} ): array {\n" . $body . "\n" . <<<'PHP'
     $home = (string) parse_url( home_url( '/' ), PHP_URL_PATH );
     foreach ( $items as $index => $item ) {
         $path = ! empty( $item['url'] ) ? (string) parse_url( (string) $item['url'], PHP_URL_PATH ) : '';

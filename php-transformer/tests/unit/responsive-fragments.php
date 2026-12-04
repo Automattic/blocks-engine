@@ -56,7 +56,7 @@ class WP_HTML_Tag_Processor
     public function get_updated_html(): string { return $this->dom->saveHTML($this->root); }
 }
 function add_filter(string $hook, callable $callback, int $priority, int $arguments): void { $GLOBALS['runtimeAttributesFilter'] = $callback; }
-eval(Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RuntimeAttributesRuntime::source());
+eval(Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy::source() . Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RuntimeAttributesRuntime::source());
 $content = preg_replace_callback('/<!-- wp:heading (\{.*?\}) -->(.*?)<!-- \/wp:heading -->/s', static function (array $match): string {
     return $GLOBALS['runtimeAttributesFilter']($match[2], array('attrs' => json_decode($match[1], true)));
 }, $content);

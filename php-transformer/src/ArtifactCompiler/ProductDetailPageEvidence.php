@@ -5,7 +5,10 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMElement;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\GallerySequence;
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 
 /** Conservative supplements for a sole product with an already joined purchase binding. */
 final class ProductDetailPageEvidence
@@ -19,10 +22,11 @@ final class ProductDetailPageEvidence
     }
 
     /** Connected rendition identities, retaining the first image's preferred URL and DOM order. */
-    private static function imageGroups(DOMElement $container, string $source): array
+    private static function imageGroups(DOMElement $container, string $source, bool $slidesOnly = false): array
     {
         $groups = array();
         foreach ($container->getElementsByTagName('img') as $order => $image) {
+            if ($slidesOnly && ProductGalleryPresentation::isThumbnail($image, $container)) continue;
             $urls = array();
             $src = '';
             foreach (array('data-image', 'data-src', 'src') as $attribute) {
@@ -98,7 +102,7 @@ final class ProductDetailPageEvidence
         return rtrim(trim(preg_replace('/\s+/u', ' ', $caption) ?? ''), ': ');
     }
 
-    public static function fill(array &$row, array $schema, array $purchase, array $files, array $pageRoutes, string $entryRoot, array &$diagnostics): void
+    public static function fill(array &$row, array $schema, array $purchase, array $files, array $pageRoutes, string $entryRoot, array &$diagnostics, ?\Closure $sourceStylesheets = null): void
     {
         $source = $purchase['source'] ?? $row['source_path'];
         $record = static function (string $field) use (&$diagnostics, $source, $row, $purchase): void {
@@ -156,6 +160,20 @@ final class ProductDetailPageEvidence
         }
         $owner = $elements[$purchase['selector'] ?? ''] ?? null;
         if (!$owner instanceof DOMElement) return;
+        $recognizer = new CommerceStructureRecognizer();
+        for ($scope = $owner; $scope instanceof DOMElement && !in_array($scope->tagName, array('body', 'html'), true); $scope = $scope->parentNode) {
+            $facts = array();
+            foreach ($scope->getElementsByTagName('*') as $field) {
+                if (!in_array($field->tagName, array('p', 'div', 'span', 'ins'), true) || !$recognizer->isPriceElement($field)) continue;
+                $fact = CommerceStructureRecognizer::pricePresentation($field->textContent, (string) ($row['sale_price'] ?? $row['regular_price'] ?? ''));
+                if ($fact) $facts[serialize($fact)] = $fact;
+            }
+            if (!$facts) continue;
+            if (1 === count($facts)) $row['price_presentation'] = reset($facts);
+            break;
+        }
+        $known = array_column($row['images'] ?? array(), 'src');
+        if (!$known && isset($row['image'])) $known[] = $row['image'];
         if (!isset($row['images']) && isset($row['image'])) {
             $declaredIdentity = self::imageIdentity($row['image'], $source);
             $displayed = false;
@@ -175,6 +193,7 @@ final class ProductDetailPageEvidence
                     $groups = array_values(array_filter($groups, static fn (array $group): bool => !array_intersect($group['urls'], $purchaseUrls)));
                     if (count($groups) < 2) continue;
                     $row['images'] = array_column($groups, 'row');
+                    $known = array_column($row['images'], 'src');
                     $record('images');
                     break;
                 }
@@ -187,6 +206,36 @@ final class ProductDetailPageEvidence
                     break;
                 }
                 if (isset($row['images'])) break;
+            }
+        }
+        $known = array_unique(array_map(static fn (string $url): string => self::imageIdentity($url, $source), $known));
+        if ($known) {
+            $best = null;
+            foreach ($elements as $candidate) {
+                if (($best && SourceDom::elementContains($best[0], $candidate)) || !ProductGalleryPresentation::isGallery($candidate)) continue;
+                $sequence = GallerySequence::source($candidate);
+                $groups = $sequence ? array_map(static fn (string $url): array => array('urls' => array(self::imageIdentity($url, $source)), 'row' => array('src' => $url, 'alt' => $sequence[1]->getAttribute('alt'))), array_values(array_unique($sequence[0]))) : self::imageGroups($candidate, $source, true);
+                if (count($groups) < 2 || array_diff($known, array_merge(array(), ...array_column($groups, 'urls')))) continue;
+                if ($best) {
+                    $best = null; // Two independent complete galleries make the placement ambiguous.
+                    break;
+                }
+                $best = array($candidate, $groups);
+            }
+            if ($best) {
+                [$gallery, $groups] = $best;
+                $relativeSource = '' !== $entryRoot && str_starts_with($source, $entryRoot . '/') ? substr($source, strlen($entryRoot) + 1) : $source;
+                $images = array();
+                foreach (array_column($groups, 'row') as $image) {
+                    $url = $image['src'];
+                    if (!str_starts_with($url, '/') && !ArtifactPath::isAbsoluteReference($url)) {
+                        $path = ArtifactPath::resolveRelativePath($url, $relativeSource);
+                        if ('' === $path) continue;
+                        $image['src'] = '/' . $path . substr($url, strlen(ArtifactPath::stripQueryAndFragment($url)));
+                    }
+                    $images[] = $image;
+                }
+                if (count($images) >= 2) $row['gallery'] = ProductGalleryPresentation::capture($gallery, $images, $sourceStylesheets ? $sourceStylesheets($html, $source) : array());
             }
         }
         if (isset($row['category']) || array_key_exists('category', $schema)) return;

@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Closure;
 
 /** Artifact image references carried by products rather than rendered markup. */
@@ -32,6 +33,9 @@ final class ProductImages
             foreach ($manifest ? RuntimeEntityManifest::resolve($payload, $entityRecords) : ($payload['entities'] ?? array()) as $row) {
                 $values = array($row['image'] ?? null);
                 foreach ($row['images'] ?? array() as $image) $values[] = $image['src'] ?? null;
+                foreach ($row['gallery']['images'] ?? array() as $image) {
+                    if (is_string($image['src'] ?? null)) $values[] = ArtifactPath::stripQueryAndFragment($image['src']);
+                }
                 foreach ($row['variants'] ?? array() as $variant) $values[] = $variant['image'] ?? null;
                 foreach ($values as $value) {
                     if (!is_string($value) || '' === $value || preg_match('~^(?:[a-z][a-z0-9+.-]*:|//)~i', $value)) continue;

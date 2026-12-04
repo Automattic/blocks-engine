@@ -2,8 +2,11 @@ import { PIPELINE_ISLAND_OPENER } from '../block-policy.js';
 import { escapeHtmlAttr, escapeHtmlText } from '../escape.js';
 import type { SectionSpec } from './section-spec.js';
 import type { SectionSpecButton, SectionSpecImage } from './section-spec.js';
-import { scanForInjection } from './injection-scan.js';
+import { sanitize } from '../sanitize.js';
+import { scanForInjection } from '../validate.js';
 import { rewriteInternalLinks, rewriteMediaUrls, type InternalLinkMap } from './url-rewrite.js';
+
+export { sanitize } from '../sanitize.js';
 
 export interface HtmlFallbackOpts {
   mediaUrlMap?: Map<string, string>;
@@ -11,24 +14,6 @@ export interface HtmlFallbackOpts {
 }
 
 export type IslandTier = 'responsive' | 'styled' | 'verbatim';
-
-/** Remove script/style/comment blocks, inline event handlers, and PHP tags. */
-export function sanitize(html: string): string {
-  return html
-    // Paired script/style including their contents.
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, '')
-    // Any residual/unclosed script/style tags.
-    .replace(/<\/?(?:script|style)\b[^>]*>/gi, '')
-    // PHP (incl. short tags) — no <?php may survive the injection gate.
-    .replace(/<\?[\s\S]*?\?>/g, '')
-    .replace(/<\?/g, '')
-    // HTML comments — strips noise AND any literal `<!-- wp:… -->` lookalikes
-    // that would otherwise break block parsing of the surrounding markup.
-    .replace(/<!--[\s\S]*?-->/g, '')
-    // Inline event handlers (onclick/onerror/onload/…), quoted or bare.
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-}
 
 const WP_LAYOUT_MARKER = /(?:is-layout-(?:constrained|flow|flex)|wp-block-|has-global-padding)/;
 
@@ -76,6 +61,7 @@ export function buildHtmlFallbackBlock(
   if (opts.mediaUrlMap && opts.mediaUrlMap.size > 0) inner = rewriteMediaUrls(inner, opts.mediaUrlMap);
   if (opts.linkMap && opts.linkMap.size > 0) inner = rewriteInternalLinks(inner, opts.linkMap);
 
+  inner = sanitize(inner);
   const violations = scanForInjection(inner);
   if (violations.length > 0) {
     throw new Error(`html-fallback sanitization left injection vectors: ${violations.join('; ')}`);
@@ -136,5 +122,5 @@ function semanticFallbackHtml(spec: SectionSpec): string {
 
 export function buildCoverageIsland(spec: SectionSpec): string {
   const body = spec.sectionHtml?.trim() ? spec.sectionHtml : semanticFallbackHtml(spec);
-  return `${PIPELINE_ISLAND_OPENER}\n${body}\n<!-- /wp:html -->`;
+  return buildHtmlFallbackBlock(body);
 }

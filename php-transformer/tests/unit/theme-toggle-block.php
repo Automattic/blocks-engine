@@ -32,6 +32,29 @@ $view = (string) ($definition['view_js'] ?? '');
 $editor = (string) ($definition['assets']['index.js'] ?? '');
 $assert('custom/theme-toggle' === ($definition['block_json']['name'] ?? null) && str_contains($editor, "registerBlockType( 'custom/theme-toggle'") && 'file:./view.js' === ($definition['block_json']['viewScriptModule'] ?? null) && true === ($definition['block_json']['supports']['interactivity'] ?? null) && array('@wordpress/interactivity') === ($definition['script_dependencies']['view.js'] ?? null) && str_contains($editor, "'data-wp-init': 'callbacks.init'"), 'the generated companion declares the canonical Blocks Engine block name, registers its Interactivity API runtime asset, and keeps save/init parity with PHP markup');
 $assert(str_contains($view, "store( 'custom/theme-toggle'") && str_contains($view, "root.classList.toggle( darkValue, dark )") && str_contains($view, "root.setAttribute( attribute, dark ? darkValue : lightValue )") && str_contains($view, "root.style.colorScheme = dark ? 'dark' : 'light'") && str_contains($view, "context.storageKey || 'theme'") && str_contains($view, 'get label()') && str_contains($view, 'get hideLightIcon()') && str_contains($view, 'get hideDarkIcon()') && str_contains($view, 'context.defaultTheme'), 'the runtime mutates the evidenced root contract, follows color scheme, persists the configured preference key, and reactively updates labels/icons');
+$viewHarness = <<<'JS'
+let contract, context;
+const store = (_, definition) => { contract = definition; return definition; };
+const getContext = () => context;
+const writes = [];
+const document = { documentElement: { setAttribute: (...args) => writes.push(args), style: {} } };
+JS;
+$viewCases = <<<'JS'
+for (const [rootAttribute, darkValue] of [['onload', 'sample'], ['style', 'sample'], ['href', 'sample'], ['DATA-WP-CONTEXT', 'sample'], ['data-theme', 'two tokens'], ['data-theme', 'dark']]) {
+    context = { rootAttribute, darkValue, defaultTheme: 'dark' };
+    contract.callbacks.init();
+}
+console.log(JSON.stringify(writes));
+JS;
+$process = proc_open(array('node'), array(0 => array('pipe', 'r'), 1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes);
+if (!is_resource($process)) throw new RuntimeException('Cannot start theme toggle view test.');
+fwrite($pipes[0], $viewHarness . "\n" . substr($view, strpos($view, "\n") + 1) . "\n" . $viewCases);
+fclose($pipes[0]);
+$writes = stream_get_contents($pipes[1]);
+$error = stream_get_contents($pipes[2]);
+fclose($pipes[1]);
+fclose($pipes[2]);
+$assert(0 === proc_close($process) && array(array('data-theme', 'dark')) === json_decode($writes, true), 'The view applies only passive theme root state: ' . $error);
 $threeWay = (new ThemeToggleBlockGenerator())->markup(array('themeModes' => array('light', 'system', 'dark')), 'custom/theme-toggle');
 $assert(str_contains($threeWay, '&quot;themeModes&quot;:[&quot;light&quot;,&quot;system&quot;,&quot;dark&quot;]') && str_contains($view, "window.matchMedia( '(prefers-color-scheme: dark)' )") && str_contains($view, "media.addEventListener( 'change', onSchemeChange )") && str_contains($view, "window.localStorage.setItem( context.storageKey || 'theme', next )"), 'the canonical control can cycle an explicit system preference, follow OS scheme changes, and persist all three modes');
 $payload = (new CompanionPluginPayload())->fromBlockTypes(array(), array(), array(), array($definition));

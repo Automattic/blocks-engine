@@ -41,4 +41,13 @@ $assert(RouteSlug::segment('产品') !== RouteSlug::segment('服务'), 'Two dist
 $assert('' === RouteSlug::segment(''), 'An empty segment stays empty so it drops out of the route.');
 $assert(RouteSlug::segment("\xff\xfe") === RouteSlug::segment("\xff\xfe"), 'A non-UTF-8 segment folds deterministically instead of throwing.');
 
+foreach (array('our_team', '%e8%8c%b6', str_repeat('a', 191) . '%e8%8c%b6') as $slug) {
+    $assert(RouteSlug::isPublicSlug($slug), "Valid WordPress public slug: {$slug}");
+}
+foreach (array('', '%E8%8C%B6', '%e8%8c', '%c0%af', 'x%2fy', 'x%5cy', str_repeat('a', 192) . '%e8%8c%b6') as $slug) {
+    $assert(!RouteSlug::isPublicSlug($slug), "Invalid WordPress public slug: {$slug}");
+}
+$assert(RouteSlug::isPublicTermSlug('%e8%8c%b6-2'), 'An encoded term can have a numeric suffix.');
+$assert(!RouteSlug::isPublicTermSlug('our_team') && !RouteSlug::isPublicTermSlug('-team'), 'Terms retain their narrower ASCII spelling.');
+
 echo "route slug unit test passed\n";

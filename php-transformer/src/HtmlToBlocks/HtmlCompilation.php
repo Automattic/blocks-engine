@@ -787,7 +787,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->sourceVisibility->startsHidden(...),
             $this->sourceElementDescription
         );
-        $this->textlessMedia = new Elements\TextlessMediaLowering($visualIframeGenerator, $this->paragraphImages);
+        $this->textlessMedia = new Elements\TextlessMediaLowering($visualIframeGenerator, $this->paragraphImages, $mediaLowering);
         $customBlockGenerator = new CustomBlockGenerator(
             $this->sourceElementClassifier,
             $this->styleResolver,
@@ -2018,7 +2018,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     public function text(string $text): array
     {
         $blocks = array();
-        if ( $this->runtime->isShortcodeOnly($text) ) {
+        if ( false === strpbrk($text, '<>&') && $this->runtime->isShortcodeOnly($text) ) {
             $blocks[] = $this->createBlock('core/shortcode', array( 'text' => $this->runtime->preserveShortcodeText($text) ));
             return $blocks;
         }

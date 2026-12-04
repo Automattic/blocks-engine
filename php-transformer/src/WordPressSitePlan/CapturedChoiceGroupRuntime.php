@@ -13,13 +13,13 @@ final class CapturedChoiceGroupRuntime
     {
         $script = AuthoredControlStateScript::viewScript() . "\n" . CapturedChoiceGroupScript::viewScript();
         return <<<'PHP'
-add_filter( 'render_block_core/group', static function ( string $content, array $block ): string {
+add_filter( 'render_block_core/group', static function ( string $content, array $block ) use ( $blocks_engine_group_tag, $blocks_engine_attribute ): string {
     $shell = $block['attrs']['metadata']['blocksEngineChoiceGroup'] ?? null;
-    if ( ! is_array( $shell ) || ! is_string( $shell['tagName'] ?? null ) || ! preg_match( '/^[a-z][a-z0-9-]*$/D', $shell['tagName'] ) ) return $content;
-    if ( ! preg_match( '/^<div\b[^>]*>(.*)<\/div>$/s', trim( $content ), $match ) ) return $content;
+    if ( ! is_array( $shell ) || ! $blocks_engine_group_tag( $shell['tagName'] ?? null ) || ! is_array( $shell['attributes'] ?? null ) ) return $content;
+    if ( ! preg_match( '~^<div(?=[\s>])(?:[^>"\']|"[^"]*"|\'[^\']*\')*>(.*)</div>$~s', trim( $content ), $match ) ) return $content;
     $opening = '<' . $shell['tagName'];
     foreach ( $shell['attributes'] ?? array() as $name => $value ) {
-        if ( ! in_array( $name, array( 'id', 'class', 'aria-label', 'data-blocks-engine-choice-group', 'data-blocks-engine-choice-config' ), true ) || ! is_string( $value ) ) continue;
+        if ( ! $blocks_engine_attribute( $name, array( 'id', 'class', 'aria-label', 'data-blocks-engine-choice-group', 'data-blocks-engine-choice-config' ) ) || ! is_string( $value ) ) continue;
         $opening .= ' ' . $name . '="' . esc_attr( $value ) . '"';
     }
     return $opening . '>' . $match[1] . '</' . $shell['tagName'] . '>';

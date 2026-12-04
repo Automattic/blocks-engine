@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMElement;
 
 /** Lowers WordPress post navigation links, a dynamic post primitive rather than a menu, to core/post-navigation-link. */
@@ -47,7 +48,7 @@ final class PostNavigationLinkConverter implements ElementConverter
                 $ownClasses = array_diff(SourceDom::tokens(($attrs['className'] ?? '') . ' ' . implode(' ', $classes)), array('', 'wp-block-post-navigation-link', 'post-navigation-link-' . $type, 'is-arrow-arrow', 'is-arrow-chevron'));
                 unset($attrs['className']);
                 if (array() !== $ownClasses) $attrs['className'] = implode(' ', array_unique($ownClasses));
-                return ConversionOutcome::handled($this->createBlock->createBlock('core/post-navigation-link', array_merge($attrs, array('type' => $type, 'showTitle' => null !== $title, 'arrow' => $arrow, 'label' => trim($label)), null !== $title && '' !== trim($label) ? array('linkLabel' => true) : array()), array(), $element));
+                return ConversionOutcome::handled($this->createBlock->createBlock('core/post-navigation-link', array_merge($attrs, array('type' => $type, 'showTitle' => null !== $title, 'arrow' => $arrow, 'label' => HtmlSerialization::text(trim($label))), null !== $title && '' !== trim($label) ? array('linkLabel' => true) : array()), array(), $element));
             }
         }
 

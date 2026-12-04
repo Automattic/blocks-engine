@@ -34,7 +34,8 @@ class WP_HTML_Tag_Processor
     public function get_updated_html(): string { return $this->dom->saveHTML($this->root); }
 }
 function add_filter(string $hook, callable $callback, int $priority, int $arguments): void { $GLOBALS['controlLabelRenderFilter'] = $callback; }
-eval(RuntimeAttributesRuntime::source());
+function safecss_filter_attr(string $value): string { return $value; }
+eval(\Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy::source() . RuntimeAttributesRuntime::source());
 
 $result = (new HtmlTransformer())->transform(
     '<style>.action{padding:8px;background:#123;color:white;font-size:14px}</style>'
@@ -68,5 +69,23 @@ $assert(1 === $buttons->length && 'Send' === $button->textContent, 'The control 
 $assert(in_array('action', $classes, true) && in_array('has-text-color', $classes, true) && in_array('has-base-color', $classes, true) && in_array('has-custom-font-size', $classes, true), 'The label\'s block-support classes join the source box: ' . $edited);
 $assert(!in_array('wp-element-button', $classes, true) && !in_array('wp-block-button__link', $classes, true), 'Core button chrome stays editor-only: ' . $edited);
 $assert('color:#0b1c10;font-size:37px;padding-top:23px' === $button->getAttribute('style'), 'The label\'s inline settings style the published control: ' . $edited);
+
+// Lower the limit so the regex error path is deterministic with small markup.
+$jit = ini_set('pcre.jit', '0');
+$limit = ini_set('pcre.backtrack_limit', '10');
+$text = str_repeat('Label ', 32);
+try {
+    $paragraph = array('blockName' => 'core/paragraph', 'attrs' => array('metadata' => array('blocksEngineControlLabel' => true)));
+    foreach (array(
+        array($paragraph, ' <p>' . $text . '</p> Extra '),
+        array($box, '<div class="wp-block-group"><div><button>' . $text . '</button></div></div> Extra'),
+    ) as [$block, $content]) {
+        $assert($content === $GLOBALS['controlLabelRenderFilter']($content, $block), 'PCRE errors preserve the original markup for ' . $block['blockName']);
+        $assert(PREG_BACKTRACK_LIMIT_ERROR === preg_last_error(), 'The low limit exercises the PCRE error path');
+    }
+} finally {
+    ini_set('pcre.backtrack_limit', (string) $limit);
+    ini_set('pcre.jit', (string) $jit);
+}
 
 echo "Control label native settings: passed\n";

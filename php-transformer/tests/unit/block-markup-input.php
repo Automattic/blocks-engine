@@ -21,7 +21,7 @@ $assert = static function (bool $condition, string $message, string $detail = ''
         fwrite(STDERR, 'FAIL: ' . $message . PHP_EOL . ( '' === $detail ? '' : $detail . PHP_EOL ));
     }
 };
-$run = static fn (string $html, array $options = array()): array => ( new HtmlTransformer() )->transform($html, $options)->toArray();
+$run = static fn (string $html, array $options = array()): array => ( new HtmlTransformer() )->transform($html, $options + array( 'preserve_block_markup' => true ))->toArray();
 $names = static function (array $blocks) use (&$names): array {
     $out = array();
     foreach ( $blocks as $block ) {

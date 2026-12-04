@@ -9,7 +9,7 @@ final class SocialLinkSourceAttribution
     public static function bootstrap(): string
     {
         return <<<'PHP'
-add_filter( 'render_block_core/social-link', static function ( string $content, array $block ): string {
+add_filter( 'render_block_core/social-link', static function ( string $content, array $block ) use ( $blocks_engine_attribute ): string {
     $identity = $block['attrs']['metadata']['blocksEngineSocialAnchor'] ?? null;
     if ( ! is_array( $identity ) ) return $content;
     $tag = new WP_HTML_Tag_Processor( $content );
@@ -19,7 +19,8 @@ add_filter( 'render_block_core/social-link', static function ( string $content, 
         if ( 'aria-label' === $name && is_string( $block['attrs']['label'] ?? null ) ) $value = $block['attrs']['label'];
         if ( 'class' === $name ) {
             foreach ( preg_split( '/\s+/', trim( $value ) ) ?: array() as $class ) if ( '' !== $class ) $tag->add_class( $class );
-        } elseif ( in_array( $name, array( 'id', 'style', 'role', 'title', 'tabindex', 'target', 'rel' ), true ) || str_starts_with( $name, 'data-' ) || str_starts_with( $name, 'aria-' ) ) {
+        } elseif ( $blocks_engine_attribute( $name, array( 'id', 'style', 'role', 'title', 'tabindex', 'target', 'rel', 'data-blocks-engine-social-source-class' ), true, true ) ) {
+            if ( 'style' === $name ) $value = safecss_filter_attr( $value );
             $tag->set_attribute( $name, $value );
         }
     }

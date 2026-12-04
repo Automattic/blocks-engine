@@ -281,9 +281,9 @@ PHP;
     }
 
     /** @param array<int,array<string,mixed>> $assets */
-    public static function functionsPhp(array $assets, array $scripts = array(), array $parts = array(), array $tokens = array(), array $templates = array(), array $pages = array(), array $menus = array(), bool $runtimeEmoji = false, array $rootDocuments = array(), array $fallbacks = array()): string
+    public static function functionsPhp(array $assets, array $scripts = array(), array $parts = array(), array $tokens = array(), array $templates = array(), array $pages = array(), array $menus = array(), bool $runtimeEmoji = false, array $rootDocuments = array(), array $fallbacks = array(), string $collectionCss = ''): string
     {
-        return self::bootstrap($assets, $scripts, $parts, $tokens, $templates, $pages, $menus, $runtimeEmoji, $rootDocuments, $fallbacks)['source'];
+        return self::bootstrap($assets, $scripts, $parts, $tokens, $templates, $pages, $menus, $runtimeEmoji, $rootDocuments, $fallbacks, $collectionCss)['source'];
     }
 
     /**
@@ -324,7 +324,7 @@ PHP;
      * @param array<int,array<string,mixed>> $assets
      * @return array{source:string,units:list<array{hook:string,feature:string}>}
      */
-    public static function bootstrap(array $assets, array $scripts = array(), array $parts = array(), array $tokens = array(), array $templates = array(), array $pages = array(), array $menus = array(), bool $runtimeEmoji = false, array $rootDocuments = array(), array $fallbacks = array()): array
+    public static function bootstrap(array $assets, array $scripts = array(), array $parts = array(), array $tokens = array(), array $templates = array(), array $pages = array(), array $menus = array(), bool $runtimeEmoji = false, array $rootDocuments = array(), array $fallbacks = array(), string $collectionCss = ''): array
     {
         $units = array();
         $served = 0;
@@ -605,8 +605,10 @@ PHP;
         if (array() !== $unwrapped) {
             $slugs = var_export($unwrapped, true);
             $lines[] = "add_filter( 'render_block_core/template-part', static function ( string \$content, array \$block ): string {";
-            $lines[] = "    if ( ! in_array( \$block['attrs']['slug'] ?? '', {$slugs}, true ) || 'blocks-engine-shell-transport' !== ( \$block['attrs']['className'] ?? '' ) ) return \$content;";
-            $lines[] = '    return preg_match( \'~^<div\\b[^>]*>(.*)</div>\\s*$~sD\', $content, $match ) ? $match[1] : $content;';
+            $lines[] = "    \$attrs = \$block['attrs'] ?? array();";
+            $lines[] = "    if ( ! is_array( \$attrs ) || ! in_array( \$attrs['slug'] ?? '', {$slugs}, true ) || 'blocks-engine-shell-transport' !== ( \$attrs['className'] ?? '' ) || 'div' !== ( \$attrs['tagName'] ?? '' ) ) return \$content;";
+            $lines[] = "    if ( isset( \$attrs['theme'] ) && get_stylesheet() !== \$attrs['theme'] ) return \$content;";
+            $lines[] = '    return preg_match( \'~^<div\\s[^>]*>(.*)</div>\\s*$~sD\', $content, $match ) ? $match[1] : $content;';
             $lines[] = "}, 10, 2 );";
         }
         // A page's layout frame sits in its template around post-content. Core's
@@ -795,14 +797,14 @@ PHP;
         }
         self::serve($lines, $served, $units, 'navigation_header_offset');
         if (self::markupContains($documentsWithMenus, 'blocksEngineSelect')) {
-            $lines[] = NativeSelectRuntime::source();
+            $lines[] = NativeSelectRuntime::source($documentsWithMenus);
             $selectStateScript = \Automattic\BlocksEngine\PhpTransformer\WordPress\AuthoredControlStateScript::viewScript();
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-select-state', false, array(), null, true ); wp_enqueue_script( 'blocks-engine-select-state' ); wp_add_inline_script( 'blocks-engine-select-state', " . var_export($selectStateScript, true) . " ); } );";
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-select-wrapper', false ); wp_enqueue_style( 'blocks-engine-select-wrapper' ); wp_add_inline_style( 'blocks-engine-select-wrapper', '.wp-block-group.blocks-engine-authored-select-wrapper{display:contents}' ); } );";
         }
         self::serve($lines, $served, $units, 'native_select');
         if (self::markupContains($documentsWithMenus, 'blocksEngineTextarea')) {
-            $lines[] = NativeTextareaRuntime::source();
+            $lines[] = NativeTextareaRuntime::source($documentsWithMenus);
             if (!self::markupContains($documentsWithMenus, 'blocksEngineSelect')) {
                 $textareaStateScript = \Automattic\BlocksEngine\PhpTransformer\WordPress\AuthoredControlStateScript::viewScript();
                 $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-select-state', false, array(), null, true ); wp_enqueue_script( 'blocks-engine-select-state' ); wp_add_inline_script( 'blocks-engine-select-state', " . var_export($textareaStateScript, true) . " ); } );";
@@ -810,12 +812,13 @@ PHP;
         }
         self::serve($lines, $served, $units, 'native_textarea');
         if (self::markupContains($documentsWithMenus, 'blocksEngineInput')) {
-            $lines[] = NativeInputRuntime::source();
+            $lines[] = NativeInputRuntime::source($documentsWithMenus);
         }
         self::serve($lines, $served, $units, 'native_input');
         $breadcrumbLabels = BreadcrumbLabelRuntime::labels($documents, $pages);
         $breadcrumbPostTrails = BreadcrumbLabelRuntime::postTrails($pages);
-        if (array() !== $breadcrumbLabels || array() !== $breadcrumbPostTrails) $lines[] = BreadcrumbLabelRuntime::source($breadcrumbLabels, $breadcrumbPostTrails);
+        $commerceBreadcrumbTrails = BreadcrumbLabelRuntime::commerceTrails($pages);
+        if ($breadcrumbLabels || $breadcrumbPostTrails || $commerceBreadcrumbTrails) $lines[] = BreadcrumbLabelRuntime::source($breadcrumbLabels, $breadcrumbPostTrails, $commerceBreadcrumbTrails);
         self::serve($lines, $served, $units, 'breadcrumb_labels');
         if (self::markupContains($documentsWithMenus, 'blocksEngineRuntimeAttributes') || self::markupContains($documentsWithMenus, 'blocksEngineControlBox')) {
             $lines[] = RuntimeAttributesRuntime::source();
@@ -863,6 +866,10 @@ PHP;
             $editorCss .= self::LISTING_QUERY_CSS . self::EDITOR_LISTING_QUERY_CSS;
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-listing-query', false, array(), null ); wp_enqueue_style( 'blocks-engine-listing-query' ); wp_add_inline_style( 'blocks-engine-listing-query', " . var_export(self::LISTING_QUERY_CSS, true) . " ); } );";
         }
+        if ('' !== $collectionCss) {
+            $editorCss .= $collectionCss;
+            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-collection-transport', false, array(), null ); wp_enqueue_style( 'blocks-engine-collection-transport' ); wp_add_inline_style( 'blocks-engine-collection-transport', " . var_export($collectionCss, true) . " ); } );";
+        }
         self::serve($lines, $served, $units, 'listing_query');
         $lines[] = "add_filter( 'block_editor_settings_all', static function ( array \$settings ): array { \$settings['styles'][] = array( 'css' => " . var_export($editorCss, true) . ", '__unstableType' => 'theme' ); return \$settings; }, 20 );";
         self::serve($lines, $served, $units, 'editor_interaction');
@@ -883,8 +890,10 @@ PHP;
             $lines[] = "}, 10, 2 );";
         }
         self::serve($lines, $served, $units, 'script_attributes');
+        $source = implode('', array_column($units, 'source'));
+        $policy = preg_match('/\$blocks_engine_(?:group_tag|attribute|route_attribute)\b/', $source) ? RenderMetadataPolicy::source() . "\n" : '';
         return array(
-            'source' => "<?php\n" . implode('', array_column($units, 'source')),
+            'source' => "<?php\n" . $policy . $source,
             'units' => array_merge(array(), ...array_column($units, 'report')),
         );
     }

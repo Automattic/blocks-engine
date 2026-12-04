@@ -152,6 +152,8 @@ final class VisualIframeBlockGenerator
             // so author rules keep sizing the frame itself, not a wrapper.
             $frame = $visualIframeAttributes;
             unset($frame['src'], $frame['className']);
+            // A present but empty sandbox is more restrictive than no sandbox.
+            if ($iframe->hasAttribute('sandbox')) $frame['sandbox'] ??= '';
             $block = $createBlock->createBlock(
                 'core/embed',
                 array_filter(array(

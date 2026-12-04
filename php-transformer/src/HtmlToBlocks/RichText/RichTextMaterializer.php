@@ -126,28 +126,57 @@ final class RichTextMaterializer implements RichTextMaterialization
         return $declarations;
     }
 
+    private const BREAK_RUN_TAGS = array('br', 'span', 'font', 'em', 'i', 'strong', 'b', 'mark', 'small', 'sub', 'sup');
+
+    /**
+     * RichText treats a lone or trailing break as padding. Keep an editable
+     * space on each authored line, without touching mixed text or attributes.
+     * @param array<int, string> $excludedTags
+     */
+    private function preserveBreakOnlyRun(DOMElement $root, array $excludedTags): void
+    {
+        $breaks = array();
+        $comments = array();
+        $walk = static function (DOMNode $node) use (&$walk, $root, $excludedTags, &$breaks, &$comments): bool {
+            foreach ( $node->childNodes as $child ) {
+                if ( $child instanceof DOMElement ) {
+                    if ( $node === $root && in_array($child->tagName, $excludedTags, true) ) continue;
+                    if ( ! in_array($child->tagName, self::BREAK_RUN_TAGS, true) ) return false;
+                    if ( 'br' === $child->tagName ) $breaks[] = $child;
+                    if ( ! $walk($child) ) return false;
+                } elseif ( XML_COMMENT_NODE === $child->nodeType ) {
+                    $comments[] = $child;
+                } elseif ( XML_TEXT_NODE !== $child->nodeType || '' !== trim($child->textContent) ) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        if ( ! $walk($root) || array() === $breaks ) return;
+        foreach ( $comments as $comment ) $comment->parentNode?->removeChild($comment);
+        $last = array_pop($breaks);
+        foreach ( $breaks as $break ) {
+            $break->parentNode?->insertBefore($root->ownerDocument->createEntityReference('nbsp'), $break);
+            $break->parentNode?->replaceChild($root->ownerDocument->createElement('br'), $break);
+        }
+        $last->parentNode?->replaceChild($root->ownerDocument->createEntityReference('nbsp'), $last);
+    }
+
     /** @param array<int, string> $excludedTags */
     public function content(DOMElement $element, array $excludedTags = array(), bool $includeElement = false): string
     {
         $serialized = $this->styleResolver->richTextSerializationSource($element);
-        $content = $includeElement ? SourceDom::outerHtml($serialized) : (array() === $excludedTags ? $this->innerHtml($element, $serialized) : SourceDom::innerHtmlWithoutTags($serialized, $excludedTags));
-        // `<wbr>` is a void presentation hint, not editable RichText markup.
-        // Browsers can serialize malformed source as a closing `</wbr>` too;
-        // remove both forms so it cannot become structural HTML in a block.
-        $content = preg_replace('/<\/?wbr\b[^>]*>/i', '', $content) ?? $content;
-        // A break-only phrasing run is a real line box, not an empty source
-        // paragraph. RichText treats a lone/trailing <br> as padding; use an
-        // editable NBSP on each line instead. Keep inline carriers so their
-        // typography survives, and leave empty wrappers and mixed text alone.
-        $withoutComments = preg_replace('/<!--.*?-->/s', '', $content) ?? $content;
-        $breakCount = preg_match_all('/<br\b[^>]*>/i', $withoutComments);
-        $remainder = preg_replace('/<\/?(?:br|span|font|em|i|strong|b|mark|small|sub|sup)\b[^>]*>/i', '', $withoutComments);
-        if ( 0 < $breakCount && '' === trim((string) $remainder) ) {
-            $breakIndex = 0;
-            $content = preg_replace_callback('/<br\b[^>]*>/i', static function () use (&$breakIndex, $breakCount): string {
-                return ++$breakIndex < $breakCount ? '&nbsp;<br>' : '&nbsp;';
-            }, $withoutComments) ?? $content;
+        // Legacy libxml may put following text inside an HTML5 void <wbr>.
+        foreach ( iterator_to_array($serialized->getElementsByTagName('wbr')) as $hint ) {
+            while ( null !== $hint->firstChild ) {
+                $hint->parentNode?->insertBefore($hint->firstChild, $hint);
+            }
+            $hint->parentNode?->removeChild($hint);
         }
+        if ( (!$includeElement || in_array($serialized->tagName, self::BREAK_RUN_TAGS, true)) && $serialized->getElementsByTagName('br')->length > 0 ) {
+            $this->preserveBreakOnlyRun($serialized, $includeElement ? array() : $excludedTags);
+        }
+        $content = $includeElement ? SourceDom::outerHtml($serialized) : (array() === $excludedTags ? $this->innerHtml($element, $serialized) : SourceDom::innerHtmlWithoutTags($serialized, $excludedTags));
         $content = $this->normalizeMarkupAttributes($content);
         if ( '' === $content || ( ! preg_match('/<(?:span|font|em|i|strong|b|mark|small|sub|sup)\b/i', $content) && ! RichTextInlineTags::containsUnknownElement($content) ) ) {
             return $content;
@@ -493,8 +522,18 @@ final class RichTextMaterializer implements RichTextMaterialization
             return $content;
         }
 
+        $document = HtmlSerialization::parseFragment('<body>' . $content . '</body>');
+        $body = $document->getElementsByTagName('body')->item(0);
+        if ( ! $body instanceof DOMElement ) {
+            return null;
+        }
+        $targets = iterator_to_array($body->getElementsByTagName('svg'));
+        $sources = iterator_to_array($element->getElementsByTagName('svg'));
+        if ( count($targets) !== count($sources) ) {
+            return null;
+        }
         $generatedAssets = $this->session->assetMaterializationState()->checkpoint();
-        foreach ( $element->getElementsByTagName('svg') as $svg ) {
+        foreach ( $sources as $index => $svg ) {
             if ( ! $svg instanceof DOMElement ) {
                 continue;
             }
@@ -506,17 +545,20 @@ final class RichTextMaterializer implements RichTextMaterialization
             if ( null !== $imageMarkup && '' !== $image ) {
                 $image = (string) $imageMarkup($svg, $image);
             }
-            // RichText preparation may normalize SVG casing, so DOM serialization
-            // is not a stable replacement key.
-            $replaced = preg_replace('@<svg\b[^>]*>.*?</svg>@is', $image, $content, 1);
-            if ( ! is_string($replaced) || $replaced === $content ) {
+            $target = $targets[$index];
+            if ( '' === $image ) {
+                $target->parentNode?->removeChild($target);
+                continue;
+            }
+            $replacement = HtmlSerialization::parseFragment($image)->getElementsByTagName('img')->item(0);
+            if ( ! $replacement instanceof DOMElement ) {
                 $this->session->assetMaterializationState()->restore($generatedAssets);
                 return null;
             }
-            $content = $replaced;
+            $target->parentNode?->replaceChild($document->importNode($replacement, true), $target);
         }
 
-        return $content;
+        return SourceDom::innerHtml($body);
     }
 
     /**
@@ -654,8 +696,38 @@ final class RichTextMaterializer implements RichTextMaterialization
 
     public function stripDecorativeSvg(string $content): string
     {
-        $content = preg_replace('/<(?:span|i|b)\b(?=[^>]*\baria-hidden\s*=\s*(["\'])true\1)[^>]*>\s*<svg\b[\s\S]*?<\/svg>\s*<\/(?:span|i|b)>\s*/i', '', $content) ?? $content;
-        return preg_replace('/<svg\b(?=[^>]*\baria-hidden\s*=\s*(["\'])true\1)[\s\S]*?<\/svg>\s*/i', '', $content) ?? $content;
+        if ( ! preg_match('/<svg\b/i', $content) ) {
+            return $content;
+        }
+        $body = HtmlSerialization::parseFragment('<body>' . $content . '</body>')->getElementsByTagName('body')->item(0);
+        if ( ! $body instanceof DOMElement ) {
+            return $content;
+        }
+        $changed = false;
+        foreach ( iterator_to_array($body->getElementsByTagName('svg')) as $svg ) {
+            $parent = $svg->parentNode;
+            $wrapper = $parent instanceof DOMElement && in_array($parent->tagName, array('span', 'i', 'b'), true)
+                && SourceDom::isAriaHidden($parent) && 1 === SourceDom::childElementCount($parent);
+            if ( $wrapper ) {
+                foreach ( $parent->childNodes as $child ) {
+                    if ( $child !== $svg && ( XML_TEXT_NODE !== $child->nodeType || '' !== trim($child->textContent) ) ) {
+                        $wrapper = false;
+                        break;
+                    }
+                }
+            }
+            if ( ! $wrapper && ! SourceDom::isAriaHidden($svg) ) {
+                continue;
+            }
+            $node = $wrapper ? $parent : $svg;
+            $next = $node->nextSibling;
+            if ( $next instanceof \DOMText ) {
+                $next->data = ltrim($next->data);
+            }
+            $node->parentNode?->removeChild($node);
+            $changed = true;
+        }
+        return $changed ? SourceDom::innerHtml($body) : $content;
     }
 
     /**

@@ -172,9 +172,9 @@ foreach (array(
 
 // The producer's published gallery runtime, which drives this src-swap shape.
 $portableGallerySource = '<script data-blocks-engine-capture-gallery-runtime="">' . trim((string) file_get_contents(dirname(__DIR__) . '/fixtures/capture-gallery-runtime.js')) . '</script>'
-    . '<div class="neutral-gallery" id="neutral-gallery" data-blocks-engine-capture-gallery-capture-width="1440" data-blocks-engine-capture-gallery="" data-blocks-engine-capture-gallery-source="#neutral-gallery" data-blocks-engine-capture-gallery-sequence="[&quot;/media/photo-a.jpeg&quot;,&quot;/media/photo-b.jpeg&quot;,&quot;/media/photo-c.jpeg&quot;,&quot;/media/photo-d.jpeg&quot;,&quot;/media/photo-e.jpeg&quot;]" data-blocks-engine-capture-gallery-index="0">'
+    . '<div class="neutral-gallery" id="neutral-gallery" data-wp-watch="callbacks.sourceOnly" data-blocks-engine-capture-gallery-capture-width="1440" data-blocks-engine-capture-gallery="" data-blocks-engine-capture-gallery-source="#neutral-gallery" data-blocks-engine-capture-gallery-sequence="[&quot;/media/photo-a.jpeg&quot;,&quot;/media/photo-b.jpeg&quot;,&quot;/media/photo-c.jpeg&quot;,&quot;/media/photo-d.jpeg&quot;,&quot;/media/photo-e.jpeg&quot;]" data-blocks-engine-capture-gallery-index="0">'
     . '<!-- leading slot --><div class="gallery-side gallery-side-left" id="left-slot" aria-hidden="true"><img id="left-image" alt="" src="/media/photo-e.jpeg" data-blocks-engine-capture-gallery-slot="-1"></div>'
-    . '<!-- previous control --><button class="gallery-arrow gallery-arrow-left" id="previous-control" type="button" aria-label="Previous image" data-blocks-engine-capture-gallery-direction="-1"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M8 2 3 5l5 3"></path></svg></button>'
+    . '<!-- previous control --><button class="gallery-arrow gallery-arrow-left" id="previous-control" type="button" data-wp-on--click="actions.sourceOnly" aria-label="Previous image" data-blocks-engine-capture-gallery-direction="-1"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M8 2 3 5l5 3"></path></svg></button>'
     . '<!-- primary slot --><figure class="gallery-main" id="main-slot"><img id="main-image" alt="Gallery photo" src="/media/photo-a.jpeg" data-blocks-engine-capture-gallery-slot="0"></figure>'
     . '<!-- next control --><button class="gallery-arrow gallery-arrow-right" id="next-control" type="button" aria-label="Next image" data-blocks-engine-capture-gallery-direction="1"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="m2 2 5 3-5 3"></path></svg></button>'
     . '<!-- trailing slot --><div class="gallery-side gallery-side-right" id="right-slot" aria-hidden="true"><img id="right-image" alt="" src="/media/photo-b.jpeg" data-blocks-engine-capture-gallery-slot="1"></div></div>';
@@ -192,7 +192,8 @@ $assert(
 $assert(
     array_reduce($portableGallery['innerBlocks'] ?? array(), static fn(bool $valid, array $slide): bool => $valid && 'core/image' === ($slide['blockName'] ?? null) && str_starts_with((string) ($slide['attrs']['url'] ?? ''), '/media/'), true)
         && array_reduce($portableGallery['innerBlocks'] ?? array(), static fn(bool $valid, array $slide): bool => $valid && !isset($slide['attrs']['anchor']), true)
-        && str_contains($portableGalleryMarkup, 'actions.previous') && str_contains($portableGalleryMarkup, 'actions.next')
+        && str_contains($portableGalleryMarkup, 'data-wp-on--click="actions.previous"')
+        && str_contains($portableGalleryMarkup, 'data-wp-on--click="actions.next"')
         && !str_contains($portableGalleryMarkup, 'core/html') && !str_contains($portableGalleryMarkup, 'wp-block-freeform')
         && !in_array('core/html', $portableBlockNames, true) && !in_array('core/freeform', $portableBlockNames, true)
         && str_contains($portableGalleryMarkup, 'data-blocks-engine-capture-gallery=""')
@@ -204,6 +205,10 @@ $assert(
         && str_contains($portableGalleryMarkup, 'data-blocks-engine-capture-gallery-slot="1"'),
     'portable gallery keeps its source three-slot layout, editable attachments, and functional controls without fallback blocks'
 );
+foreach (array('data-wp-watch' => 'callbacks.sourceOnly', 'data-wp-on--click' => 'actions.sourceOnly') as $directive => $value) {
+    $assert(!str_contains($portableGalleryMarkup, $directive . '="' . $value . '"'), 'portable gallery drops source ' . $directive);
+}
+$assert(!str_contains($portableGalleryMarkup, '<!-- leading slot -->'), 'portable gallery does not serialize borrowed comments');
 $assert(
     !str_contains($portableGalleryMarkup, 'data-blocks-engine-capture-gallery-direction') && true === ($portableGallery['attrs']['wrap'] ?? null) && 0 === ($portableGallery['attrs']['initialSlide'] ?? null),
     'native src-swap navigation owns the controls: it wraps from the captured index 0 like the gallery runtime, which no longer binds them'

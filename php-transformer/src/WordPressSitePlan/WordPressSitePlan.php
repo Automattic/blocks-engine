@@ -9,7 +9,6 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\EditabilityPolicy;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
-use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
 use InvalidArgumentException;
 
 /** A complete, destination-independent block-theme materialization contract. */
@@ -304,26 +303,6 @@ final class WordPressSitePlan
     // injected script, a `src` it sets, a URL it constructs. Inserting a node
     // (`appendChild`, `insertBefore`) names no URL: a copy button's scratch
     // textarea or a rendered list item references nothing the write must hold.
-    // Each path segment carries the author's words, so the route grammar folds
-    // what it cannot spell instead of deleting it: `RouteSlug` applies
-    // WordPress's own `remove_accents()` plus `sanitize_title_with_dashes()`
-    // rule, which is what keeps distinct pages on distinct routes and keeps the
-    // slug readable. See that class for why deleting was non-injective.
-    // A source path segment carries the author's page title, so percent sequences
-    // are ordinary punctuation a CMS slugified into a filename: `%3A`, `%2C`, and
-    // `%E2%80%99` must reach the slugifier as `:`, `,`, and `’` and become part of
-    // the author's words. Decoding is a single pass, and that pass must never give
-    // the path structure the raw path did not already have: an encoded separator or
-    // dot segment would silently change route identity, so those still fail closed
-    // on exactly the rules `safePath()` applies to the undecoded path. Anything a
-    // single decode leaves behind (a literal `%`, `%ZZ`, a truncated `%E2%80`) is
-    // inert punctuation the slugifier strips.
-    // The entrypoint document's directory is the site's web root: a `website/`
-    // wrapper around `website/index.html` must not become a `/website` route with
-    // every other page nested beneath it. Strip that shared root so `index.html`
-    // maps to `/` and its siblings map to top-level routes (`/contact`, `/music`).
-    // Resolve the site root directory from the entrypoint document/page so route
-    // derivation and validation agree on the same web root without shared state.
 
     /** @param array<string,string> $tokens */
     public static function assertTokens(string $content, array $tokens): void { if (preg_match_all('/\{\{wordpress-site-plan:asset:([^}]+)\}\}/', $content, $matches)) foreach ($matches[1] as $token) if (!isset($tokens[$token])) throw new InvalidArgumentException('WordPress site plan contains an undeclared reference token.'); }
@@ -352,6 +331,6 @@ final class WordPressSitePlan
     /** @param array<string,mixed> $data */
     public static function value(array $data, string $key, string $default = ''): string { return is_string($data[$key] ?? null) ? $data[$key] : $default; }
     public static function explicitUrl(mixed $url): bool { return is_string($url) && (preg_match('~^(?:[a-z][a-z0-9+.-]*:|//)~i', $url) === 1 || self::routeUrl($url)); }
-    private static function routeUrl(mixed $url): bool { return is_string($url) && preg_match('~^/(?:[a-z0-9_-]+(?:/[a-z0-9_-]+)*)?(?:[?#].*)?$~', $url) === 1; }
+    private static function routeUrl(string $url): bool { return PageRoute::isCanonical(substr($url, 0, strcspn($url, '?#'))) && !str_contains($url, "\n"); }
     public static function safePath(mixed $path): bool { if (!is_string($path) || '' === $path || str_contains($path, "\0") || str_starts_with($path, '/') || str_starts_with($path, '\\') || preg_match('/^[A-Za-z]:/', $path)) return false; foreach (explode('/', str_replace('\\', '/', $path)) as $segment) if ('' === $segment || '.' === $segment || '..' === $segment) return false; return true; }
 }

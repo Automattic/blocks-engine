@@ -24,7 +24,7 @@ $assert = static function (bool $condition, string $message, string $detail = ''
         fwrite(STDERR, 'FAIL: ' . $message . PHP_EOL . ( '' === $detail ? '' : $detail . PHP_EOL ));
     }
 };
-$run = static fn (string $html): array => ( new HtmlTransformer() )->transform($html)->toArray();
+$run = static fn (string $html): array => ( new HtmlTransformer() )->transform($html, array( 'preserve_block_markup' => true ))->toArray();
 $codes = static fn (array $result): array => array_column($result['diagnostics'], 'code');
 $repairMessage = static function (array $result): ?string {
     foreach ( $result['diagnostics'] as $diagnostic ) {

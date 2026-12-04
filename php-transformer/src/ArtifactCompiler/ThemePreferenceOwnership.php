@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
+use Automattic\BlocksEngine\PhpTransformer\Support\ThemeRootState;
 use InvalidArgumentException;
 
 /** Canonical, bounded source evidence for one observed theme preference control. */
@@ -48,10 +49,9 @@ final class ThemePreferenceOwnership
         $root = $ownership['root'] ?? null;
         if (!is_array($root)
             || !in_array($root['selector'] ?? null, array('html', ':root'), true)
-            || !is_string($root['attribute'] ?? null)
-            || 1 !== preg_match('/^(?:class|[a-zA-Z_:][a-zA-Z0-9:._-]{0,63})$/', $root['attribute'])
-            || !is_string($root['dark_value'] ?? null) || '' === $root['dark_value'] || strlen($root['dark_value']) > 128
-            || !is_string($root['light_value'] ?? null) || strlen($root['light_value']) > 128) {
+            || !ThemeRootState::allowsAttribute($root['attribute'] ?? null)
+            || !ThemeRootState::allowsToken($root['dark_value'] ?? null)
+            || ('' !== ($root['light_value'] ?? null) && !ThemeRootState::allowsToken($root['light_value'] ?? null))) {
             throw new InvalidArgumentException('Theme preference declaration has an invalid root contract.');
         }
         $expectedOperation = 'class' === $root['attribute']

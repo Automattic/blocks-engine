@@ -200,7 +200,7 @@ final class WordPressSitePlanResolver
         $references = array();
         foreach ($tokens as $reference) {
             if (!is_array($reference) || !is_string($reference['token'] ?? null) || !is_string($reference['target_path'] ?? null)) continue;
-            $url = $themePath . '/' . $reference['target_path'];
+            $url = $themePath . '/' . self::encodeAssetPath($reference['target_path']);
             $attachment = $attachments[$reference['token']]['url'] ?? null;
             if (is_string($attachment)) {
                 $parts = parse_url($attachment);
@@ -303,7 +303,7 @@ final class WordPressSitePlanResolver
         return strtolower($parts['scheme']) . '://' . $authority . rtrim($path, '/');
     }
     /** @param array<int,array<string,mixed>> $tokens @return array<string,string> */
-    public static function references(array $tokens, string $themeUri, array $attachments = array()): array { $references = array(); foreach ($tokens as $reference) if (is_array($reference) && is_string($reference['token'] ?? null) && is_string($reference['target_path'] ?? null)) $references['{{wordpress-site-plan:asset:' . $reference['token'] . '}}'] = $attachments[$reference['token']]['url'] ?? $themeUri . '/' . $reference['target_path']; return $references; }
+    public static function references(array $tokens, string $themeUri, array $attachments = array()): array { $references = array(); foreach ($tokens as $reference) if (is_array($reference) && is_string($reference['token'] ?? null) && is_string($reference['target_path'] ?? null)) $references['{{wordpress-site-plan:asset:' . $reference['token'] . '}}'] = $attachments[$reference['token']]['url'] ?? $themeUri . '/' . self::encodeAssetPath($reference['target_path']); return $references; }
     /** @param array<int,array<string,mixed>> $tokens @return array<string,string> */
     public static function referencesForWrite(array $tokens, string $themeUri, string $origin, array $attachments = array()): array
     {
@@ -312,7 +312,7 @@ final class WordPressSitePlanResolver
         if (str_starts_with($origin, 'templates/') || str_starts_with($origin, 'parts/')) return array();
         if (!str_ends_with(strtolower($origin), '.css')) return self::references($tokens, $themeUri, $attachments);
         $references = array();
-        foreach ($tokens as $reference) if (is_array($reference) && is_string($reference['token'] ?? null) && is_string($reference['target_path'] ?? null)) $references['{{wordpress-site-plan:asset:' . $reference['token'] . '}}'] = isset($attachments[$reference['token']]['url']) ? self::stylesheetAttachmentUrl($attachments[$reference['token']]['url'], $themeUri, $origin) : self::relativePath($origin, $reference['target_path']);
+        foreach ($tokens as $reference) if (is_array($reference) && is_string($reference['token'] ?? null) && is_string($reference['target_path'] ?? null)) $references['{{wordpress-site-plan:asset:' . $reference['token'] . '}}'] = isset($attachments[$reference['token']]['url']) ? self::stylesheetAttachmentUrl($attachments[$reference['token']]['url'], $themeUri, $origin) : self::encodeAssetPath(self::relativePath($origin, $reference['target_path']));
         return $references;
     }
     /**
@@ -329,6 +329,11 @@ final class WordPressSitePlanResolver
         $relative = self::relativePath($from, ltrim($attachment['path'], '/'));
         return $relative . (isset($attachment['query']) ? '?' . $attachment['query'] : '');
     }
+    private static function encodeAssetPath(string $path): string
+    {
+        return implode('/', array_map('rawurlencode', explode('/', $path)));
+    }
+
     private static function relativePath(string $origin, string $target): string
     {
         $from = '.' === dirname($origin) ? array() : explode('/', dirname($origin)); $to = explode('/', $target);

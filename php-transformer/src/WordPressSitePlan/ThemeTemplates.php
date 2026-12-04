@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use InvalidArgumentException;
@@ -309,7 +310,7 @@ final class ThemeTemplates
                     $layout = array('style' => array('spacing' => array('padding' => array('left' => self::px($fallbackProsePadding[0]), 'right' => self::px($fallbackProsePadding[1]))))) + $layout;
                     $style = ' style="padding-right:' . self::px($fallbackProsePadding[1]) . ';padding-left:' . self::px($fallbackProsePadding[0]) . '"';
                 }
-                $content = '<!-- wp:group ' . json_encode($layout, JSON_UNESCAPED_SLASHES) . ' --><div class="wp-block-group"' . $style . '>' . $title . '<!-- wp:post-content {"layout":{"type":"constrained"}} /--></div><!-- /wp:group -->';
+                $content = '<!-- wp:group ' . BlockAttributes::encode($layout) . ' --><div class="wp-block-group"' . $style . '>' . $title . '<!-- wp:post-content {"layout":{"type":"constrained"}} /--></div><!-- /wp:group -->';
             }
             if ($authored && array() !== $fallbackProseColumns && !isset($postTemplates['page'])) {
                 usort($fallbackProseColumns, static fn(array $a, array $b): int => $a['viewport'] <=> $b['viewport']);
@@ -439,12 +440,14 @@ final class ThemeTemplates
      * @param list<array<string,mixed>> $templates
      * @param list<array<string,mixed>> $parts
      * @param array<string,array{opening:string,closing:string,shells:list<string>}> $frames
+     * @param array<string,mixed> $theme
+     * @param array<string,true> $droppedClasses
      */
-    public static function shareFrameDecorations(array &$templates, array &$parts, array $frames): void
+    public static function shareFrameDecorations(array &$templates, array &$parts, array $frames, array &$theme, array $droppedClasses): void
     {
         $occurrences = array();
         foreach ($templates as $index => $template) {
-            if ('generated_native_lifecycle' !== ($template['source_relation'] ?? null) || empty($template['shell_frame'])) continue;
+            if ('generated_native_lifecycle' !== ($template['source_relation'] ?? null) || isset($template['source_path']) || empty($template['shell_frame'])) continue;
             $slug = $template['slug'];
             $frame = $frames[self::AUTHORED_PAGE === $slug ? 'page' : $slug] ?? null;
             if (null === $frame) continue;
@@ -453,6 +456,7 @@ final class ThemeTemplates
             // or content added independently by the lifecycle template.
             $frameMarkup = $frame['opening'] . '<!-- wp:post-content /-->' . $frame['closing'];
             if (!str_contains($frameMarkup, 'blocks-engine-empty-visual-group')) continue;
+            $frameMarkup = UnreferencedEngineClasses::without($frameMarkup, $droppedClasses);
             foreach (ShellCandidateDiscovery::blockNodes(new BlockMarkupIndex($markup)) as $node) {
                 if ('group' !== $node['name'] || array() !== $node['children'] || !str_contains($node['attributes'], 'blocks-engine-empty-visual-group')) continue;
                 $attrs = json_decode($node['attributes'], true);
@@ -475,8 +479,13 @@ final class ThemeTemplates
             $used[$slug] = true;
             $reference = '<!-- wp:template-part {"slug":"' . $slug . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';
             if (strlen($reference) >= strlen($markup)) continue;
-            foreach ($owners as $index => [$offset]) $edits[$index][$offset] = array($reference, strlen($markup));
-            $parts[] = self::sharedContentPart($slug, 'Frame decoration', $markup, array_values(array_intersect_key(array_column($templates, 'slug'), $owners)), true);
+            $ownerSlugs = array();
+            foreach ($owners as $index => [$offset]) {
+                $edits[$index][$offset] = array($reference, strlen($markup));
+                $ownerSlugs[] = $templates[$index]['slug'];
+            }
+            $parts[] = self::sharedContentPart($slug, 'Frame decoration', $markup, $ownerSlugs, true);
+            $theme['templateParts'][] = array('name' => $slug, 'title' => 'Frame decoration', 'area' => 'uncategorized');
         }
         foreach ($edits as $index => $replacements) {
             krsort($replacements);

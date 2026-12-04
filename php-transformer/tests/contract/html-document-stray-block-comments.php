@@ -6,7 +6,7 @@ declare(strict_types=1);
  * block-editor content pasted into a page builder's text widget leaves
  * `<p><!-- wp:paragraph --></p>`. Such a page is still an HTML document: it
  * must be converted to blocks, not passed through as if it were serialized
- * block markup. Real block markup entries still pass through unchanged.
+ * block markup. Artifact entries never opt into trusted block preservation.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -51,11 +51,11 @@ foreach ( $whole['source_reports']['wordpress_site_plan']['pages'] ?? array() as
 }
 $assert(is_array($page) && $isConverted((string) $page['canonical_block_markup']), 'The site plan page for a full HTML document with stray block comments holds converted blocks: ' . json_encode(substr((string) ($page['canonical_block_markup'] ?? ''), 0, 80)));
 
-// Real serialized block markup still passes through unchanged.
+// Serialized block markup in artifacts is converted as untrusted HTML.
 $fragment = '<!-- wp:heading {"level":2} --><h2>Block heading</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Block body.</p><!-- /wp:paragraph -->';
 $explicit = ( new ArtifactCompiler() )->compile(array('entrypoint' => 'content.blocks', 'files' => array(array('path' => 'content.blocks', 'kind' => 'blocks', 'content' => $fragment))))->toArray();
-$assert($fragment === ( $explicit['serialized_blocks'] ?? null ), 'An explicit block markup entry passes through unchanged.');
+$assert(str_contains((string) ($explicit['serialized_blocks'] ?? ''), '<h2 class="wp-block-heading">Block heading</h2>'), 'An explicit block markup entry is converted as HTML.');
 $inferred = ( new ArtifactCompiler() )->compile(array('files' => array(array('path' => 'page.fragment', 'content' => "\n  " . $fragment))))->toArray();
-$assert("\n  " . $fragment === ( $inferred['serialized_blocks'] ?? null ), 'A block markup fragment with leading whitespace passes through unchanged.');
+$assert(str_contains((string) ($inferred['serialized_blocks'] ?? ''), '<h2 class="wp-block-heading">Block heading</h2>'), 'A block markup fragment with leading whitespace is converted as HTML.');
 
 echo "HTML document with stray block comments contract passed\n";

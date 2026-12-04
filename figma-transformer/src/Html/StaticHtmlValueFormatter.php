@@ -20,7 +20,7 @@ final class StaticHtmlValueFormatter
 
     public function color(mixed $value, mixed $opacity = null): ?string
     {
-        if ( is_string($value) && preg_match('/^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/', $value) ) {
+        if ( is_string($value) && preg_match('/\A#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?\z/', $value) ) {
             return strtolower($value);
         }
 

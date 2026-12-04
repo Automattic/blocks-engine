@@ -130,7 +130,7 @@ $assertSame('lower', $declinedSpacer?->block()['blockName'] ?? null, 'A declined
 $assertSame(array( 'lower' ), $state->getArrayCopy(), 'A declined direct spacer does not invoke context callbacks or mutate recognizer state.');
 
 $missingMarkup = new PatternContext(new ElementPresentationResolverFixture(static fn (DOMElement $source): array => array()));
-$assertSame(null, ( new MathPattern(new Runtime(), $createBlock) )->recognize($elementFromHtml('<math><mi>x</mi></math>'), $missingMarkup), 'Math declines without its atomic markup capability.');
+$assertSame(null, ( new MathPattern($createBlock) )->recognize($elementFromHtml('<math><mi>x</mi></math>'), $missingMarkup), 'Math declines without its atomic markup capability.');
 $placeholderState = new ArrayObject();
 $missingPlaceholderMarkup = new PatternContext(
     new ElementPresentationResolverFixture(static function (DOMElement $source) use ($placeholderState): array {

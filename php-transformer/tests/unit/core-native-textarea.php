@@ -28,7 +28,7 @@ function esc_attr($text) { return htmlspecialchars((string) $text, ENT_QUOTES | 
 function esc_html($text) { return esc_attr($text); }
 function wp_json_encode($data, $flags = 0) { return json_encode($data, $flags); }
 function wp_kses_post($text) { return $text; }
-eval(NativeTextareaRuntime::source());
+eval(\Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy::source() . NativeTextareaRuntime::source(array(array('block_markup' => $result['serialized_blocks']))));
 [$hook, $render] = $GLOBALS['textarea_filter'];
 $assert('render_block_core/preformatted' === $hook, 'Renderer filters core preformatted blocks');
 $html = $render($block['innerHTML'], $block);
@@ -39,6 +39,35 @@ $block['innerHTML'] = '<pre class="wp-block-preformatted">Edited &amp; editable<
 $assert(str_contains($render($block['innerHTML'], $block), '>Edited &amp; editable</textarea>'), 'Core editor text changes reach native output');
 $plain = array('blockName' => 'core/preformatted', 'attrs' => array(), 'innerHTML' => '<pre>Code</pre>');
 $assert('<pre>Code</pre>' === $render('<pre>Code</pre>', $plain), 'Ordinary preformatted blocks are untouched');
+
+// Wrong-typed edits must fail the record match and keep Core markup.
+$renderAttrs = static function (array $attrs) use ($render, $block): string {
+    $block['attrs']['metadata']['blocksEngineTextarea'] = array_replace($block['attrs']['metadata']['blocksEngineTextarea'], $attrs);
+    return $render($block['innerHTML'], $block);
+};
+foreach (array(
+    'dataAttributes' => array('text', 1, true, null, array('data-hook' => array('nested')), array('data-hook' => false)),
+    'id' => array(array(), 1, false, null),
+    'required' => array(array(true), 'true', 1, null),
+    'initialValue' => array(array(), 1, true, null),
+    'label' => array(array(), 1, true, null),
+    'labelMarkup' => array(array(), 1, true, null),
+    'labelClassName' => array(array(), 1, true, null),
+    'labelStyle' => array(array(), 1, true, null),
+) as $key => $values) {
+    foreach ($values as $value) {
+        $assert($block['innerHTML'] === $renderAttrs(array($key => $value)), 'Textarea rejects malformed ' . $key . ' (' . get_debug_type($value) . ')');
+    }
+}
+
+// A record match proves provenance, not the shape of a parsed document's fields.
+$recorded = $block;
+$recorded['attrs']['metadata']['blocksEngineTextarea']['dataAttributes'] = 'invalid';
+$markup = (new \Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime())->serializeBlocks(array($recorded));
+eval(NativeTextareaRuntime::source(array(array('block_markup' => $markup))));
+[, $renderRecorded] = $GLOBALS['textarea_filter'];
+$html = $renderRecorded($recorded['innerHTML'], $recorded);
+$assert(str_contains($html, '<textarea') && !str_contains($html, 'data-hook='), 'Matching records with malformed dataAttributes render without sorting a scalar');
 
 // Ordinary styled textareas retain their saved native markup contract.
 $ordinary = (new HtmlTransformer())->transform('<form action="/x"><textarea class="t" style="height:40px" name="m">hello</textarea></form>')->toArray();

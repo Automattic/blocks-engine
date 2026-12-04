@@ -22,6 +22,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ResponsivePropertyFamily;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\GallerySequence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\BackgroundImageExtractor;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
@@ -735,13 +736,13 @@ JS;
         }
         if (!empty($attributes['capturedViews'])) $identityAttributes .= ' data-carousel-views="' . htmlspecialchars(json_encode($attributes['capturedViews'], JSON_THROW_ON_ERROR), ENT_QUOTES) . '"';
         foreach (ArrayField::array($attributes, 'sourceIdentityAttributes') as $name => $value) {
-            if (is_string($name) && preg_match('/^(?:(?:data|aria)-[a-zA-Z0-9_-]+|id)$/D', $name) && is_string($value)) {
+            if (is_string($name) && preg_match('/^(?!(?i:data-wp-))(?:(?:data|aria)-[a-zA-Z0-9_-]+|id)$/D', $name) && is_string($value)) {
                 $identityAttributes .= ' ' . $name . '="' . htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
             }
         }
         $controlIdentityAttributes = '';
         foreach (ArrayField::array($attributes, 'sourceControlAttributes') as $name => $value) {
-            if (is_string($name) && preg_match('/^(?:data|aria)-[a-zA-Z0-9_-]+$/D', $name) && is_string($value)) {
+            if (is_string($name) && preg_match('/^(?!(?i:data-wp-))(?:data|aria)-[a-zA-Z0-9_-]+$/D', $name) && is_string($value)) {
                 $controlIdentityAttributes .= ' ' . $name . '="' . htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
             }
         }
@@ -902,7 +903,7 @@ JS;
             return $this->declaredSlideshow($element, $tree, $createBlock, $registry);
         }
 
-        $gallery = $this->srcSwapGallerySource($element);
+        $gallery = GallerySequence::source($element);
         if ( null !== $gallery ) {
             return $this->srcSwapGallery($element, $gallery[0], $gallery[1], $convertImage, $registry);
         }
@@ -1125,8 +1126,8 @@ JS;
 
 
     /**
-     * A carousel the engine already emitted, round-tripped through its own
-     * marker: its attributes are authoritative and each child is one slide.
+     * Captured slideshow settings can also appear in source HTML. Accept
+     * only settings that cannot supply saved markup or attribute names.
      *
      * @return array<string, mixed>|null
      */
@@ -1134,6 +1135,22 @@ JS;
     {
         $attributes = json_decode($element->getAttribute('data-blocks-engine-slideshow'), true);
         if (!is_array($attributes)) return null;
+        $settings = array('presentation' => 'slideshow');
+        foreach (array('itemsPerView', 'initialSlide', 'autoplayInterval') as $key) {
+            if (is_int($attributes[$key] ?? null) && $attributes[$key] >= 0) $settings[$key] = $attributes[$key];
+        }
+        foreach (array('showArrows', 'showDots', 'keyboard', 'swipe') as $key) {
+            if (is_bool($attributes[$key] ?? null)) $settings[$key] = $attributes[$key];
+        }
+        if (is_array($attributes['capturedViews'] ?? null)) {
+            $settings['capturedViews'] = array();
+            foreach ($attributes['capturedViews'] as $view) {
+                if (is_array($view) && is_int($view['width'] ?? null) && $view['width'] > 0
+                    && is_int($view['framesPerView'] ?? null) && $view['framesPerView'] > 0) {
+                    $settings['capturedViews'][] = array_intersect_key($view, array('width' => true, 'framesPerView' => true));
+                }
+            }
+        }
         $slides = array();
         foreach ($element->childNodes as $item) {
             if (!$item instanceof DOMElement) continue;
@@ -1143,32 +1160,9 @@ JS;
             else $slides[] = $createBlock->createBlock('core/group', array('layout' => array('type' => 'default')), $children, $item);
         }
         $registry->register(self::class, $this->definition($registry->namespace()));
-        return $this->carouselBlock($registry, $attributes, $slides);
-    }
-
-    /**
-     * The ordered slide URLs and offset-zero image slot of a portable
-     * src-swap gallery, or null when the element is not one.
-     *
-     * @return array{0: array<int, string>, 1: DOMElement}|null
-     */
-    private function srcSwapGallerySource(DOMElement $element): ?array
-    {
-        if (!$element->hasAttribute(CaptureEvidence::GALLERY_SEQUENCE)) return null;
-        $sequence = json_decode($element->getAttribute(CaptureEvidence::GALLERY_SEQUENCE), true);
-        $primary = null;
-        foreach ($element->getElementsByTagName('img') as $slot) {
-            if ($slot instanceof DOMElement && '0' === trim($slot->getAttribute(CaptureEvidence::GALLERY_SLOT))) {
-                $primary = $slot;
-                break;
-            }
-        }
-        if (is_array($sequence) && count($sequence) >= 2 && $primary instanceof DOMElement
-            && count(array_filter($sequence, static fn($url): bool => is_string($url) && '' !== trim($url))) === count($sequence)
-        ) {
-            return array($sequence, $primary);
-        }
-        return null;
+        // The saved dot count follows the actual slides, not a source-provided loop bound.
+        $settings['slideCount'] = count($slides);
+        return $this->carouselBlock($registry, $settings, $slides);
     }
 
     /**
@@ -1194,9 +1188,13 @@ JS;
             if (null === $slide || 'core/image' !== ($slide['blockName'] ?? null)) return null;
             $slides[] = $slide;
         }
-        $sourceClone = $element->cloneNode(true);
-        if (!$sourceClone instanceof DOMElement) return null;
-        foreach ($sourceClone->getElementsByTagName('button') as $control) {
+        // Sanitize the borrowed markup before adding the carousel's own directives.
+        $clean = SourceDom::safeFallbackHtmlString(SourceDom::outerHtml($element), stripComments: true);
+        if ('' === $clean) return null;
+        $sourceDocument = HtmlSerialization::parseFragment($clean);
+        $sourceRoot = $sourceDocument->documentElement;
+        if (!$sourceRoot instanceof DOMElement) return null;
+        foreach ($sourceRoot->getElementsByTagName('button') as $control) {
             if (!$control instanceof DOMElement) continue;
             $direction = trim($control->getAttribute(CaptureEvidence::GALLERY_DIRECTION));
             if (!in_array($direction, array('-1', '1'), true)) continue;
@@ -1206,14 +1204,15 @@ JS;
             $control->removeAttribute(CaptureEvidence::GALLERY_DIRECTION);
         }
         $sourceMarkup = '';
-        foreach ($sourceClone->childNodes as $child) $sourceMarkup .= $sourceClone->ownerDocument?->saveHTML($child) ?: '';
-        $sourceMarkup = SourceDom::safeFallbackHtmlString($sourceMarkup);
-        $sourceMarkup = preg_replace('/<!--.*?-->/s', '', $sourceMarkup) ?? $sourceMarkup;
+        foreach ($sourceRoot->childNodes as $child) $sourceMarkup .= $sourceDocument->saveHTML($child) ?: '';
         $sourceMarkup .= '<!-- blocks-engine-src-swap-sequence -->';
         $sourceIdentityAttributes = array();
         foreach ($element->attributes as $attribute) {
             $name = strtolower($attribute->name);
-            if ('id' === $name || str_starts_with($name, 'data-') || str_starts_with($name, 'aria-')) $sourceIdentityAttributes[$name] = $attribute->value;
+            if ('id' === $name || str_starts_with($name, 'data-') || str_starts_with($name, 'aria-')) {
+                $safe = SourceDom::safeSourceAttribute($element, $name, $attribute->value);
+                if (null !== $safe) $sourceIdentityAttributes[$name] = $safe;
+            }
         }
         $sourceIdentityAttributes[CaptureEvidence::GALLERY_INDEX] = '0';
         $registry->register(self::class, $this->definition($registry->namespace()));

@@ -15,6 +15,7 @@ final class ClipMaskStyleResolver
     public function __construct(
         private readonly EffectOverflowPolicy $effectOverflowPolicy,
         private readonly mixed $containsStickyPrimary,
+        private readonly StaticHtmlAssetRegistry $assetRegistry,
     ) {
     }
 
@@ -30,12 +31,14 @@ final class ClipMaskStyleResolver
             $styles[] = 'overflow:hidden';
         }
 
-        if ( isset($node['_figma_css_clip_path']) && is_scalar($node['_figma_css_clip_path']) && '' !== (string) $node['_figma_css_clip_path'] ) {
-            $styles[] = 'clip-path:' . (string) $node['_figma_css_clip_path'];
+        $clipPath = $node['_figma_css_clip_path'] ?? null;
+        $length = '-?[0-9]+(?:\.[0-9]+)?px';
+        if ( is_string($clipPath) && 1 === preg_match("/\A(?:inset\($length $length $length $length(?: round $length)?\)|ellipse\($length $length at $length $length\))\z/", $clipPath) ) {
+            $styles[] = 'clip-path:' . $clipPath;
         }
 
-        if ( isset($node['_figma_css_mask_image_path']) && is_scalar($node['_figma_css_mask_image_path']) && '' !== (string) $node['_figma_css_mask_image_path'] ) {
-            $maskPath = (string) $node['_figma_css_mask_image_path'];
+        $maskPath = $node['_figma_css_mask_image_path'] ?? null;
+        if ( is_string($maskPath) && $this->assetRegistry->isUsedArtifactPath($maskPath) ) {
             $styles[] = '-webkit-mask-image:url("' . $maskPath . '")';
             $styles[] = 'mask-image:url("' . $maskPath . '")';
             $styles[] = '-webkit-mask-size:100% 100%';

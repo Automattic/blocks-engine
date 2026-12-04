@@ -116,10 +116,34 @@ describe('theme html fallback public surface', () => {
     );
   });
 
-  it('throws when sanitization leaves a quote-adjacent event handler', () => {
-    expect(() => buildHtmlFallbackBlock('<img src="x"onerror="alert(1)">')).toThrowError(
-      'html-fallback sanitization left injection vectors: inline event handler attribute (on*=) in markup (not allowed)',
-    );
+  it('removes quote-adjacent handlers and keeps passive attributes', () => {
+    expect(buildHtmlFallbackBlock('<img src="x"onerror="run()">')).toContain('<img src="x">');
+  });
+
+  it.each(['assets/logo\\', 'assets/../logo.png', 'assets/$logo.png', 'assets/logo\n.png'])(
+    'rejects a PHP asset argument outside the relative-path policy: %s', (path) => {
+      expect(scanForInjection(`<?php echo esc_url(get_theme_file_uri('${path}')); ?>`)[0]).toContain('raw PHP');
+    },
+  );
+
+  it.each([
+    '<iframe><!-- wp:example /--></iframe>',
+    '<noembed><!-- wp:example /--></noembed>',
+    '<noscript><!-- wp:example /--></noscript>',
+    '<xmp><!-- wp:example /--></xmp>',
+    '<span title="<!-- wp:example /-->">Keep</span>',
+    '<span title="<!-- wp:example">Keep</span>',
+    '<!-- outer <!-- wp:example /-->Keep',
+  ])('keeps only the generated island delimiters for %s', (source) => {
+    const island = buildHtmlFallbackBlock(source);
+    expect(island.match(/<!--/g)).toHaveLength(2);
+  });
+
+  it('rewrites only complete URL values without changing block delimiters', () => {
+    const html = '<p title="file">file</p><img src="file"><!-- wp:image {"url":"file"} /-->';
+    const output = rewriteMediaUrls(html, new Map([['p', 'i'], ['wp:', ''], ['file', '/media/"file".png']]));
+    expect(output).toContain('<p title="file">file</p><img src="/media/&quot;file&quot;.png">');
+    expect(output.match(/<!--/g)).toHaveLength(1);
   });
 
   it('rewrites Wix media transforms longest-first without leaving transform tails', () => {
