@@ -3140,7 +3140,8 @@ final class AuthorStylesheetProjector
         }
         $fillBody = array() === $fill ? '' : ';' . implode(';', $fill);
         if ( count($moved) === count($selectors) ) {
-            $rule = $imagePrelude . '{' . $this->imageProjectionBridgeDeclarations($declarations, false, true, true) . '}';
+            $boxlessFill = $this->boxlessFigureFillRule($imagePrelude, $declarations, $context);
+            $rule = $boxlessFill . $imagePrelude . '{' . $this->imageProjectionBridgeDeclarations($declarations, false, true, true, true, '' === $boxlessFill) . '}';
             // The bridge restates the ratio on the replaced image, where the
             // source declared it. Left on the auto-height figure as well, it
             // would size that box itself and ignore a definite image height
@@ -3165,10 +3166,45 @@ final class AuthorStylesheetProjector
             }
             return $rule;
         }
-        $rule = $imagePrelude . '{' . $this->imageProjectionBridgeDeclarations($declarations, false, false, false, array() !== $moved) . '}';
+        $boxlessFill = array() === $moved ? '' : $this->boxlessFigureFillRule($imagePrelude, $declarations, $context);
+        $rule = $boxlessFill . $imagePrelude . '{' . $this->imageProjectionBridgeDeclarations($declarations, false, false, false, array() !== $moved, '' === $boxlessFill) . '}';
         $movedPrelude = array() === $moved ? '' : $this->projectAuthorImageSelectorPrelude(implode(',', $moved), $context);
 
         return '' === $movedPrelude ? $rule : $rule . $movedPrelude . '{border-radius:inherit' . $fillBody . '}';
+    }
+
+    /**
+     * The bridge fills the figure that took a sized or out-of-flow source box.
+     * The inline synthetic figure is `display:contents`, so it has no box to
+     * fill: its image is the source box itself, and its line rule replays the
+     * authored dimensions and offsets. A fill there resolves against the
+     * containing block instead, stretching an absolutely positioned image
+     * with an automatic height to that block's height. Fill only figures that
+     * own a box; this rule precedes the bridge, so its `auto` axes still win.
+     * (The strut figure is box-less too, but never carries an out-of-flow
+     * image, and its leaf replays both axes of any box it does own.)
+     *
+     * @param array<string, string> $declarations
+     */
+    private function boxlessFigureFillRule(string $imagePrelude, array $declarations, AuthorStylesheetProjectionContext $context): string
+    {
+        $inlineFigure = SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS;
+        if ( ! str_contains($context->emittedMarkup, $inlineFigure) || ! self::bridgeFillsFigureBox($declarations) ) {
+            return '';
+        }
+
+        return str_replace('.wp-block-image', '.wp-block-image:not(:where(.' . $inlineFigure . '))', $imagePrelude) . '{width:100%;height:100%}';
+    }
+
+    /** @param array<string, string> $declarations */
+    private static function bridgeFillsFigureBox(array $declarations): bool
+    {
+        $position = strtolower(trim((string) ($declarations['position'] ?? '')));
+        $width = strtolower(trim((string) ($declarations['width'] ?? '')));
+        $height = strtolower(trim((string) ($declarations['height'] ?? '')));
+
+        return ( ! in_array($width, array( '', 'auto' ), true) && ! in_array($height, array( '', 'auto' ), true) )
+            || in_array($position, array( 'absolute', 'fixed' ), true);
     }
 
     private function everySubjectStaysOnImage(string $prelude, AuthorStylesheetProjectionContext $context): bool
@@ -3255,7 +3291,7 @@ final class AuthorStylesheetProjector
     }
 
     /** @param array<string, string> $declarations */
-    private function imageProjectionBridgeDeclarations(array $declarations, bool $preserveObjectFit = false, bool $inheritRadius = true, bool $fillPercentageBox = false, bool $projectDimensions = true): string
+    private function imageProjectionBridgeDeclarations(array $declarations, bool $preserveObjectFit = false, bool $inheritRadius = true, bool $fillPercentageBox = false, bool $projectDimensions = true, bool $fillFigureBox = true): string
     {
         $bridge = array( 'display:block' );
         $position = strtolower(trim((string) ($declarations['position'] ?? '')));
@@ -3265,7 +3301,8 @@ final class AuthorStylesheetProjector
         // Stay-on-image subjects already size the leaf with the authored rule.
         // A higher-specificity bridge must not replace those axes with the
         // synthetic figure's dimensions (or its otherwise automatic height).
-        if ( $projectDimensions && ($ownsBox || in_array($position, array( 'absolute', 'fixed' ), true)) ) {
+        // A caller that scopes the fill to boxed figures emits it separately.
+        if ( $fillFigureBox && $projectDimensions && self::bridgeFillsFigureBox($declarations) ) {
             $bridge[] = 'width:100%';
             $bridge[] = 'height:100%';
         }
