@@ -92,23 +92,32 @@ final class NavigationItemExtractor
         return 0 < $copies;
     }
 
-    /** Whether chrome holds an opener whose projected navigation lies within the element. */
-    private function opensNestedProjectedNavigation(DOMElement $chrome, DOMElement $element, ?NavigationPatternContext $navigationContext): bool
+    /**
+     * Whether chrome is the captured dialog opener of the element's only other
+     * child, a dialog panel retained as raw markup because it owns its close
+     * control. The pair is one opener/panel unit that only renders together.
+     */
+    private function opensRetainedSiblingDialog(DOMElement $chrome, DOMElement $element): bool
     {
-        if ( null === $navigationContext?->toggleSuppressor() ) {
+        $key = trim(SourceDom::attr($chrome, CaptureEvidence::DIALOG_TRIGGER));
+        if ( '' === $key ) {
             return false;
         }
-        $state = $navigationContext->session()->navigationProjectionState();
-        if ( ! $state->hasProjection() ) {
-            return false;
-        }
-        foreach ( array_merge(array( $chrome ), iterator_to_array($chrome->getElementsByTagName('*'), false)) as $control ) {
-            $target = $control instanceof DOMElement ? $state->targetForControl($control) : null;
-            if ( $target instanceof DOMElement && ! $target->isSameNode($element) && SourceDom::elementContains($element, $target) ) {
-                return true;
+        $panel = null;
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement && ! $child->isSameNode($chrome) ) {
+                if ( null !== $panel ) {
+                    return false;
+                }
+                $panel = $child;
+            } elseif ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent ?? '') ) {
+                return false;
             }
         }
-        return false;
+
+        return $panel instanceof DOMElement
+            && $key === trim(SourceDom::attr($panel, CaptureEvidence::DIALOG_PANEL))
+            && $this->discovery->containsDialogCloseTarget($panel);
     }
 
     /**
@@ -195,12 +204,11 @@ final class NavigationItemExtractor
             }
 
             if ( $child instanceof DOMElement && $this->discovery->isNavigationChromeElement($child) ) {
-                // An opener bound to a navigation nested in this element hands
-                // that navigation Core's overlay and its own glyph. Claiming
-                // the outer element here would drop the opener as chrome and
-                // keep only the panel, so leave the element to recursion.
-                if ( $this->opensNestedProjectedNavigation($child, $element, $navigationContext) ) {
-                    return array();
+                // A captured dialog kept as raw markup still needs the opener
+                // beside it: dropping the opener as chrome would leave the
+                // retained dialog with nothing on the page to open it.
+                if ( $this->opensRetainedSiblingDialog($child, $element) ) {
+                    return array( $createBlock('core/html', array('content' => SourceDom::outerHtml($element)), array(), $element) );
                 }
                 if ( $this->discovery->containsDialogCloseTarget($child) ) {
                     $blocks[] = $createBlock('core/html', array('content' => SourceDom::outerHtml($child)), array(), $child);
