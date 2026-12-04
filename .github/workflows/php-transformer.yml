@@ -1,12 +1,6 @@
 name: PHP Transformer
 
 on:
-  workflow_dispatch:
-    inputs:
-      opcache-file-cache:
-        description: Share an opcache file cache across package test processes (turn off to compare shard wall times)
-        type: boolean
-        default: true
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
     paths:
@@ -92,11 +86,7 @@ jobs:
       - name: Install dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
 
-      # The shared opcache file cache lowers shard wall and CPU time; see
-      # BLOCKS_ENGINE_TEST_OPCACHE in tests/run.php. Pull requests and pushes keep it on.
       - name: Run package test shard
-        env:
-          BLOCKS_ENGINE_TEST_OPCACHE: ${{ (github.event_name == 'workflow_dispatch' && !inputs.opcache-file-cache) && '0' || '1' }}
         run: php tests/run.php --shard=${{ matrix.shard }}/4
 
       # The rest of `composer test`, once per PHP version. The two extra
