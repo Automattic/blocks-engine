@@ -16,6 +16,9 @@ use DOMElement;
  */
 final class BreadcrumbTrailRecognizer
 {
+    /** @var \WeakMap<DOMElement, bool> */
+    private \WeakMap $commerceContexts;
+
     /**
      * A recognized breadcrumb trail: a breadcrumb-labeled ordered list of
      * links whose items walk one ancestor chain and end at the current
@@ -33,12 +36,79 @@ final class BreadcrumbTrailRecognizer
             return null;
         }
         $list = $this->breadcrumbTrailList($element);
+        $commerce = $this->commerceTrail($element, $list, $createBlock, $navigationContext);
+        if (null !== $commerce) return $commerce;
         $links = null === $list ? null : $this->qualifiedTrailLinks($list, $navigationContext);
         if ( null === $links ) {
             return null;
         }
 
         return new PatternRecognitionResult($this->breadcrumbTrailBlock($list, $element, $links, $createBlock, $navigationContext));
+    }
+
+    /** Commerce trails can cross taxonomy routes and end in an unlinked label. */
+    private function commerceTrail(DOMElement $element, ?DOMElement $list, callable $createBlock, NavigationPatternContext $context): ?PatternRecognitionResult
+    {
+        if (!$list && !$this->hasBreadcrumbSignal($element)) {
+            if (!MenuVocabulary::isMenuLandmark($element)) return null;
+            $signaled = false;
+            foreach ($element->getElementsByTagName('a') as $link) {
+                if ($this->hasBreadcrumbSignal($link)) $signaled = true;
+            }
+            if (!$signaled) return null;
+        }
+        $host = $list ?? $element;
+        $document = $context->session()->sourcePath();
+        $crumbs = $items = array();
+        $separator = '';
+        foreach ($host->childNodes as $node) {
+            if (!$node instanceof DOMElement && !$node instanceof \DOMText) continue;
+            $text = trim(preg_replace('/\s+/u', ' ', $node->textContent) ?? '');
+            if ('' === $text) continue;
+            if (!$list && $node instanceof \DOMText && preg_match('~^([>›»/→])\s*(.+)$~uD', $text, $parts)) {
+                if ('' !== $separator && $separator !== $parts[1]) return null;
+                $separator = $parts[1];
+                $text = $parts[2];
+            }
+            if (in_array($text, array('>', '›', '»', '/', '→'), true)) {
+                if ('' !== $separator && $separator !== $text) return null;
+                $separator = $text;
+                continue;
+            }
+            if ($node instanceof DOMElement && !in_array(strtolower($node->tagName), $list ? array('li') : array('a', 'span', 'strong', 'b'), true)) return null;
+            $anchor = $node instanceof DOMElement ? ('a' === strtolower($node->tagName) ? $node : $node->getElementsByTagName('a')->item(0)) : null;
+            if ($node instanceof DOMElement && $node->getElementsByTagName('a')->length > 1) return null;
+            $href = $anchor?->getAttribute('href') ?? '';
+            $route = self::trailRoute($href, $document);
+            if ($anchor && null === $route) return null;
+            if ($anchor && $context->targetsCurrentDocument($href)) $route = null;
+            $label = $anchor ? trim(preg_replace('/\s+/u', ' ', $anchor->textContent) ?? '') : $text;
+            if ('' === $label) return null;
+            $crumbs[] = array('label' => $label, 'route' => $route);
+            if ($node instanceof DOMElement) $items[] = $node;
+        }
+        if (count($crumbs) < 2 || in_array(null, array_column(array_slice($crumbs, 0, -1), 'route'), true)) return null;
+        $last = array_key_last($crumbs);
+        if (null !== $crumbs[$last]['route']) return null;
+        if (!$list && '' === $separator) return null;
+        $root = $element->ownerDocument?->getElementsByTagName('body')->item(0);
+        if (!$root instanceof DOMElement) return null;
+        $this->commerceContexts ??= new \WeakMap();
+        if (!($this->commerceContexts[$root] ??= (new CommerceStructureRecognizer())->hasProductBreadcrumbContext($root))) return null;
+
+        $attributes = array(
+            'showOnHomePage' => true,
+            'showHomeItem' => '/' === $crumbs[0]['route'],
+            'metadata' => array('blocksEngineBreadcrumbTrail' => $crumbs, 'blocksEngineCommerceBreadcrumb' => true),
+        );
+        $class = SourceDom::mergeClassNames(SourceDom::attr($element, 'class'), SourceDom::attr($host, 'class'));
+        if ('' !== $class) $attributes['className'] = $class;
+        $separator = '' === $separator ? $this->trailSeparator($items, $context) : $separator;
+        if ('' !== $separator) $attributes['separator'] = $separator;
+        $style = $context->resolvedStyleAttributes($host);
+        if ($style) $attributes['style'] = $style;
+        if ($list) $context->session()->authorSelectorProjectionState()->installInnerSubject($list->getNodePath() ?? '', '.wp-block-breadcrumbs ol');
+        return new PatternRecognitionResult($createBlock('core/breadcrumbs', $attributes, array(), $element));
     }
 
     /**

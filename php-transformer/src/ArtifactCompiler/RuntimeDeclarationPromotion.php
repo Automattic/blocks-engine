@@ -135,7 +135,7 @@ final class RuntimeDeclarationPromotion
      *     affordance; evaluated only when product declarations are considered.
      * @return array<int,array<string,mixed>>
      */
-    public function runtimeDeclarationsFromFallbacks(array $declarations, array $fallbacks, string $entryPath, array $files, \Closure $sourceHasPurchaseAffordance, array &$diagnostics = array(), array &$runtimeEntityRecords = array()): array
+    public function runtimeDeclarationsFromFallbacks(array $declarations, array $fallbacks, string $entryPath, array $files, \Closure $sourceHasPurchaseAffordance, array &$diagnostics = array(), array &$runtimeEntityRecords = array(), ?\Closure $sourceStylesheets = null): array
     {
         if ( '' === $entryPath ) return $declarations;
         foreach ( $declarations as $declaration ) foreach ( $declaration['payload']['entities'] ?? array() as $entity ) if ( is_array($entity) && array_key_exists('superseded_scripts', $entity) ) throw new \InvalidArgumentException('Caller runtime declarations cannot provide compiler-reserved script supersession proofs.');
@@ -154,7 +154,7 @@ final class RuntimeDeclarationPromotion
             if ( is_string($declaration['kind'] ?? null) && is_string($name) ) $keys[$declaration['kind'] . ':' . $name] = true;
         }
 
-        $collector = new RuntimeEntityCollector($files, $entryPath, $sourceHasPurchaseAffordance, $diagnostics);
+        $collector = new RuntimeEntityCollector($files, $entryPath, $sourceHasPurchaseAffordance, $diagnostics, $sourceStylesheets);
         $collections = $collector->collections($fallbacks);
         $diagnostics = $collector->diagnostics;
         foreach ( $collections as $collection ) {
@@ -222,7 +222,7 @@ final class RuntimeDeclarationPromotion
             $slug = $row['slug'];
             if (isset($products[$slug])) {
                 $product = $products[$slug];
-                foreach (array('name', 'regular_price', 'sale_price', 'currency', 'description', 'sku', 'source_id', 'image', 'images', 'tags', 'variants', 'stock_status', 'category', 'categories', 'category_paths', 'brands') as $field) {
+                foreach (array('name', 'regular_price', 'sale_price', 'currency', 'description', 'sku', 'source_id', 'image', 'images', 'tags', 'variants', 'stock_status', 'category', 'categories', 'category_paths', 'brands', 'price_presentation', 'gallery') as $field) {
                     if (array_key_exists($field, $row)) $product[$field] = $row[$field];
                 }
                 $merged[] = $product;

@@ -42,6 +42,7 @@ $byName = array_column($products['payload']['entities'] ?? array(), null, 'name'
 $assert(array('Alpha Lamp', 'Beta Chair', 'Delta Vase', 'Gamma Rug') === array_values(array_intersect(array('Alpha Lamp', 'Beta Chair', 'Delta Vase', 'Gamma Rug'), array_keys($byName))), 'Every card is a declared product, including the "from" priced ones: ' . json_encode(array_keys($byName)));
 $price = static fn (string $name): string => (string) json_encode(array_intersect_key($byName[$name] ?? array(), array('price' => 1, 'regular_price' => 1, 'sale_price' => 1)));
 $assert(str_contains($price('Beta Chair'), '40') && ! str_contains($price('Beta Chair'), 'from'), 'A "from" price yields its amount: ' . $price('Beta Chair'));
+$assert(array('prefix' => 'from ', 'suffix' => '') === ($byName['Beta Chair']['price_presentation'] ?? null) && !isset($byName['Alpha Lamp']['price_presentation']), 'Only qualified card prices carry presentation affixes.');
 $assert(str_contains($price('Delta Vase'), '15'), 'A "from" price split by a comment yields its amount: ' . $price('Delta Vase'));
 $assert('30.00' === ($byName['Gamma Rug']['regular_price'] ?? null) && '24.00' === ($byName['Gamma Rug']['sale_price'] ?? null), 'A wrapper around separate amounts yields distinct regular and sale prices: ' . $price('Gamma Rug'));
 

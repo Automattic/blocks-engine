@@ -61,7 +61,8 @@ final class RuntimeEntityCollector
         private readonly array $files,
         private readonly string $entryPath,
         \Closure $sourceHasPurchaseAffordance,
-        public array $diagnostics
+        public array $diagnostics,
+        private readonly ?\Closure $sourceStylesheets = null
     ) {
         $this->slug = SchemaProductEvidence::productSlug(...);
         $this->price = SchemaProductEvidence::productPrice(...);
@@ -169,7 +170,13 @@ final class RuntimeEntityCollector
         $emptyListing = 0 === ($fallback['product_count'] ?? null) && ! empty($fallback['listing']['controls']);
         if ( '' !== $container && ($emptyListing || (is_array($fallback['item_template'] ?? null) && array() !== $gridItems)) && is_array($gridBinding) && 'generic/block-binding/v1' === ($gridBinding['schema'] ?? null) && is_string($gridBinding['search_block_markup'] ?? null) && '' !== trim($gridBinding['search_block_markup']) ) {
             $this->productGrids[$sourcePath . "\n" . $container] = array('source_path' => $sourcePath, 'selector' => $container, 'items' => $gridItems, 'bindings' => array(array_merge($gridBinding, array('source_path' => $sourcePath))));
-            if ( isset($fallback['item_template']) ) $this->productGrids[$sourcePath . "\n" . $container]['item_template'] = $fallback['item_template'];
+            if ( isset($fallback['item_template']) ) {
+                $this->productGrids[$sourcePath . "\n" . $container]['item_template'] = $fallback['item_template'];
+                $this->productGrids[$sourcePath . "\n" . $container]['collection_layout'] = array(
+                    'wrapper_classes' => \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ListingQueryPresentation::COLLECTION_WRAPPERS,
+                    'wrapper_display' => 'contents',
+                );
+            }
             // The controls that facet, bound, sort, or count this grid:
             // the region holding them with the grid is the first
             // binding, then one binding per control placement naming its
@@ -230,6 +237,7 @@ final class RuntimeEntityCollector
                 }
             }
             $row = array('name' => $name, 'slug' => $productSlug) + ($priceOnRequest ? array('price_label' => $priceLabel) : array('regular_price' => $regularPrice));
+            if (isset($product['price_presentation'])) $row['price_presentation'] = $product['price_presentation'];
             if (is_string($product['url'] ?? null)) $row['url'] = $product['url'];
             $salePrice = ($this->price)($product['sale_price'] ?? null); if ( '' !== $salePrice ) $row['sale_price'] = $salePrice;
             if ( is_scalar($product['description'] ?? null) && '' !== trim((string) $product['description']) ) $row['description'] = (string) $product['description'];
@@ -484,7 +492,7 @@ final class RuntimeEntityCollector
                 }
             }
             if (isset($this->detailPages[$sourcePath]) && $this->detailPages[$sourcePath] === ($this->pageRoutes[$sourcePath] ?? null)) {
-                ProductDetailPageEvidence::fill($purchaseProduct, $this->pageEvidence[$sourcePath] ?? array(), $fallback, $this->files, $this->pageRoutes, '.' === $this->entryRoot ? '' : $this->entryRoot, $this->diagnostics);
+                ProductDetailPageEvidence::fill($purchaseProduct, $this->pageEvidence[$sourcePath] ?? array(), $fallback, $this->files, $this->pageRoutes, '.' === $this->entryRoot ? '' : $this->entryRoot, $this->diagnostics, $this->sourceStylesheets);
             }
             unset($purchaseProduct);
             // A purchase form belongs to shop, not a competing form provider.
@@ -530,7 +538,7 @@ final class RuntimeEntityCollector
                 $this->products[$productSlug]['whole_page_candidate'] = $row['whole_page_candidate'];
             }
             // Detail-page descriptive evidence wins; cards fill only absent fields.
-            foreach ( array('description', 'image', 'images', 'category', 'sku', 'variants', 'currency', 'stock_status', 'translations', 'controls', 'presentation_graph') as $field ) if ( isset($row[$field]) ) $this->products[$productSlug][$field] = $row[$field];
+            foreach ( array('description', 'image', 'images', 'category', 'sku', 'variants', 'currency', 'stock_status', 'translations', 'controls', 'presentation_graph', 'price_presentation', 'gallery') as $field ) if ( isset($row[$field]) ) $this->products[$productSlug][$field] = $row[$field];
             foreach ( array('tags', 'sale_price') as $field ) if ( ! isset($this->products[$productSlug][$field]) && isset($row[$field]) ) $this->products[$productSlug][$field] = $row[$field];
             // A detail price replaces a card's price-on-request label.
             if ( ! isset($this->products[$productSlug]['regular_price']) ) {

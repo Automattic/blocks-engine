@@ -61,6 +61,21 @@ final class CommerceStructureRecognizer
         self::$singleProductDocuments ??= new WeakMap();
     }
 
+    /** Only relax breadcrumb hierarchy checks on a recognizable commerce surface. */
+    public function hasProductBreadcrumbContext(DOMElement $root): bool
+    {
+        $document = $root->ownerDocument;
+        $purchase = $this->hasPurchaseAffordance($root);
+        if ($purchase && $document instanceof DOMDocument && (self::$singleProductDocuments[$document] ?? false)) return true;
+        foreach ($root->getElementsByTagName('*') as $element) {
+            if (!$this->isProductGridContainer($element)) continue;
+            foreach ($this->productCardsForContainer($element) as $card) {
+                if ($purchase || !empty($card['has_cart_control'])) return true;
+            }
+        }
+        return false;
+    }
+
     public function looksLikePriceText(string $text): bool
     {
         return (bool) preg_match('/(?:\p{Sc}[\s\x{a0}]?\d|\d[\d\s\x{a0}.,]*[\s\x{a0}]?\p{Sc}|\d+(?:[.,]\d{2})?[\s\x{a0}]?(?:usd|eur|gbp|cad|aud)\b)/iu', self::withoutAggregateAmounts(trim($text)));
@@ -274,6 +289,7 @@ final class CommerceStructureRecognizer
             'slug'             => $this->productLinkSlug($card, $name),
             'url'              => $this->productLinkUrl($card, $name),
             'price'            => $prices['price'],
+            'price_presentation' => $prices['price_presentation'] ?? null,
             'sale_price'       => $prices['sale_price'] ?? null,
             'description'      => $this->productDescriptionText($card, $name),
             'image'            => $image,
@@ -951,6 +967,7 @@ final class CommerceStructureRecognizer
         $sale = '';
         $fallback = '';
         $hasPriorPrice = $this->hasPriorPrice($card);
+        $presentation = array();
 
         $schemaPrice = $this->firstDescendantWithItemprop($card, array( 'price' ));
         if ( null !== $schemaPrice ) {
@@ -1018,6 +1035,9 @@ final class CommerceStructureRecognizer
                     break;
                 }
             }
+            if (!$isSale && '' === $sale && ('' === $regular || SchemaProductEvidence::productPrice($regular) === SchemaProductEvidence::productPrice($formatted))) {
+                $presentation = $presentation ?: self::pricePresentation($text, $formatted);
+            }
             if ( $isSale ) {
                 $sale = '' === $sale ? $formatted : $sale;
                 continue;
@@ -1042,9 +1062,23 @@ final class CommerceStructureRecognizer
         $result = array( 'price' => $regular );
         if ( '' !== $sale && $sale !== $regular ) {
             $result['sale_price'] = $sale;
+        } elseif ($presentation) {
+            $result['price_presentation'] = $presentation;
         }
 
         return $result;
+    }
+
+    /** Text surrounding one live amount, excluding the currency supplied by the provider. */
+    public static function pricePresentation(string $text, string $price): array
+    {
+        if ('' === $price) return array();
+        $text = trim(preg_replace('/\s+/u', ' ', $text) ?? '');
+        if (!preg_match('/^([^\d]*?)(\d+(?:[., ]\d+)*)([^\d]*)$/uD', $text, $parts)
+            || (float) SchemaProductEvidence::productPrice($parts[2]) !== (float) SchemaProductEvidence::productPrice($price)) return array();
+        $prefix = preg_replace('/\p{Sc}\s*$/u', '', $parts[1]) ?? '';
+        $suffix = preg_replace('/^\s*(?:\p{Sc}|(?:USD|EUR|GBP|CAD|AUD)\b)/u', '', $parts[3]) ?? '';
+        return '' === trim($prefix . $suffix) ? array() : array('prefix' => $prefix, 'suffix' => $suffix);
     }
 
     /**

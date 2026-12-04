@@ -256,7 +256,7 @@ final class SitePlanRun
         // Entity ownership is already proven independently and must survive a
         // declined presentation, including ownership of numbered captures.
         $routeBySource = array_column($this->routeMap, 'target_path', 'source_path');
-        $pages = self::routedPages($pages, $routeBySource);
+        $pages = $this->routedPages($pages, $routeBySource);
         $preflightPages = (new ListingQueryLoops($this->sourceOrigin, $this->chromeIdentityKey(...)))->materialize($pages, $runtimeDeclarations, $taxonomyProjection['entities']);
         $paginationOwnerBySource = TaxonomyProjection::paginationOwners($taxonomyProjection);
         $taxonomyProjection = TaxonomyProjection::withPreflightPresentation($taxonomyProjection, $preflightPages);
@@ -424,7 +424,7 @@ final class SitePlanRun
         $runtimeDeclarations = $this->entityBindings->canonical($runtimeDeclarations, $runtimeEntityRecords, $this->references, $pages, array_merge($parts, $syncedPatterns, $bindingTemplates, $this->withProjectedSource($templates, $pageSourceMarkup)), $paginationOwners);
         foreach ($pages as &$page) unset($page['_projected_source_block_markup']); unset($page);
         // Related-section queries are registered while article chrome is factored.
-        $assets = ListingQueryPresentation::project($assets, $this->listings->queryContainers());
+        $assets = ListingQueryPresentation::project($assets, $this->listings->queryContainers(), $runtimeDeclarations, $runtimeEntityRecords);
         $taxonomyProjection = TaxonomyProjection::withArchivePresentation($taxonomyProjection, $templates);
         $this->timer?->start('compose.site_plan.asset_writes');
         $assets = StylesheetScopes::canonicalize($assets, StylesheetScopes::documentsBySource($pages, $rootDocuments));
@@ -515,7 +515,7 @@ final class SitePlanRun
         $parts = $integrity->documents($parts);
         $rootDocuments = $integrity->documents($rootDocuments);
         $scriptLoading = DocumentScripts::loading($pages, $parts, $assets, $tokens, $operations, $runtimeDeclarations, $rootDocuments);
-        $bootstrap = ThemeBootstrap::bootstrap($assets, $scriptLoading['scripts'], $parts, $tokens, $templates, $pages, $menus, $this->runtimeEmoji, $rootDocuments, $data['fallbacks']);
+        $bootstrap = ThemeBootstrap::bootstrap($assets, $scriptLoading['scripts'], $parts, $tokens, $templates, $pages, $menus, $this->runtimeEmoji, $rootDocuments, $data['fallbacks'], ListingQueryPresentation::collectionCss($runtimeDeclarations, $runtimeEntityRecords));
         $writes = array_merge(ThemeScaffold::writes($assets, $templates, $parts, $scriptLoading['scripts'], $themeProjection['theme'], $tokens, $pages, $menus, $this->runtimeEmoji, $rootDocuments, $bootstrap['source']), $assetWrites);
         $unitFindings = array_merge($this->unitFindings->diagnostics(), NavigationInstanceDiagnostics::collect($assets, $navigationMarkup));
         $recoveryDiagnostics = array_merge($this->routeTable->diagnostics(), $this->links->diagnostics(), $themeAssetWrites->diagnostics(), $this->heads->diagnostics(), $unitFindings, $this->missingMedia->diagnostics(), $this->missingFonts->diagnostics(), $this->missingImports->diagnostics(), $eventDiagnostics, $paginationDiagnostics);
@@ -873,13 +873,21 @@ final class SitePlanRun
      * @param array<string,mixed> $routeBySource
      * @return array<int,array<string,mixed>>
      */
-    private static function routedPages(array $pages, array $routeBySource): array
+    private function routedPages(array $pages, array $routeBySource): array
     {
         foreach ($pages as &$page) {
             $path = $routeBySource[$page['source_path']] ?? null;
             if (is_string($path)) $page['route'] = array('path' => $path, 'parent_path' => PageRoute::parent($path), 'slug' => PageRoute::slug($path));
             $trail = BreadcrumbLabelRuntime::trail($page);
             if (array() !== $trail) $page['metadata']['breadcrumb_trail'] = $trail;
+            $commerceTrail = BreadcrumbLabelRuntime::trail($page, true);
+            if ($commerceTrail) {
+                foreach ($commerceTrail as &$crumb) {
+                    if (is_string($crumb['route'] ?? null)) $crumb['route'] = $this->links->reference($crumb['route'], $page['source_path']) ?? $crumb['route'];
+                }
+                unset($crumb);
+                $page['metadata']['commerce_breadcrumb_trail'] = $commerceTrail;
+            }
         }
         unset($page);
         return $pages;

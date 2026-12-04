@@ -22,6 +22,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ResponsivePropertyFamily;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\GallerySequence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\BackgroundImageExtractor;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
@@ -902,7 +903,7 @@ JS;
             return $this->declaredSlideshow($element, $tree, $createBlock, $registry);
         }
 
-        $gallery = $this->srcSwapGallerySource($element);
+        $gallery = GallerySequence::source($element);
         if ( null !== $gallery ) {
             return $this->srcSwapGallery($element, $gallery[0], $gallery[1], $convertImage, $registry);
         }
@@ -1144,31 +1145,6 @@ JS;
         }
         $registry->register(self::class, $this->definition($registry->namespace()));
         return $this->carouselBlock($registry, $attributes, $slides);
-    }
-
-    /**
-     * The ordered slide URLs and offset-zero image slot of a portable
-     * src-swap gallery, or null when the element is not one.
-     *
-     * @return array{0: array<int, string>, 1: DOMElement}|null
-     */
-    private function srcSwapGallerySource(DOMElement $element): ?array
-    {
-        if (!$element->hasAttribute(CaptureEvidence::GALLERY_SEQUENCE)) return null;
-        $sequence = json_decode($element->getAttribute(CaptureEvidence::GALLERY_SEQUENCE), true);
-        $primary = null;
-        foreach ($element->getElementsByTagName('img') as $slot) {
-            if ($slot instanceof DOMElement && '0' === trim($slot->getAttribute(CaptureEvidence::GALLERY_SLOT))) {
-                $primary = $slot;
-                break;
-            }
-        }
-        if (is_array($sequence) && count($sequence) >= 2 && $primary instanceof DOMElement
-            && count(array_filter($sequence, static fn($url): bool => is_string($url) && '' !== trim($url))) === count($sequence)
-        ) {
-            return array($sequence, $primary);
-        }
-        return null;
     }
 
     /**

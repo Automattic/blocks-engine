@@ -12,20 +12,20 @@ $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
 };
 $png = (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
-$rows = array(array('name' => 'Catalog', 'slug' => 'catalog', 'regular_price' => '10.00', 'image' => 'media/catalog.png', 'images' => array(array('src' => 'media/gallery.png'), array('src' => 'media/shared.png')), 'variants' => array(array('image' => 'media/variant.png'))), array('image' => 'missing.png'), array('image' => '../unsafe.png'), array('image' => 'notes.txt'), array('image' => 'https://example.test/remote.png'));
+$rows = array(array('name' => 'Catalog', 'slug' => 'catalog', 'regular_price' => '10.00', 'image' => 'media/catalog.png', 'images' => array(array('src' => 'media/gallery.png'), array('src' => 'media/shared.png')), 'variants' => array(array('image' => 'media/variant.png')), 'gallery' => array('images' => array(array('src' => 'media/slide.png', 'alt' => 'Detail')))), array('image' => 'missing.png'), array('image' => '../unsafe.png'), array('image' => 'notes.txt'), array('image' => 'https://example.test/remote.png'));
 // Row paths are relative to the website root: the artifact root, or the entry
 // document's directory when the artifact wraps the site in a directory.
 foreach (array('', 'website/') as $root) {
     $wrap = static fn(array $files): array => array_combine(array_map(static fn(string $path): string => $root . $path, array_keys($files)), $files);
     $result = (new ArtifactCompiler())->compile(array(
         'entrypoint' => $root . 'index.html',
-        'files' => $wrap(array('index.html' => '<!doctype html><html><head><title>Catalog</title></head><body><main><h1>Catalog</h1><img src="media/shared.png" alt="Shared"></main></body></html>', 'media/catalog.png' => $png, 'media/gallery.png' => $png, 'media/variant.png' => $png, 'media/shared.png' => $png, 'notes.txt' => 'Not an image')),
+        'files' => $wrap(array('index.html' => '<!doctype html><html><head><title>Catalog</title></head><body><main><h1>Catalog</h1><img src="media/shared.png" alt="Shared"></main></body></html>', 'media/catalog.png' => $png, 'media/gallery.png' => $png, 'media/variant.png' => $png, 'media/slide.png' => $png, 'media/shared.png' => $png, 'notes.txt' => 'Not an image')),
         'runtime_declarations' => array(array('kind' => 'entity_collection', 'type' => 'products', 'source_path' => 'data/products.json', 'payload' => array('schema' => 'generic/products/v1', 'entities' => $rows))),
     ))->toArray();
     $plan = $result['source_reports']['wordpress_site_plan'] ?? array();
     $assert(array() !== $plan, 'The neutral catalog composes a plan: ' . json_encode($result['source_reports']['wordpress_site_plan_diagnostics'] ?? array()));
     $resolved = (new WordPressSitePlanResolver())->resolve($plan, array('theme_uri' => 'https://example.test/theme'));
-    foreach (array('catalog', 'gallery', 'variant', 'shared') as $name) {
+    foreach (array('catalog', 'gallery', 'slide', 'variant', 'shared') as $name) {
         $path = $root . 'media/' . $name . '.png';
         $assets = array_values(array_filter($plan['assets'], static fn(array $asset): bool => $path === $asset['source_path']));
         $assert(1 === count($assets), 'Exactly one asset for ' . $path);
@@ -47,7 +47,7 @@ foreach (array('', 'website/') as $root) {
     }
     unset($declaration);
     foreach (AssetConsumers::assign($plan)['assets'] as $asset) {
-        if ($root . 'media/catalog.png' === $asset['source_path']) $assert(in_array('declaration', array_column($asset['consumers'], 'kind'), true) && 'none' !== $asset['destination'], 'A factored catalog keeps its image consumer.');
+        if (in_array($asset['source_path'], array($root . 'media/catalog.png', $root . 'media/slide.png'), true)) $assert(in_array('declaration', array_column($asset['consumers'], 'kind'), true) && 'none' !== $asset['destination'], 'A factored catalog keeps its image consumer.');
     }
 }
 echo "product declaration images contract passed\n";
