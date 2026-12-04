@@ -277,28 +277,12 @@ final class LocalBorderShellClusterResolver
         if ( 'TEXT' === strtoupper((string) ($node['type'] ?? '')) ) {
             return true;
         }
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( is_array($child) && $this->subtreeHasText($child) ) {
                 return true;
             }
         }
 
         return false;
-    }
-
-    /**
-     * @param array<string, mixed> $node
-     * @return array<int, mixed>
-     */
-    private function nodeList(array $node): array
-    {
-        if ( is_array($node['nodes'] ?? null) ) {
-            return array_values($node['nodes']);
-        }
-        if ( is_array($node['children'] ?? null) ) {
-            return array_values($node['children']);
-        }
-
-        return array();
     }
 }

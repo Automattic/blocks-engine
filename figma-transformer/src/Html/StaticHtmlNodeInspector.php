@@ -13,7 +13,7 @@ final class StaticHtmlNodeInspector
      * @param array<string, mixed> $container
      * @return array<int, mixed>
      */
-    public function nodeList(array $container): array
+    public static function nodeList(array $container): array
     {
         if ( is_array($container['nodes'] ?? null) ) {
             return array_values($container['nodes']);

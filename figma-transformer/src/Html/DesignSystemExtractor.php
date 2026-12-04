@@ -64,7 +64,7 @@ final class DesignSystemExtractor
     public function extract(array $scenegraph): array
     {
         $frames = array();
-        foreach ( $this->nodeList($scenegraph) as $node ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($scenegraph) as $node ) {
             if ( is_array($node) ) {
                 $this->collectDesignSystemFrames($node, 0, $frames);
             }
@@ -129,7 +129,7 @@ final class DesignSystemExtractor
             return;
         }
 
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( is_array($child) ) {
                 $this->collectDesignSystemFrames($child, $depth + 1, $frames);
             }
@@ -191,7 +191,7 @@ final class DesignSystemExtractor
     private function solidSwatchCount(array $node): int
     {
         $count = 0;
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( ! is_array($child) ) {
                 continue;
             }
@@ -244,7 +244,7 @@ final class DesignSystemExtractor
      */
     private function collectColorTokens(array $node, array &$colors): void
     {
-        $children = array_values(array_filter($this->nodeList($node), 'is_array'));
+        $children = array_values(array_filter(StaticHtmlNodeInspector::nodeList($node), 'is_array'));
         foreach ( $children as $index => $child ) {
             if ( $this->isColorSwatch($child) ) {
                 $css = $this->solidFill($child);
@@ -312,7 +312,7 @@ final class DesignSystemExtractor
             }
         }
 
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( is_array($child) ) {
                 $this->collectTextStyleTokens($child, $textStyles);
             }
@@ -341,7 +341,7 @@ final class DesignSystemExtractor
             }
         }
 
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( is_array($child) ) {
                 $this->collectSpacingTokens($child, $spacings);
             }
@@ -688,7 +688,7 @@ final class DesignSystemExtractor
                 $parts[] = $own;
             }
         }
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( ! is_array($child) ) {
                 continue;
             }
@@ -744,22 +744,6 @@ final class DesignSystemExtractor
         }
 
         return null;
-    }
-
-    /**
-     * @param array<string, mixed> $container
-     * @return array<int, mixed>
-     */
-    private function nodeList(array $container): array
-    {
-        if ( is_array($container['nodes'] ?? null) ) {
-            return array_values($container['nodes']);
-        }
-        if ( is_array($container['children'] ?? null) ) {
-            return array_values($container['children']);
-        }
-
-        return array();
     }
 
     private function slug(string $value): string
