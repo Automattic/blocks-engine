@@ -1,6 +1,9 @@
 parameters:
     level: 0
-    phpVersion: 80200
+    # Check typed receivers beyond $this without enabling unrelated level 2 rules.
+    checkThisOnly: false
+    # Match the minimum PHP version in composer.json, including its DOM APIs.
+    phpVersion: 80300
     paths:
         - src
         - php-transformer.php
@@ -16,4 +19,17 @@ parameters:
     scanFiles:
         - vendor/php-stubs/wordpress-stubs/wordpress-stubs.php
     treatPhpDocTypesAsCertain: false
+    ignoreErrors:
+        # PHPStan cannot always narrow XPath results and cloned/imported nodes.
+        # Homeboy may analyse only changed files, so these matches are optional.
+        -
+            identifier: method.notFound
+            message: '#^Call to an undefined method (DOMNode|DOMNameSpaceNode\|DOMNode|\(DOMNode\|false\))::(getAttribute|setAttribute|removeAttribute|hasAttribute|getElementsByTagName)\(\)\.$#'
+            path: src/*
+            reportUnmatched: false
+        -
+            identifier: property.notFound
+            message: '#^Access to an undefined property (DOMNameSpaceNode\|)?DOMNode::\$(tagName|target)\.$#'
+            path: src/*
+            reportUnmatched: false
     tmpDir: var/cache/phpstan

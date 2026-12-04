@@ -231,7 +231,7 @@ final class InlineContentElementConverter implements ElementConverter
                     'selector' => SourceDom::elementSelector($element),
                     'attributes' => SourceDom::htmlAttributes($element),
                 ));
-                return ConversionOutcome::handled($this->context->htmlPreservationBlock($element));
+                return ConversionOutcome::handled($this->createBlock->htmlPreservationBlock($element));
             }
             return ConversionOutcome::handled($this->sourceElementParagraph($element, $content, true));
         }
