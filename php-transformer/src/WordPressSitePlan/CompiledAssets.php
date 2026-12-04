@@ -33,8 +33,9 @@ final class CompiledAssets
         foreach ( $assets as $asset ) {
             if ( ! is_array($asset) || ! WordPressSitePlan::safePath($asset['path'] ?? null) ) throw new InvalidArgumentException('Compiled site asset lacks a safe source identity.');
             // The compiler retains rejected source assets for diagnostics. They have no
-            // payload and therefore are not materializable theme artifacts.
-            if ( ! is_string($asset['content'] ?? null) && ! is_string($asset['content_base64'] ?? null) && !self::payloadReference($asset['payload_reference'] ?? null) ) continue;
+            // payload and therefore are not materializable theme artifacts; withheld()
+            // declares them once the plan's writes are final.
+            if ( ! self::hasPayload($asset) ) continue;
             $compiledTarget = $asset['target_path'] ?? $asset['path'];
             if ( ! WordPressSitePlan::safePath($compiledTarget) ) throw new InvalidArgumentException('Compiled site asset lacks a safe target identity.');
             $target = 'assets/' . str_replace('\\', '/', $compiledTarget);
@@ -70,6 +71,39 @@ final class CompiledAssets
         }
         unset($row);
         return $rows;
+    }
+
+    /**
+     * Declarations for the source assets the compiler withheld (an SVG it
+     * rejected as unsafe has no payload). Each is a row with no payload, so
+     * the plan still accounts for the source file and its destination
+     * resolves to `none`: nothing references it and its bytes are never
+     * written. A withheld asset whose target an emitted row already holds is
+     * left undeclared rather than colliding with it.
+     *
+     * @param array<int,array<string,mixed>> $assets Compiled assets.
+     * @param array<int,array<string,mixed>> $rows The plan's asset rows.
+     * @return array<int,array<string,mixed>>
+     */
+    public static function withheld(array $assets, array $rows): array
+    {
+        $taken = array_fill_keys(array_map('strtolower', array_column($rows, 'target_path')), true);
+        $withheld = array();
+        foreach ($assets as $asset) {
+            if (self::hasPayload($asset)) continue;
+            $target = 'assets/' . str_replace('\\', '/', (string) ($asset['target_path'] ?? $asset['path']));
+            $hash = $asset['raw_sha256'] ?? $asset['hash'] ?? null;
+            if (isset($taken[strtolower($target)]) || !WordPressSitePlan::safePath($target) || !self::allows($target, $asset) || !WordPressSitePlan::hash($hash)) continue;
+            $taken[strtolower($target)] = true;
+            $withheld[] = array_filter(array('source_path' => $asset['path'], 'target_path' => $target, 'token' => 'asset-' . substr(hash('sha256', $target), 0, 16), 'source' => WordPressSitePlan::value($asset, 'source'), 'kind' => WordPressSitePlan::value($asset, 'kind'), 'role' => WordPressSitePlan::value($asset, 'role'), 'mime_type' => WordPressSitePlan::value($asset, 'mime_type'), 'bytes' => (int) ($asset['bytes'] ?? 0), 'hash' => WordPressSitePlan::value($asset, 'hash'), 'raw_sha256' => $asset['raw_sha256'] ?? null, 'binary' => !empty($asset['binary']), 'reconciliation_identity' => WordPressSitePlan::identity('asset', $asset['path'], $target), 'content_hash' => $hash), static fn(mixed $value): bool => null !== $value);
+        }
+        return $withheld;
+    }
+
+    /** @param array<string,mixed> $asset */
+    public static function hasPayload(array $asset): bool
+    {
+        return is_string($asset['content'] ?? null) || is_string($asset['content_base64'] ?? null) || null !== self::payloadReference($asset['payload_reference'] ?? null);
     }
 
     /**
@@ -162,7 +196,8 @@ final class CompiledAssets
         if (!str_starts_with($target, 'assets/') || !CarriedAsset::allows($target, $mime, allowVariantDirectory: true)) {
             return false;
         }
-        if (!CarriedAsset::isSvg($target, $mime)) {
+        // A withheld asset has no payload to write, so its type cannot carry markup.
+        if (!CarriedAsset::isSvg($target, $mime) || !self::hasPayload($asset)) {
             return true;
         }
         $content = $asset['content'] ?? null;

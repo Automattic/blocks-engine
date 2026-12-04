@@ -544,6 +544,9 @@ final class SitePlanRun
             unset($page['document_metadata']['comment_entities']);
         }
         unset($page);
+        $withheld = CompiledAssets::withheld($this->compiled['assets'] ?? array(), $assets);
+        $assets = array_merge($assets, $withheld);
+        $tokens = array_merge($tokens, $this->tokens($withheld));
         $plan = array(
             'schema' => WordPressSitePlan::SCHEMA,
             'source' => array('schema' => $this->compiled['schema'] ?? null, 'source_hash' => $this->compiled['source_hash'] ?? null, 'entry_path' => $this->compiled['entry_path'] ?? null, 'provenance' => $data['provenance'], 'source_documents' => TemplateSurfaces::sourceCatalog($this->compiled['pages'] ?? array())),
