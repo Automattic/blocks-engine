@@ -1238,6 +1238,7 @@ final class WrapperCoalescer
         $zeroWidthBorder = (new StyleAttributeMapper())->allBorderWidthsZero($declarations);
         foreach ($declarations as $property => $value) {
             if ($zeroWidthBorder && preg_match('/^border(?:-(?:top|right|bottom|left))?(?:-(?:width|style|color))?$/', $property)) continue;
+            if ($this->isNeutralBackgroundReset($property, $value)) continue;
             if (! preg_match('/^(?:align-content|align-items|align-self|background|border|bottom|column|contain|display|filter|flex|float|gap|grid|height|inset|isolation|left|margin|max-|min-|opacity|outline|overflow|padding|perspective|position|right|row-gap|top|transform|width|z-index)/', $property)) continue;
             if (! $this->isRenderNeutralGeometryDeclaration($property, $value)) return false;
         }
@@ -1251,6 +1252,21 @@ final class WrapperCoalescer
         if (preg_match('/^(?:margin|padding)(?:-(?:top|right|bottom|left))?$/', $property)) return in_array($value, array('0', '0px', '0em', '0rem', '0%'), true);
         if (str_starts_with($property, 'border') || 'outline' === $property) return in_array($value, array('0', '0 none', 'none'), true);
         return 'text-align' === $property && 'left' === $value;
+    }
+
+    /**
+     * A background shorthand or longhand that restates the initial,
+     * unpainted background (`background: 0 0` from a type reset).
+     */
+    private function isNeutralBackgroundReset(string $property, string $value): bool
+    {
+        $value = CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
+        return match ($property) {
+            'background' => in_array($value, array('0 0', '0% 0%', 'none', 'transparent', 'none transparent', 'transparent none'), true),
+            'background-color' => in_array($value, array('transparent', 'rgba(0,0,0,0)'), true),
+            'background-image' => 'none' === $value,
+            default => false,
+        };
     }
 
     /** @param array<string,string> $declarations */
