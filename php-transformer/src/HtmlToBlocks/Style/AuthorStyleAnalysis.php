@@ -50,6 +50,7 @@ final class AuthorStyleAnalysis
     /** @var array<string, mixed>|null */
     private ?array $subjectRuleCandidateIndex = null;
     private ?string $subjectRuleCandidateCollection = null;
+    private ?bool $hasListParagraphRelationalSelectors = null;
     /** @var array<string, true>|null */
     private ?array $captureOnlySelectors = null;
     /** @var list<array{parsed: array<string, mixed>, weight: list<int>}>|null */
@@ -204,6 +205,7 @@ final class AuthorStyleAnalysis
         $this->styleRuleCandidateIndex = null;
         $this->subjectRuleCandidateIndex = null;
         $this->subjectRuleCandidateCollection = null;
+        $this->hasListParagraphRelationalSelectors = null;
         $this->captureOnlySelectors = null;
         $this->typeSubjectSelectors = null;
         $this->positionalParents = null;
@@ -258,6 +260,78 @@ final class AuthorStyleAnalysis
         );
         $this->subjectRuleCandidateCollection ??= CssSelectorMatchCache::uniqueCandidateCollection('author-subject-rules');
         return $this->selectorMatchCache()->styleRuleCandidates($element, $this->subjectRuleCandidateCollection, $this->subjectRuleCandidateIndex);
+    }
+
+    /** Whether the paragraph's author rules are only resets or inherited text defaults. */
+    public function hasOnlyNeutralListParagraphRules(DOMElement $paragraph): bool
+    {
+        $this->hasListParagraphRelationalSelectors ??= $this->hasListParagraphRelationalSelectors();
+        if ( $this->hasListParagraphRelationalSelectors ) {
+            return false;
+        }
+        foreach ( $this->subjectRuleCandidates($paragraph) as $rule ) {
+            foreach ( $rule['selectors'] as $selector ) {
+                $text = trim($selector['selector']);
+                // These subjects cannot name a light-DOM paragraph.
+                if ( ':host' === $text || ':root:active-view-transition' === $text
+                    || preg_match('/^(?::root(?::active-view-transition(?:-type\([\w-]+\))?)?)?::view-transition(?:-[\w-]+(?:\([^()]*\))?)?$/iD', $text) ) {
+                    continue;
+                }
+                $parsed = $selector['parsed'];
+                if ( ! ($parsed['supported'] ?? false) ) {
+                    $parsed = CssSelectorMatcher::parse(self::withoutSimplePseudos($text));
+                }
+                if ( ! ($parsed['supported'] ?? false) ) {
+                    return false;
+                }
+                if ( ! CssSelectorMatcher::matches($paragraph, $parsed, true, $this->selectorMatchCache())['matches'] ) {
+                    continue;
+                }
+                // A text-only paragraph without attributes cannot receive focus.
+                if ( ':focus' === $text ) {
+                    continue;
+                }
+                // A viewport observation does not prove state, generated content,
+                // or presentation under unsampled conditions.
+                if ( str_contains($text, ':') || ! empty($rule['conditions']) ) {
+                    return false;
+                }
+                foreach ( $rule['declarations'] as $property => $value ) {
+                    $value = strtolower(trim((string) $value));
+                    $neutral = match ($property) {
+                        'background' => in_array($value, array('0 0', 'none', 'transparent'), true),
+                        'vertical-align' => 'baseline' === $value,
+                        'font-size', 'font-style', 'font-weight' => 'inherit' === $value,
+                        'line-height', 'letter-spacing' => in_array($value, array('inherit', 'normal'), true),
+                        'border', 'outline', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+                        'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' => in_array($value, array('0', '0px'), true),
+                        default => false,
+                    };
+                    if ( ! $neutral ) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    /** An attribute-free leaf cannot change a :has() test for a child with an id. */
+    private function hasListParagraphRelationalSelectors(): bool
+    {
+        foreach ( $this->styleRules as $rule ) {
+            foreach ( $rule['selectors'] as $selector ) {
+                $text = $selector['selector'];
+                if ( false === stripos($text, ':has(') ) {
+                    continue;
+                }
+                $remaining = preg_replace('/(?<!\\\\):has\(\s*>\s*\[id\s*(?:[~|^$*]?=\s*[\w-]+)?\s*\]\s*\)/i', '', $text);
+                if ( null === $remaining || false !== stripos($remaining, ':has(') ) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**

@@ -126,7 +126,8 @@ final class ListItemLowering
 
     private function listItemContentWithoutNestedLists(DOMElement $item): string
     {
-        $content = $item->cloneNode(true);
+        $paragraph = $this->listStructure->neutralItemParagraph($item);
+        $content = ($paragraph ?? $item)->cloneNode(true);
         if ( ! $content instanceof DOMElement ) {
             return SourceDom::innerHtmlWithoutTags($item, array( 'ul', 'ol', 'menu' ));
         }
@@ -144,7 +145,6 @@ final class ListItemLowering
             $content->removeChild($directList);
         }
         RouteStateProjector::withRestingNavigation($content);
-        // A render-neutral sole paragraph is the item's own text.
         // Wrapped rich HTML remains inside core/list-item content so its authored
         // topology survives. Materialize every source-tag marker that author CSS
         // rewrites, not just nested list leaves.

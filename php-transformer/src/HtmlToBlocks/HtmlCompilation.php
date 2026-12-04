@@ -333,7 +333,12 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     )
     {
         $this->sourceElementClassifier = new SourceElementClassifier();
-        $listStructure = new ListStructure($this->sourceElementClassifier);
+        $listStructure = new ListStructure(
+            $this->sourceElementClassifier,
+            fn (DOMElement $item, DOMElement $paragraph): bool => $this->session->boxTreeWrapperEvidence()->isNeutralListItemParagraph($item, $paragraph)
+                && ! $this->runtimeIslands->isRuntimeDomTarget($paragraph)
+                && $this->session->authorStyleAnalysis()->hasOnlyNeutralListParagraphRules($paragraph)
+        );
         $commercePattern = $this->createCommercePattern();
         $this->sourceElementDescription = new SourceElementDescription($this->sourceElementClassifier, $commercePattern);
         $this->session = new HtmlTransformerSession($this->runtime, $this->sourceElementDescription);
