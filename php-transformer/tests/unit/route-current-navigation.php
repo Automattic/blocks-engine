@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RouteStateProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RestingNavigation;
@@ -26,6 +27,23 @@ $assert = static function (bool $condition, string $message, string $detail = ''
     ++$failures;
     fwrite(STDERR, 'FAIL: ' . $message . ('' !== $detail ? ' - ' . $detail : '') . PHP_EOL);
 };
+
+$largeMenu = '<nav><a href="#destination" aria-current="page" class="active">Target</a>' . str_repeat('<a href="/archive">Archive</a>', 4096) . '</nav>';
+$assert($largeMenu === RouteStateProjector::normalize($largeMenu), 'oversized menus keep their authored link state');
+
+$projector = new RouteStateProjector();
+$stacking = '<main><div class="layer" style="z-index:10">Back</div><div style="z-index:20">Front</div></main>';
+$file = array('path' => 'index.html', 'kind' => 'html', 'content' => $stacking);
+$jit = (string) ini_get('pcre.jit');
+try {
+    foreach (array('0', '1') as $setting) {
+        ini_set('pcre.jit', $setting);
+        $marked = $projector->project(array($file))['files'][0]['content'];
+        $assert(str_contains($marked, 'class="be-stacking-order-1 layer"') && str_contains($marked, 'class="be-stacking-order-2"'), 'Complete sibling tags retain their relative stacking ranks.');
+    }
+} finally {
+    ini_set('pcre.jit', $jit);
+}
 
 $css = '<style>.nav{display:flex;gap:2rem}.link{color:#fff}.link:hover{color:#e8501c}.is-on{color:#e8501c}</style>';
 $header = static fn (string $current): string => '<header><nav class="nav">'

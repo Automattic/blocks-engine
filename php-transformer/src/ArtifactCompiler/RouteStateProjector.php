@@ -18,6 +18,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\RenderEquivalentMarkup;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PageRoute;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RenderMetadataPolicy;
+use DOMDocument;
 use DOMElement;
 use DOMXPath;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
@@ -59,6 +60,15 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
  */
 final class RouteStateProjector
 {
+    private const MAX_ROUTE_STATE_LINKS = 4096;
+    private const STACKING_TAG = '/<[a-z][^<>]*+>/i';
+    private const STACKING_STYLE = '/\sstyle="([^"<>]*+)"/i';
+    private const STACKING_INDEX = '/\bz-index\s*:\s*([+-]?\d+)/i';
+
+    private static function stackingIndex(string $tag): ?string
+    {
+        return preg_match(self::STACKING_STYLE, $tag, $style) && preg_match(self::STACKING_INDEX, $style[1], $match) ? $match[1] : null;
+    }
     /**
      * @param array<int, array<string, mixed>> $files
      * @return array{files:array<int, array<string, mixed>>}
@@ -94,10 +104,17 @@ final class RouteStateProjector
             // sibling order explicitly so removing generated class hashes from
             // shell identity cannot hide a genuine stacking reorder.
             $identity = \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeStackingIdentity::normalize($file['content']);
-            preg_match_all('/<[^>]+style="[^"]*\bz-index\s*:\s*([+-]?\d+)[^"]*"[^>]*>/i', $identity, $stacking);
+            $stacking = array();
+            preg_replace_callback(self::STACKING_TAG, static function (array $match) use (&$stacking): string {
+                $rank = self::stackingIndex($match[0]);
+                if (null !== $rank) $stacking[] = $rank;
+                return '';
+            }, $identity);
             $position = 0;
-            $file['content'] = preg_replace_callback('/<[^>]+style="[^"]*\bz-index\s*:\s*([+-]?\d+)[^"]*"[^>]*>/i', static function (array $match) use ($stacking, &$position): string {
-                $rank = $stacking[1][$position++] ?? $match[1];
+            $file['content'] = preg_replace_callback(self::STACKING_TAG, static function (array $match) use ($stacking, &$position): string {
+                $rank = self::stackingIndex($match[0]);
+                if (null === $rank) return $match[0];
+                $rank = $stacking[$position++] ?? $rank;
                 $class = 'be-stacking-order-' . str_replace('-', 'negative-', $rank);
                 if (preg_match('/\bclass="/', $match[0])) return preg_replace('/\bclass="/', 'class="' . $class . ' ', $match[0], 1) ?? $match[0];
                 return substr_replace($match[0], ' class="' . $class . '"', -1, 0);
@@ -120,6 +137,7 @@ final class RouteStateProjector
         foreach ($files as $index => $file) {
             if ('html' !== ($file['kind'] ?? null) || !is_string($file['content'] ?? null)) continue;
             $document = HtmlSerialization::parseFragment($file['content']);
+            if ($document->getElementsByTagName('a')->length > self::MAX_ROUTE_STATE_LINKS) continue;
             $documents[$index] = $document;
             foreach ((new DOMXPath($document))->query('//*[a[@href]]') ?: array() as $element) {
                 if (!$element instanceof DOMElement) continue;
@@ -162,6 +180,7 @@ final class RouteStateProjector
         foreach ($files as $index => $file) {
             if ('html' !== ($file['kind'] ?? null) || !is_string($file['content'] ?? null) || !preg_match('/<nav\b|<header\b|\brole=["\']?(?:navigation|banner)\b/i', $file['content'])) continue;
             $document = HtmlSerialization::parseFragment($file['content']);
+            if ($document->getElementsByTagName('a')->length > self::MAX_ROUTE_STATE_LINKS) continue;
             $documents[$index] = $document;
             $xpath = new DOMXPath($document);
             // A menu is keyed by its place among the navigation landmarks of
@@ -181,10 +200,11 @@ final class RouteStateProjector
                 $menuKeys[$landmark] = $region . ':' . $ordinals[$region] . ':' . strtolower($landmark->tagName);
             }
             // A header's run of links is a menu too, even outside a navigation landmark.
+            $linkCounts = self::linkCounts($document);
             foreach ($xpath->query('//*[self::nav or @role="navigation" or self::header or @role="banner"]//a[@href]') ?: array() as $link) {
                 if (!$link instanceof DOMElement) continue;
                 $label = $link;
-                while ($label->parentNode instanceof DOMElement && !self::isNavigationLandmark($label->parentNode) && 'label' !== strtolower($label->tagName) && 1 === $label->parentNode->getElementsByTagName('a')->length) $label = $label->parentNode;
+                while ($label->parentNode instanceof DOMElement && !self::isNavigationLandmark($label->parentNode) && 'label' !== strtolower($label->tagName) && 1 === $linkCounts[$label->parentNode][0]) $label = $label->parentNode;
                 $nodes = array(); $shape = array(); $current = false;
                 foreach (SourceDom::subtreeElements($label) as $node) {
                     if ('input' === strtolower($node->tagName)) continue;
@@ -210,7 +230,7 @@ final class RouteStateProjector
                     // Outside a landmark, the menu is the run holding the item:
                     // three or more single-link items, apart from a brand link.
                     $navigation = $label->parentNode;
-                    if (!$navigation instanceof DOMElement || $navigation->getElementsByTagName('a')->length < 3) continue;
+                    if (!$navigation instanceof DOMElement || $linkCounts[$navigation][0] < 3) continue;
                     // A wrapped header link run can replay paint just like a nav landmark.
                     $landmark = MenuVocabulary::isHeaderLinkRun($navigation);
                 }
@@ -518,6 +538,7 @@ final class RouteStateProjector
         foreach ($files as $index => $file) {
             if ('html' !== ($file['kind'] ?? null) || !is_string($file['content'] ?? null) || 1 !== preg_match('/<nav\b|\brole=["\']?(?:navigation|menu|menubar)\b/i', $file['content'])) continue;
             $document = HtmlSerialization::parseFragment($file['content']);
+            if ($document->getElementsByTagName('a')->length > self::MAX_ROUTE_STATE_LINKS) continue;
             $documents[$index] = $document;
             $xpath = new DOMXPath($document);
             $positions = array();
@@ -528,7 +549,7 @@ final class RouteStateProjector
                 $scope = $xpath->query('ancestor::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '][1]', $navigation)?->item(0);
                 $scope = $scope instanceof DOMElement ? (int) $xpath->evaluate('count(preceding::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '])', $scope) : -1;
                 $position = $scope . ':' . ($positions[$scope] = ($positions[$scope] ?? -1) + 1);
-                $root = (string) $navigation->getNodePath();
+                $itemPaths = self::relativeItemPaths($navigation);
                 foreach ($xpath->query('.//li | .//a[not(ancestor::li)]', $navigation) ?: array() as $item) {
                     if (!$item instanceof DOMElement) continue;
                     $link = 'a' === strtolower($item->tagName) ? $item : null;
@@ -551,7 +572,7 @@ final class RouteStateProjector
                         }
                     }
                     if (null === $link) continue;
-                    $key = $position . substr((string) $item->getNodePath(), strlen($root)) . ':' . trim((string) preg_replace('/\s+/', ' ', $link->textContent));
+                    $key = $position . $itemPaths[$item] . ':' . trim((string) preg_replace('/\s+/', ' ', $link->textContent));
                     $items[$key][$index] = array('navigation' => $position, 'node' => $item, 'current' => $current, 'href' => trim($link->getAttribute('href')), 'classes' => $link->getAttribute('class'), 'section' => $item !== $link && null !== $xpath->query('.//ul | .//ol | .//*[@role="menu"]', $item)?->item(0));
                     if ($boxed) $items[$key][$index]['current'] = false;
                 }
@@ -1057,7 +1078,9 @@ final class RouteStateProjector
         foreach ($files as $file) {
             if (!is_string($file['content'] ?? null)) continue;
             if ('css' === ($file['kind'] ?? null) || preg_match('/\.css$/i', (string) ($file['path'] ?? ''))) $sheets[] = $file['content'];
-            elseif ('html' === ($file['kind'] ?? null) && preg_match_all('/<style\b[^>]*>(.*?)<\/style\s*>/is', $file['content'], $matches)) array_push($sheets, ...$matches[1]);
+            elseif ('html' === ($file['kind'] ?? null)) {
+                foreach (StyleTagScanner::scan($file['content']) as $style) $sheets[] = $style['content'];
+            }
         }
         return array_values(array_map(static fn(string $css): string => CssSyntaxScanner::withoutComments($css), $sheets));
     }
@@ -1267,16 +1290,20 @@ final class RouteStateProjector
                 $changed = true;
             }
         }
+        if ($document->getElementsByTagName('a')->length > self::MAX_ROUTE_STATE_LINKS) {
+            return $changed ? HtmlSerialization::documentHtml($document) : $html;
+        }
         $current = array();
         $resting = array();
+        $linkCounts = self::linkCounts($document);
         foreach ($xpath->query('//a[@href]') ?: array() as $link) {
             if (! $link instanceof DOMElement) {
                 continue;
             }
             if (self::isCurrent($link)) {
-                $current[] = self::chain($link);
+                $current[] = self::chain($link, $linkCounts);
             } else {
-                $resting[] = self::chain($link);
+                $resting[] = self::chain($link, $linkCounts);
             }
         }
         if (array() === $current) {
@@ -1361,9 +1388,10 @@ final class RouteStateProjector
      * The link and the wrappers that hold only it, innermost first, up to
      * the enclosing navigation.
      *
+     * @param \SplObjectStorage<DOMElement,array{int,int}> $linkCounts
      * @return list<DOMElement>
      */
-    private static function chain(DOMElement $link): array
+    private static function chain(DOMElement $link, \SplObjectStorage $linkCounts): array
     {
         $chain = array($link);
         for ($cursor = $link->parentNode; $cursor instanceof DOMElement; $cursor = $cursor->parentNode) {
@@ -1371,7 +1399,7 @@ final class RouteStateProjector
             if (in_array($tag, array('nav', 'body', 'html', 'header', 'footer', 'main'), true) || 'navigation' === strtolower($cursor->getAttribute('role'))) {
                 break;
             }
-            if (1 !== self::ownLinkCount($cursor)) {
+            if (1 !== $linkCounts[$cursor]['li' === $tag ? 1 : 0]) {
                 break;
             }
             $chain[] = $cursor;
@@ -1380,26 +1408,49 @@ final class RouteStateProjector
         return $chain;
     }
 
-    /**
-     * Links an element holds. A menu item holding a submenu owns one link,
-     * its label; the submenu's links belong to the submenu's own items.
-     */
-    private static function ownLinkCount(DOMElement $element): int
+    /** @return \SplObjectStorage<DOMElement,string> */
+    private static function relativeItemPaths(DOMElement $root): \SplObjectStorage
     {
-        if ('li' !== strtolower($element->tagName)) {
-            return $element->getElementsByTagName('a')->length;
-        }
-        $count = 0;
-        foreach ($element->getElementsByTagName('a') as $link) {
-            for ($cursor = $link->parentNode; $cursor instanceof DOMElement && $cursor !== $element; $cursor = $cursor->parentNode) {
-                if (in_array(strtolower($cursor->tagName), array('ul', 'ol'), true)) {
-                    continue 2;
-                }
+        $paths = new \SplObjectStorage();
+        $walk = static function (DOMElement $parent, string $prefix) use (&$walk, $paths): void {
+            $totals = $seen = array();
+            for ($child = $parent->firstElementChild; null !== $child; $child = $child->nextElementSibling) {
+                $tag = $child->nodeName;
+                $totals[$tag] = ($totals[$tag] ?? 0) + 1;
             }
-            ++$count;
-        }
+            for ($child = $parent->firstElementChild; null !== $child; $child = $child->nextElementSibling) {
+                $tag = $child->nodeName;
+                $seen[$tag] = ($seen[$tag] ?? 0) + 1;
+                $path = $prefix . '/' . $tag . ($totals[$tag] > 1 ? '[' . $seen[$tag] . ']' : '');
+                if ('li' === $tag || 'a' === $tag) $paths[$child] = $path;
+                $walk($child, $path);
+            }
+        };
+        $walk($root, '');
+        return $paths;
+    }
 
-        return $count;
+    /**
+     * Count all descendant links and those outside descendant list scopes.
+     * @return \SplObjectStorage<DOMElement,array{int,int}>
+     */
+    private static function linkCounts(\DOMDocument $document): \SplObjectStorage
+    {
+        $counts = new \SplObjectStorage();
+        $visit = static function (DOMElement $element) use (&$visit, $counts): array {
+            $all = $own = 0;
+            for ($child = $element->firstElementChild; null !== $child; $child = $child->nextElementSibling) {
+                [$descendantLinks, $ownLinks] = $visit($child);
+                $tag = strtolower($child->tagName);
+                $all += $descendantLinks + (int) ('a' === $tag);
+                if (!in_array($tag, array('ul', 'ol'), true)) $own += $ownLinks + (int) ('a' === $tag);
+            }
+            return $counts[$element] = array($all, $own);
+        };
+        foreach ($document->childNodes as $root) {
+            if ($root instanceof DOMElement) $visit($root);
+        }
+        return $counts;
     }
 
     /**

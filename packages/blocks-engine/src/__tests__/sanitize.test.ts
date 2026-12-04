@@ -38,6 +38,12 @@ describe('sanitize', () => {
     expect(out).toContain('<img src="/u/a.jpg"');
   });
 
+  it('handles deeply nested markup without exhausting the stack', () => {
+    const nested = '<div>'.repeat(20000) + '<p>Copy</p>';
+    expect(sanitize(nested)).toBe(nested);
+    expect(sanitize(nested + '<img src="x" onerror="y">')).not.toContain('onerror');
+  });
+
   it('removes residual script/style and php open tags', () => {
     expect(sanitize('<script>oops<p>copy</p><style>x')).toBe('');
     expect(sanitize('<?php echo "x"; ?><p>copy</p><?')).toBe('<p>copy</p>');

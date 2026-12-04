@@ -104,6 +104,8 @@ final class CommerceFallbackReporter
      */
     private const MIN_IMAGE_ONLY_QUALIFIED_CARDS = 4;
 
+    private ?ListingControlsRecognizer $listingControlsRecognizer = null;
+
     public function __construct(
         private readonly CommerceStructureRecognizer $recognizer,
         private readonly Runtime $runtime,
@@ -423,7 +425,7 @@ final class CommerceFallbackReporter
             $digits = SchemaProductEvidence::productPrice($product['price'] ?? '');
             return is_string($digits) && is_numeric($digits) ? (float) $digits : null;
         }, $products);
-        $recognized = (new ListingControlsRecognizer())->recognize($grid, $cards, $prices);
+        $recognized = ($this->listingControlsRecognizer ??= new ListingControlsRecognizer())->recognize($grid, $cards, $prices);
         if ( null === $recognized ) {
             return array();
         }
@@ -499,16 +501,18 @@ final class CommerceFallbackReporter
      */
     public function itemTemplate(array $cardMarkups, array $products): array
     {
-        if ( count($cardMarkups) < 1 || count($cardMarkups) !== count($products) ) {
+        if ( count($cardMarkups) < 1 || count($cardMarkups) > 64 || count($cardMarkups) !== count($products) ) {
             return array();
         }
         $cards = array();
         foreach ( $cardMarkups as $index => $markup ) {
+            // Bound all grouping and alignment work before building a leaf tree.
+            if (substr_count($markup, '<!-- wp:') > 128) return array();
             // A card's own add-to-cart control is one slot even when it is a
             // wrapper block (buttons > button).
             $control = 'commerce_controls' === ($products[$index]['binding']['role'] ?? null) && is_string($products[$index]['binding']['search_block_markup'] ?? null) ? $products[$index]['binding']['search_block_markup'] : '';
             $leaves = $this->leafBlocks($markup, $control);
-            if ( array() === $leaves ) {
+            if (array() === $leaves || count($leaves) > 128) {
                 return array();
             }
             $cards[] = $leaves;
@@ -882,29 +886,20 @@ final class CommerceFallbackReporter
      */
     private function matchedSiblings(array $own, array $theirs): ?array
     {
-        $a = array_keys($own);
-        $b = array_keys($theirs);
-        $lengths = array_fill(0, count($a) + 1, array_fill(0, count($b) + 1, 0));
-        for ( $i = count($a) - 1; $i >= 0; --$i ) {
-            for ( $j = count($b) - 1; $j >= 0; --$j ) {
-                $lengths[$i][$j] = $own[$a[$i]] === $theirs[$b[$j]] ? $lengths[$i + 1][$j + 1] + 1 : max($lengths[$i + 1][$j], $lengths[$i][$j + 1]);
-            }
-        }
-        if ( $lengths[0][0] !== count($a) ) {
-            return null;
-        }
+        // Only a complete subsequence is accepted. Its earliest matching
+        // position is always safe and leaves the most room for later pairs.
+        $indexes = array_keys($own);
         $pairs = array();
-        for ( $i = 0, $j = 0; $i < count($a) && $j < count($b); ) {
-            if ( $own[$a[$i]] === $theirs[$b[$j]] && $lengths[$i][$j] === $lengths[$i + 1][$j + 1] + 1 ) {
-                $pairs[$a[$i]] = $b[$j];
-                ++$i;
-                ++$j;
-            } else {
-                ++$j;
+        $next = 0;
+        foreach ($theirs as $index => $signature) {
+            if (!isset($indexes[$next])) break;
+            $key = $indexes[$next];
+            if ($own[$key] === $signature) {
+                $pairs[$key] = $index;
+                ++$next;
             }
         }
-
-        return $pairs;
+        return $next === count($indexes) ? $pairs : null;
     }
 
     /**

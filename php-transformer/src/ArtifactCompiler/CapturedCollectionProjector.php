@@ -17,7 +17,7 @@ final class CapturedCollectionProjector
     public function project(array $files): array
     {
         $result = $this->projectReportFiles($files);
-        $result['diagnostics'] = array_merge(CapturedInteractionReport::diagnostics($files), $result['diagnostics']);
+        $result['diagnostics'] = CapturedInteractionReport::mergeDiagnostics(CapturedInteractionReport::diagnostics($files), $result['diagnostics']);
         return $result;
     }
 
@@ -28,7 +28,7 @@ final class CapturedCollectionProjector
         if (!CapturedInteractionReport::valid($report)
             || null === $receipt
             || !is_array($report['pages'] ?? null) || !is_array($receipt['routes'] ?? null)) {
-            return array('files' => $files, 'diagnostics' => array(), 'projected_count' => 0);
+            return array('files' => $files, 'diagnostics' => $report['_reader_diagnostics'] ?? array(), 'projected_count' => 0);
         }
         $routes = CaptureReceiptRoutes::forFiles($files, $receipt);
         $count = 0;
@@ -43,6 +43,10 @@ final class CapturedCollectionProjector
             $pageCount = 0;
             foreach ($page['components'] as $component) {
                 if ('collection' !== ($component['kind'] ?? null)) continue;
+                if (!$this->hasBoundedCollectionEvidence($component)) {
+                    $diagnostics[] = $this->diagnostic('Collection coverage or control membership is incomplete; source controls remain unsupported.');
+                    continue;
+                }
                 $document ??= HtmlSerialization::parseDocument($files[$index]['content']);
                 // Membership exposed by opening a panel does not prove a
                 // collection predicate. Leave that content and its toggle alone.
@@ -984,13 +988,20 @@ final class CapturedCollectionProjector
         return false;
     }
 
+    private function hasBoundedCollectionEvidence(array $component): bool
+    {
+        $evidence = $component['collection'] ?? null;
+        return 'captured' === ($component['status'] ?? null) && 'complete' === ($evidence['coverage'] ?? null)
+            && is_array($evidence['members'] ?? null) && count($evidence['members']) > 0 && count($evidence['members']) < 200
+            && is_array($evidence['controls'] ?? array()) && count($evidence['controls'] ?? array()) < 24
+            && is_array($evidence['states'] ?? array()) && count($evidence['states'] ?? array()) <= 64
+            && is_string($component['selector'] ?? null) && strlen((string) json_encode($evidence)) <= 2097152;
+    }
+
     /** Collection probes prove membership, not source pagination or a search predicate. */
     private function materializeCollection(DOMDocument $document, array $component): bool
     {
-        $evidence = $component['collection'] ?? array();
-        if ('captured' !== ($component['status'] ?? null) || 'complete' !== ($evidence['coverage'] ?? null)
-            || empty($evidence['members']) || count($evidence['members']) >= 200 || count($evidence['controls'] ?? array()) >= 24
-            || strlen(json_encode($evidence)) > 2097152) return false;
+        $evidence = $component['collection'];
         $target = $this->one($document, $component['selector'] ?? '');
         if (!$target) return false;
         $keys = array_column($evidence['members'], 'key');

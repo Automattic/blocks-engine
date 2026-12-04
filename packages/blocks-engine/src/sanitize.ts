@@ -54,41 +54,46 @@ function inspect(html: string, allowBlockComments: boolean) {
   const tree = parseFragment(html, { sourceCodeLocationInfo: true });
   const violations = new Set<Violation>();
   const allowedComments = new Set<number>();
-  const visit = (parent: Tree.ParentNode) => {
-    parent.childNodes = parent.childNodes.filter((node) => {
-      if (node.nodeName === '#comment') {
-        const comment = node as Tree.CommentNode;
-        const loc = comment.sourceCodeLocation;
-        if (allowBlockComments && loc && /^<!--\s+\/?wp:(?:[a-z][\w-]*\/)?[a-z][\w-]*\s+(?:\{[\s\S]*\}\s+)?\/?-->$/.test(html.slice(loc.startOffset, loc.endOffset))) {
-          allowedComments.add(loc.startOffset);
-        } else {
-          violations.add('comment');
+  // Walk with an explicit stack: deeply nested input must not exhaust the call stack.
+  const visit = (root: Tree.ParentNode) => {
+    const pending: Tree.ParentNode[] = [root];
+    for (let parent = pending.pop(); parent; parent = pending.pop()) {
+      const current = parent;
+      current.childNodes = current.childNodes.filter((node) => {
+        if (node.nodeName === '#comment') {
+          const comment = node as Tree.CommentNode;
+          const loc = comment.sourceCodeLocation;
+          if (allowBlockComments && loc && /^<!--\s+\/?wp:(?:[a-z][\w-]*\/)?[a-z][\w-]*\s+(?:\{[\s\S]*\}\s+)?\/?-->$/.test(html.slice(loc.startOffset, loc.endOffset))) {
+            allowedComments.add(loc.startOffset);
+          } else {
+            violations.add('comment');
+          }
+          return false;
         }
-        return false;
-      }
-      if (!('tagName' in node)) return true;
-      const tag = node.tagName.toLowerCase();
-      if (blockedTags.has(tag)) {
-        violations.add(tag === 'script' ? 'script' : 'element');
-        return false;
-      }
-      node.attrs = node.attrs.filter(({ name: localName, prefix, value }) => {
-        const name = prefix ? `${prefix}:${localName}` : localName;
-        const image = tag === 'img' || (tag === 'source' && 'tagName' in parent && parent.tagName === 'picture');
-        if (name.startsWith('on')) violations.add('event');
-        else if (name === 'srcdoc' || name.startsWith('data-wp-')) violations.add('attribute');
-        else if (name === 'srcset' || name === 'imagesrcset') {
-          let safe = true;
-          mapSrcset(value, (url) => { safe &&= safeUrl(url, image); return undefined; });
-          if (safe) return true;
-          violations.add('url');
-        } else if (urlAttrs.has(name) && !safeUrl(value, image && name === 'src')) violations.add('url');
-        else return true;
-        return false;
+        if (!('tagName' in node)) return true;
+        const tag = node.tagName.toLowerCase();
+        if (blockedTags.has(tag)) {
+          violations.add(tag === 'script' ? 'script' : 'element');
+          return false;
+        }
+        node.attrs = node.attrs.filter(({ name: localName, prefix, value }) => {
+          const name = prefix ? `${prefix}:${localName}` : localName;
+          const image = tag === 'img' || (tag === 'source' && 'tagName' in current && current.tagName === 'picture');
+          if (name.startsWith('on')) violations.add('event');
+          else if (name === 'srcdoc' || name.startsWith('data-wp-')) violations.add('attribute');
+          else if (name === 'srcset' || name === 'imagesrcset') {
+            let safe = true;
+            mapSrcset(value, (url) => { safe &&= safeUrl(url, image); return undefined; });
+            if (safe) return true;
+            violations.add('url');
+          } else if (urlAttrs.has(name) && !safeUrl(value, image && name === 'src')) violations.add('url');
+          else return true;
+          return false;
+        });
+        pending.push(node);
+        return true;
       });
-      visit(node);
-      return true;
-    });
+    }
   };
   visit(tree);
   // A fragment parse ignores document-wrapper tags and their attributes.
@@ -117,7 +122,13 @@ export function htmlViolations(html: string, allowBlockComments = false): string
 export function sanitize(html: string): string {
   const { tree, violations } = inspect(html, false);
   if (!violations.size && !html.includes('<?')) return html;
-  const output = serialize(tree).replace(/<(?=!--|\?)/g, '&lt;');
-  // Fail closed if parser repair/serialization changed the interpretation.
-  return htmlViolations(output).length ? '' : output;
+  // Fail closed if parser repair/serialization changed the interpretation,
+  // or if the tree is too deep for the serializer.
+  try {
+    const output = serialize(tree).replace(/<(?=!--|\?)/g, '&lt;');
+    return htmlViolations(output).length ? '' : output;
+  } catch (error) {
+    if (error instanceof RangeError) return '';
+    throw error;
+  }
 }

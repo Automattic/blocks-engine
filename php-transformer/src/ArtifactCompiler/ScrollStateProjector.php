@@ -78,6 +78,11 @@ final class ScrollStateProjector
                 $diagnostics[] = $this->diagnostic('captured_scroll_state_source_unmatched', 'warning', 'A captured scroll-state page did not match an artifact HTML document.', array('source_url' => $page['sourceUrl']));
                 continue;
             }
+            $remaining = self::MAX_TOGGLES_PER_PAGE - count($togglesByPath[$path] ?? array());
+            if (count($page['toggles']) > $remaining) {
+                $diagnostics[] = $this->diagnostic('captured_scroll_state_limit_exceeded', 'warning', 'A routed document exceeded the toggle limit.', array('path' => $path, 'max_toggles' => self::MAX_TOGGLES_PER_PAGE));
+                continue;
+            }
             $togglesByPath[$path] = array_merge($togglesByPath[$path] ?? array(), $page['toggles']);
         }
 
@@ -117,13 +122,24 @@ final class ScrollStateProjector
             }
             return $documents[$path];
         };
-        $targetIdentity = function (DOMDocument $source, array $target) use ($documentScopeClasses): ?string {
+        /** @var \SplObjectStorage<DOMElement,string|null> $digests */
+        $digests = new \SplObjectStorage();
+        $targetIdentity = function (DOMDocument $source, array $target) use ($documentScopeClasses, $digests): ?string {
             $found = $this->findTarget($source, $target, $documentScopeClasses);
             if ('matched' !== $found['status'] || array() === $found['elements']) {
                 return null;
             }
             // One element per responsive document scope; identity covers all.
-            return implode("\n", array_map(static fn(DOMElement $element): string => (string) $element->C14N(), $found['elements']));
+            $parts = array();
+            foreach ($found['elements'] as $element) {
+                if (!isset($digests[$element])) {
+                    $markup = $element->C14N();
+                    $digests[$element] = is_string($markup) && strlen($markup) <= 262144 ? hash('sha256', $markup) : null;
+                }
+                if (null === $digests[$element]) return null;
+                $parts[] = $digests[$element];
+            }
+            return hash('sha256', implode('', $parts));
         };
 
         $shared = array();
