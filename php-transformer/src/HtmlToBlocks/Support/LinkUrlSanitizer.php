@@ -10,7 +10,7 @@ final class LinkUrlSanitizer
 
     public static function sanitize(string $url): string
     {
-        $url = UrlSafety::sanitize(preg_replace('/^[\s\p{Z}\x{FEFF}]+|[\s\p{Z}\x{FEFF}]+$/u', '', $url) ?? '');
+        $url = UrlSafety::sanitize(preg_replace('/^[\s\p{Z}\x{FEFF}]+|[\s\p{Z}\x{FEFF}]+$/u', '', $url) ?? '', wordpressProtocols: true);
 
         if ( '' === $url || 1 === preg_match('/[\x00-\x20\x7f-\x9f\p{Z}\x{FEFF}]/u', $url) ) {
             return '';

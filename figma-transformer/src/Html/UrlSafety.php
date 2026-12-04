@@ -8,15 +8,25 @@ final class UrlSafety
 {
     public static function sanitize(string $url): string
     {
-        $url = self::canonicalize($url);
-        // Reject ambiguous scheme spellings without changing spaces in paths or queries.
-        if ( 1 === preg_match('/^([a-z][a-z0-9+.-]*):/i', str_replace(' ', '', $url), $match) ) {
-            $allowed = array( 'http', 'https', 'mailto', 'tel' );
-            if ( ! str_starts_with(strtolower($url), strtolower($match[0])) || ! in_array(strtolower($match[1]), $allowed, true) ) {
-                return '';
-            }
+        if ( 1 !== preg_match('//u', $url) ) {
+            return '';
         }
-        return $url;
+        $url = self::stripControls($url);
+        // Inspect decoded spellings without rewriting literal URL components.
+        return self::allowsScheme($url) && self::allowsScheme(self::canonicalize($url)) ? $url : '';
+    }
+
+    private static function allowsScheme(string $url): bool
+    {
+        if ( 1 !== preg_match('/^([a-z][a-z0-9+.-]*):/i', str_replace(' ', '', $url), $match) ) {
+            return true;
+        }
+        return 0 === strncasecmp($url, $match[0], strlen($match[0])) && in_array(strtolower($match[1]), array( 'http', 'https', 'mailto', 'tel' ), true);
+    }
+
+    private static function stripControls(string $url): string
+    {
+        return trim(preg_replace('/[\x00-\x1f\x7f]/', '', $url) ?? '', ' ');
     }
 
     private static function canonicalize(string $url): string
@@ -29,7 +39,7 @@ final class UrlSafety
                 return $code < 32 || 127 == $code ? '' : $match[0];
             }, $url) ?? '';
             $url = html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-            $url = trim(preg_replace('/[\x00-\x1f\x7f]/', '', $url) ?? '', ' ');
+            $url = self::stripControls($url);
         } while ( $url !== $previous );
 
         return 1 === preg_match('//u', $url) ? $url : '';

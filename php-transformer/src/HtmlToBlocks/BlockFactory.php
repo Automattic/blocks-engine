@@ -155,10 +155,10 @@ final class BlockFactory
             if ( ! is_string($value) || '' === $value ) {
                 continue;
             }
-            $safe = UrlSafety::sanitize($value);
+            $safe = UrlSafety::sanitize($value, wordpressProtocols: true);
             // Data images are supported only in image-loading contexts.
             if ( '' === $safe && str_starts_with(strtolower($value), 'data:image/')
-                && (('core/image' === $name && 'url' === $attribute)
+                && ((in_array($name, array( 'core/image', 'core/cover' ), true) && 'url' === $attribute)
                 || ('core/media-text' === $name && 'mediaUrl' === $attribute && 'image' === ($attrs['mediaType'] ?? 'image')))
                 && SourceDom::safeFallbackUrl($value, 'src', 'img') ) {
                 $safe = $value;

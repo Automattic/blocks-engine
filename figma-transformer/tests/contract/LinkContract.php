@@ -44,7 +44,8 @@ function blocks_engine_figma_transformer_run_link_contract(callable $assert, cal
     foreach ( array(
         array("\x01F\tTp://example.test/page", '#'),
         array('ftp&amp;#58;//example.test/page', '#'),
-        array('https://example.test/?a=1&amp;b=2', 'https://example.test/?a=1&amp;b=2'),
+        array('https://example.test/?a=1&b=2', 'https://example.test/?a=1&amp;b=2'),
+        array('https://example.test/?q=&copy;', 'https://example.test/?q=&amp;copy;'),
         array('MAILTO:team@example.test', 'MAILTO:team@example.test'),
         array('tel:+12025550100', 'tel:+12025550100'),
         array('../help.html', '../help.html'),

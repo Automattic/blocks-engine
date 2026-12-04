@@ -72,7 +72,8 @@ function islandBody(markup: string): string {
 it.each([
   ['\u0001F\tT\nP://example.test/page', undefined],
   ['ftp&amp;#58;//example.test/page', undefined],
-  ['HTTPS://example.test/?a=1&amp;b=2', 'HTTPS://example.test/?a=1&b=2'],
+  ['HTTPS://example.test/?a=1&b=2', 'HTTPS://example.test/?a=1&b=2'],
+  ['https://example.test/?q=&copy;', 'https://example.test/?q=&copy;'],
   ['MAILTO:team@example.test', 'MAILTO:team@example.test'],
   ['tel:+12025550100', 'tel:+12025550100'],
   ['../help.html', '../help.html'],
@@ -80,9 +81,10 @@ it.each([
 ])('checks link destinations in native and semantic output (%j)', (href, expected) => {
   const ctx = { mediaTextIndex: 0, iconCounter: 0, paletteTokens: [], fontFamilies: [] };
   const button = { label: 'Details', href };
+  const htmlHref = href.replace(/&/g, '&amp;');
   const spec = sectionSpec({
     buttons: [button],
-    sectionHtml: `<section><h2><a href="${href}">Heading</a></h2><p><a href="${href}">Details</a></p></section>`,
+    sectionHtml: `<section><h2><a href="${htmlHref}">Heading</a></h2><p><a href="${htmlHref}">Details</a></p></section>`,
   });
   const native = preserveDomStrategy.render(spec, {}, ctx, {})?.blocks ?? '';
   const $native = cheerio.load(native);

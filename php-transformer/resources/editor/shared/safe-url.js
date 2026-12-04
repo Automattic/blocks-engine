@@ -1,5 +1,14 @@
     function safeEditorUrl( value, formAction ) {
-        value = String( value || '' );
+        function stripControls( url ) {
+            return url.replace( /[\u0000-\u001f\u007f]/g, '' ).replace( /^ +| +$/g, '' );
+        }
+        function allowsScheme( url ) {
+            var scheme = /^([a-z][a-z0-9+.-]*):/i.exec( url.replace( / /g, '' ) );
+            var allowed = formAction ? /^(?:http|https)$/i : /^(?:http|https|mailto|tel)$/i;
+            return ! scheme || ( url.toLowerCase().startsWith( scheme[0].toLowerCase() ) && allowed.test( scheme[1] ) );
+        }
+        var original = stripControls( String( value || '' ) );
+        value = original;
         var previous;
         do {
             previous = value;
@@ -14,10 +23,7 @@
                     return decoder.value;
                 } );
             }
-            value = value.replace( /[\u0000-\u001f\u007f]/g, '' ).replace( /^ +| +$/g, '' );
+            value = stripControls( value );
         } while ( value !== previous );
-        var scheme = /^([a-z][a-z0-9+.-]*):/i.exec( value.replace( / /g, '' ) );
-        if ( ! scheme ) return value;
-        var allowed = formAction ? /^(?:http|https)$/i : /^(?:http|https|mailto|tel)$/i;
-        return value.toLowerCase().startsWith( scheme[0].toLowerCase() ) && allowed.test( scheme[1] ) ? value : '';
+        return allowsScheme( original ) && allowsScheme( value ) ? original : '';
     }
