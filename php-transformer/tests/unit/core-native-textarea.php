@@ -60,6 +60,15 @@ foreach (array(
     }
 }
 
+// A record match proves provenance, not the shape of a parsed document's fields.
+$recorded = $block;
+$recorded['attrs']['metadata']['blocksEngineTextarea']['dataAttributes'] = 'invalid';
+$markup = (new \Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime())->serializeBlocks(array($recorded));
+eval(NativeTextareaRuntime::source(array(array('block_markup' => $markup))));
+[, $renderRecorded] = $GLOBALS['textarea_filter'];
+$html = $renderRecorded($recorded['innerHTML'], $recorded);
+$assert(str_contains($html, '<textarea') && !str_contains($html, 'data-hook='), 'Matching records with malformed dataAttributes render without sorting a scalar');
+
 // Ordinary styled textareas retain their saved native markup contract.
 $ordinary = (new HtmlTransformer())->transform('<form action="/x"><textarea class="t" style="height:40px" name="m">hello</textarea></form>')->toArray();
 $assert(!str_contains($ordinary['serialized_blocks'], 'blocksEngineTextarea'), 'Ordinary native textareas keep their existing save contract');

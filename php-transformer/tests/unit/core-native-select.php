@@ -66,6 +66,21 @@ foreach (array(
         $assert('Core list' === $renderOption($block['innerBlocks'][1]['attrs']['metadata'], array($key => $value)), 'Select rejects malformed ' . $key);
     }
 }
+// Even a matching record must use trunk's passive attribute policy and typed fields.
+$recorded = $block;
+$recorded['attrs']['metadata']['blocksEngineSelect']['dataAttributes'] = array(
+    'data-hook' => 'yes',
+    'data-wp-test' => 'ignored',
+    'data-blocks-engine-test' => 'ignored',
+    'data-nested' => array('ignored'),
+);
+$recorded['innerBlocks'][1]['attrs']['metadata']['blocksEngineSelectOption']['disabled'] = 'true';
+$markup = (new \Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime())->serializeBlocks(array($recorded));
+eval(NativeSelectRuntime::source(array(array('block_markup' => $markup))));
+$html = $GLOBALS['select_filter']('Core list', $recorded);
+$assert(str_contains($html, 'data-hook="yes"') && !str_contains($html, '="ignored"') && !str_contains($html, 'data-nested'), 'Matching records replay only passive string data attributes');
+$assert(str_contains($html, '<option value="pro">Edited &amp; editable</option>'), 'Matching records do not coerce wrong-typed option flags');
+
 // Ordinary forms retain saved native markup, not just equivalent theme output.
 $form = (new HtmlTransformer())->transform('<form action="/filter"><select name="type"><option value="">All</option><option value="house" selected>House</option></select></form>')->toArray();
 $formHtml = $form['serialized_blocks'];

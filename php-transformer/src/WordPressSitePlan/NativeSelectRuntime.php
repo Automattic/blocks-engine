@@ -31,7 +31,7 @@ __DATA_ATTRIBUTES__
     $options = ''; $state = array(); $has_state = false; $group = 0;
     foreach ( $block['innerBlocks'] ?? array() as $item ) {
         if ( 'core/list-item' !== ( $item['blockName'] ?? '' ) ) continue;
-        $option = $recorded_options[ count( $state ) ];
+        $option = $item['attrs']['metadata']['blocksEngineSelectOption'] ?? array();
         // Read the saved core label, so editor changes are the native label too.
         $label = html_entity_decode( wp_strip_all_tags( $item['innerHTML'] ?? '' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
         $optgroup = is_array( $option['group'] ?? null ) ? $option['group'] : array();
