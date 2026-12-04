@@ -41,6 +41,25 @@ final class RouteSlug
         return self::fold($segment, true);
     }
 
+    /** Check the stored spelling and byte limit of a WordPress public slug. */
+    public static function isPublicSlug(string $slug): bool
+    {
+        return strlen($slug) <= self::WORDPRESS_SLUG_LENGTH && self::isPublicSegment($slug);
+    }
+
+    /** Terms retain their narrower ASCII grammar while permitting encoded UTF-8. */
+    public static function isPublicTermSlug(string $slug): bool
+    {
+        return self::isPublicSlug($slug) && !str_contains($slug, '_') && !str_starts_with($slug, '-');
+    }
+
+    /** Check route segment spelling without imposing a storage length limit. */
+    public static function isPublicSegment(string $segment): bool
+    {
+        return 1 === preg_match('/\A(?:[a-z0-9_-]|%[89a-f][0-9a-f])+\z/', $segment)
+            && (!str_contains($segment, '%') || 1 === preg_match('//u', rawurldecode($segment)));
+    }
+
     private static function fold(string $segment, bool $public): string
     {
         if ('' === $segment) return '';

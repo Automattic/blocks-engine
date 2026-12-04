@@ -35,5 +35,20 @@ $cjk = $pages['%E5%85%B3%E4%BA%8E/index.html'];
 $assert('page-segment-52d25a9e30ba' === ($cjk['metadata']['post_meta']['_wp_page_template'] ?? null), 'The CJK page explicitly selects its ASCII template override.');
 $assert('page-our_team' === ($pages['our_team/index.html']['route_template'] ?? null), 'The ASCII page keeps its template identity.');
 foreach (array_merge($plan['templates'], $plan['template_parts']) as $template) {
+    // Native term templates are selected by WordPress using the term slug.
+    if (isset($template['taxonomy_archive'])) continue;
     $assert(1 === preg_match('/\A[a-z0-9_-]+\z/', $template['slug']), 'Template identities retain their ASCII grammar.');
+}
+
+$termsByName = array_column($plan['taxonomy_entities'], null, 'name');
+foreach (array('مکھن' => '%d9%85%da%a9%da%be%d9%86', '茶' => '%e8%8c%b6') as $name => $slug) {
+    $term = $termsByName[$name] ?? array();
+    $archive = $term['archive'] ?? array();
+    $assert('taxonomy_term' === ($term['kind'] ?? null) && $slug === ($term['slug'] ?? null), "Wrong WordPress term slug for {$name}.");
+    $assert('/collections/all/' . $slug === ($archive['source_route'] ?? null), "Wrong archive route for {$name}.");
+    $assert(str_contains($archive['presentation_markup'] ?? '', $name . ' route content.'), "Missing archive presentation for {$name}.");
+}
+foreach (array('写真' => '%e5%86%99%e7%9c%9f', "Editor's_Notes" => 'editor-s-notes') as $name => $slug) {
+    $term = $termsByName[$name] ?? array();
+    $assert($slug === ($term['slug'] ?? null) && !isset($term['archive']), "Wrong slug for declared term without an archive: {$name}.");
 }

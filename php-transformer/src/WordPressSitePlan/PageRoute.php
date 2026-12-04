@@ -55,9 +55,10 @@ final class PageRoute
     /** Only lowercase octets for valid UTF-8 are allowed; ASCII delimiters cannot be escaped. */
     public static function isCanonical(string $path): bool
     {
-        $segment = '(?:[a-z0-9_-]|%[89a-f][0-9a-f])+';
-        return 1 === preg_match('~\A/(?:' . $segment . '(?:/' . $segment . ')*)?\z~', $path)
-            && (!str_contains($path, '%') || 1 === preg_match('//u', rawurldecode($path)));
+        if ('/' === $path) return true;
+        if (!str_starts_with($path, '/')) return false;
+        foreach (explode('/', substr($path, 1)) as $segment) if (!RouteSlug::isPublicSegment($segment)) return false;
+        return true;
     }
 
     /** Normalize equivalent UTF-8 URL spellings, without inferring a new route for a link. */

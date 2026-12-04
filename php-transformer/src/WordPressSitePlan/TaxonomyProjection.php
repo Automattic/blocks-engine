@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\DeclaredContent;
+use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
 
 /** Recognizes captured category and tag collections from reciprocal links or WordPress body identity. */
@@ -255,8 +256,12 @@ final class TaxonomyProjection
     /** A canonical term slug for a declared name without a captured archive route. */
     private static function termSlug(string $name): string
     {
-        $slug = trim(substr(trim(strtolower((string) preg_replace('/[^A-Za-z0-9]+/', '-', $name)), '-'), 0, 200), '-');
-        return '' === $slug ? 'term-' . substr(hash('sha256', $name), 0, 12) : $slug;
+        // Keep the existing ASCII name separators and punctuation-only fallback.
+        $segment = preg_match('/[\x80-\xff]/', $name)
+            ? str_replace('_', '-', $name)
+            : trim((string) preg_replace('/[^A-Za-z0-9]+/', '-', $name), '-');
+        if ('' === $segment) return 'term-' . substr(hash('sha256', $name), 0, 12);
+        return rtrim(substr(RouteSlug::publicSegment($segment), 0, 200), '-');
     }
 
     /** Parent-route sections share the archive term contract, without claiming an archive. */
@@ -283,13 +288,13 @@ final class TaxonomyProjection
                 }
             }
             $slug = basename($route);
-            if (!preg_match('/^[a-z0-9][a-z0-9-]{0,199}$/', $slug)) continue;
+            if (!RouteSlug::isPublicTermSlug($slug)) continue;
             // Never give a different membership the identity of an existing term.
             foreach (array_merge($entities, array_values($result)) as $entity) if ('category' === ($entity['taxonomy'] ?? null) && $slug === $entity['slug']) continue 2;
             $name = '';
             foreach ($pages as $page) if ($route === ($page['route']['path'] ?? null)) $name = ReciprocalArchiveProof::heading((string) ($page['canonical_block_markup'] ?? ''));
             if ('' === $name) foreach ($pages as $page) foreach (ReciprocalArchiveProof::links((string) ($page['canonical_block_markup'] ?? ''), $sourceOrigin) as $link) if (rtrim($link['href'], '/') === $route && '' !== $link['label']) { $name = $link['label']; break 2; }
-            if ('' === $name) $name = ucwords(str_replace('-', ' ', $slug));
+            if ('' === $name) $name = ucwords(str_replace('-', ' ', rawurldecode($slug)));
             $result[$route] = array('kind' => 'taxonomy_term', 'taxonomy' => 'category', 'slug' => $slug, 'name' => $name, 'membership_source_paths' => $members, 'evidence' => array('membership' => true, 'name' => true));
         }
         return $result;
@@ -474,6 +479,6 @@ final class TaxonomyProjection
     /** A candidate must already spell the route and slug the canonical plan accepts, or the evidence stays unproven instead of failing the whole plan. */
     private static function supportedTermSpelling(string $route, string $slug): bool
     {
-        return 1 === preg_match('~^/[a-z0-9-]+(?:/[a-z0-9-]+)*$~', $route) && 1 === preg_match('/^[a-z0-9][a-z0-9-]{0,199}$/', $slug);
+        return ArchiveEntities::isTaxonomyArchiveRoute($route) && RouteSlug::isPublicTermSlug($slug);
     }
 }
