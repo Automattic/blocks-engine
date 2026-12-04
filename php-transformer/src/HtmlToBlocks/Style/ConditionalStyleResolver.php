@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
@@ -534,6 +535,23 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         $entries = array();
         foreach ( $this->session->sourceStyleResolutionState()->matchingRulesInCascadeOrder($element, 'static-conditional') as $index => $rule ) {
             $declared = trim((string) ( $rule['declarations'][ $property ] ?? ('vertical-align' === $property ? ($rule['sourceVerticalAlign'] ?? '') : '') ));
+            $important = CssValueInspector::isImportant($declared);
+            // A `font` shorthand left whole at parse time (a fluid or var()
+            // size) still declares every font longhand, and beats the rule's
+            // own longhand unless that longhand follows it. Skipping it let a
+            // layered `h2{font-size:inherit}` preflight look like the only
+            // declared size, which was then baked inline over the author's
+            // `.section h2{font:500 clamp(…)/1.05 serif}`.
+            $font = $rule['pendingFont'] ?? null;
+            if ( is_string($font) && in_array($property, StyleResolver::FONT_SHORTHAND_LONGHANDS, true)
+                && ( '' === $declared || ! in_array($property, $rule['pendingFontFollowingProperties'] ?? array(), true) ) ) {
+                $expanded = trim(CssFontShorthand::expand($this->customProperties->resolve($font, $element), true)[ $property ] ?? '');
+                if ( '' !== $expanded ) {
+                    $declared  = CssValueInspector::withoutImportant($expanded);
+                    $important = CssValueInspector::isImportant($font);
+                    $declared .= $important ? ' !important' : '';
+                }
+            }
             if ( '' === $declared ) {
                 continue;
             }
@@ -560,7 +578,7 @@ final class ConditionalStyleResolver implements ConditionalPresentation
                 'queries' => $queries,
                 'layer' => $rule['layer'] ?? null,
                 'applies' => array() === $conditions || $this->conditionsApplyAtReferenceViewport($conditions),
-                'important' => CssValueInspector::isImportant($declared),
+                'important' => $important,
                 'layerRank' => $rule['layerRank'] ?? null,
                 'specificity' => $this->cascade->specificity((string) $rule['selector']),
                 'order' => (int) ($rule['cascadeOrder'] ?? $index),

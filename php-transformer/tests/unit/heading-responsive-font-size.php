@@ -145,6 +145,29 @@ $assert(
 );
 
 // ---------------------------------------------------------------------
+// 4b. Unlayered fluid `font` shorthand: a fluid size keeps the shorthand
+//     whole at parse time (pendingFont), but it still declares the size
+//     and owns it over a layered `h2{font-size:inherit}` preflight. That
+//     preflight must not be baked inline over the author rule (#7868).
+// ---------------------------------------------------------------------
+foreach ( array(
+    'font:500 clamp(42px,4vw,58px)/1.05 Cormorant Garamond,serif',
+    'font:min(4vw,58px) serif',
+    'font:var(--h) serif;--h:40px',
+    'font-size:2rem;font:500 clamp(42px,4vw,58px)/1.05 serif',
+) as $fluidDeclaration ) {
+    $fluidHtml = '<style>@layer base{h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}}'
+        . '.reviews-heading h2{' . $fluidDeclaration . '}</style>'
+        . '<div class="reviews-heading"><h2>Section</h2></div>';
+    $fluid = $findFirst(( new HtmlTransformer() )->transform($fluidHtml, array())->toArray()['blocks'] ?? array(), 'core/heading');
+    $assert(
+        null !== $fluid && '' === $fontSizeOf($fluid),
+        'an unlayered fluid font shorthand keeps ownership over a layered font-size:inherit preflight: ' . $fluidDeclaration,
+        'got: ' . ('' === $fontSizeOf($fluid ?? array()) ? '(missing)' : $fontSizeOf($fluid ?? array()))
+    );
+}
+
+// ---------------------------------------------------------------------
 // 5. Inline priority: an authored inline font-size keeps its normal
 //    cascade priority; the conditional winner must not replace it.
 // ---------------------------------------------------------------------
