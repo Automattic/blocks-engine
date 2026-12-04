@@ -25,7 +25,7 @@ final class EffectOverflowPolicy
     private function clipsVisibleEffectOverflow(array $node): bool
     {
         $box = is_array($node['box'] ?? null) ? $node['box'] : array();
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( ! is_array($child) ) {
                 continue;
             }
@@ -74,22 +74,5 @@ final class EffectOverflowPolicy
         }
 
         return $amount;
-    }
-
-    /**
-     * @param array<string, mixed> $container
-     * @return array<int, mixed>
-     */
-    private function nodeList(array $container): array
-    {
-        if ( is_array($container['nodes'] ?? null) ) {
-            return array_values($container['nodes']);
-        }
-
-        if ( is_array($container['children'] ?? null) ) {
-            return array_values($container['children']);
-        }
-
-        return array();
     }
 }

@@ -81,7 +81,7 @@ final class LayoutIntentClassifier
             return true;
         }
 
-        $children = $this->nodeList($node);
+        $children = StaticHtmlNodeInspector::nodeList($node);
         if ( true === ($node['figma_component']['resolved'] ?? false) && ! empty($children) && $this->hasNoDeclaredDisplay($node) ) {
             return true;
         }
@@ -117,7 +117,7 @@ final class LayoutIntentClassifier
             return array();
         }
 
-        $children = array_values(array_filter($this->nodeList($container), 'is_array'));
+        $children = array_values(array_filter(StaticHtmlNodeInspector::nodeList($container), 'is_array'));
         if ( 3 > count($children) ) {
             return array();
         }
@@ -212,7 +212,7 @@ final class LayoutIntentClassifier
         }
 
         $name = strtolower((string) ($node['name'] ?? ''));
-        $children = array_values(array_filter($this->nodeList($node), 'is_array'));
+        $children = array_values(array_filter(StaticHtmlNodeInspector::nodeList($node), 'is_array'));
 
         if ( str_contains($name, 'header') && (str_contains($name, 'menu') || str_contains($name, 'nav')) && $this->isNavigationContainer($children) ) {
             return self::CHROME_GROUP_ROLE_NAVIGATION;
@@ -275,12 +275,12 @@ final class LayoutIntentClassifier
         }
 
         $expected = 1;
-        foreach ( $this->nodeList($container) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($container) as $child ) {
             if ( ! is_array($child) || ! in_array((string) ($child['id'] ?? ''), $itemIds, true) ) {
                 continue;
             }
 
-            $children = array_values(array_filter($this->nodeList($child), 'is_array'));
+            $children = array_values(array_filter(StaticHtmlNodeInspector::nodeList($child), 'is_array'));
             $hasExpectedMarker = false;
             foreach ( $children as $itemChild ) {
                 if ( $this->isListMarkerTextChild($itemChild, $expected) ) {
@@ -490,7 +490,7 @@ final class LayoutIntentClassifier
     private function layoutContentChildren(array $node): array
     {
         $children = array();
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( ! is_array($child) || false === ($child['visible'] ?? null) ) {
                 continue;
             }
@@ -585,7 +585,7 @@ final class LayoutIntentClassifier
         if ( ! empty($node['figma_link']) ) {
             return true;
         }
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( is_array($child) && $this->subtreeHasLink($child) ) {
                 return true;
             }
@@ -602,7 +602,7 @@ final class LayoutIntentClassifier
         if ( 'TEXT' === strtoupper((string) ($node['type'] ?? '')) ) {
             return true;
         }
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( is_array($child) && $this->subtreeHasText($child) ) {
                 return true;
             }
@@ -617,7 +617,7 @@ final class LayoutIntentClassifier
     private function textDescendantCount(array $node): int
     {
         $count = 0;
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( ! is_array($child) ) {
                 continue;
             }
@@ -661,7 +661,7 @@ final class LayoutIntentClassifier
         if ( '' !== $text ) {
             $parts[] = $text;
         }
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( is_array($child) ) {
                 $childText = $this->subtreePlainText($child);
                 if ( '' !== $childText ) {
@@ -791,7 +791,7 @@ final class LayoutIntentClassifier
      */
     public function hasAbsoluteChild(array $node): bool
     {
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( is_array($child) && $this->isAbsoluteChild($child) ) {
                 return true;
             }
@@ -822,7 +822,7 @@ final class LayoutIntentClassifier
             return array('role' => $this->siblingLayerRole($node, $parentNode), 'overlaps_sibling' => false, 'z_index' => null);
         }
 
-        $siblings = array_values(array_filter($this->nodeList($parentNode), 'is_array'));
+        $siblings = array_values(array_filter(StaticHtmlNodeInspector::nodeList($parentNode), 'is_array'));
         $stackedSiblings = array();
         $nodeOverlapsSibling = false;
         foreach ( $siblings as $index => $sibling ) {
@@ -903,7 +903,7 @@ final class LayoutIntentClassifier
      */
     public function hasOverlappingStackedChild(array $node): bool
     {
-        $children = array_values(array_filter($this->nodeList($node), 'is_array'));
+        $children = array_values(array_filter(StaticHtmlNodeInspector::nodeList($node), 'is_array'));
         $count = count($children);
         if ( $count < 2 ) {
             return false;
@@ -997,7 +997,7 @@ final class LayoutIntentClassifier
     {
         $hasAbsolute = false;
         $hasFlow = false;
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( ! is_array($child) ) {
                 continue;
             }
@@ -1021,7 +1021,7 @@ final class LayoutIntentClassifier
      */
     private function hasZIndexedChild(array $node): bool
     {
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( ! is_array($child) ) {
                 continue;
             }
@@ -1039,7 +1039,7 @@ final class LayoutIntentClassifier
      */
     public function hasDecorativeFlexUnderlayChild(array $node): bool
     {
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( is_array($child) && $this->isDecorativeFlexUnderlay($child, $node) ) {
                 return true;
             }
@@ -1083,7 +1083,7 @@ final class LayoutIntentClassifier
         }
 
         $nodeId = (string) ($node['id'] ?? '');
-        foreach ( $this->nodeList($parentNode) as $sibling ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($parentNode) as $sibling ) {
             if ( ! is_array($sibling) || (string) ($sibling['id'] ?? '') === $nodeId ) {
                 continue;
             }
@@ -1356,7 +1356,7 @@ final class LayoutIntentClassifier
     {
         $preferredOrigin = null;
         $fallbackOrigin = null;
-        foreach ( $this->nodeList($parentNode) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($parentNode) as $child ) {
             if ( ! is_array($child) ) {
                 continue;
             }
@@ -1399,7 +1399,7 @@ final class LayoutIntentClassifier
     private function parentHasTextOutsideNode(array $parentNode, array $node): bool
     {
         $nodeId = (string) ($node['id'] ?? '');
-        foreach ( $this->nodeList($parentNode) as $sibling ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($parentNode) as $sibling ) {
             if ( ! is_array($sibling) || (string) ($sibling['id'] ?? '') === $nodeId ) {
                 continue;
             }
@@ -1419,7 +1419,7 @@ final class LayoutIntentClassifier
     {
         $nodeId = (string) ($node['id'] ?? '');
         $nodeZIndex = $this->nodeZIndex($node);
-        $siblings = $this->nodeList($parentNode);
+        $siblings = StaticHtmlNodeInspector::nodeList($parentNode);
         $nodeSiblingIndex = $this->nodeSiblingIndex($siblings, $nodeId);
 
         foreach ( $siblings as $index => $sibling ) {
@@ -1442,7 +1442,7 @@ final class LayoutIntentClassifier
     private function nodeOverlapsTextOutsideNode(array $parentNode, array $node): bool
     {
         $nodeId = (string) ($node['id'] ?? '');
-        foreach ( $this->nodeList($parentNode) as $sibling ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($parentNode) as $sibling ) {
             if ( ! is_array($sibling) || (string) ($sibling['id'] ?? '') === $nodeId || ! $this->treeHasText($sibling) ) {
                 continue;
             }
@@ -1554,7 +1554,7 @@ final class LayoutIntentClassifier
         }
 
         $nodeId = (string) ($node['id'] ?? '');
-        foreach ( $this->nodeList($parentNode) as $sibling ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($parentNode) as $sibling ) {
             if ( ! is_array($sibling) || (string) ($sibling['id'] ?? '') === $nodeId ) {
                 continue;
             }
@@ -1582,7 +1582,7 @@ final class LayoutIntentClassifier
         }
 
         $nodeId = (string) ($node['id'] ?? '');
-        foreach ( $this->nodeList($parentNode) as $sibling ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($parentNode) as $sibling ) {
             if ( ! is_array($sibling) || (string) ($sibling['id'] ?? '') === $nodeId ) {
                 continue;
             }
@@ -1688,7 +1688,7 @@ final class LayoutIntentClassifier
     private function hasCtaChild(array $children): bool
     {
         foreach ( $children as $child ) {
-            if ( $this->isCtaGroup($child, array_values(array_filter($this->nodeList($child), 'is_array'))) ) {
+            if ( $this->isCtaGroup($child, array_values(array_filter(StaticHtmlNodeInspector::nodeList($child), 'is_array'))) ) {
                 return true;
             }
         }
@@ -1840,7 +1840,7 @@ final class LayoutIntentClassifier
      */
     private function verticalRegion(array $node, array $parentNode): ?string
     {
-        $siblings = array_values(array_filter($this->nodeList($parentNode), 'is_array'));
+        $siblings = array_values(array_filter(StaticHtmlNodeInspector::nodeList($parentNode), 'is_array'));
         if ( 2 > count($siblings) ) {
             return 'middle';
         }
@@ -1892,7 +1892,7 @@ final class LayoutIntentClassifier
             return false;
         }
 
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( ! is_array($child) || ! $this->isDecorativeFlexUnderlay($child, $node) ) {
                 continue;
             }
@@ -1964,7 +1964,7 @@ final class LayoutIntentClassifier
         }
         $baseRect = $rect;
 
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( ! is_array($child) ) {
                 continue;
             }
@@ -2112,7 +2112,7 @@ final class LayoutIntentClassifier
             return false;
         }
 
-        foreach ( $this->nodeList($parentNode) as $sibling ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($parentNode) as $sibling ) {
             if ( is_array($sibling) && (string) ($sibling['id'] ?? '') !== (string) ($node['id'] ?? '') && $this->treeHasText($sibling) && $this->nodesOverlapInParent($node, $sibling, $parentNode) ) {
                 return true;
             }
@@ -2130,7 +2130,7 @@ final class LayoutIntentClassifier
             return '' !== trim(strip_tags($this->textContent($node)));
         }
 
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( is_array($child) && $this->treeHasText($child) ) {
                 return true;
             }
@@ -2148,7 +2148,7 @@ final class LayoutIntentClassifier
             return true;
         }
 
-        foreach ( $this->nodeList($node) as $child ) {
+        foreach ( StaticHtmlNodeInspector::nodeList($node) as $child ) {
             if ( is_array($child) && $this->treeHasImageReference($child) ) {
                 return true;
             }
@@ -2163,7 +2163,7 @@ final class LayoutIntentClassifier
     private function treeIsVectorShapeOnly(array $node): bool
     {
         $type = strtoupper((string) ($node['type'] ?? ''));
-        $children = $this->nodeList($node);
+        $children = StaticHtmlNodeInspector::nodeList($node);
         if ( empty($children) ) {
             return $this->isPrimitiveVectorShapeType($type);
         }
@@ -2303,21 +2303,5 @@ final class LayoutIntentClassifier
     private function nodeImagePaints(array $node): array
     {
         return VisualLayerEvidence::imagePaints($node);
-    }
-
-    /**
-     * @param array<string, mixed> $container
-     * @return array<int, mixed>
-     */
-    private function nodeList(array $container): array
-    {
-        if ( is_array($container['nodes'] ?? null) ) {
-            return array_values($container['nodes']);
-        }
-        if ( is_array($container['children'] ?? null) ) {
-            return array_values($container['children']);
-        }
-
-        return array();
     }
 }
