@@ -4,6 +4,14 @@ All notable changes to `@automattic/blocks-engine` will be documented in this fi
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.10] - 2026-12-04
+
+### Changed
+- Bound CSS engine work on hostile stylesheets
+
+### Fixed
+- Bound pattern-recognizer and report work on hostile HTML
+
 ## [0.3.9] - 2026-12-04
 
 ### Changed
