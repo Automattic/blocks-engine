@@ -148,7 +148,9 @@ preg_match_all('/blocks-engine-attribute-[a-f0-9]+-\d+/', $both['markup'], $clas
 $armed = array_values(array_filter(array_unique($classes[0]), static fn (string $class): bool => 1 === preg_match('/\.' . preg_quote($class, '/') . '\.inner\b/', $both['styles'])));
 rwf_assert(1 === count($armed) && 1 === preg_match('/\.' . preg_quote($armed[0], '/') . '(?![\w-])(?!\.inner)[^{,]*\{margin-top:0/', $both['styles']), 'the subject rule and the child rule should gain the projected class arm: ' . $both['styles']);
 // A projected attribute read inside a functional pseudo-class is not proven.
-rwf_assert($wrapperKept($compile($page(' data-tone="dark"', ''), $css . '.col:not([data-tone="light"]) .inner{color:red}', $neutral)['markup']), 'an attribute read inside :not() should keep the wrapper');
+// (A comparison with a value the wrapper lacks never reads it, so the
+// selector compares the value the wrapper carries.)
+rwf_assert($wrapperKept($compile($page(' data-tone="dark"', ''), $css . '.col:not([data-tone="dark"]) .inner{color:red}', $neutral)['markup']), 'an attribute read inside :not() should keep the wrapper');
 
 // 13. A child block converted from a deeper element folds when the elements
 //     between are a sole-child chain already folded into it; the proof runs

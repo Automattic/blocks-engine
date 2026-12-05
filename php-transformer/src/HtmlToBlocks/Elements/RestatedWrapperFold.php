@@ -323,7 +323,13 @@ final class RestatedWrapperFold
             $outsideAfter = array_map(fn (DOMElement $node): array => $this->matched($node, $after, $tokenEntries, true), $outside);
 
             foreach ($wrapperRules as $key => $entry) {
-                if (! isset($childAfter[$key])) return self::failure(self::WRAPPER_RULE_NOT_RESTATED, (string) $entry['selector']);
+                if (isset($childAfter[$key])) continue;
+                // The child already takes this rule through another selector
+                // of the same list, before and after the fold, at the same
+                // precedence: the rule still reaches it.
+                $arm = self::sameRuleArm($entry, $childBefore);
+                if (null !== $arm && isset($childAfter[$arm])) continue;
+                return self::failure(self::WRAPPER_RULE_NOT_RESTATED, (string) $entry['selector']);
             }
             foreach ($childAfter as $key => $entry) {
                 if (! isset($childBefore[$key]) && ! isset($wrapperRules[$key])) return self::failure(self::SELECTOR_MATCH_CHANGED, 'gained:' . $entry['selector']);
@@ -418,9 +424,17 @@ final class RestatedWrapperFold
      */
     private function declarationFailure(array $wrapperRules, array $childRules, DOMElement $wrapper, DOMElement $child, BoxTreeWrapperEvidence $evidence): ?array
     {
+        // A child rule the wrapper also takes through another selector of
+        // the same list is the same declarations at the same precedence:
+        // it neither competes with the wrapper's rules nor brings anything new.
+        $sharedRules = array();
+        foreach ($wrapperRules as $key => $entry) {
+            $arm = isset($childRules[$key]) ? null : self::sameRuleArm($entry, $childRules);
+            if (null !== $arm) $sharedRules[$key] = $sharedRules[$arm] = true;
+        }
         $competitors = array();
         foreach ($childRules as $key => $entry) {
-            if (isset($wrapperRules[$key]) || '' !== self::withoutPseudoElement((string) $entry['selector'])[1]) continue;
+            if (isset($wrapperRules[$key]) || isset($sharedRules[$key]) || '' !== self::withoutPseudoElement((string) $entry['selector'])[1]) continue;
             foreach ($entry['declarations'] as $property => $value) {
                 $competitors[] = array('property' => (string) $property, 'value' => (string) $value, 'precedence' => self::precedence($entry), 'inline' => false);
             }
@@ -451,7 +465,7 @@ final class RestatedWrapperFold
                 }
             }
             // A rule that already reached the child brings nothing new.
-            if (isset($childRules[$key])) continue;
+            if (isset($childRules[$key]) || isset($sharedRules[$key])) continue;
             // Generated-box declarations style the pseudo-element, not its host.
             // The geometry proof and host match proof move that box with its token.
             if ('' !== self::withoutPseudoElement((string) $entry['selector'])[1]) continue;
@@ -553,6 +567,33 @@ final class RestatedWrapperFold
         if ($otherImportant !== $important) return $otherImportant;
         if ($other['inline']) return true;
         return $other['precedence'] > $precedence;
+    }
+
+    /**
+     * The key of the entry in `$rules` that is another selector of `$entry`'s
+     * own rule (`div, p { … }` matching a `div` wrapper and its `p` child)
+     * at the same specificity, with neither selector naming a pseudo-element
+     * or a dynamic state: the same declarations, cascading at the same
+     * precedence. Null when there is none.
+     *
+     * @param array<string, mixed> $entry
+     * @param array<string, array<string, mixed>> $rules
+     */
+    private static function sameRuleArm(array $entry, array $rules): ?string
+    {
+        if (! self::isPlainSelector((string) $entry['selector'])) return null;
+        $precedence = self::precedence($entry);
+        foreach ($rules as $key => $other) {
+            if ($other['key'] === $entry['key'] || self::precedence($other) !== $precedence) continue;
+            if (($other['source_hash'] ?? '') !== ($entry['source_hash'] ?? '') || ! self::isPlainSelector((string) $other['selector'])) continue;
+            return (string) $key;
+        }
+        return null;
+    }
+
+    private static function isPlainSelector(string $selector): bool
+    {
+        return '' === self::withoutPseudoElement($selector)[1] && 1 !== preg_match(self::statePattern(), $selector);
     }
 
     /** @param array<string, mixed> $entry @return array{0: int, 1: int} */

@@ -3,7 +3,10 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use DOMDocument;
 use DOMElement;
@@ -89,14 +92,100 @@ final class RestatedWrapperIdentity
     {
         $name = strtolower($name);
         if ('dir' === $name) return array(self::MOVE, $name);
+        if ('style' === $name && $this->inlineStyleIsInherited($wrapper)) return array(self::DROP, $name);
         if (! str_starts_with($name, 'data-') || str_starts_with($name, 'data-blocks-engine-') || str_starts_with($name, 'data-wp-')) {
             return array(self::KEEP, $name);
         }
-        $readers = $this->dataAttributeReaders($name);
+        $readers = $this->dataAttributeReaders($name, SourceDom::attr($wrapper, $name));
         if (array() === $readers) return array(self::DROP, $name);
         if (array('css') === $readers) return array(self::PROJECT, $name);
         if (array_key_exists($name, $this->runtimeIslands->runtimeAttributesCarriedBy($wrapper, 'core/group'))) return array(self::MOVE, $name);
         return array(self::KEEP, $name . ':' . implode('+', $readers));
+    }
+
+    /**
+     * Whether the wrapper's inline style only restates custom properties its
+     * nearest ancestor stating each one inline already set to the same text,
+     * so each resolves to what the wrapper would inherit without it. Nothing
+     * between that ancestor and the wrapper (the wrapper included) may set
+     * the property or a custom property its value reads, inline or through
+     * any author rule that can match, and the property must not be
+     * registered: a registered property may not inherit.
+     */
+    private function inlineStyleIsInherited(DOMElement $wrapper): bool
+    {
+        $declarations = self::declarations($wrapper);
+        if (null === $declarations || array() === $declarations) return false;
+        $css = $this->session->authorStyleAnalysis()->combinedCss();
+        foreach ($declarations as $property => $value) {
+            $property = (string) $property;
+            if (! str_starts_with($property, '--')) return false;
+            if (1 === preg_match('/@property\s+' . preg_quote($property, '/') . '(?![\w-])/', $css)) return false;
+            preg_match_all('/var\(\s*(--[\w-]+)/', $value, $matches);
+            $read = array_values(array_unique($matches[1]));
+            foreach ($read as $name) {
+                if (isset($declarations[$name])) return false;
+            }
+            $between = array($wrapper);
+            $source = null;
+            for ($node = $wrapper->parentNode; $node instanceof DOMElement; $node = $node->parentNode) {
+                $inline = self::declarations($node);
+                if (null === $inline) return false;
+                if (isset($inline[$property])) {
+                    // Only an important rule beats the ancestor's inline value.
+                    if ($this->authorRuleSets($node, array($property), true)) return false;
+                    $source = $inline[$property];
+                    break;
+                }
+                foreach ($read as $name) {
+                    if (isset($inline[$name])) return false;
+                }
+                $between[] = $node;
+            }
+            if ($source !== $value) return false;
+            foreach ($between as $node) {
+                if ($this->authorRuleSets($node, array_merge(array($property), $read))) return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * An element's inline declarations by name, the last one winning; null
+     * when one is `!important` or repeats a name, which a map cannot tell.
+     *
+     * @return array<string, string>|null
+     */
+    private static function declarations(DOMElement $element): ?array
+    {
+        $declarations = array();
+        foreach (CssRuleAnalyzer::declarationList(SourceDom::attr($element, 'style')) as ['name' => $name, 'value' => $value]) {
+            if (isset($declarations[$name]) || CssValueInspector::isImportant($value)) return null;
+            $declarations[$name] = trim((string) preg_replace('/\s+/', ' ', $value));
+        }
+        return $declarations;
+    }
+
+    /**
+     * Whether an author rule that can match `$element`, in any state or
+     * media condition, declares one of `$properties` (`!important`, when
+     * `$important`).
+     *
+     * @param list<string> $properties
+     */
+    private function authorRuleSets(DOMElement $element, array $properties, bool $important = false): bool
+    {
+        $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
+        foreach ($this->session->authorStyleRuleCandidates($element, $cache) as $rule) {
+            $declared = false;
+            foreach ($properties as $property) {
+                if (isset($rule['declarations'][$property]) && (! $important || CssValueInspector::isImportant((string) $rule['declarations'][$property]))) $declared = true;
+            }
+            if (! $declared) continue;
+            $match = $cache->matches($element, (string) $rule['selector'], $rule['parsed'], true);
+            if (! $match['supported'] || $match['matches']) return true;
+        }
+        return false;
     }
 
     /**
@@ -125,12 +214,12 @@ final class RestatedWrapperIdentity
         return null;
     }
 
-    /** @return list<string> What reads a `data-*` attribute, of `css`, `runtime_selector` and `script`; empty when nothing does. */
-    private function dataAttributeReaders(string $name): array
+    /** @return list<string> What reads a `data-*` attribute carrying `$value`, of `css`, `runtime_selector` and `script`; empty when nothing does. */
+    private function dataAttributeReaders(string $name, string $value): array
     {
         $readers = array();
         $pattern = '/\[\s*' . preg_quote($name, '/') . '\s*[\]~|^$*=]/i';
-        if (1 === preg_match($pattern, $this->session->authorStyleAnalysis()->combinedCss())) $readers[] = 'css';
+        if (self::cssReadsAttribute($this->session->authorStyleAnalysis()->combinedCss(), $name, $value)) $readers[] = 'css';
         foreach ($this->runtimeSelectors() as $selector) {
             if (1 !== preg_match($pattern, $selector)) continue;
             $readers[] = 'runtime_selector';
@@ -140,6 +229,39 @@ final class RestatedWrapperIdentity
         $key = (string) preg_replace_callback('/-([a-z])/', static fn (array $match): string => strtoupper($match[1]), substr($name, 5));
         if ('' !== $script && (false !== stripos($script, $name) || ('' !== $key && str_contains($script, $key)))) $readers[] = 'script';
         return $readers;
+    }
+
+    /**
+     * Whether an attribute selector in `$css` can match `$name` carrying
+     * `$value`. A selector that compares the attribute with a value it does
+     * not have never reads it here; a bare presence test, or one this
+     * reading cannot parse, does.
+     */
+    private static function cssReadsAttribute(string $css, string $name, string $value): bool
+    {
+        $quoted = preg_quote($name, '/');
+        $all = preg_match_all('/\[\s*' . $quoted . '\s*[\]~|^$*=]/i', $css);
+        if (0 === $all) return false;
+        $comparisons = preg_match_all('/\[\s*' . $quoted . '\s*([~|^$*]?)=\s*(?:"([^"\\\\]*)"|\'([^\'\\\\]*)\'|([\w-]+))\s*([is]?)\s*\]/i', $css, $matches, PREG_SET_ORDER);
+        if ($comparisons !== $all) return true;
+        foreach ($matches as $match) {
+            $expected = ($match[2] ?? '') . ($match[3] ?? '') . ($match[4] ?? '');
+            $actual = $value;
+            if ('i' === strtolower($match[5] ?? '')) {
+                $expected = strtolower($expected);
+                $actual = strtolower($actual);
+            }
+            $matched = match ($match[1]) {
+                '' => $actual === $expected,
+                '~' => '' !== $expected && in_array($expected, preg_split('/[ \t\n\f\r]+/', $actual) ?: array(), true),
+                '|' => $actual === $expected || str_starts_with($actual, $expected . '-'),
+                '^' => '' !== $expected && str_starts_with($actual, $expected),
+                '$' => '' !== $expected && str_ends_with($actual, $expected),
+                default => '' !== $expected && str_contains($actual, $expected),
+            };
+            if ($matched) return true;
+        }
+        return false;
     }
 
     /** @return list<string> */
