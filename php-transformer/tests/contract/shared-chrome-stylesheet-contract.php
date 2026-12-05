@@ -478,7 +478,7 @@ $cases['dead rich-text markers after extraction'] = array(
 
         // The marked header label keeps its hidden-text rule, and `.sr-only` still
         // reaches any other element carrying the class.
-        $assert(str_contains($chromeCss, 'span[data-blocks-engine-richtext-marker="' . $headerMarkers[0] . '"]'), 'The live header marker keeps its projected rule.');
+        $assert(str_contains($chromeCss, '[data-blocks-engine-richtext-marker="' . $headerMarkers[0] . '"]'), 'The live header marker keeps its projected rule.');
         $assert(1 === preg_match('/(?:^|}|,)header \.sr-only\{position:absolute/', $chromeCss), 'A rule whose only marker was dead keeps its plain class selector.');
         $assert(str_contains($chromeCss, '.cta{border:1px solid}'), 'Authored chrome rules are unchanged.');
     },

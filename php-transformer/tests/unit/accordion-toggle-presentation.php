@@ -223,7 +223,7 @@ $assert(! str_contains($faqCss, '>.wp-block-accordion-heading__toggle-icon{displ
 $assert(1 === preg_match('/>\.wp-block-accordion-heading__toggle-icon\{[^}]*width:22px;height:22px;color:#b99a5a/', $faqCss), 'the native icon slot carries the source glyph box and paint', $faqCss);
 $faqBlocks = (string) ( $faq['serialized_blocks'] ?? '' );
 $assert(1 === preg_match('/<span [^>]*data-blocks-engine-richtext-marker="(blocks-engine-richtext-[0-9a-f]+-\d+)"[^>]*>01<\/span>/', $faqBlocks, $indexMarker), 'the grid summary\'s index prefix stays an addressable RichText run in the title', $faqBlocks);
-$assert(1 === preg_match('/span\[data-blocks-engine-richtext-marker="' . preg_quote($indexMarker[1] ?? 'missing', '/') . '"\][^{]*\{color:#b99a5a;font:500 9px\/1 Arial,sans-serif\}/', $faqCss), 'the author rule for the index prefix reaches that run, not a carrier paragraph that is never emitted', $faqCss);
+$assert(1 === preg_match('/,\[data-blocks-engine-richtext-marker="' . preg_quote($indexMarker[1] ?? 'missing', '/') . '"\][^{]*\{color:#b99a5a;font:500 9px\/1 Arial,sans-serif\}/', $faqCss), 'the author rule for the index prefix reaches that run, not a carrier paragraph that is never emitted', $faqCss);
 
 if ( $failures > 0 ) {
     fwrite(STDERR, "Accordion toggle presentation: {$failures} failed, {$passes} passed\n");

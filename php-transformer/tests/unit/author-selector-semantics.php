@@ -574,7 +574,7 @@ preg_match('/--blocks-engine-richtext-marker:([^;" ]+)/', $headerLockupMarkup, $
 $headerRichTextRule = '';
 if ( isset($headerRichTextMarker[1])
     && preg_match(
-        '/mark\[style\*="--blocks-engine-richtext-marker:' . preg_quote($headerRichTextMarker[1], '/') . ';"\],mark\[style\$="--blocks-engine-richtext-marker:' . preg_quote($headerRichTextMarker[1], '/') . '"\],span\[data-blocks-engine-richtext-marker="' . preg_quote($headerRichTextMarker[1], '/') . '"\]\{([^}]*)\}/',
+        '/mark\[style\*="--blocks-engine-richtext-marker:' . preg_quote($headerRichTextMarker[1], '/') . ';"\],mark\[style\$="--blocks-engine-richtext-marker:' . preg_quote($headerRichTextMarker[1], '/') . '"\],\[data-blocks-engine-richtext-marker="' . preg_quote($headerRichTextMarker[1], '/') . '"\]\{([^}]*)\}/',
         $headerLockupCss,
         $headerRichTextRuleMatch
     )
