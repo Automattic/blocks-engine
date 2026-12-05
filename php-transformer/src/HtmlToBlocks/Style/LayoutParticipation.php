@@ -265,12 +265,21 @@ final class LayoutParticipation
     /**
      * A transferred flex link without its own padding inherits the wrapper's,
      * so core `.wp-element-button` padding cannot add a constant
-     * document-height offset. Source padding projected onto the link (its
-     * inline block style) is the control's own and stays authoritative.
+     * document-height offset. Source padding projected onto the link is the
+     * control's own and stays authoritative wherever projection placed it:
+     * its inline block style, or a projected author rule.
+     *
+     * The fallback is therefore an ordinary declaration at (0,1,1): it beats
+     * core's global-styles button padding (`:root :where(.wp-element-button,
+     * .wp-block-button__link)`, (0,1,0), printed after the theme), and loses
+     * to every projected author rule that also beats core, since the button
+     * link target adds one type selector to the source's class specificity
+     * and author stylesheets load after this before-author support sheet.
+     * `:not(html)` adds that type specificity without narrowing the match.
      */
     public static function transferredFlexContainerPaddingRule(string $containerSelectors): string
     {
-        return ':where(' . $containerSelectors . ')>:where(.wp-block-button__link:not([style*="padding"])){padding:inherit!important}';
+        return ':where(' . $containerSelectors . ')>.wp-block-button__link:not(html){padding:inherit}';
     }
 
     /**
