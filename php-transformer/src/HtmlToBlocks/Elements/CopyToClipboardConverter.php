@@ -26,6 +26,15 @@ final class CopyToClipboardConverter implements ElementConverter
         'kopiuj', 'kopiera', 'kopier', 'kopioi',
     );
 
+    /** Nouns that make a copy label name a link, whose payload is a URL. */
+    private const LINK_NOUNS = array(
+        'link', 'url', 'address',
+        'enlace', 'vinculo', 'hipervinculo',
+        'lien', 'adresse',
+        'collegamento',
+        'odnosnik', 'lank', 'lenke', 'linkki',
+    );
+
     /** Controls and control captions, whose text is never a copy payload. */
     private const CONTROL_TAGS = array( 'button' => true, 'select' => true, 'label' => true );
 
@@ -228,6 +237,13 @@ final class CopyToClipboardConverter implements ElementConverter
         return $this->ancestorCopyText($element);
     }
 
+    private function namesLink(string $name): bool
+    {
+        $words = preg_split('/[^a-z0-9]+/', $this->normalizeName($name), -1, PREG_SPLIT_NO_EMPTY);
+
+        return is_array($words) && array() !== array_intersect($words, self::LINK_NOUNS);
+    }
+
     /** @return array{text: string, target: string} */
     private function clipboardContract(DOMElement $element): array
     {
@@ -274,6 +290,7 @@ final class CopyToClipboardConverter implements ElementConverter
     private function ancestorCopyText(DOMElement $element): string
     {
         $label = $this->visibleLabel($element);
+        $namesLink = $this->namesLink($this->accessibleName($element));
         for ( $parent = $element->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
             $tag = strtolower($parent->tagName);
             if ( in_array($tag, array( 'body', 'html' ), true) ) {
@@ -296,7 +313,9 @@ final class CopyToClipboardConverter implements ElementConverter
                 continue;
             }
 
-            return $text;
+            // "Copy link" copies a URL. Prose around the control, such as a
+            // share drawer's heading and network labels, is not that link.
+            return ! $namesLink || 1 === preg_match('~^https?://\S+$~i', $text) ? $text : '';
         }
 
         return '';
