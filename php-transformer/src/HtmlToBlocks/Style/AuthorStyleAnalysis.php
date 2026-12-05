@@ -72,6 +72,8 @@ final class AuthorStyleAnalysis
     private array $sourceClassMarkers = array();
     private readonly string $authorCssIdentity;
     private ?string $journalAtRuleIdentity = null;
+    /** @var array<string, mixed>|false|null Subject index over journal selectors; false when one cannot be narrowed. */
+    private array|false|null $journalSelectorIndex = null;
     private ?\DOMXPath $sourceXPath = null;
     /** @var array{classes: array<string, true>, ids: array<string, true>, predicates: list<array{attribute: string, operator: string, value: string, insensitive: bool}>, raw: bool}|null */
     private ?array $markerContextPolicy = null;
@@ -206,6 +208,7 @@ final class AuthorStyleAnalysis
     public function installStyleRules(array $rules): void
     {
         $this->styleRules = $rules;
+        $this->journalSelectorIndex = null;
         $this->dataAttributeSelectorCompounds = null;
         $this->styleRuleCandidateIndex = null;
         $this->subjectRuleCandidateIndex = null;
@@ -495,13 +498,53 @@ final class AuthorStyleAnalysis
         $tree = \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache::parse($this->combinedCss);
         if ( ! $tree->recoverable ) return null;
         $this->journalAtRuleIdentity ??= hash('sha256', serialize($this->journalAtRules($tree)));
+        $index = $this->journalSelectorIndex ??= $this->buildJournalSelectorIndex();
+        if ( false === $index ) {
+            // The established whole-CSS context remains safe for selectors
+            // whose observable context we cannot narrow.
+            return hash('sha256', serialize(array($this->contextIdentity($element), $this->stylesheetAssets)));
+        }
         $nodes = array($element);
         foreach ( $element->getElementsByTagName('*') as $node ) $nodes[] = $node;
         for ( $parent = $element->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) $nodes[] = $parent;
+        // Only selectors whose subject a node carries can match it; node
+        // indexes accumulate in node order, as a full scan records them.
+        $matches = array();
+        foreach ( $nodes as $nodeIndex => $node ) {
+            foreach ( CssSubjectIndex::entries($node, $index, $this->selectorMatchCache()) as $entry ) {
+                if ( CssSelectorMatcher::matches($node, $entry['rule']['parsed'], true, $this->selectorMatchCache())['matches'] ) {
+                    $matches[$entry['rule']['rule']][$entry['rule']['selector']][] = $nodeIndex;
+                }
+            }
+        }
+        ksort($matches);
         $rules = array();
-        foreach ( $this->styleRules as $rule ) {
+        foreach ( $matches as $ruleIndex => $selectorMatches ) {
+            ksort($selectorMatches);
+            $rule = $this->styleRules[$ruleIndex];
             $selectors = array();
-            foreach ( $rule['selectors'] as $selector ) {
+            foreach ( $selectorMatches as $selectorIndex => $nodeIndexes ) $selectors[] = array($rule['selectors'][$selectorIndex]['selector'], $nodeIndexes);
+            // Asset URL values are inputs, not a reason to decline. The
+            // prepared stylesheet supplies rebased URLs; ChromeJournal's
+            // page digest keys inline relative URLs by their resolved targets.
+            $rules[] = array($selectors, $rule['declarations'], $rule['conditions'] ?? array(), $rule['capture_only'] ?? false);
+        }
+        return hash('sha256', serialize(array($this->documentTypeIdentity($element), $this->journalAtRuleIdentity, $rules)));
+    }
+
+    /**
+     * Subject index over every journal selector, each entry naming its rule
+     * and selector position. False when a selector cannot be narrowed, which
+     * holds for every element, so journal identity falls back to whole CSS.
+     *
+     * @return array<string, mixed>|false
+     */
+    private function buildJournalSelectorIndex(): array|false
+    {
+        $index = array('universal' => array(), 'ids' => array(), 'classes' => array(), 'tags' => array(), 'attributes' => array(), 'total' => 0);
+        $order = 0;
+        foreach ( $this->styleRules as $ruleIndex => $rule ) {
+            foreach ( $rule['selectors'] as $selectorIndex => $selector ) {
                 $parsed = $selector['parsed'];
                 if ( ! ($parsed['supported'] ?? false) ) $parsed = $selector['direct_child_parsed'] ?? array();
                 if ( ! ($parsed['supported'] ?? false) ) $parsed = CssSelectorMatcher::parse(self::withoutSimplePseudos($selector['selector']));
@@ -510,24 +553,13 @@ final class AuthorStyleAnalysis
                     // Limit this exemption to an unambiguous root subject;
                     // other unsupported selectors retain the safe fallback.
                     if ( 1 === preg_match('/^(?::root|html):active-view-transition$/i', trim($selector['selector'])) ) continue;
-                    // The established whole-CSS context remains safe for
-                    // selectors whose observable context we cannot narrow.
-                    return hash('sha256', serialize(array($this->contextIdentity($element), $this->stylesheetAssets)));
+                    return false;
                 }
-                $matches = array();
-                foreach ( $nodes as $index => $node ) {
-                    if ( CssSelectorMatcher::matches($node, $parsed, true, $this->selectorMatchCache())['matches'] ) $matches[] = $index;
-                }
-                if ( array() !== $matches ) $selectors[] = array($selector['selector'], $matches);
-            }
-            if ( array() !== $selectors ) {
-                // Asset URL values are inputs, not a reason to decline. The
-                // prepared stylesheet supplies rebased URLs; ChromeJournal's
-                // page digest keys inline relative URLs by their resolved targets.
-                $rules[] = array($selectors, $rule['declarations'], $rule['conditions'] ?? array(), $rule['capture_only'] ?? false);
+                CssSubjectIndex::insert($index, CssSubjectIndex::buckets($parsed), array('order' => $order++, 'rule' => array('rule' => $ruleIndex, 'selector' => $selectorIndex, 'parsed' => $parsed)));
             }
         }
-        return hash('sha256', serialize(array($this->documentTypeIdentity($element), $this->journalAtRuleIdentity, $rules)));
+        $index['total'] = $order;
+        return $index;
     }
 
     /**
