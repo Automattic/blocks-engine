@@ -520,6 +520,9 @@ final class DisclosureControlPresentation
                 $css = $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString(array_merge(array('width' => 'auto', 'height' => 'auto'), $box));
                 return array('closed' => $css, 'open' => $css);
             }
+            // An empty element the source paints with its own box and
+            // generated boxes is the indicator; core's slot restates it.
+            return ( new PaintedDisclosureIndicator($this->styles) )->presentation($control);
         }
         if ( 1 !== $icons->length ) return array();
         $svg = $icons->item(0);
