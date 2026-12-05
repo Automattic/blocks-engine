@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RouteStateProjector;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
@@ -293,7 +294,7 @@ final class StyleResolver implements ElementPresentationResolver
         );
         $declarations = $this->classOwnedBackgroundPaintDeclarations($element, $declarations);
         $mapped       = $this->styleAttributeMapper()->map(
-            $declarations,
+            $this->resolvedAuthorPaintDeclarations($element, $declarations),
             fn (string $value): string => $this->customProperties->resolve($value, $element)
         );
         $forcedGeometryDeclarations = array() === $forcedGeometryProperties
@@ -917,6 +918,47 @@ final class StyleResolver implements ElementPresentationResolver
             }
         }
         return false;
+    }
+
+    /**
+     * Author-rule paint that reads a source custom property inside functional
+     * notation (the `rgb(var(--channels))` channel-triple idiom, or a nested
+     * fallback chain) as the colour it computes at the element's scope.
+     *
+     * The mapper already resolves a bare `var()` colour this way so preset
+     * matching does not need the source ancestors; a nested reference was
+     * stored verbatim instead, a block literal that no palette preset can
+     * match. Conditional redefinitions were already demoted by
+     * {@see ConditionalStyleResolver::classOwnedResponsiveDeclarations()}, and
+     * the author rule is still projected, so a reference the source proves
+     * invalid is left to it rather than written to the block. Inline paint
+     * keeps its authored value and cascade slot.
+     *
+     * @param array<string, string> $declarations
+     * @return array<string, string>
+     */
+    private function resolvedAuthorPaintDeclarations(DOMElement $element, array $declarations): array
+    {
+        $inline = null;
+        foreach ( $declarations as $property => $value ) {
+            if ( ! preg_match('/^(?:color|background-color|border(?:-(?:top|right|bottom|left))?-color)$/', $property)
+                || 1 !== preg_match('/^[a-z-]+\(.*var\(\s*--(?!wp--preset--)/is', trim($value))
+            ) {
+                continue;
+            }
+            $inline ??= SourceDeclarations::inline($element);
+            if ( isset($inline[ $property ]) && CssValueInspector::withoutImportant($inline[ $property ]) === CssValueInspector::withoutImportant($value) ) {
+                continue;
+            }
+            $resolved = $this->customProperties->resolve($value, $element);
+            if ( ! str_contains($resolved, 'var(') && null !== CssColor::parse($resolved) ) {
+                $declarations[ $property ] = $resolved;
+            } elseif ( $this->customProperties->isProvenInvalid($value, $element) ) {
+                unset($declarations[ $property ]);
+            }
+        }
+
+        return $declarations;
     }
 
     /**
