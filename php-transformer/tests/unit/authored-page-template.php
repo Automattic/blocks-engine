@@ -57,8 +57,8 @@ foreach (array(22 => array('single-post-new.php', 'single-post.php', 'authored-p
 // New posts and pages retain their own framed layouts but share one native
 // title block when both generated templates use it.
 $framedPage = static fn(string $title): string => '<html><head><title>' . $title . '</title>' . $proseStyle
-    . '<style>.app{min-height:100vh}</style>'
-    . '</head><body><div id="root"><div class="app"><header><strong>Atelier</strong><nav><a href="/">Home</a><a href="/about/">About</a></nav></header>'
+    . '<style>.app{min-height:100vh}#root>.frame-stripe{height:12px;background:#567}</style>'
+    . '</head><body><div id="root"><div class="frame-stripe"></div><div class="app"><header><strong>Atelier</strong><nav><a href="/">Home</a><a href="/about/">About</a></nav></header>'
     . '<main><section><div class="container"><h1>' . $title . '</h1><p>Read about ' . $title . ' and the work we do at the atelier.</p></div></section></main>'
     . '<footer><p>Atelier contact details</p></footer></div></div></body></html>';
 $framedPlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
@@ -77,4 +77,25 @@ foreach (array('single', 'authored-page') as $slug) {
 }
 if (!str_contains($framed['single']['canonical_block_markup'], '<main class="wp-block-group">')) $fail('single must retain its main landmark');
 if (!str_contains($framed['authored-page']['canonical_block_markup'], '"contentSize":"1240px"')) $fail('authored pages must retain their prose column');
+$decoration = array_column($framedPlan['template_parts'], null, 'slug')['frame-decoration'] ?? null;
+if (!str_contains($decoration['canonical_block_markup'] ?? '', 'frame-stripe')) $fail('the repeated painted frame box should be stored in a shared part');
+$partWrite = array_column($framedPlan['writes'], 'payload', 'target_path')['parts/frame-decoration.html']['data'] ?? null;
+if ($decoration['canonical_block_markup'] !== $partWrite) $fail('the shared frame box must be written to the theme');
+foreach (array('single', 'authored-page') as $slug) {
+    $markup = $framed[$slug]['canonical_block_markup'];
+    if (1 !== substr_count($markup, 'wp:template-part {"slug":"frame-decoration"') || str_contains($markup, 'frame-stripe')) $fail("{$slug} must reference the frame box instead of repeating it");
+    if (strpos($markup, '"slug":"frame-decoration"') >= strpos($markup, '"slug":"header"')) $fail("{$slug} must keep the frame box before the header");
+}
+$bootstrap = array_column($framedPlan['writes'], 'payload', 'target_path')['functions.php']['data'];
+$filters = array();
+eval(preg_replace('/^<\?php\s*/', '', $bootstrap));
+$box = '<div class="frame-stripe"></div>';
+$wrapped = '<div class="wp-block-template-part blocks-engine-shell-transport">' . $box . '</div>';
+$render = static function (string $slug, array $overrides = array()) use ($wrapped): string {
+    $markup = $wrapped;
+    $attributes = $overrides + array('slug' => $slug, 'className' => 'blocks-engine-shell-transport', 'tagName' => 'div');
+    foreach ($GLOBALS['filters']['render_block_core/template-part'] ?? array() as $callback) $markup = $callback($markup, array('attrs' => $attributes));
+    return $markup;
+};
+if ($box !== $render('frame-decoration') || $wrapped !== $render('authored-title') || $wrapped !== $render('frame-decoration', array('tagName' => 'section'))) $fail('only the generated decorative part loses its frontend wrapper, preserving the frame child selector');
 echo "authored-page-template: passed\n";

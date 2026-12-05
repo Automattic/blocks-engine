@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use InvalidArgumentException;
 
@@ -431,6 +432,70 @@ final class ThemeTemplates
          return $templates;
     }
 
+    /**
+     * Store byte-identical decorative frame boxes once, without consolidating
+     * the surrounding templates. A box can paint or reserve space even though
+     * it has no inner blocks, so leave it in place via a template part.
+     *
+     * @param list<array<string,mixed>> $templates
+     * @param list<array<string,mixed>> $parts
+     * @param array<string,array{opening:string,closing:string,shells:list<string>}> $frames
+     * @param array<string,mixed> $theme
+     * @param array<string,true> $droppedClasses
+     */
+    public static function shareFrameDecorations(array &$templates, array &$parts, array $frames, array &$theme, array $droppedClasses): void
+    {
+        $occurrences = array();
+        foreach ($templates as $index => $template) {
+            if ('generated_native_lifecycle' !== ($template['source_relation'] ?? null) || isset($template['source_path']) || empty($template['shell_frame'])) continue;
+            $slug = $template['slug'];
+            $frame = $frames[self::AUTHORED_PAGE === $slug ? 'page' : $slug] ?? null;
+            if (null === $frame) continue;
+            $markup = $template['canonical_block_markup'];
+            // Only consider decorations from the captured frame, not layout
+            // or content added independently by the lifecycle template.
+            $frameMarkup = $frame['opening'] . '<!-- wp:post-content /-->' . $frame['closing'];
+            if (!str_contains($frameMarkup, 'blocks-engine-empty-visual-group')) continue;
+            $frameMarkup = UnreferencedEngineClasses::without($frameMarkup, $droppedClasses);
+            foreach (ShellCandidateDiscovery::blockNodes(new BlockMarkupIndex($markup)) as $node) {
+                if ('group' !== $node['name'] || array() !== $node['children'] || !str_contains($node['attributes'], 'blocks-engine-empty-visual-group')) continue;
+                $attrs = json_decode($node['attributes'], true);
+                if (!is_array($attrs) || isset($attrs['anchor']) || !is_string($attrs['className'] ?? null)) continue;
+                if (!in_array('blocks-engine-empty-visual-group', preg_split('/\s+/', $attrs['className']) ?: array(), true)) continue;
+                $box = substr($markup, $node['offset'], $node['end'] - $node['offset']);
+                if (!preg_match('~--><div\b[^<>]*></div><!-- /wp:group -->$~D', $box)) continue;
+                if (str_contains($box, '{{') || !str_contains($frameMarkup, $box)) continue;
+                $occurrences[$box][$index][] = $node['offset'];
+            }
+        }
+        $used = array_fill_keys(array_column($parts, 'slug'), true);
+        $edits = array();
+        foreach ($occurrences as $markup => $owners) {
+            // Each template may reference a shared part only once.
+            $owners = array_filter($owners, static fn(array $offsets): bool => 1 === count($offsets));
+            if (count($owners) < 2) continue;
+            $slug = 'frame-decoration';
+            for ($suffix = 2; isset($used[$slug]); ++$suffix) $slug = 'frame-decoration-' . $suffix;
+            $used[$slug] = true;
+            $reference = '<!-- wp:template-part {"slug":"' . $slug . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';
+            if (strlen($reference) >= strlen($markup)) continue;
+            $ownerSlugs = array();
+            foreach ($owners as $index => [$offset]) {
+                $edits[$index][$offset] = array($reference, strlen($markup));
+                $ownerSlugs[] = $templates[$index]['slug'];
+            }
+            $parts[] = self::sharedContentPart($slug, 'Frame decoration', $markup, $ownerSlugs, true);
+            $theme['templateParts'][] = array('name' => $slug, 'title' => 'Frame decoration', 'area' => 'uncategorized');
+        }
+        foreach ($edits as $index => $replacements) {
+            krsort($replacements);
+            $markup = $templates[$index]['canonical_block_markup'];
+            foreach ($replacements as $offset => [$reference, $length]) $markup = substr_replace($markup, $reference, $offset, $length);
+            $templates[$index]['canonical_block_markup'] = $markup;
+            $templates[$index]['content_hash'] = WordPressSitePlan::contentHash($markup);
+        }
+    }
+
     /** Share the generated native title without replacing either lifecycle's layout. */
     public static function shareAuthoredTitle(array &$templates, array &$parts, array $pages): void
     {
@@ -446,8 +511,6 @@ final class ThemeTemplates
         $reserved = array_fill_keys(array_column($parts, 'slug'), true);
         $slug = 'authored-title';
         for ($i = 2; isset($reserved[$slug]); ++$i) $slug = 'authored-title-' . $i;
-        $source = 'wordpress-site-plan/parts/' . $slug . '.html';
-        $title = 'Content Title';
         $reference = '<!-- wp:template-part {"slug":"' . $slug . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';
         foreach ($owners as $owner) {
             $template =& $templates[$indexes[$owner]];
@@ -455,7 +518,14 @@ final class ThemeTemplates
             $template['content_hash'] = WordPressSitePlan::contentHash($template['canonical_block_markup']);
         }
         unset($template);
-        $parts[] = array(
+        $parts[] = self::sharedContentPart($slug, 'Content Title', $markup, $owners);
+    }
+
+    /** @param list<string> $owners @return array<string,mixed> */
+    private static function sharedContentPart(string $slug, string $title, string $markup, array $owners, bool $unwrapped = false): array
+    {
+        $source = 'wordpress-site-plan/parts/' . $slug . '.html';
+        return array(
             'source_path' => $source,
             'slug' => $slug,
             'title' => $title,
@@ -464,7 +534,7 @@ final class ThemeTemplates
             'entrypoint' => false,
             'area' => 'uncategorized',
             'tag_name' => 'div',
-            'placement' => array('kind' => 'shared_template_content', 'template_slugs' => $owners),
+            'placement' => array('kind' => 'shared_template_content', 'template_slugs' => $owners) + ($unwrapped ? array('unwrap_frontend' => true) : array()),
             'canonical_block_markup' => $markup,
             'metadata' => array(),
             'document_metadata' => array('source_context' => array('source_path' => $source, 'kind' => 'template_part'), 'title' => $title, 'title_declaration' => array('order' => 0, 'placement' => 'head'), 'meta' => array(), 'links' => array(), 'scripts' => array()),

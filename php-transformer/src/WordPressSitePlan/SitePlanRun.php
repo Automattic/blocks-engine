@@ -500,6 +500,9 @@ final class SitePlanRun
         // settled. Variable chrome keeps the styling of its original route.
         $projectedSingles = EntryContentTemplates::project($pages, $templates, $blockThemeChrome['microformats']);
         if (array() !== $projectedSingles) $sharedTemplateTitles += ThemeTemplates::shareOverrides($pages, $parts, $templates, $projectedSingles);
+        // Factor only the final frame markup, after CSS delivery and pruning
+        // have seen each decoration in its original template context.
+        ThemeTemplates::shareFrameDecorations($templates, $parts, $shellFrames['frames'], $themeProjection['theme'], $pruned['dropped_classes'] ?? array());
         $themeProjection = ThemeTemplates::withCustomTemplates($themeProjection, $pages, $sharedTemplateTitles, $templates);
         $routes = RouteTable::forPages($pages);
         foreach ($assets as &$asset) unset($asset['reference_origin']); unset($asset);
@@ -773,7 +776,7 @@ final class SitePlanRun
             if (isset($units[$group][$index]['content_hash'])) $units[$group][$index]['content_hash'] = WordPressSitePlan::contentHash($pruned);
         }
         $bindings = BindingAnchors::rebased($declarations, $records, $before, $after, static fn (string $markup): string => UnreferencedEngineClasses::without($markup, $dropped));
-        return null === $bindings ? null : $units + array('declarations' => $bindings['declarations'], 'records' => $bindings['records']);
+        return null === $bindings ? null : $units + array('declarations' => $bindings['declarations'], 'records' => $bindings['records'], 'dropped_classes' => $dropped);
     }
     /**
      * Shell extraction already knows the final part markup, so a layout
