@@ -105,6 +105,21 @@ final class AuthoredFormControlBlockConverter
                 'content' => (string) ($attrs['content'] ?? ''),
             ), static fn (string $value): bool => '' !== $value), array(), $label);
         }
+        if (! $preserveHost && isset($attrs['htmlFor']) && ! isset($attrs['style']) && ! isset($attrs['sourceAttributes']) && $this->labelsCoreControl($label)) {
+            // The control is a core block whose theme renderer publishes it
+            // native, so its label is core RichText too. It stays its own
+            // sibling box (author CSS sees the label and the control as two
+            // boxes, as in the source) and keeps the source box like a
+            // caption; the theme publishes it as the source `<label for>`,
+            // so the control keeps its accessible name.
+            $box = $this->labelIsInline($label) ? '' : ' ' . SourceBlockAttributeProjector::SOURCE_BOX_PARAGRAPH_CLASS;
+            return $this->createBlock->createBlock('core/paragraph', array_filter(array(
+                'className' => SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . $box),
+                'anchor' => (string) ($attrs['id'] ?? ''),
+                'content' => (string) ($attrs['content'] ?? ''),
+                'metadata' => array(RenderMetadataVocabulary::LABEL_FOR => (string) $attrs['htmlFor']),
+            ), static fn (string|array $value): bool => '' !== $value), array(), $label);
+        }
         // Explicitly associated labels carrying static data predicates are
         // native CSS subjects. Keep the existing projection for other labels.
         $hasStaticData = false;
@@ -126,6 +141,33 @@ final class AuthoredFormControlBlockConverter
         $registry = $this->session->requireGeneratedBlockRegistry();
         $registry->register(AuthoredLabelBlockGenerator::class, $generator->definition($registry->namespace()));
         return BlockFactory::leaf($registry->blockName(AuthoredLabelBlockGenerator::LOCAL_NAME), $attrs, $markup);
+    }
+
+    /**
+     * Whether the label's `for` names a captured control that lowers to a
+     * core block: a textarea (core/preformatted), a select (core/list) or a
+     * text-entry input at its default state (core/search).
+     */
+    private function labelsCoreControl(DOMElement $label): bool
+    {
+        $document = $label->ownerDocument;
+        $for = SourceDom::attr($label, 'for');
+        if (null === $document || '' === $for) {
+            return false;
+        }
+        $target = (new \DOMXPath($document))->query('//*[@id = ' . SourceDom::xpathLiteral($for) . ']')?->item(0);
+        if (! $target instanceof DOMElement) {
+            return false;
+        }
+        $state = NativeControlState::attributes($target);
+        if (null === $state) {
+            return false;
+        }
+        if ('input' !== strtolower($target->tagName)) {
+            return in_array(strtolower($target->tagName), array('textarea', 'select'), true);
+        }
+        return in_array(FormControlClassifier::controlType($target), RenderMetadataVocabulary::NATIVE_TEXT_INPUT_TYPES, true)
+            && ! array_key_exists('initialValue', $state) && ! array_key_exists('initialChecked', $state) && empty($state['indeterminate']);
     }
 
     /** A label whose display the source never changes from the UA's inline. */
