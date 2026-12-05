@@ -2317,25 +2317,30 @@ final class AuthorStylesheetProjector
         $hasAutoHeight = CssValueInspector::hasAutoHeight($layoutCss);
         $hasMinimumHeight = CssValueInspector::hasAuthoredMinimumHeight($layoutCss);
         if ( $hasDefiniteWidth || $hasMinimumWidth || $hasDefiniteHeight || $hasAutoHeight || $hasMinimumHeight ) {
-            $selectors = CssStylesheetTransformer::splitSelectorList($wrapperPrelude) ?? array( $wrapperPrelude );
-            if ( str_contains($wrapperPrelude, '.wp-block-button__link)') ) {
+            // One shared author rule can reach several controls: a flattened
+            // control's link arm already is the sized box, while a wrapper arm
+            // still needs its inner carriers filled. Decide per selector so a
+            // link arm in the same list does not drop the wrapper's fill.
+            $selectors = array_values(array_filter(
+                CssStylesheetTransformer::splitSelectorList($wrapperPrelude) ?? array( $wrapperPrelude ),
+                static fn (string $selector): bool => ! str_contains($selector, '.wp-block-button__link)')
+            ));
+            if ( array() === $selectors ) {
                 return $css . $rest;
             }
-            $targetsButtonBox = str_contains($wrapperPrelude, '.wp-block-button)') && ! str_contains($wrapperPrelude, '.wp-block-buttons)');
+            $targetsButtonBox = static fn (string $selector): bool => str_contains($selector, '.wp-block-button)') && ! str_contains($selector, '.wp-block-buttons)');
             $linkTarget = $this->selectors->buttonLinkTarget($context);
-            if ( $targetsButtonBox ) {
-                $button = implode(',', array_map(static fn (string $selector): string => rtrim($selector), $selectors));
-                $link = implode(',', array_map(static fn (string $selector): string => rtrim($selector) . $linkTarget, $selectors));
-            } else {
-                $button = implode(',', array_map(static fn (string $selector): string => rtrim($selector) . '> :where(.wp-block-button)', $selectors));
-                $link = implode(',', array_map(static fn (string $selector): string => rtrim($selector) . '> :where(.wp-block-button)' . $linkTarget, $selectors));
-            }
+            $buttonBoxes = array_map(static fn (string $selector): string => rtrim($selector) . ($targetsButtonBox($selector) ? '' : '> :where(.wp-block-button)'), $selectors);
+            $button = implode(',', $buttonBoxes);
+            $link = implode(',', array_map(static fn (string $selector): string => $selector . $linkTarget, $buttonBoxes));
+            $wrapperArms = array_filter($selectors, static fn (string $selector): bool => ! $targetsButtonBox($selector));
+            $wrapperButton = implode(',', array_intersect_key($buttonBoxes, $wrapperArms));
             if ( $hasDefiniteWidth ) {
                 $css .= $button . '{width:100%}'
                     . $link . '{width:100%;max-width:100%}';
             }
             if ( $hasMinimumWidth ) {
-                $css .= ($targetsButtonBox ? '' : $button . '{min-width:inherit}')
+                $css .= ('' === $wrapperButton ? '' : $wrapperButton . '{min-width:inherit}')
                     . $link . '{min-width:inherit}';
             }
             if ( $hasDefiniteHeight ) {

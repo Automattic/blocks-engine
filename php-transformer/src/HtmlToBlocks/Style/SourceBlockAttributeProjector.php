@@ -856,11 +856,13 @@ final class SourceBlockAttributeProjector
         }
         if ( '' === trim((string) ($declarations['width'] ?? '')) && (
             $this->stretchesAcrossGridTrack($element, $declarations)
+            || $this->generatedStyleProjector->stretchesAcrossColumnFlex($element)
             || $this->hasAbsoluteHorizontalInsets($declarations)
         ) ) {
-            // A stretched grid item's track, or an absolutely positioned box
-            // pinned to both horizontal edges, has a source-owned width that
-            // must survive the shrink-to-fit reset.
+            // A stretched grid item's track, a flex column's stretched cross
+            // axis, or an absolutely positioned box pinned to both horizontal
+            // edges, has a source-owned width that must survive the
+            // shrink-to-fit reset.
             $classes[] = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-author-width';
         }
         // A size the author states only under a condition (a phone-width
