@@ -680,7 +680,7 @@ final class AuthorStylesheetProjector
         $imagePlacement = $this->imageLeafPlacementProjection($prelude, $body, $declarations, $imagePrelude, $context);
         $body = $imagePlacement['body'];
         if ( '' !== $imagePlacement['rules'] ) {
-            $declarations = array_filter($declarations, static fn (string $property): bool => ! NativeImageLeafPresentation::isPlacementProperty($property), ARRAY_FILTER_USE_KEY);
+            $declarations = array_diff_key($declarations, $imagePlacement['owned']);
             // Placement has already been emitted on the image leaf, with the
             // synthetic figure excluded. Do not replay fixed margins on the
             // wrapper as well. Horizontal auto margins still center a sized
@@ -776,7 +776,7 @@ final class AuthorStylesheetProjector
         foreach ( $margins as $property => $value ) {
             $marginPrelude = $this->marginSelectorPrelude($prelude, $context);
             // The SVG image leaf owns its margins, auto centering included.
-            if ( isset($svgLeaf['owned'][$property]) || ('' !== $imagePlacement['rules'] && 1 !== preg_match('/\bauto\b/i', $value)) ) {
+            if ( isset($svgLeaf['owned'][$property]) || (isset($imagePlacement['owned'][$property]) && 1 !== preg_match('/\bauto\b/i', $value)) ) {
                 // The leaf placement projection already spaces the image.
                 // Keep non-auto margins off its synthetic wrapper; real source
                 // boxes retain them. Auto margins can still center a wrapper
@@ -2391,15 +2391,21 @@ final class AuthorStylesheetProjector
      * The synthetic native figure may have zero height and a different origin;
      * carry placement to the recorded image leaf instead of that new wrapper.
      * Other source subjects (including authored figures) keep their own rules.
+     * Margins follow the leaf only while it is the sized box inside a
+     * full-width figure: a figure that carries the source width is the box
+     * being placed, so it keeps them.
      *
      * @param array<string, string> $declarations
-     * @return array{body: string, rules: string}
+     * @return array{body: string, rules: string, owned: array<string, string>}
      */
     private function imageLeafPlacementProjection(string $prelude, string $body, array $declarations, string $imagePrelude, AuthorStylesheetProjectionContext $context): array
     {
         $placement = array_filter($declarations, NativeImageLeafPresentation::isPlacementProperty(...), ARRAY_FILTER_USE_KEY);
+        if ( '' !== $imagePrelude && array() !== $placement && $this->figureCarriesImageWidth($prelude, $context) ) {
+            $placement = array_filter($placement, static fn (string $property): bool => 'margin' !== $property && ! str_starts_with($property, 'margin-'), ARRAY_FILTER_USE_KEY);
+        }
         if ( '' === $imagePrelude || array() === $placement ) {
-            return array( 'body' => $body, 'rules' => '' );
+            return array( 'body' => $body, 'rules' => '', 'owned' => array() );
         }
         $retained = array();
         foreach ( CssValueSplitter::splitTopLevel($body, array(';')) as $declaration ) {
@@ -2443,7 +2449,57 @@ final class AuthorStylesheetProjector
         return array(
             'body' => implode(';', $retained),
             'rules' => $originalRules . implode(',', $leaves) . '{' . $placed . '}',
+            'owned' => $placement,
         );
+    }
+
+    /**
+     * Whether every source image this rule reaches sits in a synthetic figure
+     * that carries its width: the rule's image arms all moved onto the figure,
+     * and an unconditional author rule that moved there too gives it a
+     * definite width. The leaf then fills that figure, so auto margins on it
+     * center nothing and fixed ones land inside the figure's box. Flex and
+     * grid items (a `display:contents` figure) and inline-level images (a
+     * line-transparent figure) keep their margins on the leaf.
+     */
+    private function figureCarriesImageWidth(string $prelude, AuthorStylesheetProjectionContext $context): bool
+    {
+        $images = array();
+        foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+            $parsed = $context->sourceStyles->parsedSelector($selector);
+            if ( ! $parsed['supported'] ) {
+                continue;
+            }
+            $matched = array_filter($this->selectors->matchingSourceElements($selector, $parsed, $context), static fn (DOMElement $element): bool => 'img' === strtolower($element->tagName));
+            if ( array() !== $matched && $this->subjectStaysOnImage($selector, $context) ) {
+                return false;
+            }
+            array_push($images, ...array_values($matched));
+        }
+        if ( array() === $images ) {
+            return false;
+        }
+        foreach ( $images as $image ) {
+            $own = $this->styleResolver->authorViewport->reference($image, array( 'display', 'float' ));
+            $floated = ! in_array(CssValueInspector::comparable($own['float'] ?? ''), array( '', 'none' ), true);
+            if ( ( ! $floated && in_array(CssValueInspector::comparable($own['display'] ?? ''), array( '', 'inline', 'inline-block' ), true) )
+                || $this->styleResolver->imageBox()->imageIsFlexOrGridItem($image) ) {
+                return false;
+            }
+            $sized = false;
+            foreach ( $context->sourceStyles->matchingRules($image, 'static') as $rule ) {
+                $width = CssValueInspector::declared($rule['declarations'] ?? array(), 'width');
+                if ( ! in_array($width, array( '', 'auto' ), true) && ! $this->subjectStaysOnImage((string) ($rule['selector'] ?? ''), $context) ) {
+                    $sized = true;
+                    break;
+                }
+            }
+            if ( ! $sized ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function rewriteSelectorPrelude(string $prelude, AuthorStylesheetProjectionContext $context, bool $controlWrapper = false, bool $subjectArms = false, bool $semanticSubjectArms = false): string
