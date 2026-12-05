@@ -1180,6 +1180,14 @@
         "class": "integrity",
         "count": 1
       },
+      "InvalidArgumentException('Form presentation control proxy has no hidden control.')": {
+        "class": "integrity",
+        "count": 1
+      },
+      "InvalidArgumentException('Form presentation control proxy glyph is invalid.')": {
+        "class": "integrity",
+        "count": 1
+      },
       "InvalidArgumentException('Form control row has no layout evidence.')": {
         "class": "integrity",
         "count": 1

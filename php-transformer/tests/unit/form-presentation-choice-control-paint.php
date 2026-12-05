@@ -97,6 +97,114 @@ try {
     $assert(true, 'a label paint fact is rejected');
 }
 
+// #7899: a hidden choice input whose next sibling draws the visible box (a
+// styled consent checkbox) reports that visual proxy's box and its checked
+// paint, so a provider can draw its own native input as the source box.
+$check = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m5 12 4 4L19 6"></path></svg>';
+$proxyConsent = '<label class="review-consent"><input type="checkbox" name="consent" required><span>' . $check . '</span>I agree</label>';
+$proxyCss = ':root{--gold-light:#d1b879}.review-consent{display:flex;gap:9px;padding:12px}.review-consent input{opacity:0;position:absolute}'
+    . '.review-consent>span{border:1px solid #ffffff40;flex:none;place-items:center;width:17px;height:17px;display:grid;color:#0000!important;margin:0!important}'
+    . '.review-consent input:checked+span{background:var(--gold-light);border-color:var(--gold-light);color:#121210!important}';
+// Each case: fields, CSS, expected proxy styles (null: no proxy), expected checked patch (null: no variant).
+$proxyCases = array(
+    'opacity-hidden checkbox draws its sibling box' => array( $proxyConsent, $proxyCss, array( 'border' => '1px solid #ffffff40', 'color' => '#0000', 'flex' => 'none', 'height' => '17px', 'margin' => '0', 'width' => '17px' ), array( 'background' => '#d1b879', 'border_color' => '#d1b879', 'color' => '#121210' ) ),
+    'general sibling checked rule' => array( $proxyConsent, '.review-consent input{clip-path:inset(50%)}.review-consent span{width:1rem;height:1rem;border-radius:3px}.review-consent input:checked~span{background:#000}', array( 'border_radius' => '3px', 'height' => '1rem', 'width' => '1rem' ), array( 'background' => '#000' ) ),
+    'a weaker checked rule loses to the base' => array( $proxyConsent, '.review-consent input{opacity:0}.review-consent>span{width:17px;height:17px;background:#fff!important}input:checked+span{background:#000}', array( 'background' => '#fff', 'height' => '17px', 'width' => '17px' ), null ),
+    'a visible input keeps its own paint' => array( $proxyConsent, '.review-consent>span{width:17px;height:17px}.review-consent input:checked+span{background:#000}', null, null ),
+    'a sibling without a box is not a proxy' => array( $proxyConsent, '.review-consent input{opacity:0}.review-consent>span{color:red}', null, null ),
+    'a sibling with text is not a proxy' => array( '<label class="review-consent"><input type="checkbox" name="consent" required><span>I agree</span></label>', '.review-consent input{opacity:0}.review-consent>span{width:17px;height:17px}', null, null ),
+);
+foreach ( $proxyCases as $name => [ $fields, $css, $expected, $checked ] ) {
+    $presentation = $graph($fields, $css);
+    $row = array_column($presentation['controls'] ?? array(), null, 'index')[0] ?? array();
+    $proxy = $row['control_proxy'] ?? null;
+    $variants = array_values(array_filter($presentation['variants'] ?? array(), static fn (array $variant): bool => 'control_proxy' === $variant['role']));
+    $assert($expected === ( null === $proxy ? null : $proxy['styles'] ), $name . ': proxy box', json_encode($proxy));
+    $assert(( null === $checked ? array() : array( array( 'kind' => 'state', 'state' => 'checked' ) ) ) === array_column($variants, 'condition'), $name . ': one checked state variant', json_encode($variants));
+    if ( null !== $checked ) {
+        $assert($checked === ( $variants[0]['style_patch'] ?? null ), $name . ': checked paint', json_encode($variants));
+        $assert(str_contains($variants[0]['provenance'][0]['selector'] ?? '', ':checked'), $name . ': checked provenance names its rule', json_encode($variants[0]['provenance'] ?? null));
+    }
+    if ( null !== $proxy ) {
+        // The input's own hidden paint stays reported beside its proxy.
+        $assert(isset($row['control']['styles']) && array() !== array_intersect_key($row['control']['styles'], array_flip(array( 'opacity', 'clip_path' ))), $name . ': input keeps its own paint facts', json_encode($row['control'] ?? null));
+        $assert('generic/computed-form-presentation/v1' !== $presentation['schema'], $name . ': proxy graphs use the v2 envelope');
+    }
+    try {
+        FormPresentationGraphBuilder::assertValid($presentation);
+        $assert(true, $name . ': graph is valid');
+    } catch (InvalidArgumentException $error) {
+        $assert(false, $name . ': graph is valid', $error->getMessage());
+    }
+}
+
+// A checked state belongs to a proxy alone; a label claiming one is invalid.
+$presentation = $graph($proxyConsent, $proxyCss);
+foreach ( array( 'label' => 'a label checked state is rejected', 'control_proxy' => 'a media-free proxy keeps its checked state valid' ) as $role => $message ) {
+    $tampered = $presentation;
+    foreach ( $tampered['variants'] as &$variant ) {
+        if ( 'control_proxy' === $variant['role'] ) $variant['role'] = $role;
+    }
+    unset($variant);
+    try {
+        FormPresentationGraphBuilder::assertValid($tampered);
+        $assert('control_proxy' === $role, $message);
+    } catch (InvalidArgumentException $expected) {
+        $assert('label' === $role, $message, $expected->getMessage());
+    }
+}
+
+// The proxy's checkmark is reported as its glyph: sanitized standalone
+// markup (currentColor kept, each state's colour beside it), its size, and
+// whether it shows at rest and while checked.
+$glyphMarkup = '<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m5 12 4 4L19 6"></path></svg>';
+$hiddenSvgCss = '.c input{opacity:0}.c>span{width:17px;height:17px;color:#000}.c span svg{opacity:0;width:12px;height:12px}.c input:checked+span svg{opacity:1}';
+$glyphConsent = static fn (string $glyph): string => '<label class="c"><input type="checkbox" name="consent" required><span>' . $glyph . '</span>I agree</label>';
+// Each case: fields, CSS, expected glyph (null: none).
+$glyphCases = array(
+    'transparent resting colour hides the checkmark until checked' => array( $proxyConsent, $proxyCss, array( 'markup' => $glyphMarkup, 'width' => '14px', 'height' => '14px', 'rest' => array( 'visible' => false, 'color' => '#0000' ), 'checked' => array( 'visible' => true, 'color' => '#121210' ) ) ),
+    'a checked descendant rule shows a hidden svg' => array( $glyphConsent($check), $hiddenSvgCss, array( 'markup' => $glyphMarkup, 'width' => '12px', 'height' => '12px', 'rest' => array( 'visible' => false, 'color' => '#000' ), 'checked' => array( 'visible' => true, 'color' => '#000' ) ) ),
+    'a glyph shown at rest stays visible in both states' => array( $glyphConsent($check), '.c input{opacity:0}.c>span{width:17px;height:17px;color:#333}.c input:checked+span{color:#fff}', array( 'markup' => $glyphMarkup, 'width' => '14px', 'height' => '14px', 'rest' => array( 'visible' => true, 'color' => '#333' ), 'checked' => array( 'visible' => true, 'color' => '#fff' ) ) ),
+    'an inherited glyph colour is unknown' => array( $glyphConsent($check), '.c input{opacity:0}.c>span{width:17px;height:17px}', null ),
+    'a glyph never shown is not reported' => array( $glyphConsent($check), '.c input{opacity:0}.c>span{width:17px;height:17px;color:transparent}', null ),
+    'a proxy with text beside its svg draws no glyph' => array( $glyphConsent($check . '<b></b>'), '.c input{opacity:0}.c>span{width:17px;height:17px;color:#000}', null ),
+);
+foreach ( $glyphCases as $name => [ $fields, $css, $expected ] ) {
+    $presentation = $graph($fields, $css);
+    $row = array_column($presentation['controls'] ?? array(), null, 'index')[0] ?? array();
+    $assert(isset($row['control_proxy']['styles']), $name . ': proxy reported', json_encode($row));
+    $assert($expected === ( $row['control_proxy']['glyph'] ?? null ), $name . ': glyph', json_encode($row['control_proxy']['glyph'] ?? null));
+    try {
+        FormPresentationGraphBuilder::assertValid($presentation);
+        $assert(true, $name . ': graph is valid');
+    } catch (InvalidArgumentException $error) {
+        $assert(false, $name . ': graph is valid', $error->getMessage());
+    }
+}
+
+// A glyph is passive standalone SVG with a size and a visible state.
+$presentation = $graph($proxyConsent, $proxyCss);
+$tampers = array(
+    'script markup' => static fn (array $glyph): array => array( 'markup' => '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><path d="M0 0"/></svg>' ) + $glyph,
+    'markup without a namespace' => static fn (array $glyph): array => array( 'markup' => '<svg viewBox="0 0 24 24" stroke="currentColor"><path d="M0 0"></path></svg>' ) + $glyph,
+    'an unsized glyph' => static fn (array $glyph): array => array( 'width' => 'auto' ) + $glyph,
+    'a never-visible glyph' => static fn (array $glyph): array => array( 'checked' => array( 'visible' => false, 'color' => '#121210' ) ) + $glyph,
+    'a currentColor glyph without its colour' => static fn (array $glyph): array => array( 'checked' => array( 'visible' => true ) ) + $glyph,
+);
+foreach ( $tampers as $name => $tamper ) {
+    $tampered = $presentation;
+    foreach ( $tampered['controls'] as &$row ) {
+        if ( isset($row['control_proxy']['glyph']) ) $row['control_proxy']['glyph'] = $tamper($row['control_proxy']['glyph']);
+    }
+    unset($row);
+    try {
+        FormPresentationGraphBuilder::assertValid($tampered);
+        $assert(false, 'a glyph with ' . $name . ' is rejected');
+    } catch (InvalidArgumentException $expected) {
+        $assert(str_contains($expected->getMessage(), 'glyph'), 'a glyph with ' . $name . ' is rejected', $expected->getMessage());
+    }
+}
+
 if ( 0 < $failures ) {
     fwrite(STDERR, "form presentation choice control paint FAILED: {$passes} passed, {$failures} failed\n");
     exit(1);
