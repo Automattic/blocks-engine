@@ -54,10 +54,8 @@ final class GeneratedBlockStyleProjector
                 }
             }
         }
-        // Descendant selectors paint native text blocks too, even when they
-        // have no author class. Carry their static winning paint into block
-        // support before site-plan preset binding; class-list observations
-        // cannot identify these elements. Leave variants in the stylesheet.
+        // Carry static contextual text paint into block support before
+        // site-plan preset binding. Leave variants in the stylesheet.
         $attrs = $this->withContextTextPaint($name, $attrs, $sourceElement);
         $normalized = $this->runtime->normalizeBlockSupportAttributes($name, $attrs);
         $fallback = $normalized['fallbackStyle'];
@@ -183,31 +181,38 @@ final class GeneratedBlockStyleProjector
      */
     private function withContextTextPaint(string $name, array $attrs, DOMElement $sourceElement): array
     {
-        // A paragraph or a heading. A heading's font already follows its
-        // Global Styles heading element, so only its colour moves: a
-        // contextual colour (`.card h3`) otherwise stays in the projected
-        // rule, where the heading element's colour cannot reach it. An
-        // element lowered to an inline RichText mark inside the paragraph
-        // keeps its paint on that mark, so the paragraph around it must not
-        // repeat it.
+        // A group can be the source's own colour boundary when it binds a
+        // theme token: its paragraphs inherit from it, not from a surrounding
+        // block. Put that token's colour on the group rather than duplicating
+        // it on every descendant. Keep group typography in the stylesheet.
+        // A RichText mark already owns its paint; do not duplicate it on the
+        // generated paragraph around it.
         $marker = SourceDom::attr($sourceElement, 'data-blocks-engine-richtext-marker');
-        $heading = 'core/heading' === $name;
-        if ( ( 'core/paragraph' !== $name && ! $heading )
+        $group = 'core/group' === $name;
+        $paragraph = 'core/paragraph' === $name;
+        if ( ( ! $paragraph && 'core/heading' !== $name && ! $group )
             || ( '' !== $marker && str_contains((string) ( $attrs['content'] ?? '' ), '--blocks-engine-richtext-marker:' . $marker) ) ) {
             return $attrs;
         }
-        // Only a classless element: one with an author class is identified by
-        // class-list observations, so site-plan preset binding owns its paint
-        // through that class, even when a contextual selector names it
-        // (`.card .card-title`). Handing it off here as well would bind a
-        // second, literal copy of paint the class already carries.
-        if ( $this->hasAuthorClass($sourceElement) ) {
+        // Keep the existing class-list binding for classed text leaves.
+        // A group can carry a component class without a class recipe for its
+        // colour. In that case the contextual winner belongs to this instance.
+        if ( ! $group && $this->hasAuthorClass($sourceElement) ) {
             return $attrs;
         }
-        // Check the resting declarations before any variant lookup, so a
-        // paragraph no rule paints costs no further selector matching.
-        $resting = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($sourceElement));
-        if ( ! isset($resting['color']) && ! isset($resting['font-family']) ) {
+        // A text wrapper is an intermediate paint owner, not a layout group.
+        // Don't pin inherited color on a page section or a mixed-content card.
+        if ( $group && ! $this->wrapsParagraphText($sourceElement) ) {
+            return $attrs;
+        }
+        $presentation = $this->styleResolver->specificityResolvedPresentationStyle($sourceElement);
+        $resting = SourceDeclarations::parse($presentation);
+        // A contextual typography recipe can bind the wrapper's font and
+        // color together. Promote only its color, leaving both ordinary
+        // layout palettes and the recipe's responsive typography in CSS.
+        if ( ( $group && ( ! str_contains($resting['color'] ?? '', 'var(')
+                || ! str_contains(SourceDeclarations::verbatim($presentation)['font'] ?? '', 'var(') ) )
+            || ( ! isset($resting['color']) && ( ! $paragraph || ! isset($resting['font-family']) ) ) ) {
             return $attrs;
         }
         // Only a context selector's paint: a class recipe is the site plan's.
@@ -217,7 +222,7 @@ final class GeneratedBlockStyleProjector
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'color') ) {
             $wanted['color'] = array( 'color' );
         }
-        if ( ! $heading && isset($resting['font-family']) && '!context' === ( $origins['font-family'] ?? null ) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
+        if ( $paragraph && isset($resting['font-family']) && '!context' === ( $origins['font-family'] ?? null ) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font')
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font-family')
             && ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font') ) {
@@ -227,16 +232,21 @@ final class GeneratedBlockStyleProjector
             return $attrs;
         }
         $declarations = $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($sourceElement, $resting);
+        $relativeValues = array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer', 'currentcolor' );
         foreach ( $wanted as $property => $spellings ) {
             $value = (string) ( $declarations[$property] ?? '' );
             if ( '' === $value || CssValueInspector::isImportant($value)
-                || in_array(strtolower(trim($value)), array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer', 'currentcolor' ), true)
-                || $this->styleResolver->conditionalStyle()->readsConditionalCustomProperty($sourceElement, $spellings) ) {
+                || in_array(strtolower(trim($value)), $relativeValues, true)
+                || ( $group
+                    ? $this->styleResolver->conditionalStyle()->valueReadsDynamicCustomProperty($sourceElement, $value)
+                    : $this->styleResolver->conditionalStyle()->readsConditionalCustomProperty($sourceElement, $spellings) ) ) {
                 continue;
             }
             $resolved = $this->styleResolver->customProperties->resolve($value, $sourceElement);
-            // An undefined author custom property has no static value to own.
-            if ( 1 === preg_match('/var\(\s*--(?!wp--preset--)/i', $resolved) ) {
+            // An unresolved variable or an alias for an inherited/reset value
+            // is not an explicit colour boundary.
+            if ( 1 === preg_match('/var\(\s*--(?!wp--preset--)/i', $resolved)
+                || ( $group && in_array(strtolower(trim($resolved)), $relativeValues, true) ) ) {
                 continue;
             }
             $mapped = $this->styleResolver->styleAttributeMapper()->map(
@@ -250,6 +260,15 @@ final class GeneratedBlockStyleProjector
             }
         }
         return $attrs;
+    }
+
+    /** Whether the group directly wraps paragraph content, rather than layout or controls. */
+    private function wrapsParagraphText(DOMElement $sourceElement): bool
+    {
+        $tags = SourceDom::directChildTags($sourceElement);
+        return in_array('p', $tags, true)
+            && array() === array_diff($tags, array('p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol'))
+            && ! SourceDom::hasDirectText($sourceElement);
     }
 
     /** Whether the source element carries a class its author wrote, as opposed to an engine marker. */

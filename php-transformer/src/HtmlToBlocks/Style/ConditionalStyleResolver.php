@@ -700,11 +700,36 @@ final class ConditionalStyleResolver implements ConditionalPresentation
                 foreach ( $rule['customPropertyReferences'] ?? array() as $name ) $readers[(string) $name] = true;
             }
         }
+        return $this->hasCustomPropertyOverride($element, $readers);
+    }
+
+    /** Check the winning value's variable dependencies for conditional or interaction-state overrides. */
+    public function valueReadsDynamicCustomProperty(DOMElement $element, string $value): bool
+    {
+        if ( ! str_contains($value, 'var(') ) return false;
+        $definitions = $this->cascade->customProperties($element, true);
+        $readers = array();
+        CssVariableExpander::expand($value, static function (string $name) use ($definitions, &$readers): ?string {
+            $readers[$name] = true;
+            return $definitions[$name] ?? null;
+        });
+        return $this->hasCustomPropertyOverride($element, $readers, true);
+    }
+
+    /** @param array<string, true> $readers */
+    private function hasCustomPropertyOverride(DOMElement $element, array $readers, bool $includeStates = false): bool
+    {
         if ( array() === $readers ) return false;
         for ( $current = $element; $current instanceof DOMElement; $current = $current->parentNode instanceof DOMElement ? $current->parentNode : null ) {
             foreach ( $this->session->sourceStyleResolutionState()->matchingRules($current, 'conditional') as $rule ) {
                 foreach ( array_keys(($rule['declarations'] ?? array()) + ($rule['cascadedDeclarations'] ?? array())) as $property ) {
                     if ( isset($readers[(string) $property]) ) return true;
+                }
+            }
+            if ( $includeStates ) {
+                foreach ( $this->session->sourceStyleResolutionState()->matchingRules($current, 'reveal-state') as $match ) {
+                    $rule = $match['rule'];
+                    if ( '' !== ($rule['state'] ?? '') && array_intersect_key($readers, $rule['declarations'] ?? array()) !== array() ) return true;
                 }
             }
         }
