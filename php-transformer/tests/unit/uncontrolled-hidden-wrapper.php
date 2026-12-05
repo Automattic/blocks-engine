@@ -52,4 +52,17 @@ foreach (array(
         $assert(str_contains(json_encode($variation), 'display:flex'), 'Author display override remains visible');
     }
 }
+// A script-toggled wrapper (#7884): an id and several children keep the
+// wrapper, and Core carries its hidden state in runtime metadata, so it
+// stays a Group rather than a generated layout shell.
+foreach (array(
+    'id' => '<!doctype html><html><head></head><body><main><section><p>Share</p><div hidden id="manual"><p>Copy the address below.</p></div></section></main></body></html>',
+    'several children' => '<main><section><p>Share</p><div hidden id="manual"><p>Copy the address</p><p>below.</p></div></section></main>',
+) as $name => $html) {
+    $saved = (new HtmlTransformer())->transform($html)->toArray()['serialized_blocks'];
+    $assert(!str_contains($saved, 'layout-shell'), $name . ': a hidden wrapper is not a generated layout shell');
+    $group = $runtime->parseBlocks($saved)[0]['innerBlocks'][1] ?? array();
+    $assert('core/group' === ($group['blockName'] ?? null) && 'manual' === ($group['attrs']['anchor'] ?? null) && array('hidden' => '') === ($group['attrs']['metadata']['blocksEngineRuntimeAttributes'] ?? null), $name . ': the hidden wrapper is a Group keeping its id and hidden runtime attribute');
+    $assert('pass' === (new BlockValidityValidator())->validateBlocks($runtime->parseBlocks($saved))['status'], $name . ': valid blocks');
+}
 echo "Uncontrolled hidden wrapper passed.\n";

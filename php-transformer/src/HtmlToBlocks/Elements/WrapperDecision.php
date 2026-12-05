@@ -1055,9 +1055,13 @@ final class WrapperDecision
      * Does the wrapper hold state a script observes (so it stays its own
      * layout shell)? Formerly the body of
      * {@see EmptyVisualRetentionPolicy::preservesScriptStateWrapper()}. The
-     * attribute guards run per attribute, in source attribute order.
+     * attribute guards run per attribute, in source attribute order. With
+     * `$coreCarriesHidden`, the question is whether the state needs a layout
+     * shell: a Core block keeps a native `hidden` in its runtime attribute
+     * metadata and its `id` and `class` as attributes, so a wrapper carrying
+     * nothing else does not.
      */
-    public static function scriptState(EmptyVisualRetentionPolicy $signals, DOMElement $element): WrapperDisposition
+    public static function scriptState(EmptyVisualRetentionPolicy $signals, DOMElement $element, bool $coreCarriesHidden = false): WrapperDisposition
     {
         $preserve = self::firstMatch(array(
             array(self::STAGE_IDENTITY, 'capture_device_visibility_carrier', fn (): bool => SourceDom::isCaptureDeviceVisibilityCarrier($element)),
@@ -1071,10 +1075,12 @@ final class WrapperDecision
         if (null !== $fold) {
             return $fold;
         }
+        $coreCarried = $coreCarriesHidden
+            && array() === array_diff(array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes ?? array(), false)), array( 'hidden', 'id', 'class' ));
         foreach ( $element->attributes ?? array() as $attribute ) {
             $name = strtolower($attribute->nodeName);
             $preserve = self::firstMatch(array(
-                array(self::STAGE_IDENTITY, 'boolean_state_attribute', fn (): bool => LayoutShellBlockGenerator::isBooleanAttribute($name)),
+                array(self::STAGE_IDENTITY, 'boolean_state_attribute', fn (): bool => LayoutShellBlockGenerator::isBooleanAttribute($name) && ! ( $coreCarried && 'hidden' === $name )),
                 array(self::STAGE_IDENTITY, 'runtime_target_state_attribute', fn (): bool => $signals->isRuntimeDomTarget($element) && ( str_starts_with($name, 'data-') || str_starts_with($name, 'aria-') || 'role' === $name )),
             ), WrapperDisposition::preserve(...));
             if (null !== $preserve) {

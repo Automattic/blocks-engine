@@ -363,6 +363,12 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
         return $this->scriptStateDisposition($element)->isPreserve();
     }
 
+    /** Whether a wrapper's script-observed state needs a layout shell rather than a Core block, which carries `hidden` itself. */
+    public function scriptStateNeedsLayoutShell(DOMElement $element): bool
+    {
+        return WrapperDecision::scriptState($this, $element, true)->isPreserve();
+    }
+
     /** Whether, and why, a wrapper holds script-observed state: {@see WrapperDecision::scriptState()} (#7471). */
     public function scriptStateDisposition(DOMElement $element): WrapperDisposition
     {
