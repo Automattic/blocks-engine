@@ -635,7 +635,7 @@ $assert($armSizes[30] < 1.4 * $armSizes[2], 'mixed-arm site-wide bytes stay roug
 // still need positive scope when absent from the virtual base projection.
 $richOne = 'blocks-engine-richtext-dddddddddddd-0';
 $richTwo = 'blocks-engine-richtext-eeeeeeeeeeee-0';
-$richList = static fn (string $marker): string => ':where(mark[style*="--blocks-engine-richtext-marker:' . $marker . ';"],mark[style$="--blocks-engine-richtext-marker:' . $marker . '"],span[data-blocks-engine-richtext-marker="' . $marker . '"])';
+$richList = static fn (string $marker): string => ':where(mark[style*="--blocks-engine-richtext-marker:' . $marker . ';"],mark[style$="--blocks-engine-richtext-marker:' . $marker . '"],[data-blocks-engine-richtext-marker="' . $marker . '"])';
 $richPages = array('one' => array($richList($richOne) . '{color:red}'), 'two' => array($richList($richTwo) . '{color:red}'));
 $richMarkup = array('one' => '<mark style="--blocks-engine-richtext-marker:' . $richOne . ';">One</mark>', 'two' => '<span data-blocks-engine-richtext-marker="' . $richTwo . '">Two</span>');
 $privateRich = $transformer->scopeRouteVariants($richPages['one'], $richPages, array(), null, $richMarkup);
