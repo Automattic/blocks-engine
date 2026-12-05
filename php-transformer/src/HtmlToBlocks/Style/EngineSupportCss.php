@@ -172,13 +172,8 @@ final class EngineSupportCss
                 // Gutenberg selects the block root, not its img. A transparent
                 // root has no hit-test box and cannot expose the image toolbar.
                 . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS . '.wp-block-image{display:block}';
-            // With no figure box there is nothing for the image to fit, so the
-            // `max-width:100%` that core and the base support rule put on
-            // a core/image <img> is not the source's: its percentage zeroes the
-            // replaced element's min-content contribution and lets the flex
-            // item shrink below its own width. Do not reset an authored
-            // max-width: a projected type selector cannot outrank this rule.
-            $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS . ':not(.' . SourceBlockAttributeProjector::AUTHOR_MAX_WIDTH_IMAGE_CLASS . ')).wp-block-image>img{max-width:none}';
+            // The image's `max-width:none` competes with core's unlayered
+            // image cap, so it is a core default reset (see coreDefaultResetCss()).
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS) ) {
             // The source image fills both axes of its parent. Its core/image
@@ -629,6 +624,17 @@ final class EngineSupportCss
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS) ) {
             $parts[] = '.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . '{margin:0}';
+        }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS) ) {
+            // A transparent flex figure leaves the image nothing to fit, so the
+            // `max-width:100%` that core and the base support rule put on a
+            // core/image <img> is not the source's: its percentage zeroes the
+            // replaced element's min-content contribution and lets the flex
+            // item shrink below its own width. Do not reset an authored
+            // max-width: a projected type selector cannot outrank this rule.
+            // Core's cap is unlayered, so with author layers this reset needs
+            // the unlayered bridge too; a layered copy alone always loses.
+            $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS . ':not(.' . SourceBlockAttributeProjector::AUTHOR_MAX_WIDTH_IMAGE_CLASS . ')).wp-block-image>img{max-width:none}';
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_FILL_VIDEO_FIGURE_CLASS) ) {
             $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_VIDEO_FIGURE_CLASS . '){margin:0}';
