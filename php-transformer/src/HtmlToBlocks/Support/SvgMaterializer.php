@@ -536,7 +536,16 @@ final class SvgMaterializer implements SvgElementMaterializer
                 || null !== $this->svgPercentageWidth(trim((string) ($presentation['width'] ?? '')))
             );
             $figureWidthRule = $figureFillsContainer ? '{width:100%}' : '';
+            // A block-display flex or grid item image (`svg{display:block}`)
+            // loses the support rule's resting `max-width:none` the same way
+            // a standalone one does. The SVG's own max-width is read only from
+            // rules matching the source <svg>; the restatement follows the
+            // image rule so it outranks it, and its conditioned values follow.
+            $maxWidthImageRules = $isFlexOrGridItem && ! $richTextImage && ! $fillsContainingBlockWidth
+                ? $this->conditionedMaxWidthImageRules($element, $presentation)
+                : array();
             $geometryClass = $this->session->layoutGeometryState()->allocateCarrier($this->styleResolver->geometryStructuralPath($element) . "\n" . $rule . $figureWidthRule . implode("\n", $conditionedBox) . implode("\n", $conditionedItemDisplay)
+                . (array() === $maxWidthImageRules ? '' : "\nmax-width:" . implode("\n", $maxWidthImageRules))
                 . (array() === $conditionedFills ? '' : "\nfill:" . implode("\n", array_map(static fn (array $conditions): string => implode('{', $conditions), $conditionedFills))));
             // The image rule must outrank the generic author image bridge
             // (`:where(figure):not(<type>).wp-block-image > img{display:block}`),
@@ -548,7 +557,7 @@ final class SvgMaterializer implements SvgElementMaterializer
                 . ($richTextImage
                     ? '.' . $geometryClass . $rule
                     : '.wp-block-image.' . $geometryClass . '>img,.wp-block-image.' . $geometryClass . '>a' . $rule);
-            foreach ( array_merge($conditionedItemDisplay, $conditionedBox) as $conditionedRule ) {
+            foreach ( array_merge($conditionedItemDisplay, $conditionedBox, $maxWidthImageRules) as $conditionedRule ) {
                 $geometryCss .= str_replace('.{carrier}', '.' . $geometryClass, $conditionedRule);
             }
             foreach ( $conditionedFills as $conditions ) {
