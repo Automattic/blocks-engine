@@ -88,7 +88,9 @@ final class ShellRuntimeBindings
      * the part; the other pages' copies are dropped, and the kept entity lists
      * every source fallback its one replacement stands for in
      * `replaced_fallback_identities`. An entity is compared
-     * without its binding, source, identities and document marker seeds.
+     * without its binding, source, identities and document marker seeds; the
+     * kept entity may also carry selector attribute markers another page's
+     * copy lacks (EntityEquivalence::coveredBy()).
      *
      * @param array<int,array<string,mixed>> $declarations
      * @param array<int,array<string,mixed>> $pages
@@ -105,16 +107,20 @@ final class ShellRuntimeBindings
         // its positioned descendant bindings can move together with that bundle.
         if (null === $canonical || !isset($shellBindings[$canonical]) || !empty($first['nested_shell']) && empty($first['device_document_bundle']) && array() !== ($first['additional_ranges'] ?? array())) return null;
         $partMarkup = (string) ($first['template_part_markup'] ?? '');
-        $keys = null;
+        // The canonical page's entities are the ones kept, so each other page's
+        // entity must be equivalent to, or covered by, the canonical one.
+        $entityAt = static fn (array $ref): array => $declarations[$ref['declaration']]['payload']['entities'][$ref['entity']];
+        $typeAt = static fn (array $ref): string => (string) ($declarations[$ref['declaration']]['type'] ?? '');
+        $canonicalRefs = array_values($shellBindings[$canonical]);
         foreach ($indexes as $index) {
-            $pageKeys = array();
-            foreach ($shellBindings[$index] ?? array() as $ref) {
-                $key = EntityEquivalence::key($declarations[$ref['declaration']]['payload']['entities'][$ref['entity']], (string) ($declarations[$ref['declaration']]['type'] ?? ''));
-                if (null === $key) return null;
-                $pageKeys[] = $key;
+            $refs = array_values($shellBindings[$index] ?? array());
+            if (count($refs) !== count($canonicalRefs)) return null;
+            foreach ($refs as $position => $ref) {
+                $kept = $canonicalRefs[$position];
+                $key = EntityEquivalence::key($entityAt($ref), $typeAt($ref));
+                if (null === $key || $typeAt($ref) !== $typeAt($kept)) return null;
+                if ($key !== EntityEquivalence::key($entityAt($kept), $typeAt($kept)) && !EntityEquivalence::coveredBy($entityAt($ref), $entityAt($kept), $typeAt($ref))) return null;
             }
-            if (null !== $keys && $keys !== $pageKeys) return null;
-            $keys = $pageKeys;
         }
         $keep = array();
         $partRanges = (new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($partMarkup))->ranges();

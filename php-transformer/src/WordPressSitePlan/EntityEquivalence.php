@@ -26,6 +26,50 @@ final class EntityEquivalence
     }
 
     /**
+     * Whether `$entity` binds the same entity as `$canonical` once the canonical
+     * copy drops the selector attribute markers `$entity` does not carry.
+     *
+     * An attribute marker named for a selector is the same class on every
+     * document, and it does nothing unless an emitted rule names it. A route
+     * that loads one more stylesheet than the others (a lazily linked sheet,
+     * for example) marks the same chrome with that sheet's selectors as well.
+     * Its copy covers every other route's copy: keeping it adds classes the
+     * other routes' rules never name, and loses none they do. The reverse
+     * (an entity carrying a marker the canonical lacks) is not covered.
+     *
+     * @param array<string,mixed> $entity
+     * @param array<string,mixed> $canonical
+     */
+    public static function coveredBy(array $entity, array $canonical, string $type = ''): bool
+    {
+        $key = self::key($entity, $type);
+        if (null === $key) return false;
+        $carried = array();
+        array_walk_recursive($entity, static function (mixed $value) use (&$carried): void {
+            if (is_string($value)) foreach (preg_split('/\s+/', $value) ?: array() as $token) $carried[$token] = true;
+        });
+        $extra = static fn (string $token): bool => 'attribute' === EngineMarker::markerKind($token) && !isset($carried[$token]);
+        $reduce = static function (array $value) use (&$reduce, $extra): array {
+            $list = array_is_list($value);
+            foreach ($value as $name => $child) {
+                if (is_array($child)) {
+                    $value[$name] = $reduce($child);
+                } elseif (is_string($child) && str_contains($child, 'blocks-engine-attribute-')) {
+                    if ($list && $extra($child)) {
+                        unset($value[$name]);
+                        continue;
+                    }
+                    $tokens = preg_split('/\s+/', trim($child), -1, PREG_SPLIT_NO_EMPTY) ?: array();
+                    $kept = array_values(array_filter($tokens, static fn (string $token): bool => !$extra($token)));
+                    if (count($kept) !== count($tokens)) $value[$name] = implode(' ', $kept);
+                }
+            }
+            return $list ? array_values($value) : $value;
+        };
+        return $key === self::key($reduce($canonical), $type);
+    }
+
+    /**
      * Source locations, cascade order and conversion diagnostics are provenance.
      * A structural selector (`div:nth-of-type(2) > form:nth-of-type(1)`) is a
      * document location too: the same chrome sits behind a different count of
