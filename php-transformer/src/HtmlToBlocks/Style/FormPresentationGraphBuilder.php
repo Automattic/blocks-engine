@@ -1102,11 +1102,11 @@ final class FormPresentationGraphBuilder
         $display = strtolower(trim($slot['display'] ?? ''));
         $centred = 'center' === strtolower(trim($slot['align_items'] ?? '')) || ( str_ends_with($display, 'grid') && 1 === preg_match('/^center\b/i', trim($slot['place_items'] ?? '')) );
         if ( ! in_array($display, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true) || ! $centred ) return null;
-        $px = static fn (?string $value): ?float => null !== $value && 1 === preg_match('/^(\d+(?:\.\d+)?)px$/D', trim($value), $match) ? (float) $match[1] : ( null !== $value && 1 === preg_match('/^0+(?:\.0+)?$/D', trim($value)) ? 0.0 : null );
+        $px = static fn (?string $value): ?float => null === $value ? null : CssLength::toPx($value);
         $height = trim($slot['height'] ?? '');
         if ( 1 === preg_match('/^(\d+(?:\.\d+)?)lh$/D', $height, $match) ) {
             $lineHeight = trim($slot['line_height'] ?? '');
-            $line = 1 === preg_match('/^\d+(?:\.\d+)?$/D', $lineHeight) && null !== ($fontSize = $px($slot['font_size'] ?? null)) ? (float) $lineHeight * $fontSize : $px($lineHeight);
+            $line = 1 === preg_match('/^\d+(?:\.\d+)?$/D', $lineHeight) ? ( null === ($fontSize = $px($slot['font_size'] ?? null)) ? null : (float) $lineHeight * $fontSize ) : $px($lineHeight);
             $slotHeight = null === $line ? null : (float) $match[1] * $line;
         } else {
             $slotHeight = $px($height);
@@ -1115,12 +1115,18 @@ final class FormPresentationGraphBuilder
         if ( null === $slotHeight || null === $boxHeight ) return null;
         if ( 'border-box' !== strtolower(trim($box['box_sizing'] ?? 'content-box')) ) {
             foreach ( array( 'top', 'bottom' ) as $side ) {
-                $width = $box['border_' . $side . '_width'] ?? $box['border_width'] ?? ( 1 === preg_match('/(?:^|\s)(\d+(?:\.\d+)?px|0)(?:\s|$)/', $box['border'] ?? '', $match) ? $match[1] : null );
-                if ( isset($box['border']) && null === $width && 1 !== preg_match('/^(?:none|0)$/i', trim($box['border'])) ) return null;
-                $boxHeight += $px($width) ?? 0.0;
-                foreach ( array( 'padding_' . $side, 'padding' ) as $key ) {
-                    if ( isset($box[$key]) ) { if ( null === ($padding = $px($box[$key])) ) return null; $boxHeight += $padding; break; }
+                $width = $box['border_' . $side . '_width'] ?? $box['border_width'] ?? null;
+                if ( null === $width && isset($box['border']) && 1 !== preg_match('/^(?:none|hidden|0)$/i', trim($box['border'])) ) {
+                    // The shorthand's width, or `medium` when it names none.
+                    $width = 'medium';
+                    foreach ( preg_split('/\s+/', trim($box['border'])) ?: array() as $token ) {
+                        if ( null !== $px($token) ) { $width = $token; break; }
+                    }
                 }
+                $width ??= '0';
+                $widthPx = match ( strtolower(trim($width)) ) { 'thin' => 1.0, 'medium' => 3.0, 'thick' => 5.0, default => $px($width) };
+                if ( null === $widthPx ) return null;
+                $boxHeight += $widthPx;
             }
         }
         $offset = ($slotHeight - $boxHeight) / 2;
