@@ -665,6 +665,29 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         return $declarations;
     }
 
+    /**
+     * Like hasConditionalStyleFamily(), but a print or speech rule
+     * (`@media print{body{color:black}}`) never renders on screen, so it does
+     * not vary the screen value of a root default.
+     */
+    public function hasScreenConditionalStyleFamily(DOMElement $element, string $family): bool
+    {
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'conditional') as $rule ) {
+            foreach ( $rule['conditions'] ?? array() as $condition ) {
+                if ( preg_match('/^@media\s*(.*)$/is', trim((string) $condition), $media) && ! MediaCondition::targetsScreen($media[1]) ) {
+                    continue 2;
+                }
+            }
+            foreach (array_keys($rule['declarations']) as $property) {
+                if ($family === ResponsivePropertyFamily::of($property)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     public function hasConditionalStyleFamily(DOMElement $element, string $family): bool
     {
         foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'conditional') as $rule ) {

@@ -767,7 +767,7 @@ final class DesignUsageCollector
      */
     private function conditionalRootFamily(DOMElement $element, string $family): bool
     {
-        if ($this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, $family)) return true;
+        if ($this->resolver->conditionalStyle()->hasScreenConditionalStyleFamily($element, $family)) return true;
         $properties = match ($family) {
             'background' => array('background', 'background-color'),
             'font-family', 'font-size' => array('font', $family),
