@@ -802,7 +802,9 @@ final class StyleResolver implements ElementPresentationResolver
             }
             $value = CssValueInspector::withoutImportant((string) ($rule['declarations'][$box] ?? ''));
             if (!CssValueInspector::isZeroLength($value)) continue;
-            if (!str_contains($selector, ':where(')) return true;
+            // The device-document gate scopes every rule of a device sheet.
+            // The output still carries it, so it does not scope the reset.
+            if (!str_contains(EngineMarker::withoutDeviceDocumentGate($selector), ':where(')) return true;
 
             // Compare the source winner, not just the presence of a reset. Keep
             // pending var() values in the shared cascade so an unresolved logical

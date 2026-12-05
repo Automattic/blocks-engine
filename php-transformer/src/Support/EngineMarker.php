@@ -63,6 +63,18 @@ final class EngineMarker
         );
     }
 
+    /**
+     * A selector with its zero-specificity device-document gates removed:
+     * `:where([data-blocks-engine-capture-device-document="desktop"]) .a`
+     * and its compact `data-be-d` form both become `.a`. The output document
+     * still carries that gate, so it is no author scope.
+     */
+    public static function withoutDeviceDocumentGate(string $selector): string
+    {
+        $predicate = '\[\s*(?:' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . '|' . preg_quote(self::DEVICE_SCOPE_ATTRIBUTE, '/') . ')\s*=\s*(?:"[^"\r\n]*"|\'[^\'\r\n]*\')\s*\]';
+        return trim((string) preg_replace('/:where\(\s*' . $predicate . '(?:\s*,\s*' . $predicate . ')*\s*\)\s*/i', '', $selector));
+    }
+
     /** Class for a device-only marker controlled by document selection rather than core viewports. */
     public const DEVICE_ONLY_CLASS_PREFIX = 'blocks-engine-device-only-';
     /** Class for a device-hide marker controlled by document selection rather than core viewports. */
