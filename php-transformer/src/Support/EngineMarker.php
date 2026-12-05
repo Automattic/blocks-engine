@@ -101,6 +101,19 @@ final class EngineMarker
         return $classes;
     }
 
+    /**
+     * Whether every device profile the element is tagged for can travel on a
+     * native block: as core block visibility or as a device class.
+     */
+    public static function deviceVisibilityIsClassCarried(DOMElement $element): bool
+    {
+        $only = trim($element->getAttribute(CaptureEvidence::DEVICE_ONLY));
+        foreach (array_merge('' === $only ? array() : array($only), self::deviceHideProfiles($element)) as $profile) {
+            if (!self::isDeviceClassProfile($profile, true)) return false;
+        }
+        return true;
+    }
+
     /** @return list<string> */
     private static function deviceHideProfiles(DOMElement $element): array
     {
