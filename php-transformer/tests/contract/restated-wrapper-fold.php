@@ -210,4 +210,18 @@ foreach (array('hover', 'focus', 'focus-visible', 'visited', 'active') as $state
     rwf_assert($folded($compile($html, '.col{margin:0}.col:' . $state . ' .inner{color:blue}', $neutral)['markup']), 'dynamic ancestor selector should be proven: ' . $state);
 }
 
+// A child that restates the wrapper's own declaration (`.col{width:100%}`,
+// `.inner{width:100%}`, the builder column-inner pattern) folds when its
+// percentage resolves against an equally wide box after the fold: the
+// wrapper's content box is as wide as its parent's.
+$fillCss = '.col{width:100%}.inner{width:100%}.col .inner{color:blue}';
+$filling = array_replace($neutral, array('m' => array('box' => $box)));
+rwf_assert($folded($compile($floatPage, $fillCss, $filling)['markup']), 'a child restating the wrapper width against an equally wide parent should fold');
+$wider = array_replace($filling, array('m' => array('box' => array(0, 120, 1440, 200))));
+rwf_assert($wrapperKept($compile($floatPage, $fillCss, $wider)['markup']), 'a child percentage against a wider parent should keep the wrapper');
+$paddedParent = array_replace($filling, array('m' => array('box' => array(0, 120, 1440, 200), 'styles' => array('padding-left' => '8px', 'padding-right' => '8px'))));
+rwf_assert($folded($compile($floatPage, $fillCss, $paddedParent)['markup']), 'the percentage basis is the parent content box');
+rwf_assert($wrapperKept($compile($floatPage, '.col{width:100%}.inner{width:90%}', $filling)['markup']), 'a different child value still contests the wrapper declaration');
+rwf_assert($wrapperKept($compile($floatPage, '.col{margin:0}.inner{height:50%}', $filling)['markup']), 'a block-axis percentage still keeps the wrapper');
+
 echo "restated-wrapper-fold: ok\n";

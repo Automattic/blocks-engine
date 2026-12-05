@@ -236,6 +236,22 @@ final class BoxTreeWrapperEvidence
         return true;
     }
 
+    /**
+     * Whether a fold moves a non-zero wrapper padding onto the child: an
+     * inset that transfers ({@see self::insetTransfersTo()}) and is not zero
+     * at every captured viewport. A zero inset leaves the child's box as is.
+     */
+    public function insetMovesTo(DOMElement $wrapper, DOMElement $child): bool
+    {
+        if (! $this->insetTransfersTo($wrapper, $child)) return false;
+        foreach (array('top', 'right', 'bottom', 'left') as $side) {
+            foreach ($this->usedValues($wrapper, 'padding-' . $side) ?? array() as $padding) {
+                if (! self::zeroLength($padding)) return true;
+            }
+        }
+        return false;
+    }
+
     /** Explain the first unproven inset without changing the all-viewport proof. */
     private function insetRefusal(DOMElement $wrapper, DOMElement $child): string
     {
@@ -327,26 +343,59 @@ final class BoxTreeWrapperEvidence
     private function fillsParentContentBox(DOMElement $element, array $box, string $viewport): bool
     {
         $parent = $element->parentNode;
+        $content = $parent instanceof DOMElement ? $this->contentBox($parent, $viewport) : null;
+        return null !== $content && self::sameBox($box, $content);
+    }
+
+    /**
+     * Whether the wrapper's content box is exactly as wide as its parent's
+     * at every captured viewport. A child's inline-axis percentages (width,
+     * margins, padding) resolve against the wrapper's content box before a
+     * fold and against the parent's after it, so then they resolve to the
+     * same lengths. A parent that generates no block box of its own
+     * (`inline`, `contents`) is not the child's containing block.
+     */
+    public function inlinePercentageBasisTransfers(DOMElement $wrapper): bool
+    {
+        $parent = $wrapper->parentNode;
         if (! $parent instanceof DOMElement) return false;
-        $node = $this->node($parent);
+        foreach ($this->usedValues($parent, 'display') ?? array('unobserved' => 'contents') as $display) {
+            if (in_array($display, array('inline', 'contents'), true)) return false;
+        }
+        foreach ($this->viewports as $viewport) {
+            $own = $this->contentBox($wrapper, $viewport);
+            $basis = $this->contentBox($parent, $viewport);
+            if (null === $own || null === $basis || abs($own['width'] - $basis['width']) > self::BOX_TOLERANCE) return false;
+        }
+        return true;
+    }
+
+    /**
+     * The element's content box at `$viewport`: its border box less border
+     * and padding, or null without evidence.
+     *
+     * @return array{x: float, y: float, width: float, height: float}|null
+     */
+    private function contentBox(DOMElement $element, string $viewport): ?array
+    {
+        $node = $this->node($element);
         $observation = null === $node ? null : self::observation($node, $viewport);
-        if (null === $observation) return false;
+        if (null === $observation) return null;
         $styles = $observation['used_styles'];
         $inset = array();
         foreach (array('top', 'right', 'bottom', 'left') as $side) {
             $border = self::pixels(self::borderWidth(self::style($styles, 'border-' . $side)));
             $padding = self::pixels(self::style($styles, 'padding-' . $side));
-            if (null === $border || null === $padding) return false;
+            if (null === $border || null === $padding) return null;
             $inset[$side] = $border + $padding;
         }
-        $parentBox = $observation['border_box'];
-        $content = array(
-            'x' => $parentBox['x'] + $inset['left'],
-            'y' => $parentBox['y'] + $inset['top'],
-            'width' => $parentBox['width'] - $inset['left'] - $inset['right'],
-            'height' => $parentBox['height'] - $inset['top'] - $inset['bottom'],
+        $box = $observation['border_box'];
+        return array(
+            'x' => $box['x'] + $inset['left'],
+            'y' => $box['y'] + $inset['top'],
+            'width' => $box['width'] - $inset['left'] - $inset['right'],
+            'height' => $box['height'] - $inset['top'] - $inset['bottom'],
         );
-        return self::sameBox($box, $content);
     }
 
     /** The width part of a computed border shorthand (`0px none rgb(0, 0, 0)`), `0px` when its style is none. */
