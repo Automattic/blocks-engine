@@ -481,15 +481,15 @@
       },
       "InvalidArgumentException('Runtime declaration payload contains an unsupported value.')": {
         "class": "integrity",
-        "count": 3
+        "count": 2
       },
       "InvalidArgumentException('Runtime declaration payload has an unsupported key.')": {
         "class": "integrity",
-        "count": 2
+        "count": 1
       },
       "InvalidArgumentException('Runtime declaration payload is not serializable.')": {
         "class": "integrity",
-        "count": 4
+        "count": 3
       },
       "InvalidArgumentException('Runtime declaration record reference is unresolved or stale.')": {
         "class": "integrity",
