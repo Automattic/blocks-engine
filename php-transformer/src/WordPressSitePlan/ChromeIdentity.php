@@ -383,6 +383,8 @@ final class ChromeIdentity
         foreach ($attrs as $name => &$value) {
             if (CaptureEvidence::VIEWPORT_ENTRANCE === $name) {
                 unset($attrs[$name]);
+            } elseif (CaptureEvidence::DEVICE_INLINE === $name && is_string($value)) {
+                $value = self::deviceInlineIdentity($value);
             } elseif (is_array($value)) {
                 $hadValues = array() !== $value;
                 self::canonicalizeIdentityStyles($value);
@@ -392,6 +394,24 @@ final class ChromeIdentity
                 if ('' === $value) unset($attrs[$name]);
             }
         }
+    }
+
+    /**
+     * Device-inline evidence carries each device's inline declarations as the
+     * capturing client serialized them, so one route may read `grid-row` and
+     * `grid-column` back as the `grid-area` shorthand. The declarations are the
+     * same presentation and read as one identity, like the element's own style.
+     */
+    private static function deviceInlineIdentity(string $value): string
+    {
+        $styles = json_decode($value, true);
+        if (!is_array($styles) || array() === $styles) return $value;
+        foreach ($styles as $device => $style) {
+            if (!is_string($device) || !is_string($style)) return $value;
+            $styles[$device] = RenderEquivalentMarkup::canonicalStyle($style, true);
+        }
+        ksort($styles);
+        return (string) json_encode($styles, JSON_UNESCAPED_SLASHES);
     }
 
     /** @param array<string,mixed> $value */
