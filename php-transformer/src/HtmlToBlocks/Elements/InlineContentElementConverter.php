@@ -90,8 +90,10 @@ final class InlineContentElementConverter implements ElementConverter
 
         // Captured markup can place flow content inside an inline wrapper. A
         // native group retains that wrapper's presentation while its children
-        // follow their own semantic conversion paths.
-        if ( $this->sourceElementClassifier->hasFlowContentChildren($element) ) {
+        // follow their own semantic conversion paths. A button holding flow
+        // content is the same box one level down: RichText cannot carry it,
+        // but the button converter lowers it natively once the wrapper is a box.
+        if ( $this->sourceElementClassifier->hasFlowContentChildren($element) || $this->hasStructuralButtonDescendant($element) ) {
             $children = $this->context->convertChildren($element, $fallbacks);
             $attrs = $this->styleResolver->presentationAttributes($element);
             if ( $this->generatesNoBoxAroundFlowContent($element) ) {
@@ -315,6 +317,17 @@ final class InlineContentElementConverter implements ElementConverter
             if ( 1 === preg_match('/^(?:padding|margin|border|background|outline|box-shadow)/', $property) && ! in_array($value, array( '', '0', '0px', 'none', 'transparent', 'initial' ), true) ) return false;
         }
         return true;
+    }
+
+    private function hasStructuralButtonDescendant(DOMElement $element): bool
+    {
+        foreach ( $element->getElementsByTagName('button') as $button ) {
+            if ( $button instanceof DOMElement && $this->richTextMaterializer->hasStructuralHtml(SourceDom::innerHtml($button)) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @param array<int, array<string, mixed>> $children @return array<string, mixed> */
