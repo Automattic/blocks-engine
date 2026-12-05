@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 
 /**
  * A dynamic block (core/navigation) cannot save the source hooks a script
@@ -28,12 +29,20 @@ final class RuntimeAttributesRuntime
 
     public static function source(): string
     {
-        return str_replace(array('__DEVICE_INLINE__', '__DEVICE_CLASS__', '__VIEWPORT_ENTRANCE__', '__RESPONSIVE_FRAGMENT__', '__SUBJECT_BASE__', '__SUBJECT_CLASS_PREFIX__'), array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT, EngineMarker::SUBJECT_BASE_CLASS, EngineMarker::SUBJECT_CLASS_PREFIX), <<<'PHP'
+        return str_replace(array('__DEVICE_INLINE__', '__DEVICE_CLASS__', '__VIEWPORT_ENTRANCE__', '__RESPONSIVE_FRAGMENT__', '__SUBJECT_BASE__', '__SUBJECT_CLASS_PREFIX__', '__LABEL_FOR__'), array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT, EngineMarker::SUBJECT_BASE_CLASS, EngineMarker::SUBJECT_CLASS_PREFIX, RenderMetadataVocabulary::LABEL_FOR), <<<'PHP'
 add_filter( 'render_block', static function ( string $content, array $block ) use ( $blocks_engine_attribute ): string {
     // RichText stays editable without introducing a published label box.
     $control_label = true === ( $block['attrs']['metadata']['blocksEngineControlLabel'] ?? null );
     if ( 'core/paragraph' === ( $block['blockName'] ?? '' ) && $control_label ) {
         return preg_replace( '/^<p\b[^>]*>(.*)<\/p>\s*$/s', '$1', trim( $content ) ) ?? $content;
+    }
+    // A core paragraph standing for a sibling `<label for>` publishes as that
+    // label, keeping the control's accessible name and the source topology.
+    $label_for = $block['attrs']['metadata']['__LABEL_FOR__'] ?? null;
+    if ( 'core/paragraph' === ( $block['blockName'] ?? '' ) && is_string( $label_for ) && '' !== $label_for ) {
+        $label = preg_replace_callback( '/^(\s*)<p\b/', static fn ( array $match ): string => $match[1] . '<label for="' . esc_attr( $label_for ) . '"', $content, 1, $opened );
+        $label = 1 === $opened && null !== $label ? preg_replace( '/<\/p>(\s*)$/', '</label>$1', $label, 1, $closed ) : null;
+        if ( null !== $label && 1 === $closed ) $content = $label;
     }
     // Core containers own CSS-drawn control boxes in the editor. On the
     // front end keep their authored box attributes, not group layout chrome.
