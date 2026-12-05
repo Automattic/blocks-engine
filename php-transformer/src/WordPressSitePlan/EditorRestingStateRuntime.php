@@ -9,7 +9,9 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
  * never sees:
  *  - a block whose source element is `hidden` keeps that attribute in
  *    `metadata.blocksEngineRuntimeAttributes`, applied by a render filter;
- *  - a captured dialog Group renders as a closed native `<dialog>`;
+ *  - a captured dialog Group renders as a closed native `<dialog>`, or as a
+ *    dropdown bound to its triggers that the dialog stylesheet hides until
+ *    opened (unless its source panel rested by its own authored CSS);
  *  - core/image renders its link without the saved anchor class
  *    (`linkClass`), so author rules keyed on that class miss the image, and
  *    writes an inline `height:auto` the saved image does not carry, which
@@ -40,7 +42,11 @@ final class EditorRestingStateRuntime
         var runtime = metadata.blocksEngineRuntimeAttributes;
         var dialog = metadata.blocksEngineDialog;
         if ( runtime && 'string' === typeof runtime.hidden ) return true;
-        return !! ( dialog && 'dialog' === dialog.tagName && ! dialog.adopt && ! ( dialog.attributes && 'open' in dialog.attributes ) );
+        if ( ! dialog ) return false;
+        var shell = dialog.attributes || {};
+        if ( 'open' in shell ) return false;
+        if ( 'dialog' === dialog.tagName && ! dialog.adopt ) return true;
+        return 'dropdown' === shell[ 'data-blocks-engine-presentation' ] && !! shell[ 'data-blocks-engine-triggers' ] && 'authored' !== shell[ 'data-blocks-engine-resting' ];
     }
     function blockElement( clientId ) {
         var id = 'block-' + clientId;
