@@ -262,11 +262,15 @@ final class GeneratedBlockStyleProjector
         return $attrs;
     }
 
-    /** Whether the group directly wraps paragraph content, rather than layout or controls. */
+    /**
+     * Whether the group directly wraps text content (paragraphs or headings),
+     * rather than layout or controls. A heading-only rich-text wrapper is the
+     * same colour boundary as a paragraph wrapper: its headings inherit from it.
+     */
     private function wrapsParagraphText(DOMElement $sourceElement): bool
     {
         $tags = SourceDom::directChildTags($sourceElement);
-        return in_array('p', $tags, true)
+        return array() !== array_intersect($tags, array('p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'))
             && array() === array_diff($tags, array('p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol'))
             && ! SourceDom::hasDirectText($sourceElement);
     }
