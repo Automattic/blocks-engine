@@ -716,6 +716,47 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         return $this->hasCustomPropertyOverride($element, $readers, true);
     }
 
+    /**
+     * The family a resting `font` shorthand renders on the element at every
+     * viewport, or null when it cannot be stated. A shorthand that reads a
+     * design token (`font:var(--paragraph-font)`) often has its token
+     * redefined per breakpoint only to scale the size; the family is then
+     * still one value, which native typography support can own. A token an
+     * interaction state redefines, or a family that differs under any
+     * condition that redefines a token the value reads, keeps the family in
+     * the stylesheet.
+     */
+    public function viewportInvariantFontFamily(DOMElement $element, string $font): ?string
+    {
+        if ( '' === trim($font) || CssValueInspector::isImportant($font) ) return null;
+        $family = self::shorthandFamily($this->customProperties->resolveCascaded($font, $element));
+        if ( null === $family || ! str_contains($font, 'var(') ) return $family;
+        $definitions = $this->cascade->customProperties($element, true);
+        $readers = array();
+        CssVariableExpander::expand($font, static function (string $name) use ($definitions, &$readers): ?string {
+            $readers[$name] = true;
+            return $definitions[$name] ?? null;
+        });
+        for ( $current = $element; $current instanceof DOMElement; $current = $current->parentNode instanceof DOMElement ? $current->parentNode : null ) {
+            foreach ( $this->session->sourceStyleResolutionState()->matchingRules($current, 'reveal-state') as $match ) {
+                $rule = $match['rule'];
+                if ( '' !== ($rule['state'] ?? '') && array_intersect_key($readers, $rule['declarations'] ?? array()) !== array() ) return null;
+            }
+        }
+        $names = implode(' ', array_map(static fn (string $name): string => 'var(' . $name . ')', array_keys($readers)));
+        foreach ( $this->customProperties->conditionStacks($names) as $conditions ) {
+            $value = $this->customProperties->expand($font, $this->conditionedCustomProperties($names, $element, $conditions));
+            if ( $family !== self::shorthandFamily($value) ) return null;
+        }
+        return $family;
+    }
+
+    private static function shorthandFamily(string $font): ?string
+    {
+        $family = trim(CssFontShorthand::expand($font, true)['font-family'] ?? '');
+        return '' === $family || str_contains($family, 'var(') ? null : $family;
+    }
+
     /** @param array<string, true> $readers */
     private function hasCustomPropertyOverride(DOMElement $element, array $readers, bool $includeStates = false): bool
     {
