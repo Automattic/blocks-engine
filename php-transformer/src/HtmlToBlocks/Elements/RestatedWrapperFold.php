@@ -80,6 +80,13 @@ final class RestatedWrapperFold
     /** Sizing the child resolves to the wrapper's box when it sizes its border box or has no padding or border. */
     private const SIZE_PROPERTIES = array('width', 'height', 'min-width', 'max-width', 'min-height', 'max-height', 'aspect-ratio');
 
+    /** Properties whose percentages resolve against the containing block's width. */
+    private const INLINE_BASIS_PROPERTIES = array(
+        'width', 'min-width', 'max-width', 'left', 'right', 'inset-inline', 'inset-inline-start', 'inset-inline-end',
+        'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-block', 'margin-block-start', 'margin-block-end', 'margin-inline', 'margin-inline-start', 'margin-inline-end',
+        'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'padding-block', 'padding-block-start', 'padding-block-end', 'padding-inline', 'padding-inline-start', 'padding-inline-end',
+    );
+
     /** The wrapper's own placement in its parent's layout, which the child takes over. */
     private const ITEM_PROPERTIES = array(
         'flex', 'flex-grow', 'flex-shrink', 'flex-basis', 'align-self', 'justify-self', 'place-self', 'order',
@@ -429,9 +436,11 @@ final class RestatedWrapperFold
             $competitors[] = array('property' => (string) $property, 'value' => (string) $value, 'precedence' => array(0, 0), 'inline' => true);
         }
         // The child's percentages resolve against its containing block, the
-        // wrapper before the fold and the wrapper's parent after it.
+        // wrapper before the fold and the wrapper's parent after it. Inline-
+        // axis ones resolve alike when the evidence shows both equally wide.
         $fontSized = false;
-        $inset = $evidence->insetTransfersTo($wrapper, $child);
+        $inset = $evidence->insetMovesTo($wrapper, $child);
+        $inlineBasis = null;
         foreach ($competitors as $other) {
             $property = strtolower($other['property']);
             if ($inset && in_array($property, self::SIZE_PROPERTIES, true)) {
@@ -439,6 +448,7 @@ final class RestatedWrapperFold
             }
             if (in_array($property, array('font', 'font-size'), true)) $fontSized = true;
             if (! $this->isInherited($property) && str_contains($other['value'], '%')) {
+                if (in_array($property, self::INLINE_BASIS_PROPERTIES, true) && ($inlineBasis ??= $evidence->inlinePercentageBasisTransfers($wrapper))) continue;
                 return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $property);
             }
         }
@@ -480,7 +490,10 @@ final class RestatedWrapperFold
                     }
                     continue;
                 }
-                if (array() !== $overlapping) return self::failure(self::WRAPPER_DECLARATION_CONTESTED, $property);
+                // A child that sizes itself exactly as the wrapper does keeps
+                // that size wherever its own declaration applies; elsewhere
+                // the wrapper's lands, as an uncontested one would.
+                if (array() !== $overlapping && ! (in_array($property, self::SIZE_PROPERTIES, true) && self::declaresSame($overlapping, $property, $value))) return self::failure(self::WRAPPER_DECLARATION_CONTESTED, $property);
                 if (! $this->restatesOnChild($property, CssValueInspector::comparable(CssValueInspector::withoutImportant($value)), $wrapper, $child, $evidence)) {
                     return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, $property);
                 }
@@ -522,6 +535,20 @@ final class RestatedWrapperFold
         if (null === $observed || array() === $observed) return false;
         foreach ($observed as $value) {
             if (! in_array($value, $values, true)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether every competing child declaration sets exactly `$property` to `$value`.
+     *
+     * @param list<array{property: string, value: string, precedence: array{0: int, 1: int}, inline: bool}> $others
+     */
+    private static function declaresSame(array $others, string $property, string $value): bool
+    {
+        $value = CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
+        foreach ($others as $other) {
+            if (strtolower($other['property']) !== $property || CssValueInspector::comparable(CssValueInspector::withoutImportant($other['value'])) !== $value) return false;
         }
         return true;
     }
