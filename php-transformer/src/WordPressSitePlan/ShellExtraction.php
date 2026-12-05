@@ -96,15 +96,18 @@ final class ShellExtraction
                     $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant);
                     if (null === $artifact) continue;
                     $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array($row));
-                    if ($bindings['blocked'] || array() !== $bindings['refs']) continue;
-                    $page['_source_shared_variant_identities'][$area][$class][$row['identity_markup']] = array(
-                        'identity_markup' => ChromeIdentity::markup($artifact['canonical_block_markup']),
-                        // The isolated artifact proves identity, not presentation:
-                        // its stylesheet context can differ from the page's and
-                        // omit selector-derived attribute classes. Emit the
-                        // compiled page landmark under its original device shell.
-                        'template_part_markup' => ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($row['markup']), $area),
-                    );
+                    if ($bindings['blocked']) continue;
+                    $identity = array('identity_markup' => ChromeIdentity::markup($artifact['canonical_block_markup']));
+                    // The isolated artifact proves identity, not presentation:
+                    // its stylesheet context can differ from the page's and
+                    // omit selector-derived attribute classes. Emit the
+                    // compiled page landmark under its original device shell.
+                    // A runtime-bound landmark keeps the exact compiled payload
+                    // its bindings address, for the hoister; source equality
+                    // still proves it is one shell across routes whose own
+                    // stylesheets resolve the landmark box differently.
+                    if (array() === $bindings['refs']) $identity['template_part_markup'] = ShellCandidateDiscovery::landmarkPartMarkup(RestingNavigation::markup($row['markup']), $area);
+                    $page['_source_shared_variant_identities'][$area][$class][$row['identity_markup']] = $identity;
                 }
             }
             if (!is_array($page['shell_candidates'] ?? null)) continue;
