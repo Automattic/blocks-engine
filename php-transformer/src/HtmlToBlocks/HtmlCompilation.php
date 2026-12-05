@@ -2433,16 +2433,16 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     }
 
     /**
-     * Preserve a flow-content button as one control container: the source
-     * `<button>` saved as a layout-shell wrapper (its type/ARIA attributes and
-     * authored classes intact) around the editable inner blocks its children
-     * convert to. core/button stores its label as phrasing RichText, so a
-     * heading inside the control is erased to plain text — its block
-     * semantics, level and authored typography and color are lost. Mirroring
-     * the flow-content anchor path keeps the heading a heading while the
-     * wrapper keeps the control's semantics, selectors and hitbox. Bare div
-     * boundaries inside the control are retained where coalescing would
-     * change inline media line boxes, as for anchors.
+     * Preserve a block-content button as one native control container: a
+     * core/group around the editable inner blocks its children convert to,
+     * whose metadata publishes the source `<button>` (its type/ARIA attributes
+     * and authored classes intact) on the front end. core/button stores its
+     * label as phrasing RichText, so a heading, an icon or a photo inside the
+     * control would be erased to plain text or alt text; this keeps them
+     * editable core blocks while the published box keeps the control's
+     * semantics, selectors and hitbox. Every block-content button takes this
+     * one path, so sibling controls of one source shape lower to one core
+     * structure however deep their artwork sits (#7952).
      *
      * @param array<int, array<string, mixed>> $fallbacks
      * @return array<string, mixed>|null
@@ -2454,20 +2454,16 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             return null;
         }
 
-        if ( '' === trim($button->textContent) && $button->getElementsByTagName('img')->length > 0 ) {
-            $attributes = array();
-            foreach ($button->attributes as $attribute) {
-                $attributes[strtolower($attribute->nodeName)] = $attribute->nodeValue ?? '';
-            }
-            if (!isset($attributes['type'])) $attributes['type'] = 'submit';
-            return $this->createBlock('core/group', array(
-                'tagName' => 'button',
-                'className' => SourceDom::attr($button, 'class'),
-                'metadata' => array('blocksEngineControlBox' => $attributes, 'blocksEngineControlTagName' => 'button'),
-            ), $children, $button);
+        $attributes = array();
+        foreach ($button->attributes as $attribute) {
+            $attributes[strtolower($attribute->nodeName)] = $attribute->nodeValue ?? '';
         }
-
-        return $this->layoutShells->blockForElements(array($button), $children, $button);
+        if (!isset($attributes['type'])) $attributes['type'] = 'submit';
+        return $this->createBlock('core/group', array(
+            'tagName' => 'button',
+            'className' => SourceDom::attr($button, 'class'),
+            'metadata' => array('blocksEngineControlBox' => $attributes, 'blocksEngineControlTagName' => 'button'),
+        ), $children, $button);
     }
 
     /**

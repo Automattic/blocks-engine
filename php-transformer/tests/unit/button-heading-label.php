@@ -11,10 +11,10 @@ declare(strict_types=1);
  * element-button paint applied over the source's transparent background. Real
  * FAQ disclosure toggles (<button><div><h3>Question?</h3></div>…) imported as
  * white-on-white text while the import report saw no content loss, because the
- * string was still in the markup. This mirrors the linked-container path that
- * already keeps an <a>-wrapped heading (#3150): one layout-shell wrapper with
- * the button's own tag, type and ARIA attributes around the editable inner
- * blocks. A plain-text button still lowers to core/button.
+ * string was still in the markup. The heading stays an editable core/heading
+ * inside one native-control core/group that publishes the button's own tag,
+ * type and ARIA attributes (#7952). A plain-text button still lowers to
+ * core/button.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -78,17 +78,25 @@ foreach ( $cases as $case => $html ) {
 		$markup
 	);
 
-	$dom = new DOMDocument();
-	@$dom->loadHTML($markup);
-	$xpath = new DOMXPath($dom);
+	$control = null;
+	$findControl = static function (array $blocks) use (&$findControl, &$control): void {
+		foreach ( $blocks as $block ) {
+			if ( 'button' === ( $block['attrs']['metadata']['blocksEngineControlTagName'] ?? null ) ) {
+				$control = $block;
+				return;
+			}
+			$findControl($block['innerBlocks'] ?? array());
+		}
+	};
+	$findControl($result['blocks'] ?? array());
 	$assert(
-		1 === $xpath->query('//button[contains(@class,"q")]//h3[normalize-space()="' . $label . '"]')->length,
-		$case . ': an <h3> holding the label sits inside a <button> element',
+		is_array($control) && 'core/group' === $control['blockName'] && in_array('core/heading', $blockNames($control['innerBlocks'] ?? array()), true) && ! str_contains($markup, '/layout-shell'),
+		$case . ': the heading holding the label sits inside one native-control core/group',
 		$markup
 	);
 	$assert(
-		1 === $xpath->query('//button[contains(@class,"q")][@type="button"]')->length,
-		$case . ': the control container keeps its source tag and type attribute',
+		is_array($control) && array( 'class' => 'q', 'type' => 'button' ) === ( $control['attrs']['metadata']['blocksEngineControlBox'] ?? null ),
+		$case . ': the control container publishes its source tag, class and type attribute',
 		$markup
 	);
 
