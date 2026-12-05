@@ -416,9 +416,11 @@ final class ReadableFormBlockBuilder
                     $nextOwnedLabel = 'label' === strtolower($nextElement->tagName) && '' !== $this->metadataBuilder->labelText($nextElement);
                     $nextIsFrame = null !== $controlBox && $this->isControlBoxFrame($controlBox, $nextElement);
                     if ('fieldset' === strtolower($nextElement->tagName) || $nextOwnedLabel || (! $nextIsFrame && ! $nextElement->hasAttributes() && ! isset($graphNodes[$next['id']]))) break;
-                    // Beside an empty slot (a field's error region), a control's
-                    // own box starts its own shell, marked as that box.
-                    if ($hasEmptySibling && null === $controlBox && null !== $this->controlBoxIndex($next['id'], $nextElement, $children)) break;
+                    // Beside an empty slot (a field's error region), the chain
+                    // continues only into a wrapper laying out several control
+                    // items. A single item's frames start their own shell, so a
+                    // provider replacing that field's box keeps this wrapper.
+                    if ($hasEmptySibling && null === $controlBox && 2 > $this->controlItemCount($next['id'], $children)) break;
                     $elements[] = $nextElement;
                     $descendants = $children[$next['id']] ?? array();
                 }
@@ -673,6 +675,16 @@ final class ReadableFormBlockBuilder
             }
         }
         return false;
+    }
+
+    /**
+     * Child entries that are, or hold, a control.
+     *
+     * @param array<string, list<array<string, mixed>>> $children
+     */
+    private function controlItemCount(string $id, array $children): int
+    {
+        return count(array_filter($children[$id] ?? array(), fn (array $child): bool => 'control' === $child['kind'] || $this->holdsControl($child['id'], $children)));
     }
 
     /**

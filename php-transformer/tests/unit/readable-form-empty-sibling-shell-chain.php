@@ -7,15 +7,16 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
 // Empty status and alert regions beside a form's only container lower to no
 // block, so they must not split one retained wrapper chain into two shells:
-// the form lowers exactly as it does without them.
+// the form lowers exactly as it does without them. Inside one field item, an
+// empty error slot must not fold the item's wrapper into its control frames.
 
 /** @return array<string, mixed> The form's fallback finding. */
-function empty_sibling_chain_finding(string $siblings): array
+function empty_sibling_chain_finding(string $siblings, ?string $cells = null): array
 {
     $field = static fn (string $name): string => '<div class="cell" style="grid-column:span 6"><label for="f-' . $name . '">' . ucfirst($name) . '</label><input id="f-' . $name . '" name="' . $name . '"></div>';
-    $html = '<style>.root{position:relative}.cols{display:grid;grid-template-columns:repeat(12,1fr);gap:16px}.slot{margin:0}</style>'
+    $html = '<style>.root{position:relative}.cols{display:grid;grid-template-columns:repeat(12,1fr);gap:16px}.slot{margin:0}.box{display:flex;border:1px solid}.prefix{display:flex}</style>'
         . '<form method="post" action="#"><div class="root" data-part="root"><div class="cols" style="--columns:12">'
-        . $field('first') . $field('last') . '<div class="cell" style="grid-column:span 12"><button type="submit">Send</button></div>'
+        . ($cells ?? $field('first') . $field('last')) . '<div class="cell" style="grid-column:span 12"><button type="submit">Send</button></div>'
         . '</div>' . $siblings . '</div></form>';
     $result = (new HtmlTransformer())->transform($html)->toArray();
     foreach ($result['fallbacks'] ?? array() as $fallback) {
@@ -73,6 +74,20 @@ foreach (array(
     if (3 !== count($shell['innerBlocks'] ?? array())) {
         throw new RuntimeException($case . ': the merged shell must keep every grid cell.');
     }
+}
+
+// A field item whose control frames sit beside an empty error slot: the
+// item's wrapper (its grid placement) stays a shell of its own above them.
+$item = '<div class="cell" style="grid-column:span 6"><label for="f-phone">Phone</label></div>'
+    . '<div class="cell phone" style="grid-column:span 6"><div><div class="box"><span class="prefix"><button type="button" aria-label="Country code">+1</button></span>'
+    . '<input id="f-phone" name="phone" type="tel"></div></div><div class="err"></div></div>';
+$readable = empty_sibling_chain_finding('<div role="status"></div>', $item)['readable_blocks'];
+if (array('root', 'cols') !== empty_sibling_chain_wrapper_classes(empty_sibling_chain_shell($readable, 'root'))) {
+    throw new RuntimeException('Field item: the root and grid wrappers must still share one shell.');
+}
+$cell = empty_sibling_chain_shell($readable, 'phone');
+if (array('cell phone') !== empty_sibling_chain_wrapper_classes($cell)) {
+    throw new RuntimeException('Field item: the item wrapper must not fold into its control frames: ' . json_encode(empty_sibling_chain_wrapper_classes($cell)));
 }
 
 echo "Readable form empty sibling shell chain passed\n";
