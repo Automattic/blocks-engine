@@ -165,7 +165,8 @@ final class SharedChromeStylesheets
             if (' ' !== $combinator) $compounds[] = $combinator;
         }
         // A capture scopes a responsive variant's rules by that variant's root
-        // (`:where(.data-blocks-engine-capture-mobile-document) #page-root #footer`). The
+        // (`:where(.data-blocks-engine-capture-mobile-document) #page-root #footer`)
+        // or by its device document (`:where([data-be-d="desktop"]) …`). The
         // variant root is not an ancestor the chrome was hoisted out of: the
         // part carries its own variant group. Keep the scope in front of the
         // run being re-anchored, and require it on the wrapper arm, so the
@@ -183,9 +184,9 @@ final class SharedChromeStylesheets
         foreach ($compounds as $index => $compound) {
             if ($index < $gates) continue;
             if (!isset($compounds[$index + 1]) || in_array($compounds[$index + 1], array('>', '+', '~'), true)) break;
-            $variantClasses = self::responsiveVariantScopeClasses($compound);
-            if (null === $variantClasses) break;
-            $scope[] = $variantClasses;
+            $variantScope = self::responsiveVariantScope($compound);
+            if (null === $variantScope) break;
+            $scope[] = $variantScope;
         }
         $first = $gates + count($scope);
         $run = $first;
@@ -219,7 +220,7 @@ final class SharedChromeStylesheets
         if (array() !== $scope) {
             // The variant group is the part's own child wrapper (`.data-blocks-engine-capture-mobile-document > #footer`),
             // or an ancestor of the wrapper that holds the chrome.
-            $scopeClass = implode('', array_map(static fn (string $class): string => '.' . CssIdent::escape($class), array_merge(...$scope)));
+            $scopeClass = implode('', $scope);
             $wrappers = array_merge(
                 array_map(static fn (string $wrapper): string => $scopeClass . $wrapper, $wrappers),
                 array_map(static fn (string $wrapper): string => $scopeClass . ' ' . $wrapper, $wrappers)
@@ -254,13 +255,16 @@ final class SharedChromeStylesheets
         return $base !== $hook[1] && isset($context['id'][$base]);
     }
 
-    private static function responsiveVariantScopeClasses(string $compound): ?array
+    /** The variant scope a compound names, as a compound the wrapper arm can require. */
+    private static function responsiveVariantScope(string $compound): ?string
     {
         $hooks = str_replace(array(':where(', ':is(', ')'), '', CssSelectorCompoundInspector::positiveSelector($compound));
+        $device = '\[(?:' . preg_quote(EngineMarker::DEVICE_SCOPE_ATTRIBUTE, '/') . '|' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . ')="[a-z]+"\]';
+        if (preg_match('/^' . $device . '(?:,' . $device . ')*$/', $hooks)) return ':is(' . $hooks . ')';
         if (!preg_match('/^(?:\.[_a-zA-Z][\w-]*)+$/', $hooks)) return null;
         $classes = explode('.', ltrim($hooks, '.'));
         foreach ($classes as $class) if (!ShellCandidateDiscovery::isResponsiveVariantClass($class)) return null;
-        return $classes;
+        return implode('', array_map(static fn (string $class): string => '.' . CssIdent::escape($class), $classes));
     }
 
     /**
