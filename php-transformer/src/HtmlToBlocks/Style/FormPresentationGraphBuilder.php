@@ -1011,14 +1011,28 @@ final class FormPresentationGraphBuilder
      */
     private function choiceProxy(DOMElement $control, int $index, array $row, array $rules, array $customRules): ?array
     {
-        $proxy = self::choiceProxyCandidate($control);
-        if ( ! $proxy instanceof DOMElement || ! self::hidesOwnPaint($row['control']['styles'] ?? array()) ) return null;
+        $sibling = self::choiceProxyCandidate($control);
+        if ( ! $sibling instanceof DOMElement || ! self::hidesOwnPaint($row['control']['styles'] ?? array()) ) return null;
+        $proxy = $sibling;
         $base = array_intersect_key($this->matched($proxy, $rules)['base'], array_flip(self::CHOICE_PROXY_PROPERTIES));
-        if ( array() === array_intersect_key($base, array_flip(array( 'width', 'height', 'min-width', 'min-height' ))) ) return null;
-        $styles = array_intersect_key($this->styles($base, $proxy, null, $customRules), array_flip(array_map(self::key(...), self::CHOICE_PROXY_PROPERTIES)));
+        $outer = array();
+        // A text-free wrapper that paints nothing around one sized box: the
+        // box is the proxy, and the wrapper's outer margins space it from the label.
+        if ( null !== ($nested = $this->wrappedChoiceProxy($sibling, $rules, $customRules)) ) [ $proxy, $base, $outer ] = $nested;
+        elseif ( ! self::hasProxySize($base) ) return null;
+        $keys = array_flip(array_map(self::key(...), self::CHOICE_PROXY_PROPERTIES));
+        $styles = array_intersect_key($this->styles($base, $proxy, null, $customRules), $keys);
+        $facts = $base;
+        if ( array() !== $outer ) {
+            $styles = array_intersect_key($this->styles($outer, $sibling, null, $customRules), $keys) + $styles;
+            $facts += $outer;
+            ksort($styles);
+        }
         if ( array() === $styles ) return null;
-        $role = array( 'styles' => $styles, 'provenance' => $this->provenance(array_intersect_key($base, array_flip(array_map(static fn (string $key): string => str_replace('_', '-', $key), array_keys($styles)))), null) );
-        $facts = $this->checkedFacts($control, $proxy, null, $base, $rules, self::CHOICE_PROXY_PROPERTIES);
+        $role = array( 'styles' => $styles, 'provenance' => $this->provenance(array_intersect_key($facts, array_flip(array_map(static fn (string $key): string => str_replace('_', '-', $key), array_keys($styles)))), null) );
+        $facts = $proxy === $sibling
+            ? $this->checkedFacts($control, $proxy, null, $base, $rules, self::CHOICE_PROXY_PROPERTIES)
+            : $this->checkedFacts($control, $sibling, $proxy, $base, $rules, self::CHOICE_PROXY_PROPERTIES);
         $patch = array() === $facts ? array() : array_intersect_key($this->styles($facts, $proxy, self::CHECKED_STATE, $customRules), array_flip(array_map(self::key(...), self::CHOICE_PROXY_PROPERTIES)));
         ksort($patch);
         $facts = array_intersect_key($facts, array_flip(array_map(static fn (string $key): string => str_replace('_', '-', $key), array_keys($patch))));
@@ -1027,6 +1041,118 @@ final class FormPresentationGraphBuilder
             'role' => $role,
             'variant' => array() === $patch ? null : array( 'index' => $index, 'role' => 'control_proxy', 'condition' => self::CHECKED_STATE, 'style_patch' => $patch, 'precedence' => $this->precedence($facts), 'provenance' => $this->provenance($facts, self::CHECKED_STATE) ),
         );
+    }
+
+    /** @param array<string, mixed> $facts */
+    private static function hasProxySize(array $facts): bool
+    {
+        return array() !== array_intersect_key($facts, array_flip(array( 'width', 'height', 'min-width', 'min-height' )));
+    }
+
+    /**
+     * The sized box inside a hidden choice input's text-free sibling, when that
+     * sibling only places it: its one element child, while the sibling itself
+     * paints nothing and has no padding. The sibling's own size only sets the
+     * line box the box sits in (Wix's `height: 1lh` slot), so it is not drawn. Returns the box, the box's proxy facts
+     * without its margins, and the sibling's margins, which space the box from
+     * the label. A box with margins of its own is not resolved.
+     *
+     * @param list<array<string, mixed>> $rules @param list<array<string, mixed>> $customRules
+     * @return array{0: DOMElement, 1: array<string, array<string, mixed>>, 2: array<string, array<string, mixed>>}|null
+     */
+    private function wrappedChoiceProxy(DOMElement $wrapper, array $rules, array $customRules): ?array
+    {
+        $box = self::soleElementChild($wrapper);
+        if ( ! $box instanceof DOMElement || 'svg' === strtolower($box->tagName) || FormControlClassifier::isControlElement($box) ) return null;
+        $margins = array_filter(self::CHOICE_PROXY_PROPERTIES, static fn (string $property): bool => str_starts_with($property, 'margin'));
+        $wrapperFacts = $this->matched($wrapper, $rules)['base'];
+        $wrapperStyles = $this->styles($wrapperFacts, $wrapper, null, $customRules);
+        foreach ( $wrapperStyles as $key => $value ) {
+            $property = str_replace('_', '-', $key);
+            $value = strtolower(trim((string) $value));
+            if ( str_starts_with($property, 'padding') && ! self::zeroLengths($value) ) return null;
+            if ( str_starts_with($property, 'background') && ! in_array($value, array( 'none', 'transparent', '0 0', '0' ), true) && ! CssValueInspector::isTransparentColor($value) ) return null;
+            if ( str_starts_with($property, 'border') && ! str_contains($property, 'radius') && ! str_contains($property, 'color') && ! self::zeroLengths(preg_replace('/\b(?:none|hidden|solid|dashed|dotted|double)\b|#[0-9a-f]+|[a-z]+\([^)]*\)/', '', $value) ?? $value) && ! preg_match('/\b(?:none|hidden)\b/', $value) ) return null;
+            if ( in_array($property, array( 'box-shadow', 'outline' ), true) && ! in_array($value, array( 'none', '0', '' ), true) ) return null;
+        }
+        $boxFacts = $this->matched($box, $rules)['base'];
+        $base = array_intersect_key($boxFacts, array_flip(self::CHOICE_PROXY_PROPERTIES));
+        if ( ! self::hasProxySize($base) ) return null;
+        foreach ( array_intersect_key($this->styles(array_intersect_key($base, array_flip($margins)), $box, null, $customRules), array_flip(array_map(self::key(...), $margins))) as $value ) {
+            if ( ! self::zeroLengths(strtolower(trim((string) $value))) ) return null;
+        }
+        $outer = array_intersect_key($wrapperFacts, array_flip($margins));
+        // A slot that centres its box in a fixed line box places the box
+        // that far from the row's top and bottom edges.
+        if ( null !== ($offset = self::centredSlotOffset($wrapperStyles, $this->styles($base, $box, null, $customRules))) && isset($wrapperFacts['height']) ) {
+            foreach ( array( 'margin-top', 'margin-bottom' ) as $property ) $outer[$property] = array( 'value' => $offset ) + $wrapperFacts['height'];
+        }
+        return array( $box, array_diff_key($base, array_flip($margins)), $outer );
+    }
+
+    /**
+     * The block offset at which a flex or grid slot centres its sole box,
+     * when the slot's height (px, or `lh` against a px font size and a
+     * unitless or px line height) and the box's outer height resolve to px.
+     *
+     * @param array<string, string> $slot @param array<string, string> $box
+     */
+    private static function centredSlotOffset(array $slot, array $box): ?string
+    {
+        $display = strtolower(trim($slot['display'] ?? ''));
+        $centred = 'center' === strtolower(trim($slot['align_items'] ?? '')) || ( str_ends_with($display, 'grid') && 1 === preg_match('/^center\b/i', trim($slot['place_items'] ?? '')) );
+        if ( ! in_array($display, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true) || ! $centred ) return null;
+        $px = static fn (?string $value): ?float => null === $value ? null : CssLength::toPx($value);
+        $height = trim($slot['height'] ?? '');
+        if ( 1 === preg_match('/^(\d+(?:\.\d+)?)lh$/D', $height, $match) ) {
+            $lineHeight = trim($slot['line_height'] ?? '');
+            $line = 1 === preg_match('/^\d+(?:\.\d+)?$/D', $lineHeight) ? ( null === ($fontSize = $px($slot['font_size'] ?? null)) ? null : (float) $lineHeight * $fontSize ) : $px($lineHeight);
+            $slotHeight = null === $line ? null : (float) $match[1] * $line;
+        } else {
+            $slotHeight = $px($height);
+        }
+        $boxHeight = $px($box['height'] ?? null);
+        if ( null === $slotHeight || null === $boxHeight ) return null;
+        if ( 'border-box' !== strtolower(trim($box['box_sizing'] ?? 'content-box')) ) {
+            foreach ( array( 'top', 'bottom' ) as $side ) {
+                $width = $box['border_' . $side . '_width'] ?? $box['border_width'] ?? null;
+                if ( null === $width && isset($box['border']) && 1 !== preg_match('/^(?:none|hidden|0)$/i', trim($box['border'])) ) {
+                    // The shorthand's width, or `medium` when it names none.
+                    $width = 'medium';
+                    foreach ( preg_split('/\s+/', trim($box['border'])) ?: array() as $token ) {
+                        if ( null !== $px($token) ) { $width = $token; break; }
+                    }
+                }
+                $width ??= '0';
+                $widthPx = match ( strtolower(trim($width)) ) { 'thin' => 1.0, 'medium' => 3.0, 'thick' => 5.0, default => $px($width) };
+                if ( null === $widthPx ) return null;
+                $boxHeight += $widthPx;
+            }
+        }
+        $offset = ($slotHeight - $boxHeight) / 2;
+        if ( $offset <= 0 ) return null;
+        return rtrim(rtrim(number_format($offset, 4, '.', ''), '0'), '.') . 'px';
+    }
+
+    private static function soleElementChild(DOMElement $parent): ?DOMElement
+    {
+        $sole = null;
+        foreach ( $parent->childNodes as $child ) {
+            if ( ! $child instanceof DOMElement ) continue;
+            if ( null !== $sole ) return null;
+            $sole = $child;
+        }
+        return $sole;
+    }
+
+    /** Whether every component of a length list is zero (`0`, `0px 0`). */
+    private static function zeroLengths(string $value): bool
+    {
+        $parts = preg_split('/\s+/', trim($value)) ?: array();
+        foreach ( $parts as $part ) {
+            if ( '' !== $part && 1 !== preg_match('/^[+-]?0*\.?0*(?:px|em|rem|%)?$/D', $part) ) return false;
+        }
+        return true;
     }
 
     /**
@@ -1708,7 +1834,7 @@ final class FormPresentationGraphBuilder
         $elements = $this->controls($form);
         foreach ( $this->controls($form) as $control ) {
             if (($carrier = self::soleTextCarrier($control)) instanceof DOMElement) $elements[] = $carrier;
-            if (($proxy = self::choiceProxyCandidate($control)) instanceof DOMElement) { $elements[] = $proxy; foreach ($proxy->getElementsByTagName('svg') as $svg) $elements[] = $svg; }
+            if (($proxy = self::choiceProxyCandidate($control)) instanceof DOMElement) { $elements[] = $proxy; foreach ($proxy->getElementsByTagName('svg') as $svg) $elements[] = $svg; if (($box = self::soleElementChild($proxy)) instanceof DOMElement) $elements[] = $box; }
             $label = FormControlLabel::element($control);
             if ( $label instanceof DOMElement ) $elements[] = $label;
             $excluded = array( $control );

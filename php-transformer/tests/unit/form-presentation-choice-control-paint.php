@@ -138,6 +138,48 @@ foreach ( $proxyCases as $name => [ $fields, $css, $expected, $checked ] ) {
     }
 }
 
+// A hidden checkbox whose next sibling is a text-free spacing wrapper around
+// the sized box (`<span class="slot"><span class="box"></span></span>`):
+// the box is the proxy, and the wrapper's outer margins space it from the
+// label. Without them the provider draws a native box beside the caption.
+$nestedConsent = '<label class="n"><input type="checkbox" name="consent" required><span class="slot"><span class="box"></span></span><div class="caption">I agree</div></label>';
+$nestedCss = 'span{margin:0;padding:0;border:0}.n{display:flex;align-items:center}'
+    . '.n input{clip:rect(1px,1px,1px,1px);clip-path:inset(50%);position:absolute;width:1px;height:1px;margin:-1px}'
+    . '.n .slot{display:flex;align-items:center;margin-inline-end:12px}'
+    . '.n .box{border:1px solid #515b2a;box-sizing:content-box;display:inline-block;width:14px;height:14px}';
+// Each case: fields, CSS, expected proxy styles (null: no proxy).
+$nestedCases = array(
+    'a spacing wrapper around the sized box' => array( $nestedConsent, $nestedCss, array( 'border' => '1px solid #515b2a', 'box_sizing' => 'content-box', 'height' => '14px', 'margin' => '0', 'margin_inline_end' => '12px', 'width' => '14px' ) ),
+    'a sized line slot around the box' => array( $nestedConsent, $nestedCss . '.n .slot{height:1lh;background:0 0}', array( 'border' => '1px solid #515b2a', 'box_sizing' => 'content-box', 'height' => '14px', 'margin' => '0', 'margin_inline_end' => '12px', 'width' => '14px' ) ),
+    'a centred line slot offsets its box' => array( $nestedConsent, $nestedCss . '.n .slot{height:1lh;line-height:1.5;font-size:16px}', array( 'border' => '1px solid #515b2a', 'box_sizing' => 'content-box', 'height' => '14px', 'margin' => '0', 'margin_bottom' => '4px', 'margin_inline_end' => '12px', 'margin_top' => '4px', 'width' => '14px' ) ),
+    'a centred px slot offsets its box' => array( $nestedConsent, $nestedCss . '.n .slot{height:21px}', array( 'border' => '1px solid #515b2a', 'box_sizing' => 'content-box', 'height' => '14px', 'margin' => '0', 'margin_bottom' => '2.5px', 'margin_inline_end' => '12px', 'margin_top' => '2.5px', 'width' => '14px' ) ),
+    'a scaled border width counts toward the box height' => array( $nestedConsent, $nestedCss . '.n .slot{height:24px}.n .box{border-width:calc(2 * 1px)}', array( 'border' => '1px solid #515b2a', 'border_width' => 'calc(2 * 1px)', 'box_sizing' => 'content-box', 'height' => '14px', 'margin' => '0', 'margin_bottom' => '3px', 'margin_inline_end' => '12px', 'margin_top' => '3px', 'width' => '14px' ) ),
+    'a layout-relative border width adds no offset' => array( $nestedConsent, $nestedCss . '.n .slot{height:24px}.n .box{border-width:1vw}', array( 'border' => '1px solid #515b2a', 'border_width' => '1vw', 'box_sizing' => 'content-box', 'height' => '14px', 'margin' => '0', 'margin_inline_end' => '12px', 'width' => '14px' ) ),
+    'a top-aligned slot keeps its box at the top' => array( $nestedConsent, $nestedCss . '.n .slot{height:24px;align-items:flex-start}', array( 'border' => '1px solid #515b2a', 'box_sizing' => 'content-box', 'height' => '14px', 'margin' => '0', 'margin_inline_end' => '12px', 'width' => '14px' ) ),
+    'an unresolved slot line height adds no offset' => array( $nestedConsent, $nestedCss . '.n .slot{height:1lh;line-height:1.5}', array( 'border' => '1px solid #515b2a', 'box_sizing' => 'content-box', 'height' => '14px', 'margin' => '0', 'margin_inline_end' => '12px', 'width' => '14px' ) ),
+    'a wrapper that paints is not a spacing wrapper' => array( $nestedConsent, $nestedCss . '.n .slot{background:#fff}', null ),
+    'a painted sized wrapper stays the proxy' => array( $nestedConsent, $nestedCss . '.n .slot{width:20px;height:20px;border:1px solid #000}', array( 'border' => '1px solid #000', 'height' => '20px', 'margin' => '0', 'margin_inline_end' => '12px', 'width' => '20px' ) ),
+    'a wrapper with two children is not a spacing wrapper' => array( str_replace('<span class="box"></span>', '<span class="box"></span><i></i>', $nestedConsent), $nestedCss, null ),
+    'a wrapper around an unsized child is not a proxy' => array( $nestedConsent, str_replace('width:14px;height:14px', 'color:red', $nestedCss), null ),
+    'a box with its own margin keeps the wrapper unresolved' => array( $nestedConsent, $nestedCss . '.n .box{margin:2px}', null ),
+);
+foreach ( $nestedCases as $name => [ $fields, $css, $expected ] ) {
+    $presentation = $graph($fields, $css);
+    $row = array_column($presentation['controls'] ?? array(), null, 'index')[0] ?? array();
+    $proxy = $row['control_proxy'] ?? null;
+    $assert($expected === ( null === $proxy ? null : $proxy['styles'] ), $name . ': proxy box', json_encode($proxy));
+    if ( null !== $proxy ) {
+        $properties = array_merge(...array_map(static fn (array $fact): array => $fact['properties'], $proxy['provenance']));
+        $assert(in_array('margin-inline-end', $properties, true) && in_array('width', $properties, true), $name . ': wrapper and box facts carry provenance', json_encode($proxy['provenance']));
+    }
+    try {
+        FormPresentationGraphBuilder::assertValid($presentation);
+        $assert(true, $name . ': graph is valid');
+    } catch (InvalidArgumentException $error) {
+        $assert(false, $name . ': graph is valid', $error->getMessage());
+    }
+}
+
 // A checked state belongs to a proxy alone; a label claiming one is invalid.
 $presentation = $graph($proxyConsent, $proxyCss);
 foreach ( array( 'label' => 'a label checked state is rejected', 'control_proxy' => 'a media-free proxy keeps its checked state valid' ) as $role => $message ) {
