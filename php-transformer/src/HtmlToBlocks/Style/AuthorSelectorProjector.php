@@ -1781,7 +1781,14 @@ final class AuthorSelectorProjector
                 $projected[] = $scope . ':where(.' . $parentMarker . ')>:where(#' . $id . ')' . $this->selectorSpecificityShims($parsed, $context);
                 continue;
             }
-            if ( preg_match('/^[a-z_][a-z0-9_-]*$/i', $id) ) {
+            $hasId = 1 === preg_match('/^[a-z_][a-z0-9_-]*$/i', $id);
+            $controlMarker = $hasId ? $context->selectorProjections->controlMarker($element->getNodePath() ?? '') : '';
+            if ( '' !== $controlMarker ) {
+                // core/button keeps the source id as its anchor on the inner
+                // .wp-block-button only. The control marker is carried by both
+                // generated wrappers, so every arm below can reach its box.
+                $target = '.' . $controlMarker;
+            } elseif ( $hasId ) {
                 $target = '#' . $id;
             } else {
                 $marker = $context->selectorProjections->attributeMarker($element->getNodePath() ?? '', $selector);
