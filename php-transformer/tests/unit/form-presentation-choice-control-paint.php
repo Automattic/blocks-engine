@@ -154,6 +154,57 @@ foreach ( array( 'label' => 'a label checked state is rejected', 'control_proxy'
     }
 }
 
+// The proxy's checkmark is reported as its glyph: sanitized standalone
+// markup (currentColor kept, each state's colour beside it), its size, and
+// whether it shows at rest and while checked.
+$glyphMarkup = '<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m5 12 4 4L19 6"></path></svg>';
+$hiddenSvgCss = '.c input{opacity:0}.c>span{width:17px;height:17px;color:#000}.c span svg{opacity:0;width:12px;height:12px}.c input:checked+span svg{opacity:1}';
+$glyphConsent = static fn (string $glyph): string => '<label class="c"><input type="checkbox" name="consent" required><span>' . $glyph . '</span>I agree</label>';
+// Each case: fields, CSS, expected glyph (null: none).
+$glyphCases = array(
+    'transparent resting colour hides the checkmark until checked' => array( $proxyConsent, $proxyCss, array( 'markup' => $glyphMarkup, 'width' => '14px', 'height' => '14px', 'rest' => array( 'visible' => false, 'color' => '#0000' ), 'checked' => array( 'visible' => true, 'color' => '#121210' ) ) ),
+    'a checked descendant rule shows a hidden svg' => array( $glyphConsent($check), $hiddenSvgCss, array( 'markup' => $glyphMarkup, 'width' => '12px', 'height' => '12px', 'rest' => array( 'visible' => false, 'color' => '#000' ), 'checked' => array( 'visible' => true, 'color' => '#000' ) ) ),
+    'a glyph shown at rest stays visible in both states' => array( $glyphConsent($check), '.c input{opacity:0}.c>span{width:17px;height:17px;color:#333}.c input:checked+span{color:#fff}', array( 'markup' => $glyphMarkup, 'width' => '14px', 'height' => '14px', 'rest' => array( 'visible' => true, 'color' => '#333' ), 'checked' => array( 'visible' => true, 'color' => '#fff' ) ) ),
+    'an inherited glyph colour is unknown' => array( $glyphConsent($check), '.c input{opacity:0}.c>span{width:17px;height:17px}', null ),
+    'a glyph never shown is not reported' => array( $glyphConsent($check), '.c input{opacity:0}.c>span{width:17px;height:17px;color:transparent}', null ),
+    'a proxy with text beside its svg draws no glyph' => array( $glyphConsent($check . '<b></b>'), '.c input{opacity:0}.c>span{width:17px;height:17px;color:#000}', null ),
+);
+foreach ( $glyphCases as $name => [ $fields, $css, $expected ] ) {
+    $presentation = $graph($fields, $css);
+    $row = array_column($presentation['controls'] ?? array(), null, 'index')[0] ?? array();
+    $assert(isset($row['control_proxy']['styles']), $name . ': proxy reported', json_encode($row));
+    $assert($expected === ( $row['control_proxy']['glyph'] ?? null ), $name . ': glyph', json_encode($row['control_proxy']['glyph'] ?? null));
+    try {
+        FormPresentationGraphBuilder::assertValid($presentation);
+        $assert(true, $name . ': graph is valid');
+    } catch (InvalidArgumentException $error) {
+        $assert(false, $name . ': graph is valid', $error->getMessage());
+    }
+}
+
+// A glyph is passive standalone SVG with a size and a visible state.
+$presentation = $graph($proxyConsent, $proxyCss);
+$tampers = array(
+    'script markup' => static fn (array $glyph): array => array( 'markup' => '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><path d="M0 0"/></svg>' ) + $glyph,
+    'markup without a namespace' => static fn (array $glyph): array => array( 'markup' => '<svg viewBox="0 0 24 24" stroke="currentColor"><path d="M0 0"></path></svg>' ) + $glyph,
+    'an unsized glyph' => static fn (array $glyph): array => array( 'width' => 'auto' ) + $glyph,
+    'a never-visible glyph' => static fn (array $glyph): array => array( 'checked' => array( 'visible' => false, 'color' => '#121210' ) ) + $glyph,
+    'a currentColor glyph without its colour' => static fn (array $glyph): array => array( 'checked' => array( 'visible' => true ) ) + $glyph,
+);
+foreach ( $tampers as $name => $tamper ) {
+    $tampered = $presentation;
+    foreach ( $tampered['controls'] as &$row ) {
+        if ( isset($row['control_proxy']['glyph']) ) $row['control_proxy']['glyph'] = $tamper($row['control_proxy']['glyph']);
+    }
+    unset($row);
+    try {
+        FormPresentationGraphBuilder::assertValid($tampered);
+        $assert(false, 'a glyph with ' . $name . ' is rejected');
+    } catch (InvalidArgumentException $expected) {
+        $assert(str_contains($expected->getMessage(), 'glyph'), 'a glyph with ' . $name . ' is rejected', $expected->getMessage());
+    }
+}
+
 if ( 0 < $failures ) {
     fwrite(STDERR, "form presentation choice control paint FAILED: {$passes} passed, {$failures} failed\n");
     exit(1);

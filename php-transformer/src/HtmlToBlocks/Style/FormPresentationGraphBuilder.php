@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormContr
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlLabel;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgSanitizer;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Closure;
 use DOMDocument;
@@ -172,6 +173,8 @@ final class FormPresentationGraphBuilder
     );
     /** The one state condition a graph carries: a proxy painted by its checked control. */
     private const CHECKED_STATE = array( 'kind' => 'state', 'state' => 'checked' );
+    /** A control proxy glyph's standalone markup budget. */
+    private const MAX_GLYPH_BYTES = 4096;
 
     private array $diagnostics = array();
     /** @var array<string,true> Stylesheet facts, separate from the current element's limits. */
@@ -910,7 +913,9 @@ final class FormPresentationGraphBuilder
             }
             if ( isset($row['control_proxy']) ) {
                 if ( ! isset($row['control']) ) throw new InvalidArgumentException('Form presentation control proxy has no hidden control.');
-                self::assertRole($row['control_proxy'], null, false, self::CHOICE_PROXY_PROPERTIES);
+                $proxyRole = $row['control_proxy'];
+                if ( is_array($proxyRole) && array_key_exists('glyph', $proxyRole) ) { self::assertGlyph($proxyRole['glyph']); unset($proxyRole['glyph']); }
+                self::assertRole($proxyRole, null, false, self::CHOICE_PROXY_PROPERTIES);
                 $proxyIndexes[$row['index']] = true;
             }
             if ( isset($row['caption']) ) {
@@ -1013,28 +1018,114 @@ final class FormPresentationGraphBuilder
         $styles = array_intersect_key($this->styles($base, $proxy, null, $customRules), array_flip(array_map(self::key(...), self::CHOICE_PROXY_PROPERTIES)));
         if ( array() === $styles ) return null;
         $role = array( 'styles' => $styles, 'provenance' => $this->provenance(array_intersect_key($base, array_flip(array_map(static fn (string $key): string => str_replace('_', '-', $key), array_keys($styles)))), null) );
-        $checked = $base;
-        foreach ( $rules as $rule ) {
-            if ( null !== ($rule['condition'] ?? null) || ! is_string($rule['selector'] ?? null) || 1 !== substr_count($rule['selector'], ':checked')
-                || 1 !== preg_match('/^(?<left>.+?):checked(?<right>\s*[+~]\s*[^\s+~>,()]+)$/D', $rule['selector'], $parts) ) continue;
-            $left = CssSelectorMatcher::parse($parts['left']);
-            $rewritten = CssSelectorMatcher::parse($parts['left'] . $parts['right']);
-            if ( ! $left['supported'] || ! $rewritten['supported'] || null !== $left['pseudo_state_suffix_span'] || null !== $rewritten['pseudo_state_suffix_span']
-                || ! CssSelectorMatcher::matches($control, $left)['matches'] || ! CssSelectorMatcher::matches($proxy, $rewritten)['matches'] ) continue;
-            foreach ( $rule['declarations'] as $declarationOrder => $declaration ) {
-                if ( ! in_array($declaration['name'], self::CHOICE_PROXY_PROPERTIES, true) ) continue;
-                $important = 1 === preg_match('/\s*!important\s*$/i', $declaration['value']);
-                CssCascade::apply($checked, $declaration['name'], array( 'value' => preg_replace('/\s*!important\s*$/i', '', $declaration['value']) ?? $declaration['value'], 'path' => $rule['path'], 'hash' => $rule['hash'], 'selector' => $rule['selector'], 'order' => $rule['order'], 'declaration_order' => $declarationOrder, 'specificity' => CssSelectorMatcher::specificity($rewritten) + 10, 'important' => $important, 'layer' => $rule['layer'] ?? null, 'checked' => true ));
-            }
-        }
-        $facts = array_filter($this->shorthandCascade($checked), static fn (array $fact): bool => ! empty($fact['checked']));
+        $facts = $this->checkedFacts($control, $proxy, null, $base, $rules, self::CHOICE_PROXY_PROPERTIES);
         $patch = array() === $facts ? array() : array_intersect_key($this->styles($facts, $proxy, self::CHECKED_STATE, $customRules), array_flip(array_map(self::key(...), self::CHOICE_PROXY_PROPERTIES)));
         ksort($patch);
         $facts = array_intersect_key($facts, array_flip(array_map(static fn (string $key): string => str_replace('_', '-', $key), array_keys($patch))));
+        if ( null !== ($glyph = $this->choiceProxyGlyph($control, $proxy, $styles['color'] ?? null, $patch['color'] ?? $styles['color'] ?? null, $rules, $customRules)) ) $role['glyph'] = $glyph;
         return array(
             'role' => $role,
             'variant' => array() === $patch ? null : array( 'index' => $index, 'role' => 'control_proxy', 'condition' => self::CHECKED_STATE, 'style_patch' => $patch, 'precedence' => $this->precedence($facts), 'provenance' => $this->provenance($facts, self::CHECKED_STATE) ),
         );
+    }
+
+    /**
+     * The facts the control's `input:checked + proxy` / `input:checked ~ proxy`
+     * rules win over `$base` on the proxy, or on one `$descendant` of it when
+     * the rule continues past the proxy (`input:checked + span svg`). Only
+     * facts a checked rule wins are returned.
+     *
+     * @param array<string, array<string, mixed>> $base @param list<array<string, mixed>> $rules @param list<string> $properties
+     * @return array<string, array<string, mixed>>
+     */
+    private function checkedFacts(DOMElement $control, DOMElement $proxy, ?DOMElement $descendant, array $base, array $rules, array $properties): array
+    {
+        $checked = $base;
+        foreach ( $rules as $rule ) {
+            if ( null !== ($rule['condition'] ?? null) || ! is_string($rule['selector'] ?? null) || 1 !== substr_count($rule['selector'], ':checked')
+                || 1 !== preg_match('/^(?<left>.+?):checked(?<right>\s*[+~]\s*[^\s+~>,()]+)(?<tail>(?:\s*>\s*|\s+)[^\s+~>,()]+)?$/D', $rule['selector'], $parts)
+                || ( null === $descendant ) !== ( '' === ($parts['tail'] ?? '') ) ) continue;
+            $left = CssSelectorMatcher::parse($parts['left']);
+            $rewritten = CssSelectorMatcher::parse($parts['left'] . $parts['right'] . ($parts['tail'] ?? ''));
+            if ( ! $left['supported'] || ! $rewritten['supported'] || null !== $left['pseudo_state_suffix_span'] || null !== $rewritten['pseudo_state_suffix_span']
+                || ! CssSelectorMatcher::matches($control, $left)['matches'] || ! CssSelectorMatcher::matches($descendant ?? $proxy, $rewritten)['matches'] ) continue;
+            // The tail must name an element inside this proxy, not one past it.
+            if ( null !== $descendant && ! CssSelectorMatcher::matches($proxy, CssSelectorMatcher::parse($parts['left'] . $parts['right']))['matches'] ) continue;
+            foreach ( $rule['declarations'] as $declarationOrder => $declaration ) {
+                if ( ! in_array($declaration['name'], $properties, true) ) continue;
+                $important = 1 === preg_match('/\s*!important\s*$/i', $declaration['value']);
+                CssCascade::apply($checked, $declaration['name'], array( 'value' => preg_replace('/\s*!important\s*$/i', '', $declaration['value']) ?? $declaration['value'], 'path' => $rule['path'], 'hash' => $rule['hash'], 'selector' => $rule['selector'], 'order' => $rule['order'], 'declaration_order' => $declarationOrder, 'specificity' => CssSelectorMatcher::specificity($rewritten) + 10, 'important' => $important, 'layer' => $rule['layer'] ?? null, 'checked' => true ));
+            }
+        }
+        return array_filter($this->shorthandCascade($checked), static fn (array $fact): bool => ! empty($fact['checked']));
+    }
+
+    /**
+     * The one inline SVG a visual proxy draws inside its box (a consent
+     * checkmark): its sanitized standalone markup, its size, and whether it
+     * shows at rest and while the control is checked. A glyph painted with
+     * `currentColor` keeps that keyword and reports the proxy's colour in
+     * each state, so a transparent resting colour is a hidden glyph.
+     *
+     * @param list<array<string, mixed>> $rules @param list<array<string, mixed>> $customRules
+     * @return array<string, mixed>|null
+     */
+    private function choiceProxyGlyph(DOMElement $control, DOMElement $proxy, ?string $restColor, ?string $checkedColor, array $rules, array $customRules): ?array
+    {
+        $svg = null;
+        foreach ( $proxy->childNodes as $child ) {
+            if ( ! $child instanceof DOMElement ) continue;
+            if ( null !== $svg || 'svg' !== strtolower($child->tagName) ) return null;
+            $svg = $child;
+        }
+        if ( ! $svg instanceof DOMElement || ! SourceDom::svgHasDrawableContent($svg) ) return null;
+        $markup = trim(SvgSanitizer::fromElement($svg));
+        // A glyph is painted as a standalone image, so its root names the SVG namespace.
+        if ( 1 !== preg_match('/^<svg[^>]*\sxmlns="/', $markup) ) $markup = preg_replace('/^<svg/', '<svg xmlns="http://www.w3.org/2000/svg"', $markup, 1) ?? '';
+        if ( '' === $markup || strlen($markup) > self::MAX_GLYPH_BYTES || ! self::validGlyphMarkup($markup) ) return null;
+        $paint = array( 'display', 'height', 'width', ...self::CHOICE_CONTROL_PAINT_PROPERTIES );
+        $base = array_intersect_key($this->matched($svg, $rules, false, true)['base'], array_flip($paint));
+        $rest = $this->styles($base, $svg, null, $customRules);
+        $checked = array_merge($rest, ($facts = $this->checkedFacts($control, $proxy, $svg, $base, $rules, $paint)) ? $this->styles($facts, $svg, self::CHECKED_STATE, $customRules) : array());
+        $size = array();
+        foreach ( array( 'width', 'height' ) as $axis ) {
+            $value = $rest[$axis] ?? (null !== ($pixels = $this->dimension(SourceDom::attr($svg, $axis))) ? $pixels . 'px' : null);
+            if ( ! is_string($value) || ! self::validGlyphLength($value) ) return null;
+            $size[$axis] = $value;
+        }
+        $currentColor = 1 === preg_match('/currentcolor/i', $markup);
+        $glyph = array( 'markup' => $markup ) + $size;
+        foreach ( array( 'rest' => array( $rest, $restColor ), 'checked' => array( $checked, $checkedColor ) ) as $state => [ $own, $color ] ) {
+            // A currentColor glyph inherits a colour the proxy does not state; that colour is unknown.
+            if ( $currentColor && null === $color ) return null;
+            $hidden = self::hidesOwnPaint($own) || 'none' === strtolower(trim((string) ($own['display'] ?? '')))
+                || ( $currentColor && CssValueInspector::isTransparentColor((string) $color) );
+            $glyph[$state] = array( 'visible' => ! $hidden ) + ( $currentColor ? array( 'color' => (string) $color ) : array() );
+        }
+        return $glyph['rest']['visible'] || $glyph['checked']['visible'] ? $glyph : null;
+    }
+
+    private static function validGlyphMarkup(string $markup): bool
+    {
+        return str_starts_with($markup, '<svg xmlns="http://www.w3.org/2000/svg"') && SourceDom::isSafeInlineSvgMarkup($markup)
+            && null !== ($document = SvgSanitizer::parse($markup)) && SvgSanitizer::accepts($document, standalone: true, localReferencesOnly: true);
+    }
+
+    private static function validGlyphLength(mixed $value): bool
+    {
+        return is_string($value) && 1 === preg_match('/^(?:[1-9][0-9]{0,3}|0?\.[0-9]{1,4}|[1-9][0-9]{0,3}\.[0-9]{1,4})(?:px|em|rem)$/D', $value);
+    }
+
+    /** A control proxy's glyph: standalone markup, a size, and both states' visibility. */
+    private static function assertGlyph(mixed $glyph): void
+    {
+        $state = static fn (mixed $value): bool => is_array($value) && is_bool($value['visible'] ?? null) && ! array_diff(array_keys($value), array( 'visible', 'color' ))
+            && ( ! isset($value['color']) || ( is_string($value['color']) && '' !== trim($value['color']) && strlen($value['color']) <= self::MAX_STYLE_VALUE_BYTES ) );
+        if ( ! is_array($glyph) || array_diff(array_keys($glyph), array( 'markup', 'width', 'height', 'rest', 'checked' )) || count($glyph) !== 5
+            || ! is_string($glyph['markup']) || strlen($glyph['markup']) > self::MAX_GLYPH_BYTES || ! self::validGlyphMarkup($glyph['markup'])
+            || ! self::validGlyphLength($glyph['width']) || ! self::validGlyphLength($glyph['height']) || ! $state($glyph['rest']) || ! $state($glyph['checked'])
+            || ( 1 === preg_match('/currentcolor/i', $glyph['markup']) ) !== isset($glyph['rest']['color'], $glyph['checked']['color'])
+            || ( ! $glyph['rest']['visible'] && ! $glyph['checked']['visible'] ) ) throw new InvalidArgumentException('Form presentation control proxy glyph is invalid.');
     }
 
     /**
@@ -1617,7 +1708,7 @@ final class FormPresentationGraphBuilder
         $elements = $this->controls($form);
         foreach ( $this->controls($form) as $control ) {
             if (($carrier = self::soleTextCarrier($control)) instanceof DOMElement) $elements[] = $carrier;
-            if (($proxy = self::choiceProxyCandidate($control)) instanceof DOMElement) $elements[] = $proxy;
+            if (($proxy = self::choiceProxyCandidate($control)) instanceof DOMElement) { $elements[] = $proxy; foreach ($proxy->getElementsByTagName('svg') as $svg) $elements[] = $svg; }
             $label = FormControlLabel::element($control);
             if ( $label instanceof DOMElement ) $elements[] = $label;
             $excluded = array( $control );
