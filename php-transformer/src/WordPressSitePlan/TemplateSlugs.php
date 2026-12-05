@@ -62,14 +62,21 @@ final class TemplateSlugs
         return $part;
     }
 
-    /** @param array<string,mixed> $part */
+    /**
+     * A route override is cut from its generic template (`page`, `single` or
+     * `single-<type>`), so it inherits only the shell that template binds. A
+     * route variant bound to other routes' templates does not reach it.
+     *
+     * @param array<string,mixed> $part
+     */
     private static function partAppliesToOverride(array $part, string $slug): bool
     {
         if (!preg_match('/^(?:page|single)-[a-z0-9_-]+$/', $slug) || in_array($slug, $part['placement']['excluded_template_slugs'] ?? array(), true)) return false;
+        $bound = $part['placement']['template_slugs'] ?? array();
         $types = $part['placement']['post_types'] ?? (isset($part['placement']['post_type']) ? array($part['placement']['post_type']) : null);
-        if (null === $types) return true;
+        if (null === $types) return in_array(str_starts_with($slug, 'page-') ? 'page' : 'single', $bound, true);
         foreach ($types as $type) {
-            if (str_starts_with($slug, 'page' === $type ? 'page-' : 'single-' . $type . '-')) return true;
+            if ('page' === $type ? str_starts_with($slug, 'page-') && in_array('page', $bound, true) : str_starts_with($slug, 'single-' . $type . '-') && array() !== array_intersect(array('single', 'single-' . $type), $bound)) return true;
         }
         return false;
     }
