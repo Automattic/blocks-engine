@@ -19,12 +19,22 @@ final class NavigationEntityProjection
 
     private const ITEM_PATTERN = '/<!--\s*wp:navigation-(?:link|submenu)\s+(\{.*?\})\s*(\/)?-->/s';
 
-    /** @return array{pages:array,parts:array,menus:array} */
-    public static function project(array $pages, array $parts, array $menus, array $declarations = array(), array $records = array()): array
+    /**
+     * Shell frames are template chrome hoisted out of the pages before this
+     * runs: their navigation is factored like that of parts and pages.
+     *
+     * @param array<string,array{opening:string,closing:string,shells:list<string>}> $frames
+     * @return array{pages:array,parts:array,menus:array,frames:array}
+     */
+    public static function project(array $pages, array $parts, array $menus, array $declarations = array(), array $records = array(), array $frames = array()): array
     {
         $clusters = array();
         $protected = self::bindingRanges($declarations, $records);
-        foreach (array('part' => $parts, 'page' => $pages) as $kind => $documents) {
+        $frameDocuments = array();
+        foreach ($frames as $slug => $frame) foreach (array('opening', 'closing') as $edge) {
+            $frameDocuments[] = array('source_path' => 'wordpress-site-plan/templates/' . $slug . '.html', 'canonical_block_markup' => $frame[$edge], 'slug' => $slug, 'edge' => $edge);
+        }
+        foreach (array('part' => $parts, 'page' => $pages, 'frame' => $frameDocuments) as $kind => $documents) {
             foreach ($documents as $index => $document) {
                 $source = (string) ($document['source_path'] ?? '');
                 $markup = (string) ($document['canonical_block_markup'] ?? '');
@@ -46,7 +56,7 @@ final class NavigationEntityProjection
                 }
             }
         }
-        if (array() === $clusters) return array('pages' => $pages, 'parts' => $parts, 'menus' => $menus);
+        if (array() === $clusters) return array('pages' => $pages, 'parts' => $parts, 'menus' => $menus, 'frames' => $frames);
 
         $folded = self::foldSubsets($clusters);
         $entities = array();
@@ -99,7 +109,9 @@ final class NavigationEntityProjection
         }
         self::replaceOccurrences($pages, $replacements['page'] ?? array());
         self::replaceOccurrences($parts, $replacements['part'] ?? array());
-        return array('pages' => $pages, 'parts' => $parts, 'menus' => $entities);
+        self::replaceOccurrences($frameDocuments, $replacements['frame'] ?? array());
+        foreach ($frameDocuments as $document) $frames[$document['slug']][$document['edge']] = $document['canonical_block_markup'];
+        return array('pages' => $pages, 'parts' => $parts, 'menus' => $entities, 'frames' => $frames);
     }
 
     /**
