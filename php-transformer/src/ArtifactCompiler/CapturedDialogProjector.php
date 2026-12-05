@@ -1074,12 +1074,38 @@ final class CapturedDialogProjector
                     $closedContent->appendChild($document->importNode($child, true));
                 }
             }
+            $this->carryNativeControlState($closedContent, $openedContent);
             $copy->appendChild($closedContent);
             $copy->appendChild($openedContent);
         }
         foreach (array('hidden', 'data-dropdown-shown', CaptureEvidence::EXISTING_PANEL, CaptureEvidence::DIALOG_PANEL, CaptureEvidence::OBSERVED_PLACEMENT) as $attribute) $copy->removeAttribute($attribute);
 
         return (string) $document->saveHTML($copy);
+    }
+
+    /**
+     * The opened snapshot is serialized from the live page without the
+     * capture's native control state, which only the resting copy carries.
+     * A control with the same id in the same panel is the same control, so
+     * it takes that state and both copies lower it to the same core block.
+     */
+    private function carryNativeControlState(DOMElement $resting, DOMElement $opened): void
+    {
+        $states = array();
+        foreach ( array( 'input', 'textarea', 'select' ) as $tag ) {
+            foreach ( $resting->getElementsByTagName($tag) as $control ) {
+                $id = $control->getAttribute('id');
+                if ( '' !== $id && $control->hasAttribute(CaptureEvidence::NATIVE_CONTROL_STATE) ) {
+                    $states[ $tag . '#' . $id ] = $control->getAttribute(CaptureEvidence::NATIVE_CONTROL_STATE);
+                }
+            }
+            foreach ( $opened->getElementsByTagName($tag) as $control ) {
+                $state = $states[ $tag . '#' . $control->getAttribute('id') ] ?? null;
+                if ( null !== $state && ! $control->hasAttribute(CaptureEvidence::NATIVE_CONTROL_STATE) ) {
+                    $control->setAttribute(CaptureEvidence::NATIVE_CONTROL_STATE, $state);
+                }
+            }
+        }
     }
 
     /** Native submenus own interaction; capture's opened envelope is not static markup. */
