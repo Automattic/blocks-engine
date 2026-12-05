@@ -55,8 +55,14 @@ final class DeclarativeProseColumns
                 if ('p' === $tag && '' !== trim($element->textContent) && $width > ($best['width'] ?? 0) && $left >= 0 && $left + $width <= $viewport + 1) $best = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'grid' => $inGrid);
                 $tracks = null;
                 if ('grid' === ($s['display'] ?? '')) {
-                    $tracks = preg_split('/\s+/', trim($s['grid-template-columns'] ?? ''));
-                    foreach ($tracks as $track) if (!preg_match('/^\d*\.?\d+fr$/', $track)) return;
+                    $tracks = array();
+                    foreach (preg_split('/\s+(?![^(]*\))/', trim($s['grid-template-columns'] ?? '')) ?: array() as $track) {
+                        // `minmax(0, 1fr)` is a fractional track without the
+                        // min-content floor: the same share of free space.
+                        if (preg_match('/^minmax\(\s*0(?:px)?\s*,\s*(\d*\.?\d+fr)\s*\)$/i', $track, $fraction)) $track = $fraction[1];
+                        if (!preg_match('/^\d*\.?\d+fr$/', $track)) return;
+                        $tracks[] = $track;
+                    }
                 }
                 $children = array_values(iterator_to_array($element->childNodes));
                 $children = array_values(array_filter($children, static fn($child): bool => $child instanceof DOMElement));
@@ -64,7 +70,10 @@ final class DeclarativeProseColumns
                 $total = null === $tracks ? 0 : array_sum(array_map('floatval', $tracks));
                 foreach ($children as $index => $child) {
                     if (null === $tracks) $visit($child, $left, $width, $inGrid, $flex);
-                    elseif ($index < count($tracks) && $total > 0) {
+                    elseif ((1 === count($tracks) || $index < count($tracks)) && $total > 0) {
+                        // A single-track grid stacks every child in its one
+                        // column, as block flow does.
+                        if (1 === count($tracks)) $index = 0;
                         $space = $width - $gap * (count($tracks) - 1);
                         $offset = array_sum(array_map('floatval', array_slice($tracks, 0, $index))) / $total * $space + $index * $gap;
                         $visit($child, $left + $offset, $space * (float) $tracks[$index] / $total, true);
