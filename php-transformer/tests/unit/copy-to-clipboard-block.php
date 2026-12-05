@@ -203,7 +203,7 @@ foreach ( array(
         . '<button class="w-full py-2.5 px-4"><div class="flex flex-col items-center gap-1"><div class="rounded-full border-1.5"><div class="r-icon"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24"><path d="M3 3h18v18H3z"/></svg></div></div><p class="text-gray-300 text-xs">Copiar enlace</p></div></button>'
         . '</div><button class="cancel">Cancelar</button></div></main></body></html>',
         null,
-        array( '<button class="w-full py-2.5 px-4">', '<p class="text-gray-300 text-xs">Copiar enlace</p>', '<!-- wp:image ', 'rounded-full border-1.5 r-icon' ),
+        array( '"blocksEngineControlBox":{"class":"w-full py-2.5 px-4","type":"submit"},"blocksEngineControlTagName":"button"', '<p class="text-gray-300 text-xs">Copiar enlace</p>', '<!-- wp:image ', 'rounded-full border-1.5 r-icon' ),
     ),
 ) as $case => list( $html, $expected, $kept ) ) {
     $result = ( new HtmlTransformer() )->transform($html)->toArray();

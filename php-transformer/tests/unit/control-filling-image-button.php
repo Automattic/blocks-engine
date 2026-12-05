@@ -45,7 +45,9 @@ foreach ( array( 'Dome', 'Street' ) as $caption ) {
         $fail('caption ' . $caption . ' must appear exactly once');
     }
 }
-if ( 2 !== substr_count($markup, '<button aria-label="Enlarge photograph: ') ) {
+// The tile is the native-control core/group the photo-button path publishes
+// as its source <button>, accessible name included (#7952).
+if ( 2 !== preg_match_all('/"blocksEngineControlBox":\{"type":"button","class":"tile","aria-label":"Enlarge photograph: [^"]+"\},"blocksEngineControlTagName":"button"/', $markup) || str_contains($markup, '/layout-shell') ) {
     $fail('each tile must keep its native button and accessible name');
 }
 

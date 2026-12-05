@@ -141,6 +141,10 @@ final class WrapperDecision
         return $this->firstRefusal(array(
             array(self::STAGE_IDENTITY, 'preserves_script_state', fn (): bool => ($this->preservesScriptStateWrapper)($wrapper)),
             array(self::STAGE_IDENTITY, 'child_has_runtime_attributes', fn (): bool => !empty($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes'])),
+            // A published native control replaces its box's tag, class and
+            // style with the source control's: a wrapper folded onto it, such
+            // as a list item, would vanish from the front end.
+            array(self::STAGE_IDENTITY, 'child_is_published_native_control', fn (): bool => !empty($childBlock['attrs']['metadata']['blocksEngineControlTagName'])),
             array(self::STAGE_GEOMETRY, 'layout_geometry_corrective_target', fn (): bool => $this->signals->isLayoutGeometryCorrectiveTarget($wrapper)),
         ));
     }
