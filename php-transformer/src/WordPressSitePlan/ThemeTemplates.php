@@ -214,11 +214,39 @@ final class ThemeTemplates
     {
         $captured = array_values(array_filter($pages, static fn(array $page): bool => 'page' === ($page['post_type'] ?? 'page')));
         $entry = array_values(array_filter($captured, static fn(array $page): bool => !empty($page['entrypoint'])))[0] ?? $captured[0] ?? null;
-        $title = trim((string) preg_replace('/\s+/u', ' ', html_entity_decode((string) ($entry['title'] ?? ''), ENT_QUOTES | ENT_HTML5)));
+        return null !== $entry && self::showsTitle($entry);
+    }
+
+    /**
+     * Whether most of the captured pages a new page takes its column from
+     * show their own title as a heading.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @param list<string> $sourcePaths
+     */
+    private static function pagesShowTitle(array $pages, array $sourcePaths): bool
+    {
+        $sources = array_fill_keys($sourcePaths, true);
+        $group = array_values(array_filter($pages, static fn(array $page): bool => isset($sources[(string) ($page['source_path'] ?? '')])));
+        if (array() === $group) return self::entryShowsTitle($pages);
+        return 2 * count(array_filter($group, self::showsTitle(...))) > count($group);
+    }
+
+    /**
+     * Whether a captured page shows its title as a heading. Titles compare by
+     * their words, as a slug does: "Terms-Conditions" names the page whose
+     * heading reads "Terms & Conditions".
+     *
+     * @param array<string,mixed> $page
+     */
+    private static function showsTitle(array $page): bool
+    {
+        $words = static fn(string $text): string => trim((string) preg_replace('/[^\p{L}\p{N}]+/u', ' ', mb_strtolower(html_entity_decode($text, ENT_QUOTES | ENT_HTML5))));
+        $title = $words((string) ($page['title'] ?? ''));
         if ('' === $title) return false;
-        $dom = HtmlSerialization::parseDocument('<html><body>' . $entry['canonical_block_markup'] . '</body></html>');
+        $dom = HtmlSerialization::parseDocument('<html><body>' . ($page['canonical_block_markup'] ?? '') . '</body></html>');
         foreach (array('h1', 'h2') as $tag) foreach ($dom->getElementsByTagName($tag) as $heading) {
-            if ($title === trim((string) preg_replace('/\s+/u', ' ', $heading->textContent))) return true;
+            if ($title === $words((string) $heading->textContent)) return true;
         }
         return false;
     }
@@ -246,10 +274,12 @@ final class ThemeTemplates
      * @param array<int,array<string,mixed>> $taxonomyEntities
      * @param array<string,array<string,mixed>> $frames
      * @param array<string,string> $documentChrome Shared document chrome by template slug.
-     * @param array{prose_width?:float|int|null,prose_padding?:list<float|int>|null,prose_columns?:list<array<string,mixed>>,separate?:bool} $authoredPage
+     * @param array{prose_width?:float|int|null,prose_padding?:list<float|int>|null,prose_columns?:list<array<string,mixed>>,separate?:bool,title_sources?:list<string>} $authoredPage
      *        The captured entry document's prose column, which pages authored
      *        after the import render in. `separate` when captured pages other
-     *        than a lone entry page render through page.html.
+     *        than a lone entry page render through page.html. `title_sources`
+     *        names the captured pages that column came from, whose headings
+     *        decide whether new pages show their title.
      * @return array<int,array<string,mixed>>
      */
     public static function build(RouteLinks $links, array $pages, array $parts, array $surfaces = array(), array $tokens = array(), ?AssetReferenceCanonicalizer $references = null, ?string $singleContent = null, array $taxonomyEntities = array(), array $frames = array(), array $documentChrome = array(), array $postTemplates = array(), array $authoredPage = array(), bool $preserveParagraphMargin = false): array
@@ -258,7 +288,7 @@ final class ThemeTemplates
          $fallbackProsePadding = array_map('floatval', $authoredPage['prose_padding'] ?? array(0, 0));
          $fallbackProseColumns = $authoredPage['prose_columns'] ?? array();
          $separateAuthoredPage = !empty($authoredPage['separate']);
-         $authoredTitle = self::entryShowsTitle($pages);
+         $authoredTitle = isset($authoredPage['title_sources']) ? self::pagesShowTitle($pages, $authoredPage['title_sources']) : self::entryShowsTitle($pages);
          $bound = array_values(array_filter($parts, static fn(array $part): bool => in_array($part['placement']['kind'] ?? '', array('entry_shell', 'shared_shell'), true)));
          usort($bound, static function (array $left, array $right): int {
              $priority = array('header' => 0, 'footer' => 2);
