@@ -10,11 +10,12 @@ body{color:#222;background:#fff;font-family:Arial,sans-serif}
 .banner h2{color:#77716a;font-family:Georgia,serif}.variant p:hover{color:red}.responsive p{color:#77716a}
 @media(max-width:600px){.responsive p{color:red}}
 #content :where(.rich-copy,.dynamic-copy,.state-copy,.mixed-copy){--copy-color:var(--copy-ink);color:var(--copy-color);font:var(--copy-font)}
-#content{--copy-ink:#694f23;--copy-font:16px Georgia,serif}
+#content{--copy-ink:#694f23;--copy-font:16px Georgia,serif;--swap-font:16px Georgia,serif}
+#content :where(.swap-copy){color:var(--copy-ink);font:var(--swap-font)}
 #content > .literal-copy{color:#694f23;font:var(--copy-font)}
 #content > .color-only-copy{color:var(--copy-ink)}
 #content .state-copy:hover{--copy-ink:red}
-@media(max-width:600px){#content{--copy-font:14px Georgia,serif}#content .dynamic-copy{--copy-ink:red}}
+@media(max-width:600px){#content{--copy-font:14px Georgia,serif;--swap-font:14px Verdana,sans-serif}#content .dynamic-copy{--copy-ink:red}}
 </style></head><body><main><div class="banner"><p>Context paint</p><h2>Heading paint</h2></div>
 <div class="variant"><p>State paint</p></div>
 <div class="gallery"><div class="caption"><div class="caption-heading">Classed paint</div></div></div>
@@ -23,6 +24,7 @@ body{color:#222;background:#fff;font-family:Arial,sans-serif}
 <div class="dynamic-copy"><p>Dynamic copy</p><p>More dynamic copy</p></div>
 <div class="state-copy"><p>State copy</p><p>More state copy</p></div>
 <div class="literal-copy"><p>Literal copy</p><p>More literal copy</p></div>
+<div class="swap-copy"><p>Swapped copy</p><p>More swapped copy</p></div>
 <div class="color-only-copy"><p>Color only</p><p>More copy</p></div>
 <div class="mixed-copy"><p>Card copy</p><div><p>Nested layout copy</p><p>More layout copy</p></div></div></section></main></body></html>';
 $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
@@ -52,6 +54,7 @@ foreach ($plan['writes'] as $write) {
     if ('theme.json' !== $write['target_path']) continue;
     $theme = json_decode($write['payload']['data'], true, 512, JSON_THROW_ON_ERROR);
     $palette = array_column($theme['settings']['color']['palette'] ?? array(), 'color', 'slug');
+    $families = array_column($theme['settings']['typography']['fontFamilies'] ?? array(), 'fontFamily', 'slug');
 }
 foreach (array('rich-copy' => true, 'dynamic-copy' => false, 'state-copy' => false, 'literal-copy' => false, 'color-only-copy' => false, 'mixed-copy' => false) as $class => $ownsColor) {
     if (!preg_match('/<!-- wp:group (\{[^<]*\}) --><div\b(?=[^>]*\b' . $class . '\b)([^>]*)>/', $markup, $match)) throw new RuntimeException('Copy group stays native.');
@@ -62,6 +65,20 @@ foreach (array('rich-copy' => true, 'dynamic-copy' => false, 'state-copy' => fal
         $value = $palette[$attrs['textColor'] ?? ''] ?? $attrs['style']['color']['text'] ?? '';
         if ('#694f23' !== strtolower($value)) throw new RuntimeException('Native ownership must preserve the original color.');
     }
+}
+// The wrapper's typography recipe reads a token each breakpoint redefines
+// only to scale the size: its family is one value at every width, so native
+// typography support owns it, while the responsive size stays in CSS. A
+// family a breakpoint swaps stays in the stylesheet.
+foreach (array('rich-copy' => true, 'swap-copy' => false) as $class => $ownsFamily) {
+    if (!preg_match('/<!-- wp:group (\{[^<]*\}) --><div\b(?=[^>]*\b' . $class . '\b)([^>]*)>/', $markup, $match)) throw new RuntimeException('Copy group stays native: ' . $class);
+    $attrs = json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
+    $family = isset($attrs['fontFamily']) ? ($families[$attrs['fontFamily']] ?? null) : ($attrs['style']['typography']['fontFamily'] ?? null);
+    if (is_string($family) && str_starts_with($family, 'var:preset|font-family|')) $family = $families[substr($family, strlen('var:preset|font-family|'))] ?? null;
+    if ($ownsFamily !== (null !== $family)) throw new RuntimeException('Only a breakpoint-invariant contextual font family is owned by group typography support: ' . $class);
+    if ($ownsFamily && !str_contains(strtolower((string) $family), 'georgia')) throw new RuntimeException('Native ownership must preserve the original family.');
+    if ($ownsFamily !== (1 === preg_match('/has-[a-z0-9-]+-font-family|font-family:/', $match[2]))) throw new RuntimeException('The saved group must expose its native font-family ownership: ' . $class);
+    if (str_contains($match[2], 'font-size')) throw new RuntimeException('The responsive size stays with the stylesheet: ' . $class);
 }
 if (!preg_match('/<p\b([^>]*)>Inherited copy<\/p>/', $markup, $match) || str_contains($match[1], 'has-text-color')) throw new RuntimeException('The paragraph must still inherit its color from the group.');
 echo "Context text preset ownership passed.\n";
