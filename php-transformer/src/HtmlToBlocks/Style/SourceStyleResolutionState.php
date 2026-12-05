@@ -578,12 +578,6 @@ final class SourceStyleResolutionState
     }
 
     /** @return array<int, array<string, mixed>> */
-    public function imageShapeRules(): array
-    {
-        return $this->imageShapeRules;
-    }
-
-    /** @return array<int, array<string, mixed>> */
     public function pseudoElementRules(): array
     {
         return $this->pseudoElementRules;

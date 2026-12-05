@@ -847,8 +847,8 @@ final class ImageBoxResolver
     public function imageShapeDeclarations(DOMElement $element): array
     {
         $facts = array();
-        foreach ($this->session->sourceStyleResolutionState()->imageShapeRules() as $rule) {
-            if (!$this->session->sourceStyleResolutionState()->matches($element, $rule['selector']) || !($this->conditionsApplyAtReferenceViewport)($rule['conditions'])) continue;
+        foreach ($this->session->sourceStyleResolutionState()->matchingRules($element, 'image-shape') as $rule) {
+            if (!($this->conditionsApplyAtReferenceViewport)($rule['conditions'])) continue;
             CssCascade::apply($facts, $rule['property'], array(
                 'value' => $rule['value'],
                 'important' => CssValueInspector::isImportant($rule['value']),
