@@ -27,9 +27,11 @@ $css = implode("\n", array_column(array_filter($result['assets'], static fn (arr
 
 // Navigation is dynamic: materialize Core's render, which puts the block's
 // className on both the wrapper and the container (get_inner_blocks_html()).
+// get_block_wrapper_attributes() also gives the container the block's
+// generated `wp-block-navigation` class, after the className (#7988).
 $markup = (string) preg_replace_callback('/<!-- wp:navigation (\{.*?\}) -->/', static function (array $m): string {
     $class = (string) (json_decode($m[1], true)['className'] ?? '');
-    return '<nav class="wp-block-navigation is-layout-flex ' . $class . '"><ul class="wp-block-navigation__container ' . $class . '">';
+    return '<nav class="wp-block-navigation is-layout-flex ' . $class . '"><ul class="wp-block-navigation__container ' . $class . ' wp-block-navigation">';
 }, $result['serialized_blocks']);
 $markup = str_replace('<!-- /wp:navigation -->', '</ul></nav>', $markup);
 $markup = (string) preg_replace_callback('/<!-- wp:navigation-link (\{.*?\}) \/-->/', static function (array $m): string {
