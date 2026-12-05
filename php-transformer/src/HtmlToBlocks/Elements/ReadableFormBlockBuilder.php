@@ -389,14 +389,21 @@ final class ReadableFormBlockBuilder
             // Keeping each DOM wrapper as a separate block inflates form entity
             // nesting past the runtime declaration bound without adding editability.
             if ($ownsShell && ! $isFieldset) {
-                while (1 === count($descendants) && 'control' !== $descendants[0]['kind']) {
+                while (true) {
+                    // Graph entries that hold no control and lower to no block
+                    // (an empty live region recorded as a spacer) are not
+                    // part of the chain's structure.
+                    $structural = array_values(array_filter($descendants, fn (array $descendant): bool => 'control' === $descendant['kind']
+                        || $this->holdsControl($descendant['id'], $children)
+                        || ! $this->lowersToNoFlowBlock($descendant['element'], $fallbacks)));
+                    if (1 !== count($structural) || 'control' === $structural[0]['kind']) break;
                     // Hoisting through authored flow content would discard it.
-                    // A sibling that lowers to no block (an empty live region)
-                    // has nothing to discard, so it does not end the chain.
+                    // A sibling that lowers to no block has nothing to discard,
+                    // so it does not end the chain.
                     $hasFlow = false;
                     $hasEmptySibling = false;
                     foreach ($elements[count($elements) - 1]->childNodes as $child) {
-                        if (! $child instanceof DOMElement || $child->isSameNode($descendants[0]['element'])) continue;
+                        if (! $child instanceof DOMElement || $child->isSameNode($structural[0]['element'])) continue;
                         if ($this->lowersToNoFlowBlock($child, $fallbacks)) {
                             $hasEmptySibling = true;
                         } else {
@@ -404,7 +411,7 @@ final class ReadableFormBlockBuilder
                         }
                     }
                     if ($hasFlow) break;
-                    $next = $descendants[0];
+                    $next = $structural[0];
                     $nextElement = $next['element'];
                     $nextOwnedLabel = 'label' === strtolower($nextElement->tagName) && '' !== $this->metadataBuilder->labelText($nextElement);
                     $nextIsFrame = null !== $controlBox && $this->isControlBoxFrame($controlBox, $nextElement);
