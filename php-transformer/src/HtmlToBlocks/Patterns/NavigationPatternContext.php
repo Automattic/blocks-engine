@@ -2421,7 +2421,7 @@ final class NavigationPatternContext
                 foreach (SourceDeclarations::parse($node->getAttribute('style')) as $name => $value) {
                     if (in_array($name, $properties, true) && !in_array(strtolower(trim($value)), array('inherit', 'unset', 'revert', 'revert-layer'), true)) return true;
                 }
-                foreach ($this->session->authorStyleAnalysis()->styleRules() as $rule) {
+                foreach ($this->session->authorStyleAnalysis()->subjectRuleCandidates($node) as $rule) {
                     $owned = array_filter(array_intersect_key($rule['declarations'], array_flip($properties)), static fn(string $value): bool => !in_array(strtolower(CssValueInspector::withoutImportant($value)), array('inherit', 'unset', 'revert', 'revert-layer'), true));
                     if (array() === $owned) continue;
                     foreach ($rule['selectors'] as $selector) {
