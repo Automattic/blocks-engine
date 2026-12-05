@@ -176,23 +176,42 @@ $assert(array() !== $loss && 'interactive_behavior_loss' === ($loss[0]['loss_cla
 
 // A label-only copy control copies content, never the captions of hidden
 // regions or the labels of the controls beside it. A form-control payload in
-// the control's scope is the copied text.
+// the control's scope is the copied text. A label that names a link copies a
+// URL, so prose around it is not its payload; an unresolved control keeps its
+// native lowering and every piece of its source content.
 foreach ( array(
     'hidden manual-copy box' => array(
         '<!doctype html><html><head><style>.share label{display:block}</style></head><body><main><section class="share"><button id="share-copy" type="button">Copy link</button><div hidden id="share-manual"><label for="share-url">Link to copy</label><input id="share-url" readonly></div></section></main></body></html>',
         null,
+        array( '<!-- wp:button {"anchor":"share-copy"', '>Copy link</button>' ),
     ),
     'action row beside a prepared textarea' => array(
         '<main><section><h2>Prepare a post</h2><p>Copy the text below.</p><label for="t">Text and link</label><textarea id="t" readonly rows="3">' . "A title\nhttps://example.com/x/" . '</textarea><div class="actions"><button id="c" type="button">Copy the text and link</button><button hidden id="n" type="button">Share with device</button><a class="button" href="https://www.instagram.com/">Open Instagram</a><button id="x" type="button">Close</button></div></section></main>',
         "A title\nhttps://example.com/x/",
+        array(),
     ),
-) as $case => list( $html, $expected ) ) {
+    'copy-link beside a shown URL' => array(
+        '<main><div class="share"><code>https://example.com/x/</code><button type="button">Copy link</button></div></main>',
+        'https://example.com/x/',
+        array(),
+    ),
+    'copy-link in a share drawer with a nested label and icon' => array(
+        '<!doctype html><html><head><style>.text-xs{font-size:10px;line-height:15px}</style></head><body><main><div class="drawer"><p class="font-bold">Compartir</p><div class="grid grid-cols-4">'
+        . '<a href="https://wa.me/?text=x" class="flex flex-col"><p class="text-xs">WhatsApp</p></a>'
+        . '<a href="https://www.facebook.com/sharer/sharer.php" class="flex flex-col"><p class="text-xs">FACEBOOK</p></a>'
+        . '<a href="mailto:?body=x" class="flex flex-col"><p class="text-xs">Gmail</p></a>'
+        . '<button class="w-full py-2.5 px-4"><div class="flex flex-col items-center gap-1"><div class="rounded-full border-1.5"><div class="r-icon"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24"><path d="M3 3h18v18H3z"/></svg></div></div><p class="text-gray-300 text-xs">Copiar enlace</p></div></button>'
+        . '</div><button class="cancel">Cancelar</button></div></main></body></html>',
+        null,
+        array( '<button class="w-full py-2.5 px-4">', '<p class="text-gray-300 text-xs">Copiar enlace</p>', '<!-- wp:image ', 'rounded-full border-1.5 r-icon' ),
+    ),
+) as $case => list( $html, $expected, $kept ) ) {
     $result = ( new HtmlTransformer() )->transform($html)->toArray();
     $block = $findCopy($result['blocks'] ?? array());
     $assert($expected === ($block['attrs']['copyText'] ?? null), "$case: copies " . var_export($expected, true) . ', not ' . var_export($block['attrs']['copyText'] ?? null, true));
-    if ( null === $expected ) {
-        $markup = (string) ($result['serialized_blocks'] ?? '');
-        $assert(str_contains($markup, '<!-- wp:button {"anchor":"share-copy"') && str_contains($markup, '>Copy link</button>'), "$case: the control lowers to core/button");
+    $markup = (string) ($result['serialized_blocks'] ?? '');
+    foreach ( $kept as $fragment ) {
+        $assert(str_contains($markup, $fragment), "$case: the output keeps $fragment");
     }
 }
 
