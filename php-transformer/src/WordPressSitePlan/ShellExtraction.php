@@ -1767,7 +1767,8 @@ final class ShellExtraction
      * run still renders immediately before the header's own blocks, though
      * layers that were siblings of an outer wrapper now nest inside the part.
      * An inert holder opening the frame (no content, no paint) is page-owned
-     * and stays where it is.
+     * and stays where it is. A run made only of bare decorative boxes also
+     * stays, so the frame's own child selectors still reach it.
      *
      * @param array<string,array{opening:string,closing:string,shells:array<int,string>}> $frames
      * @param array<int,array<string,mixed>> $parts
@@ -1811,7 +1812,12 @@ final class ShellExtraction
                 if (!ShellCandidateDiscovery::hasEmptyContent($block) || 1 === preg_match('/^<!--[^>]*blocks-engine-empty-visual-group/', $block)) break;
                 array_shift($ranges);
             }
-            $run = implode('', array_map(static fn(array $range): string => substr($frame['opening'], $range['start'], $range['end'] - $range['start']), $ranges));
+            $blocks = array_map(static fn(array $range): string => substr($frame['opening'], $range['start'], $range['end'] - $range['start']), $ranges);
+            // A run of only bare decorative boxes stays in the frame, where
+            // ThemeTemplates::shareFrameDecorations() shares it unwrapped so
+            // child and sibling selectors against the frame keep matching.
+            if (array() !== $blocks && array() === array_filter($blocks, static fn(string $block): bool => !ShellCandidateDiscovery::hasEmptyContent($block) || 1 !== preg_match('/^<!--[^>]*blocks-engine-empty-visual-group/', $block))) return $unchanged;
+            $run = implode('', $blocks);
             if ('' === $run || str_contains($run, 'wp:template-part') || ShellCandidateDiscovery::containsMainLandmark($run)) return $unchanged;
             $runs[$template] = array('run' => $run, 'ranges' => $ranges);
         }
