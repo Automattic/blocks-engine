@@ -1754,6 +1754,84 @@ final class ShellExtraction
     }
 
     /**
+     * Fold the chrome that precedes the header in every template frame into
+     * the header part.
+     *
+     * A frame can open with page-level layers ahead of the wrappers that hold
+     * the header (a search overlay, skip controls, a fixed backdrop), each a
+     * preceding sibling of one of the header reference's ancestors. Every
+     * template repeats that run verbatim. When every frame that renders the
+     * one inline header opens with the same run, the run is header chrome: it
+     * moves, in source order, to the start of the part, and each frame keeps
+     * only its wrappers and the reference. Document order is unchanged: the
+     * run still renders immediately before the header's own blocks, though
+     * layers that were siblings of an outer wrapper now nest inside the part.
+     * An inert holder opening the frame (no content, no paint) is page-owned
+     * and stays where it is.
+     *
+     * @param array<string,array{opening:string,closing:string,shells:array<int,string>}> $frames
+     * @param array<int,array<string,mixed>> $parts
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<int,array<string,mixed>> $declarations
+     * @return array{frames:array<string,array{opening:string,closing:string,shells:array<int,string>}>,parts:array<int,array<string,mixed>>}
+     */
+    public function foldFrameLeadingChrome(array $frames, array $parts, array $pages, array $declarations): array
+    {
+        $unchanged = array('frames' => $frames, 'parts' => $parts);
+        $headers = array_keys(array_filter($parts, static fn(array $part): bool => 'header' === ($part['area'] ?? null) && 'inline_shared_shell' === ($part['placement']['kind'] ?? null)));
+        if (1 !== count($headers)) return $unchanged;
+        $partIndex = $headers[0];
+        $slug = (string) $parts[$partIndex]['slug'];
+        $reference = '/<!--\s*wp:template-part\s+\{[^}]*"slug":"' . preg_quote($slug, '/') . '"[^}]*\}\s*\/-->/';
+        foreach ($pages as $page) if (1 === preg_match($reference, (string) ($page['canonical_block_markup'] ?? ''))) return $unchanged;
+        foreach ($parts as $index => $part) if ($index !== $partIndex && 1 === preg_match($reference, (string) ($part['canonical_block_markup'] ?? ''))) return $unchanged;
+        // Bindings anchored in the part are positioned from its start.
+        if (str_contains((string) json_encode($declarations), json_encode((string) $parts[$partIndex]['source_path']))) return $unchanged;
+        $runs = array();
+        foreach ($frames as $template => $frame) {
+            if (!in_array($slug, $frame['shells'], true)) continue;
+            if (1 !== preg_match_all($reference, $frame['opening'] . $frame['closing'], $found, PREG_OFFSET_CAPTURE) || $found[0][0][1] >= strlen($frame['opening'])) return $unchanged;
+            $nodes = ShellCandidateDiscovery::blockNodes(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($frame['opening'] . '<!-- wp:post-content /-->' . $frame['closing']));
+            $cursor = null;
+            foreach ($nodes as $id => $node) if ($node['offset'] === $found[0][0][1]) { $cursor = $id; break; }
+            if (null === $cursor) return $unchanged;
+            // The preceding siblings of the reference and of each ancestor,
+            // outermost first, which is their document order.
+            $ranges = array();
+            for (; null !== $cursor; $cursor = $nodes[$cursor]['parent']) {
+                $parent = $nodes[$cursor]['parent'];
+                $siblings = null === $parent ? ShellCandidateDiscovery::topLevelNodeIds($nodes) : $nodes[$parent]['children'];
+                $preceding = array_map(static fn(int $id): array => array('start' => $nodes[$id]['offset'], 'end' => $nodes[$id]['end']), array_slice($siblings, 0, (int) array_search($cursor, $siblings, true)));
+                $ranges = array_merge($preceding, $ranges);
+            }
+            // An inert holder (no content and no paint, such as an emptied
+            // embed) opening the frame is page-owned; it stays in place.
+            while (array() !== $ranges) {
+                $block = substr($frame['opening'], $ranges[0]['start'], $ranges[0]['end'] - $ranges[0]['start']);
+                if (!ShellCandidateDiscovery::hasEmptyContent($block) || 1 === preg_match('/^<!--[^>]*blocks-engine-empty-visual-group/', $block)) break;
+                array_shift($ranges);
+            }
+            $run = implode('', array_map(static fn(array $range): string => substr($frame['opening'], $range['start'], $range['end'] - $range['start']), $ranges));
+            if ('' === $run || str_contains($run, 'wp:template-part') || ShellCandidateDiscovery::containsMainLandmark($run)) return $unchanged;
+            $runs[$template] = array('run' => $run, 'ranges' => $ranges);
+        }
+        // Frames of different routes can encode the same wrappers differently
+        // (folded or native groups), so the runs are compared as chrome. The
+        // part keeps the encoding most frames share.
+        if (count($runs) < 2 || 1 !== count(array_unique(array_map(static fn(array $run): string => ChromeIdentity::markup($run['run']), $runs)))) return $unchanged;
+        $encodings = array();
+        foreach ($runs as $run) $encodings[RouteShellVariants::frameIdentity(array('opening' => $run['run'], 'closing' => ''))][] = $run['run'];
+        usort($encodings, static fn(array $a, array $b): int => count($b) <=> count($a));
+        foreach ($runs as $template => $run) {
+            foreach (array_reverse($run['ranges']) as $range) $frames[$template]['opening'] = substr_replace($frames[$template]['opening'], '', $range['start'], $range['end'] - $range['start']);
+        }
+        $partMarkup = $encodings[0][0] . $parts[$partIndex]['canonical_block_markup'];
+        $parts[$partIndex]['canonical_block_markup'] = $partMarkup;
+        $parts[$partIndex]['content_hash'] = WordPressSitePlan::contentHash($partMarkup);
+        return array('frames' => $frames, 'parts' => $parts);
+    }
+
+    /**
      * The captured dialog and its trigger are linked by id. The shared header
      * part holds one trigger, so a frame's dialog takes that trigger's id.
      *
