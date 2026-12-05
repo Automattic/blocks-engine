@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache;
 
 /** Identifies route-specific shell parts and normalizes route-local presentation for sharing. */
 final class RouteShellVariants
@@ -704,7 +705,13 @@ final class RouteShellVariants
         return $edges;
     }
 
+    /** Routes repeat the same chrome blocks, so each block's identity is derived once per run. */
     private static function edgeBlockIdentity(string $block): string
+    {
+        return (string) CssRuleTreeCache::memo('edge-block-identity', $block, static fn (): array => array(self::deriveEdgeBlockIdentity($block)))[0];
+    }
+
+    private static function deriveEdgeBlockIdentity(string $block): string
     {
         $markup = ChromeIdentity::markup(RestingNavigation::markup($block, true));
         $markup = preg_replace('/\b(?:id|anchor)="[^"]*"/i', '', $markup) ?? $markup;

@@ -184,7 +184,8 @@ final class GeneratedBlockStyleProjector
         // A group can be the source's own colour boundary when it binds a
         // theme token: its paragraphs inherit from it, not from a surrounding
         // block. Put that token's colour on the group rather than duplicating
-        // it on every descendant. Keep group typography in the stylesheet.
+        // it on every descendant. Keep its responsive type scale in the
+        // stylesheet.
         // A RichText mark already owns its paint; do not duplicate it on the
         // generated paragraph around it.
         $marker = SourceDom::attr($sourceElement, 'data-blocks-engine-richtext-marker');
@@ -208,8 +209,8 @@ final class GeneratedBlockStyleProjector
         $presentation = $this->styleResolver->specificityResolvedPresentationStyle($sourceElement);
         $resting = SourceDeclarations::parse($presentation);
         // A contextual typography recipe can bind the wrapper's font and
-        // color together. Promote only its color, leaving both ordinary
-        // layout palettes and the recipe's responsive typography in CSS.
+        // color together. Promote its color and invariant family, leaving
+        // ordinary layout palettes and the recipe's responsive sizes in CSS.
         if ( ( $group && ( ! str_contains($resting['color'] ?? '', 'var(')
                 || ! str_contains(SourceDeclarations::verbatim($presentation)['font'] ?? '', 'var(') ) )
             || ( ! isset($resting['color']) && ( ! $paragraph || ! isset($resting['font-family']) ) ) ) {
@@ -227,6 +228,21 @@ final class GeneratedBlockStyleProjector
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font-family')
             && ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font') ) {
             $wanted['font-family'] = array( 'font', 'font-family' );
+        }
+        // The recipe's family is the wrapper's too when every breakpoint
+        // keeps it: the shorthand's token is then redefined only to scale the
+        // size, which stays in the stylesheet, while the family moves to
+        // native typography support where Global Styles can reach it.
+        if ( $group && '!context' === ( $origins['font'] ?? null ) && ! isset($resting['font-family']) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
+            && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font')
+            && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font-family')
+            && ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font')
+            && ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font-family') ) {
+            $family = $this->styleResolver->conditionalStyle()->viewportInvariantFontFamily($sourceElement, (string) ( SourceDeclarations::verbatim($presentation)['font'] ?? '' ));
+            $mapped = null === $family ? array() : $this->styleResolver->styleAttributeMapper()->map(array( 'font-family' => $family ), static fn (string $value): string => $value);
+            if ( isset($mapped['style']['typography']['fontFamily']) ) {
+                $attrs['style']['typography']['fontFamily'] = $mapped['style']['typography']['fontFamily'];
+            }
         }
         if ( array() === $wanted ) {
             return $attrs;
@@ -262,13 +278,46 @@ final class GeneratedBlockStyleProjector
         return $attrs;
     }
 
-    /** Whether the group directly wraps paragraph content, rather than layout or controls. */
+    /**
+     * Whether the group directly wraps paragraph content, rather than layout
+     * or controls. A rich-text wrapper whose only flow is a list of
+     * paragraphs (`<div><ul><li><p>…`) wraps paragraph text as much as one
+     * holding a paragraph beside its list.
+     */
     private function wrapsParagraphText(DOMElement $sourceElement): bool
     {
         $tags = SourceDom::directChildTags($sourceElement);
-        return in_array('p', $tags, true)
-            && array() === array_diff($tags, array('p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol'))
-            && ! SourceDom::hasDirectText($sourceElement);
+        if ( array() !== array_diff($tags, array('p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol'))
+            || SourceDom::hasDirectText($sourceElement) ) {
+            return false;
+        }
+        if ( in_array('p', $tags, true) ) {
+            return true;
+        }
+        foreach ( $sourceElement->childNodes as $list ) {
+            if ( $list instanceof DOMElement && in_array(strtolower($list->tagName), array( 'ul', 'ol' ), true) && self::listsParagraphText($list) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether every item of a list holds only paragraph text. */
+    private static function listsParagraphText(DOMElement $list): bool
+    {
+        $items = 0;
+        foreach ( $list->childNodes as $item ) {
+            if ( ! $item instanceof DOMElement ) {
+                continue;
+            }
+            $tags = SourceDom::directChildTags($item);
+            if ( 'li' !== strtolower($item->tagName) || SourceDom::hasDirectText($item)
+                || ! in_array('p', $tags, true) || array() !== array_diff($tags, array('p')) ) {
+                return false;
+            }
+            ++$items;
+        }
+        return $items > 0;
     }
 
     /** Whether the source element carries a class its author wrote, as opposed to an engine marker. */
