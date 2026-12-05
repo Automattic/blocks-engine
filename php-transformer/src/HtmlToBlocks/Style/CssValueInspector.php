@@ -49,6 +49,16 @@ final class CssValueInspector
     }
 
     /**
+     * Whether a `flex-direction`, `flex-wrap` or `flex-flow` value can wrap a
+     * flex row or turn it into a column. A custom property can resolve to
+     * either, so it counts too.
+     */
+    public static function mayWrapOrStackFlexRow(string $value): bool
+    {
+        return 1 === preg_match('/\b(?:column|column-reverse|wrap|wrap-reverse|var)\b/', self::comparable($value));
+    }
+
+    /**
      * Expand a 1–4 value CSS box shorthand into physical sides.
      *
      * @return array{0: string, 1: string, 2: string, 3: string} top, right, bottom, left

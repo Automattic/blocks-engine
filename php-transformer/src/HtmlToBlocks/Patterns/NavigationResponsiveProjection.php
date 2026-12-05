@@ -559,7 +559,11 @@ final class NavigationResponsiveProjection
      * (a tablet header) whole items drop to a second line and the bar grows,
      * while the source kept one line and let each item's label wrap inside
      * it. Carry a row that never wraps at any viewport as core's native
-     * `flexWrap` layout.
+     * `flexWrap` layout, by the same rule as a source row group
+     * (InlineGeometry::withRowNoWrap()). Every lowering that emits a
+     * horizontal core/navigation asks this: the list navigation, the brand
+     * carrier and a menu row beside its controls (#7880). A layout already
+     * chosen (vertical, stacked or flow) is left alone.
      *
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
@@ -574,16 +578,15 @@ final class NavigationResponsiveProjection
         // wrapping list must not impose its own (default) nowrap (#3814).
         $row      = $list ?? $element;
         $declared = $navigationContext->styleResolver()->conditionalStyle()->authorDeclaredValuesAtAnyViewport($row, array( 'display', 'flex-direction', 'flex-wrap', 'flex-flow' ));
-        $values   = static fn (string $property): array => array_map(
-            static fn (string $value): string => strtolower(trim((string) preg_replace('/\s*!important\s*$/i', '', trim($value)))),
-            $declared[$property] ?? array()
-        );
-        if ( array() === array_intersect($values('display'), array( 'flex', 'inline-flex' )) ) {
+        $display  = array_map(static fn (string $value): string => trim(CssValueInspector::comparable($value)), $declared['display'] ?? array());
+        if ( array() === array_intersect($display, array( 'flex', 'inline-flex' )) ) {
             return $attrs;
         }
-        foreach ( array( ...$values('flex-direction'), ...$values('flex-wrap'), ...$values('flex-flow') ) as $value ) {
-            if ( 1 === preg_match('/\b(?:column|column-reverse|wrap|wrap-reverse)\b/', $value) ) {
-                return $attrs;
+        foreach ( array( 'flex-direction', 'flex-wrap', 'flex-flow' ) as $property ) {
+            foreach ( $declared[$property] ?? array() as $value ) {
+                if ( CssValueInspector::mayWrapOrStackFlexRow((string) $value) ) {
+                    return $attrs;
+                }
             }
         }
         $attrs['layout'] = array( 'type' => 'flex', 'flexWrap' => 'nowrap' );
