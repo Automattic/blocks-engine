@@ -99,7 +99,7 @@ final class RouteShellVariants
      * that still carries such a landmark, so it moves to a route variant
      * once it shares a destination, image or text with the shared part.
      *
-     * @param array<int,array<string,mixed>> $pages @param array<int,array<string,mixed>> $parts @param array<int,array<string,mixed>> $diagnostics @param array<int,array<string,mixed>> $runtimeDeclarations @param array{ids:array<string,true>,patterns:list<array{0:string,1:string}>,classes?:array<string,true>} $stylesheetIds
+     * @param array<int,array<string,mixed>> $pages @param array<int,array<string,mixed>> $parts @param array<int,array<string,mixed>> $diagnostics @param array<int,array<string,mixed>> $runtimeDeclarations @param array{ids:array<string,true>,patterns:list<array{0:string,1:string}>,classes?:array<string,true>,richtext?:array<string,true>} $stylesheetIds
      * @param \Closure(string, array<string,mixed>): ?string $withoutNestedShell
      * @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,runtime_declarations:array<int,array<string,mixed>>,diagnostics:array<int,array<string,mixed>>}
      */
@@ -135,7 +135,7 @@ final class RouteShellVariants
                 $excluded = array_filter($diagnostics, static fn(array $d): bool => $area === ($d['area'] ?? null) && (bool) array_filter($d['exclusions'] ?? array(), static fn(array $e): bool => $page['source_path'] === ($e['source_path'] ?? null) && 'non_equivalent' === ($e['reason'] ?? null)));
                 if (array() === $excluded) continue;
                 $rows = $this->discovery->nestedLandmarkCandidates(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($page['canonical_block_markup']), $page['source_path'], $area, $captureEdges);
-                $bundle = $this->routeDeviceBundlePart($pages, $index, $area, $rows, $parts, $partLandmark, $runtimeDeclarations, $withoutNestedShell);
+                $bundle = $this->routeDeviceBundlePart($pages, $index, $area, $rows, $parts, $partLandmark, $runtimeDeclarations, $withoutNestedShell, $stylesheetIds['richtext'] ?? array());
                 if (null !== $bundle) {
                     [$pages, $parts, $diagnostic] = $bundle;
                     $diagnostics[] = $diagnostic;
@@ -207,13 +207,15 @@ final class RouteShellVariants
      * device bundle. Bind that bundle to the route's own template as a
      * route variant part, as the dominant bundle part is bound, instead of
      * leaving every device copy in post content. Routes with the same bundle
-     * markup share one part.
+     * markup share one part, as do routes whose bundles differ only in
+     * RichText markers no stylesheet names {@see sameBundleMarkup()}.
      *
      * @param array<int,array<string,mixed>> $pages @param list<array<string,mixed>> $rows @param array<int,array<string,mixed>> $parts @param array<int,array<string,mixed>> $runtimeDeclarations
      * @param \Closure(string, array<string,mixed>): ?string $withoutNestedShell
+     * @param array<string,true> $styledRichTextMarkers RichText markers a stylesheet selector names.
      * @return array{0:array<int,array<string,mixed>>,1:array<int,array<string,mixed>>,2:array<string,mixed>}|null
      */
-    private function routeDeviceBundlePart(array $pages, int $index, string $area, array $rows, array $parts, string $partLandmark, array $runtimeDeclarations, \Closure $withoutNestedShell): ?array
+    private function routeDeviceBundlePart(array $pages, int $index, string $area, array $rows, array $parts, string $partLandmark, array $runtimeDeclarations, \Closure $withoutNestedShell, array $styledRichTextMarkers = array()): ?array
     {
         $page = $pages[$index];
         $candidates = array_values(array_filter($page['shell_candidates'] ?? array(), static fn(array $candidate): bool => $area === ($candidate['area'] ?? null)));
@@ -230,7 +232,7 @@ final class RouteShellVariants
         $pages[$index]['canonical_block_markup'] = $withoutShell;
         $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($withoutShell);
         foreach ($parts as $key => $part) {
-            if ('route_device_bundle' !== ($part['provenance']['reason'] ?? null) || $area !== $part['area'] || $markup !== $part['canonical_block_markup']) continue;
+            if ('route_device_bundle' !== ($part['provenance']['reason'] ?? null) || $area !== $part['area'] || !self::sameBundleMarkup($markup, (string) $part['canonical_block_markup'], $styledRichTextMarkers)) continue;
             $parts[$key]['placement']['template_slugs'][] = $templateSlug;
             $parts[$key]['placement']['excluded_template_slugs'] = array_values(array_diff($part['placement']['excluded_template_slugs'], array($templateSlug)));
             $parts[$key]['provenance']['sources'][$page['source_path']] = ArrayField::string($candidate, 'source_hash');
@@ -249,6 +251,31 @@ final class RouteShellVariants
         $title = self::routeVariantTitle($area, $page, count($parts) + 1);
         $parts[] = array('source_path' => $sourcePath . '#' . $area, 'slug' => $slug, 'title' => $title, 'post_type' => 'wp_template_part', 'parent_source_path' => '', 'entrypoint' => false, 'area' => $area, 'tag_name' => 'div', 'placement' => array('kind' => 'shared_shell', 'source_path' => $sourcePath, 'template_slugs' => array($templateSlug), 'excluded_template_slugs' => array_keys($otherOverrides)), 'canonical_block_markup' => $markup, 'metadata' => array(), 'document_metadata' => array('source_context' => array('source_path' => $sourcePath . '#' . $area, 'kind' => 'template_part'), 'title' => $title, 'title_declaration' => array('order' => 0, 'placement' => 'head'), 'meta' => array(), 'links' => array(), 'scripts' => array()), 'provenance' => ShellExtraction::shellProvenance($area, 'extracted', 'route_device_bundle', array(array($candidate)), hash('sha256', (string) $candidate['identity_markup'])), 'reconciliation_identity' => WordPressSitePlan::identity('template-part', $sourcePath . '#' . $area, 'parts/' . $slug . '.html'), 'content_hash' => WordPressSitePlan::contentHash($markup)) + (is_array($candidate['ancestor_context'] ?? null) ? array('ancestor_context' => $candidate['ancestor_context']) : array());
         return array($pages, $parts, array('code' => 'wordpress_site_plan_shell_route_variant_extracted', 'severity' => 'info', 'message' => "Extracted a route's device {$area} copies as an editable template part.", 'area' => $area, 'slug' => $slug, 'page_count' => 1, 'source_paths' => array($page['source_path'])));
+    }
+
+    /**
+     * Whether two route bundles are one chrome. A RichText marker is seeded
+     * by the whole author stylesheet of the route that compiled it, so one
+     * source footer compiled on routes loading different page CSS carries a
+     * different marker on each route even where nothing else differs. A
+     * marker no stylesheet selector names styles nothing: it is generated
+     * noise, not identity. A marker a selector names stays identity, since
+     * the other route's rules would not reach the shared copy.
+     *
+     * @param array<string,true> $styledRichTextMarkers
+     */
+    private static function sameBundleMarkup(string $markup, string $partMarkup, array $styledRichTextMarkers): bool
+    {
+        if ($markup === $partMarkup) return true;
+        $pattern = '/blocks-engine-richtext-[a-f0-9]+-\d+/';
+        $neutral = static fn(string $value): string => preg_replace($pattern, 'blocks-engine-richtext', $value) ?? $value;
+        if ($neutral($markup) !== $neutral($partMarkup)) return false;
+        preg_match_all($pattern, $markup, $own);
+        preg_match_all($pattern, $partMarkup, $shared);
+        foreach (array_merge(array_diff($own[0], $shared[0]), array_diff($shared[0], $own[0])) as $marker) {
+            if (isset($styledRichTextMarkers[$marker])) return false;
+        }
+        return true;
     }
 
     /**
@@ -1413,17 +1440,21 @@ final class RouteShellVariants
      * assets already carry their route instances and scopes, and rule preludes
      * are read with the same style-rule visitor the scoping uses.
      *
-     * @param array<int,array<string,mixed>> $assets @param list<string> $sourcePaths @return array{ids:array<string,true>,patterns:list<array{0:string,1:string}>,classes:array<string,true>}
+     * RichText markers are named through their carrier's style attribute
+     * (`mark[style*=…]`) as well as classes, so they are listed on their own.
+     *
+     * @param array<int,array<string,mixed>> $assets @param list<string> $sourcePaths @return array{ids:array<string,true>,patterns:list<array{0:string,1:string}>,classes:array<string,true>,richtext:array<string,true>}
      */
     public static function stylesheetReferencedShellIds(array $assets, array $sourcePaths): array
     {
-        $inventory = array('ids' => array(), 'patterns' => array(), 'classes' => array());
+        $inventory = array('ids' => array(), 'patterns' => array(), 'classes' => array(), 'richtext' => array());
         if (array() === $sourcePaths) return $inventory;
         foreach ($assets as $asset) {
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null) || '' === trim($asset['content']) || !StylesheetActivation::active($asset)) continue;
             if (!self::stylesheetAppliesToPages($asset, $sourcePaths)) continue;
             (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $prelude) use (&$inventory): void {
                 foreach ((bool) preg_match_all('/\.(-?[_a-zA-Z][\w-]*)/', $prelude, $classes) ? $classes[1] : array() as $class) $inventory['classes'][(string) $class] = true;
+                foreach ((bool) preg_match_all('/blocks-engine-richtext-[a-f0-9]+-\d+/', $prelude, $markers) ? $markers[0] : array() as $marker) $inventory['richtext'][(string) $marker] = true;
                 foreach (self::selectorIdReferences($prelude) as $reference) {
                     if (is_string($reference)) $inventory['ids'][$reference] = true;
                     else $inventory['patterns'][] = $reference;
