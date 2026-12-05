@@ -2159,7 +2159,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // Forms must also keep their core/group identity for provider substitution;
         // their hidden state travels through the generic runtime attributes.
         if ( 'core/group' === $name && ! str_contains((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::HIDDEN_RICH_TEXT_MARKER_CLASS) && 'form' !== ($attrs['tagName'] ?? '') && ! isset($attrs['metadata']['blocksEngineControlBox']) && $sourceElement instanceof DOMElement && $this->emptyVisualRetention->scriptStateNeedsLayoutShell($sourceElement) ) {
-            return $this->layoutShells->blockForElements(array( $sourceElement ), $innerBlocks, $sourceElement);
+            return $this->layoutShells->scriptStateBlock($sourceElement, $innerBlocks);
         }
         if ( 'core/heading' === $name ) {
             $attrs['content'] = $this->richTextMaterializer->headingPhrasingContent((string) ($attrs['content'] ?? ''));
