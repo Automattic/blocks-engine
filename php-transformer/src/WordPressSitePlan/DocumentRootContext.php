@@ -58,6 +58,24 @@ final class DocumentRootContext
         return $pages;
     }
 
+    /**
+     * The route gate that route-variant scoping puts in front of a selector
+     * arm (`:where(:root:is(.be-r-…)) a`, `:where(:root.be-rs-…) a`,
+     * `:where(:root:not(.be-r-…,.be-r-…)) a`), split from the arm it gates.
+     * The gate is zero-weight, so the rest keeps the arm's specificity. Null
+     * when the arm has no such gate, or a gate whose complement is not a
+     * set of route classes (`:where(:root.be-r:not(…))` also excludes every
+     * non-plan document).
+     *
+     * @return array{negated:bool,classes:list<string>,selector:string}|null
+     */
+    public static function routeGate(string $selector): ?array
+    {
+        if (1 !== preg_match('/^:where\(:root(?::(is|not)\(((?:\.be-rs?-[0-9a-f]+\s*,?\s*)+)\)|\.(be-rs?-[0-9a-f]+))\)\s+(?![>+~])(\S.*)$/s', trim($selector), $match)) return null;
+        $classes = '' !== ($match[3] ?? '') ? array($match[3]) : array_map(static fn(string $class): string => ltrim(trim($class), '.'), array_filter(explode(',', $match[2]), static fn(string $class): bool => '' !== trim($class)));
+        return array('negated' => 'not' === $match[1], 'classes' => array_values($classes), 'selector' => $match[4]);
+    }
+
     /** Stable per-document route class from the compile-time source identity, used by CSS and the root registry alike. */
     public static function routeClass(string $identity, int $length = 8): string
     {

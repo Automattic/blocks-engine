@@ -15,6 +15,12 @@ final class PresetThemeStyles
     /** Elements whose user-agent style sets their own font-family instead of inheriting it. */
     private const FONT_RESET_TAGS = array('button', 'input', 'select', 'textarea', 'code', 'kbd', 'samp', 'pre');
 
+    /** CSS-wide keywords a link element colour may state instead of a colour. */
+    private const CSS_WIDE_KEYWORDS = array('inherit', 'initial', 'revert', 'revert-layer', 'unset');
+
+    /** The engine-role exclusion control projection appends to a retained type-selector arm. */
+    private const ROLE_EXCLUSION = ':not\(:where\(\.blocks-engine-role-[a-z]+(?:\s*,\s*\.blocks-engine-role-[a-z]+)*\)\)';
+
     /** FONT_RESET_TAGS that block markup always serializes (form controls render server-side). */
     private const OWN_FONT_PHRASING_TAGS = array('code', 'kbd', 'samp', 'pre');
 
@@ -28,6 +34,9 @@ final class PresetThemeStyles
 
     /** @var array<string,string> Concrete body colours owned by the emitted theme. */
     private array $bodyColorDefaults = array();
+
+    /** The emitted link element text colour: a concrete colour or a CSS-wide keyword such as `inherit`. */
+    private ?string $linkColorDefault = null;
 
     /** Author font rules that may compete with a heading default. @var list<array{selector:string,value:?string,inherits:bool,unconditional:bool}> */
     private array $fontRules = array();
@@ -124,6 +133,12 @@ final class PresetThemeStyles
             $value = $palette[str_replace('var:preset|color|', '', $value)] ?? $value;
             if (null !== CssColor::hex($value)) $this->bodyColorDefaults[$property] = $value;
         }
+        $this->linkColorDefault = null;
+        $link = $styles['elements']['link']['color']['text'] ?? null;
+        if (is_string($link)) {
+            $link = strtolower(trim($palette[str_replace('var:preset|color|', '', $link)] ?? $link));
+            if (in_array($link, self::CSS_WIDE_KEYWORDS, true) || null !== CssColor::hex($link)) $this->linkColorDefault = $link;
+        }
         foreach (array('body', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6') as $tag) {
             $value = 'body' === $tag ? ($styles['typography']['fontFamily'] ?? null)
                 : ($styles['elements'][$tag]['typography']['fontFamily'] ?? $styles['elements']['heading']['typography']['fontFamily'] ?? null);
@@ -151,7 +166,7 @@ final class PresetThemeStyles
             }
             $value = PresetValues::declared(PresetValues::declarationPairs($body), 'font-family');
             if (str_contains($body, '{')) return $prelude;
-            if (null === $value && (array() === $this->bodyColorDefaults || !preg_match('/(?:^|,)\s*(?:body|(?::root\s+)?body\.editor-styles-wrapper)\s*(?:,|$)/', $prelude))) return $prelude;
+            if (null === $value && (array() === $this->bodyColorDefaults || !preg_match('/(?:^|,)\s*(?:body|(?::root\s+)?body\.editor-styles-wrapper)\s*(?:,|$)/', $prelude)) && !$this->hasLinkArm($prelude)) return $prelude;
             $rawValue = $value ?? '';
             $rules = array();
             foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
@@ -180,6 +195,19 @@ final class PresetThemeStyles
                         return CssColor::hex($this->values->resolve($literal)) !== CssColor::hex($expected);
                     }));
                     if (count($retained) !== count($declarations)) $kept = PresetValues::declarationText($retained);
+                }
+                // A bare link rule's colour is the link element default
+                // (ThemeJsonProjection states it as `elements.link`). Global
+                // Styles prints that element as `a:where(:not(.wp-element-button))`,
+                // at the author rule's specificity and before the theme
+                // stylesheet, so a retained matching author colour would win
+                // over every Global Styles link-colour edit.
+                if ($this->isLinkArm($selector)) {
+                    $declarations = PresetValues::declarationPairs($kept);
+                    if (null === PresetValues::declared($declarations, 'all')) {
+                        $retained = array_values(array_filter($declarations, fn(array $pair): bool => 'color' !== $pair[0] || !$this->rendersLinkColorDefault($pair[1])));
+                        if (count($retained) !== count($declarations)) $kept = PresetValues::declarationText($retained);
+                    }
                 }
                 // A raised document's own canvas font differs from the default.
                 if (isset($this->fontDefaults[$tag]) && !('body' === $tag && array() === $ancestors && isset($raised['font-family']))) {
@@ -227,6 +255,37 @@ final class PresetThemeStyles
             }
             return $rules;
         });
+    }
+
+    /** Whether a selector list has an arm isLinkArm() accepts. */
+    private function hasLinkArm(string $prelude): bool
+    {
+        if (null === $this->linkColorDefault) return false;
+        foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) if ($this->isLinkArm($selector)) return true;
+        return false;
+    }
+
+    /**
+     * Whether a selector arm states the link element default: a bare `a`,
+     * also with the engine-role exclusion control projection appends or the
+     * zero-weight route gate route-variant scoping puts in front of it. Only
+     * while the emitted theme states a link colour.
+     */
+    private function isLinkArm(string $selector): bool
+    {
+        if (null === $this->linkColorDefault) return false;
+        $selector = DocumentRootContext::routeGate($selector)['selector'] ?? $selector;
+        return 1 === preg_match('/^a(?:' . self::ROLE_EXCLUSION . ')?$/i', trim($selector));
+    }
+
+    /** Whether an author link colour renders the emitted link element colour. */
+    private function rendersLinkColorDefault(string $literal): bool
+    {
+        $literal = strtolower(trim($literal));
+        if (null === $this->linkColorDefault) return false;
+        if (in_array($this->linkColorDefault, self::CSS_WIDE_KEYWORDS, true)) return $literal === $this->linkColorDefault;
+        $hex = CssColor::hex($this->values->resolve($literal));
+        return null !== $hex && $hex === CssColor::hex($this->linkColorDefault);
     }
 
     /**
