@@ -2082,11 +2082,12 @@ final class NavigationPatternContext
      * several. The recorded presentation is delivered as CSS instead.
      *
      * @param array<int, string> $authorClasses Classes already present on the block.
+     * @param bool $navigationOwnsColor The block carries its links' colour as its own text colour.
      */
-    public function recordInheritedPresentation(DOMElement $element, array $authorClasses, bool $recoverItemPresentation = true): void
+    public function recordInheritedPresentation(DOMElement $element, array $authorClasses, bool $recoverItemPresentation = true, bool $navigationOwnsColor = false): void
     {
         if ($recoverItemPresentation) {
-            $this->recordInheritedNavigationPresentation($element, $authorClasses);
+            $this->recordInheritedNavigationPresentation($element, $authorClasses, $navigationOwnsColor);
         }
     }
 
@@ -2272,9 +2273,13 @@ final class NavigationPatternContext
      * compares block markup across documents, so a value that varies per page
      * would split one shared template part into one part per page.
      *
+     * A navigation that owns its links' colour paints them through its text
+     * colour, so restating that colour on every anchor would only keep an
+     * editor's colour from reaching them.
+     *
      * @param array<int, string> $authorClasses
      */
-    private function recordInheritedNavigationPresentation(DOMElement $navigation, array $authorClasses): void
+    private function recordInheritedNavigationPresentation(DOMElement $navigation, array $authorClasses, bool $navigationOwnsColor = false): void
     {
         if ( array() === $authorClasses || ! $this->sourceTargetProjection instanceof SourceTargetProjectionState ) {
             return;
@@ -2296,7 +2301,7 @@ final class NavigationPatternContext
         // `font` first: builders commonly state menu type as the shorthand, and
         // a longhand found further out should not silently outrank it.
         foreach ( array( 'font', 'color', 'font-family', 'font-size', 'font-weight', 'font-style', 'letter-spacing', 'text-transform' ) as $property ) {
-            if ($this->nativeNavigationParentOwnsPresentation($anchors, $navigation, $property)) continue;
+            if (('color' === $property && $navigationOwnsColor) || $this->nativeNavigationParentOwnsPresentation($anchors, $navigation, $property)) continue;
             $value = $this->sharedNavigationItemPresentationValue($anchors, $navigation, $property, $resolvedDeclarations);
             // The source component resolves this formula against its own width.
             // Replaying it on Core's replacement anchor changes that reference

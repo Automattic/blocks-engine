@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CoreSelectorScoping;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\GeneratedSupportStylesheetState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleAttributeMapper;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedMenuDialogFold;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -802,10 +803,14 @@ final class NavigationResponsiveProjection
      * menus retain their companion CSS rather than receiving a false uniform
      * native style.
      *
+     * core/navigation-link has no colour support, so a link's resolved
+     * resting colour lives in its marker class by now; `$styles` reads it
+     * back from there ({@see self::navigationOwnedLinkColor()}).
+     *
      * @param array<int, array<string, mixed>> $links
      * @return array<string, mixed>
      */
-    public function commonNavigationLinkTextAttributes(array $links): array
+    public function commonNavigationLinkTextAttributes(array $links, ?GeneratedSupportStylesheetState $styles = null): array
     {
         $first = $links[0]['attrs'] ?? array();
         if ( ! is_array($first) ) {
@@ -821,6 +826,9 @@ final class NavigationResponsiveProjection
         }
 
         $customTextColor = $this->strictMajorityNavigationLinkString($links, static fn (array $linkAttrs): mixed => $linkAttrs['style']['color']['text'] ?? null);
+        if ( null === $customTextColor && ! isset($attrs['textColor']) && null !== $styles ) {
+            $customTextColor = $this->navigationOwnedLinkColor($links, $styles);
+        }
         if ( null !== $customTextColor ) {
             $attrs['customTextColor'] = $customTextColor;
         }
@@ -833,6 +841,44 @@ final class NavigationResponsiveProjection
         }
 
         return $attrs;
+    }
+
+    /**
+     * The resting colour a menu's links share, read from their colour marker
+     * classes, for the navigation to own natively. Every item must be a plain
+     * link that rests at its own colour: core paints a navigation's submenus,
+     * and the links that only inherit, from its text colour, so owning one
+     * there would recolour them. A route-current item painted only by its
+     * state colour stays out of it, as it does for the menu's default
+     * ({@see self::defaultNavigationTextColorClass()}).
+     *
+     * @param array<int, array<string, mixed>> $links
+     */
+    private function navigationOwnedLinkColor(array $links, GeneratedSupportStylesheetState $styles): ?string
+    {
+        foreach ( $this->restingColorVoters($links) as $link ) {
+            if ( 'core/navigation-link' !== ($link['blockName'] ?? null) || null === $this->restingNavigationLinkColorClass(ArrayField::array($link, 'attrs')) ) {
+                return null;
+            }
+        }
+        $className = $this->defaultNavigationTextColorClass($links);
+        $color = '' === $className ? '' : trim($styles->navigationLinkColor($className));
+
+        return '' === $color || 'inherit' === strtolower($color) ? null : $color;
+    }
+
+    /** @param array<string, mixed> $linkAttrs */
+    private function restingNavigationLinkColorClass(array $linkAttrs): ?string
+    {
+        foreach ( SourceDom::tokens((string) ($linkAttrs['className'] ?? '')) as $className ) {
+            if ( str_starts_with($className, NavigationItemExtractor::LINK_COLOR_CLASS_PREFIX)
+                && ! str_starts_with($className, NavigationItemExtractor::LINK_COLOR_STATE_CLASS_PREFIX)
+            ) {
+                return $className;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -874,8 +920,9 @@ final class NavigationResponsiveProjection
     }
 
     /**
-     * Scope the items' link-colour rules to this navigation: the overlay menu's
-     * resting colour, and the current item's colour.
+     * Scope the items' link-colour rules to this navigation: the resting colour
+     * of an overlay menu or of a menu that owns it as its text colour, and the
+     * current item's colour.
      *
      * @param array<string, mixed> $navigationAttrs
      * @param array<int, array<string, mixed>> $links
@@ -884,7 +931,7 @@ final class NavigationResponsiveProjection
     public function withNavigationLinkColorClasses(array $navigationAttrs, array $links): array
     {
         $classes = array(
-            'mobile' === ($navigationAttrs['overlayMenu'] ?? '') ? $this->defaultNavigationTextColorClass($links) : '',
+            'mobile' === ($navigationAttrs['overlayMenu'] ?? '') || isset($navigationAttrs['customTextColor']) ? $this->defaultNavigationTextColorClass($links) : '',
             $this->currentNavigationTextColorClass($links),
         );
         foreach ( array_filter($classes) as $className ) {
@@ -897,28 +944,31 @@ final class NavigationResponsiveProjection
     /** @param array<int, array<string, mixed>> $links */
     private function defaultNavigationTextColorClass(array $links): string
     {
-        $restingColorClass = static function (array $attrs): ?string {
-            foreach ( SourceDom::tokens((string) ($attrs['className'] ?? '')) as $className ) {
-                if ( str_starts_with($className, NavigationItemExtractor::LINK_COLOR_CLASS_PREFIX)
-                    && ! str_starts_with($className, NavigationItemExtractor::LINK_COLOR_STATE_CLASS_PREFIX)
-                ) {
-                    return $className;
-                }
-            }
+        return $this->strictMajorityNavigationLinkString(
+            $this->restingColorVoters($links),
+            fn (array $attrs): ?string => $this->restingNavigationLinkColorClass($attrs)
+        ) ?? '';
+    }
 
-            return null;
-        };
-        // A route-current item that carries only its state colour says nothing
-        // about the resting colour, and exists on some routes only. Leaving it
-        // out of the vote keeps the shared menu's default route-independent.
-        $links = array_values(array_filter($links, static function (array $link) use ($restingColorClass): bool {
+    /**
+     * A route-current item that carries only its state colour, or no resting
+     * colour at all, says nothing about the resting colour, and exists on some
+     * routes only. Leaving it out of the vote keeps the shared menu's default
+     * route-independent.
+     *
+     * @param array<int, array<string, mixed>> $links
+     * @return list<array<string, mixed>>
+     */
+    private function restingColorVoters(array $links): array
+    {
+        return array_values(array_filter($links, function (array $link): bool {
             $attrs = ArrayField::array($link, 'attrs');
+            $classes = SourceDom::tokens((string) ($attrs['className'] ?? ''));
 
-            return null !== $restingColorClass($attrs)
-                || ! str_contains((string) ($attrs['className'] ?? ''), NavigationItemExtractor::CURRENT_COLOR_CLASS_PREFIX);
+            return null !== $this->restingNavigationLinkColorClass($attrs)
+                || (! in_array('blocks-engine-current-navigation-item', $classes, true)
+                    && array() === array_filter($classes, static fn (string $className): bool => str_starts_with($className, NavigationItemExtractor::CURRENT_COLOR_CLASS_PREFIX)));
         }));
-
-        return $this->strictMajorityNavigationLinkString($links, $restingColorClass) ?? '';
     }
 
     /** @param array<int, array<string, mixed>> $links */

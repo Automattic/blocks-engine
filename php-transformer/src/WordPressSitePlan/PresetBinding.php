@@ -355,12 +355,12 @@ final class PresetBinding
         $markup = (string) preg_replace_callback('/<!-- wp:navigation (\{(?:(?!-->).)*\}) (\/?-->)/s', function (array $match): string {
             $attributes = $this->navigationFontSize($match[1]);
             $json = null === $attributes ? $match[1] : BlockAttributes::encode($attributes);
-            $attributes = $this->navigationOverlayColors($json) ?? $attributes;
+            $attributes = $this->navigationColors($json) ?? $attributes;
             return null === $attributes ? $match[0] : '<!-- wp:navigation ' . BlockAttributes::encode($attributes) . ' ' . $match[2];
         }, $markup);
         return (string) preg_replace_callback('/<!-- wp:navigation (\{(?:(?!-->).)*\}) -->(.*?)<!-- \/wp:navigation -->/s', function (array $match): string {
             $attributes = json_decode($match[1], false);
-            if (!$attributes instanceof \stdClass || BlockAttributes::encode($attributes) !== $match[1] || isset($attributes->textColor) || isset($attributes->style->color->text)) return $match[0];
+            if (!$attributes instanceof \stdClass || BlockAttributes::encode($attributes) !== $match[1] || isset($attributes->textColor) || isset($attributes->customTextColor) || isset($attributes->style->color->text)) return $match[0];
             $classes = is_string($attributes->className ?? null) ? $attributes->className : '';
             $slug = $this->navigationSlug($match[2], $this->cascade->tagTokens('<nav>', $classes));
             if (null === $slug) return $match[0];
@@ -414,16 +414,17 @@ final class PresetBinding
     }
 
     /**
-     * Core renders overlay paint from attributes, including on ref navigations;
-     * there is no saved wrapper or inline style to rewrite. Bind only exact
-     * palette values, never a nearest shade, and leave existing presets alone.
+     * Core renders overlay paint, and the text colour a navigation owns for
+     * its links, from attributes, including on ref navigations; there is no
+     * saved wrapper or inline style to rewrite. Bind only exact palette
+     * values, never a nearest shade, and leave existing presets alone.
      */
-    private function navigationOverlayColors(string $json): ?\stdClass
+    private function navigationColors(string $json): ?\stdClass
     {
         $attributes = json_decode($json, false);
         if (!$attributes instanceof \stdClass || BlockAttributes::encode($attributes) !== $json) return null;
         $changed = false;
-        foreach (array('customOverlayBackgroundColor' => 'overlayBackgroundColor', 'customOverlayTextColor' => 'overlayTextColor') as $custom => $preset) {
+        foreach (array('customTextColor' => 'textColor', 'customOverlayBackgroundColor' => 'overlayBackgroundColor', 'customOverlayTextColor' => 'overlayTextColor') as $custom => $preset) {
             if (isset($attributes->$preset) || !is_string($attributes->$custom ?? null)) continue;
             $slug = $this->system->colorSlug($attributes->$custom);
             if (null === $slug) continue;
