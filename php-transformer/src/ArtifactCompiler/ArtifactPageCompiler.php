@@ -517,7 +517,8 @@ final class ArtifactPageCompiler
         $counts = array();
         $loaded = array();
         foreach ($members as $path => $document) {
-            preg_match_all('/\bid="([^"]+)"/', (string) $document['rows'][$area][$variant]['markup'], $idMatches);
+            // Only the landmark's own `id` attributes; `data-*-id` values (capture node ids) are not selectors.
+            preg_match_all('/(?<![\w-])id="([^"]+)"/', (string) $document['rows'][$area][$variant]['markup'], $idMatches);
             $head = preg_match('/<head\b[^>]*>(.*?)<\/head>/is', $document['content'], $headMatch) ? $headMatch[1] : '';
             preg_match_all('/<(?:link\b[^>]*|style\b[^>]*>.*?<\/style)\s*>/is', $head, $styleMatches);
             $loaded[$path] = array();
