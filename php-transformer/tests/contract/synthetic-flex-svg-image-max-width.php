@@ -13,8 +13,18 @@ use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 // percentage makes the image compressible, drops its 240px from the first
 // grid track's min-content width and changes the `fr` split. Under the
 // condition the source's 12rem still wins.
+//
+// The reset variant (issue #7979) adds the live page's global resets. The
+// `img{max-width:100%}` type rule never matches the source <svg>, so it is no
+// source max-width; `svg{display:block}` routes the SVG through block-display
+// geometry, which must restate the same resting `none`.
+$variants = array(
+    'plain' => '',
+    'reset' => "img{max-width:100%;height:auto;display:block}\nsvg{flex-shrink:0;display:block}\n",
+);
+foreach ($variants as $variant => $reset) {
 $source = '<style>
-.g{display:grid;grid-template-columns:1.05fr 1fr;gap:38px}
+' . $reset . '.g{display:grid;grid-template-columns:1.05fr 1fr;gap:38px}
 .k{display:flex;align-items:center;column-gap:27px}
 .e{font-size:12px;letter-spacing:.1em}
 .trace{flex:0 15rem;width:15rem;min-width:0;height:auto}
@@ -31,7 +41,7 @@ $source = '<style>
 $result = (new HtmlTransformer())->transform($source)->toArray();
 $markup = (string) $result['serialized_blocks'];
 if (1 !== preg_match('/<figure class="[^"]*\btrace\b[^"]*blocks-engine-synthetic-flex-image-figure/', $markup)) {
-    throw new RuntimeException('The trace SVG must become a transparent flex image figure: ' . $markup);
+    throw new RuntimeException('[' . $variant . '] The trace SVG must become a transparent flex image figure: ' . $markup);
 }
 $css = implode("\n", array_column(array_filter($result['assets'], static fn (array $a): bool => 'css' === ($a['kind'] ?? '')), 'content'));
 $dir = sys_get_temp_dir() . '/synthetic-flex-svg-max-width-' . bin2hex(random_bytes(6));
@@ -49,10 +59,11 @@ try {
             . ' --window-size=' . $width . ',800 --dump-dom --virtual-time-budget=1000 '
             . escapeshellarg('file://' . $dir . '/test.html') . ' 2>/dev/null');
         if (1 !== preg_match('/data-max-width="([^"]*)"/', (string) $output, $match) || $expected !== $match[1]) {
-            throw new RuntimeException('Trace image max-width at ' . $width . 'px must be ' . $expected . ', got ' . ($match[1] ?? 'nothing') . '.');
+            throw new RuntimeException('[' . $variant . '] Trace image max-width at ' . $width . 'px must be ' . $expected . ', got ' . ($match[1] ?? 'nothing') . '.');
         }
     }
 } finally {
     shell_exec('rm -rf ' . escapeshellarg($dir));
+}
 }
 echo "synthetic flex svg image max-width: passed\n";
