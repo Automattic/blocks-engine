@@ -8,6 +8,8 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\TransformationEv
 /** Explicit per-transform inputs for authored stylesheet projection. */
 final class AuthorStylesheetProjectionContext
 {
+    private ?bool $emitsCssOwnedFlex = null;
+
     public function __construct(
         public readonly AuthorStyleAnalysis $authorStyles,
         public readonly SourceStyleResolutionState $sourceStyles,
@@ -24,4 +26,10 @@ final class AuthorStylesheetProjectionContext
         // fragments have no native document metadata consumer.
         public readonly bool $nativeDocumentContext = false
     ) {}
+
+    /** {@see AuthorLayoutOwnership::emitsCssOwnedFlex()} over the emitted markup, scanned once. */
+    public function emitsCssOwnedFlex(): bool
+    {
+        return $this->emitsCssOwnedFlex ??= AuthorLayoutOwnership::emitsCssOwnedFlex($this->emittedMarkup);
+    }
 }
