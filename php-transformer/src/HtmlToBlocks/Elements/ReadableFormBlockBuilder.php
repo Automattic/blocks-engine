@@ -74,6 +74,9 @@ final class ReadableFormBlockBuilder
     /** @var array<int, list<DOMElement>> Each control's own frames, between its caption level and the control. */
     private array $controlBoxes = array();
 
+    /** @var array<string, array<string, mixed>|null> Flow content lowered ahead of its walk position, keyed by node path. */
+    private array $flowBlocks = array();
+
     /**
      * Whole-form facts for the forms the current build reads, keyed by form.
      * Scoped to one build, which already fixes the form's control inventory,
@@ -177,6 +180,7 @@ final class ReadableFormBlockBuilder
         }
         $this->fieldBoxes = array();
         $this->controlBoxes = array();
+        $this->flowBlocks = array();
         $this->form = $form;
         $this->controlElements = FormWorkflowControlInventory::elements($form, $this->metadataBuilder, $this->session);
         // Each field box asks how many controls an ancestor holds; count them
@@ -387,9 +391,17 @@ final class ReadableFormBlockBuilder
             if ($ownsShell && ! $isFieldset) {
                 while (1 === count($descendants) && 'control' !== $descendants[0]['kind']) {
                     // Hoisting through authored flow content would discard it.
+                    // A sibling that lowers to no block (an empty live region)
+                    // has nothing to discard, so it does not end the chain.
                     $hasFlow = false;
+                    $hasEmptySibling = false;
                     foreach ($elements[count($elements) - 1]->childNodes as $child) {
-                        if ($child instanceof DOMElement && ! $child->isSameNode($descendants[0]['element'])) $hasFlow = true;
+                        if (! $child instanceof DOMElement || $child->isSameNode($descendants[0]['element'])) continue;
+                        if ($this->lowersToNoFlowBlock($child, $fallbacks)) {
+                            $hasEmptySibling = true;
+                        } else {
+                            $hasFlow = true;
+                        }
                     }
                     if ($hasFlow) break;
                     $next = $descendants[0];
@@ -397,6 +409,9 @@ final class ReadableFormBlockBuilder
                     $nextOwnedLabel = 'label' === strtolower($nextElement->tagName) && '' !== $this->metadataBuilder->labelText($nextElement);
                     $nextIsFrame = null !== $controlBox && $this->isControlBoxFrame($controlBox, $nextElement);
                     if ('fieldset' === strtolower($nextElement->tagName) || $nextOwnedLabel || (! $nextIsFrame && ! $nextElement->hasAttributes() && ! isset($graphNodes[$next['id']]))) break;
+                    // Beside an empty slot (a field's error region), a control's
+                    // own box starts its own shell, marked as that box.
+                    if ($hasEmptySibling && null === $controlBox && null !== $this->controlBoxIndex($next['id'], $nextElement, $children)) break;
                     $elements[] = $nextElement;
                     $descendants = $children[$next['id']] ?? array();
                 }
@@ -586,10 +601,39 @@ final class ReadableFormBlockBuilder
      */
     private function pushFlowContent(array &$blocks, DOMElement $element, array &$fallbacks): void
     {
-        $block = $this->flowTree?->element($element, $fallbacks, false);
+        $path = (string) $element->getNodePath();
+        if ( array_key_exists($path, $this->flowBlocks) ) {
+            $block = $this->flowBlocks[$path];
+            unset($this->flowBlocks[$path]);
+        } else {
+            $block = $this->flowTree?->element($element, $fallbacks, false);
+        }
         if ( null !== $block ) {
             $blocks[] = $block;
         }
+    }
+
+    /**
+     * Whether a wrapper's child outside the layout graph, which the walk
+     * lowers as flow content, lowers to nothing. The lowering is kept, so the
+     * walk reaching the child converts it once.
+     *
+     * @param array<int, array<string, mixed>> $fallbacks
+     */
+    private function lowersToNoFlowBlock(DOMElement $element, array &$fallbacks): bool
+    {
+        if ( 'legend' === strtolower($element->tagName)
+            || isset($this->honeypotCopy[(string) $element->getNodePath()])
+            || '' !== SourceDom::renderedTextContent($element)
+            || array() !== FormControlClassifier::controlElements($element)
+            || ! $this->isFlowContent($element) ) {
+            return false;
+        }
+        $path = (string) $element->getNodePath();
+        if ( ! array_key_exists($path, $this->flowBlocks) ) {
+            $this->flowBlocks[$path] = $this->flowTree?->element($element, $fallbacks, false);
+        }
+        return null === $this->flowBlocks[$path];
     }
 
     /**
