@@ -278,13 +278,46 @@ final class GeneratedBlockStyleProjector
         return $attrs;
     }
 
-    /** Whether the group directly wraps paragraph content, rather than layout or controls. */
+    /**
+     * Whether the group directly wraps paragraph content, rather than layout
+     * or controls. A rich-text wrapper whose only flow is a list of
+     * paragraphs (`<div><ul><li><p>…`) wraps paragraph text as much as one
+     * holding a paragraph beside its list.
+     */
     private function wrapsParagraphText(DOMElement $sourceElement): bool
     {
         $tags = SourceDom::directChildTags($sourceElement);
-        return in_array('p', $tags, true)
-            && array() === array_diff($tags, array('p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol'))
-            && ! SourceDom::hasDirectText($sourceElement);
+        if ( array() !== array_diff($tags, array('p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol'))
+            || SourceDom::hasDirectText($sourceElement) ) {
+            return false;
+        }
+        if ( in_array('p', $tags, true) ) {
+            return true;
+        }
+        foreach ( $sourceElement->childNodes as $list ) {
+            if ( $list instanceof DOMElement && in_array(strtolower($list->tagName), array( 'ul', 'ol' ), true) && self::listsParagraphText($list) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether every item of a list holds only paragraph text. */
+    private static function listsParagraphText(DOMElement $list): bool
+    {
+        $items = 0;
+        foreach ( $list->childNodes as $item ) {
+            if ( ! $item instanceof DOMElement ) {
+                continue;
+            }
+            $tags = SourceDom::directChildTags($item);
+            if ( 'li' !== strtolower($item->tagName) || SourceDom::hasDirectText($item)
+                || ! in_array('p', $tags, true) || array() !== array_diff($tags, array('p')) ) {
+                return false;
+            }
+            ++$items;
+        }
+        return $items > 0;
     }
 
     /** Whether the source element carries a class its author wrote, as opposed to an engine marker. */
