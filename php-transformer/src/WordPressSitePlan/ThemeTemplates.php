@@ -204,19 +204,29 @@ final class ThemeTemplates
     }
 
     /**
-     * Whether the captured entry page (else the first captured page) shows
-     * its own title as a heading, which a page authored later renders as its
-     * native post title.
+     * Whether a page authored later renders its native post title: the
+     * captured entry page (else the first captured page) shows its own title
+     * as a heading, or at least half of the other captured pages, the siblings
+     * a new page joins, each show theirs.
      *
      * @param array<int,array<string,mixed>> $pages
      */
-    private static function entryShowsTitle(array $pages): bool
+    private static function authoredShowsTitle(array $pages): bool
     {
         $captured = array_values(array_filter($pages, static fn(array $page): bool => 'page' === ($page['post_type'] ?? 'page')));
-        $entry = array_values(array_filter($captured, static fn(array $page): bool => !empty($page['entrypoint'])))[0] ?? $captured[0] ?? null;
-        $title = trim((string) preg_replace('/\s+/u', ' ', html_entity_decode((string) ($entry['title'] ?? ''), ENT_QUOTES | ENT_HTML5)));
+        if (array() === $captured) return false;
+        $entry = array_key_first(array_filter($captured, static fn(array $page): bool => !empty($page['entrypoint']))) ?? 0;
+        if (self::showsOwnTitle($captured[$entry])) return true;
+        $siblings = array_diff_key($captured, array($entry => true));
+        return array() !== $siblings && 2 * count(array_filter($siblings, self::showsOwnTitle(...))) >= count($siblings);
+    }
+
+    /** @param array<string,mixed> $page */
+    private static function showsOwnTitle(array $page): bool
+    {
+        $title = trim((string) preg_replace('/\s+/u', ' ', html_entity_decode((string) ($page['title'] ?? ''), ENT_QUOTES | ENT_HTML5)));
         if ('' === $title) return false;
-        $dom = HtmlSerialization::parseDocument('<html><body>' . $entry['canonical_block_markup'] . '</body></html>');
+        $dom = HtmlSerialization::parseDocument('<html><body>' . ($page['canonical_block_markup'] ?? '') . '</body></html>');
         foreach (array('h1', 'h2') as $tag) foreach ($dom->getElementsByTagName($tag) as $heading) {
             if ($title === trim((string) preg_replace('/\s+/u', ' ', $heading->textContent))) return true;
         }
@@ -258,7 +268,7 @@ final class ThemeTemplates
          $fallbackProsePadding = array_map('floatval', $authoredPage['prose_padding'] ?? array(0, 0));
          $fallbackProseColumns = $authoredPage['prose_columns'] ?? array();
          $separateAuthoredPage = !empty($authoredPage['separate']);
-         $authoredTitle = self::entryShowsTitle($pages);
+         $authoredTitle = self::authoredShowsTitle($pages);
          $bound = array_values(array_filter($parts, static fn(array $part): bool => in_array($part['placement']['kind'] ?? '', array('entry_shell', 'shared_shell'), true)));
          usort($bound, static function (array $left, array $right): int {
              $priority = array('header' => 0, 'footer' => 2);
@@ -300,8 +310,8 @@ final class ThemeTemplates
              }
             // Captured pages own their bespoke layout, title included, in
             // content. New pages use the entry's prose column, not its
-            // full-width app shell, and show their own title where the entry
-            // shows its title as a heading.
+            // full-width app shell, and show their own title where the entry,
+            // or most captured pages they join, show theirs as a heading.
             $title = $authored && $authoredTitle ? '<!-- wp:post-title {"level":1} /-->' : '';
             if ($authored && null !== $fallbackProseWidth && '<!-- wp:post-content /-->' === $content) {
                 $layout = array('layout' => array('type' => 'constrained', 'contentSize' => self::px($fallbackProseWidth)));
