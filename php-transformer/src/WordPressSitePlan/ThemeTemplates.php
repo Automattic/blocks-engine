@@ -214,9 +214,15 @@ final class ThemeTemplates
     {
         $captured = array_values(array_filter($pages, static fn(array $page): bool => 'page' === ($page['post_type'] ?? 'page')));
         $entry = array_values(array_filter($captured, static fn(array $page): bool => !empty($page['entrypoint'])))[0] ?? $captured[0] ?? null;
-        $title = trim((string) preg_replace('/\s+/u', ' ', html_entity_decode((string) ($entry['title'] ?? ''), ENT_QUOTES | ENT_HTML5)));
+        return null !== $entry && self::pageShowsTitle($entry);
+    }
+
+    /** Whether a captured page shows its own title as a heading. */
+    public static function pageShowsTitle(array $page): bool
+    {
+        $title = trim((string) preg_replace('/\s+/u', ' ', html_entity_decode((string) ($page['title'] ?? ''), ENT_QUOTES | ENT_HTML5)));
         if ('' === $title) return false;
-        $dom = HtmlSerialization::parseDocument('<html><body>' . $entry['canonical_block_markup'] . '</body></html>');
+        $dom = HtmlSerialization::parseDocument('<html><body>' . ($page['canonical_block_markup'] ?? '') . '</body></html>');
         foreach (array('h1', 'h2') as $tag) foreach ($dom->getElementsByTagName($tag) as $heading) {
             if ($title === trim((string) preg_replace('/\s+/u', ' ', $heading->textContent))) return true;
         }
@@ -246,10 +252,12 @@ final class ThemeTemplates
      * @param array<int,array<string,mixed>> $taxonomyEntities
      * @param array<string,array<string,mixed>> $frames
      * @param array<string,string> $documentChrome Shared document chrome by template slug.
-     * @param array{prose_width?:float|int|null,prose_padding?:list<float|int>|null,prose_columns?:list<array<string,mixed>>,separate?:bool} $authoredPage
+     * @param array{prose_width?:float|int|null,prose_padding?:list<float|int>|null,prose_columns?:list<array<string,mixed>>,title?:bool,separate?:bool} $authoredPage
      *        The captured entry document's prose column, which pages authored
      *        after the import render in. `separate` when captured pages other
-     *        than a lone entry page render through page.html.
+     *        than a lone entry page render through page.html. `title` when
+     *        the pages that column comes from show their own titles, as
+     *        when the entry shows its own.
      * @return array<int,array<string,mixed>>
      */
     public static function build(RouteLinks $links, array $pages, array $parts, array $surfaces = array(), array $tokens = array(), ?AssetReferenceCanonicalizer $references = null, ?string $singleContent = null, array $taxonomyEntities = array(), array $frames = array(), array $documentChrome = array(), array $postTemplates = array(), array $authoredPage = array(), bool $preserveParagraphMargin = false): array
@@ -258,7 +266,7 @@ final class ThemeTemplates
          $fallbackProsePadding = array_map('floatval', $authoredPage['prose_padding'] ?? array(0, 0));
          $fallbackProseColumns = $authoredPage['prose_columns'] ?? array();
          $separateAuthoredPage = !empty($authoredPage['separate']);
-         $authoredTitle = self::entryShowsTitle($pages);
+         $authoredTitle = !empty($authoredPage['title']) || self::entryShowsTitle($pages);
          $bound = array_values(array_filter($parts, static fn(array $part): bool => in_array($part['placement']['kind'] ?? '', array('entry_shell', 'shared_shell'), true)));
          usort($bound, static function (array $left, array $right): int {
              $priority = array('header' => 0, 'footer' => 2);

@@ -180,8 +180,12 @@ final class SitePlanRun
      * entry page renders through front-page.html, leaving page.html to new
      * pages, so its column is theirs. Otherwise captured pages share page.html
      * and new pages need a separate template: they render in the column most
-     * of those captured pages share, as the pages beside them in the page
-     * lifecycle, else in the entry document's.
+     * of the captured pages share, as the pages beside them in the page
+     * lifecycle, else in the entry document's. A page with its own route
+     * template is still a page: its template carries its shell, not its prose
+     * column. Columns that start at the same edge at every viewport are one
+     * column, as wide as its widest page's body, and new pages show their
+     * title over it when most of those pages show theirs.
      *
      * @param array<int,array<string,mixed>> $pages
      * @return array<string,mixed>
@@ -195,18 +199,28 @@ final class SitePlanRun
         };
         $lone = 1 === count($this->initialDocuments) && !empty($pages[0]['entrypoint']);
         if (!$lone) {
-            $generic = array();
-            foreach ($pages as $page) if ('page' === ($page['post_type'] ?? 'page') && empty($page['entrypoint']) && !isset($page['route_template']) && isset($page['source_path'])) $generic[$page['source_path']] = true;
+            $captured = array();
+            foreach ($pages as $page) if ('page' === ($page['post_type'] ?? 'page') && empty($page['entrypoint']) && isset($page['source_path'])) $captured[$page['source_path']] = $page;
             $shared = array();
             foreach ($this->initialDocuments as $document) {
-                if (!isset($generic[$document['source_path'] ?? '']) || null === ($observed = $column($document))) continue;
-                $key = json_encode($observed);
-                $shared[$key] ??= array('column' => $observed, 'pages' => 0);
-                ++$shared[$key]['pages'];
+                $page = $captured[$document['source_path'] ?? ''] ?? null;
+                if (null === $page || null === ($observed = $column($document))) continue;
+                $edges = array_map(static fn(array $c): array => array($c['viewport'] ?? null, round((float) ($c['left'] ?? 0))), $observed['prose_columns']);
+                $key = (string) json_encode(array($observed['prose_width'], $observed['prose_padding'], $edges));
+                if (isset($shared[$key])) {
+                    foreach ($shared[$key]['column']['prose_columns'] as $i => $known) {
+                        if (($observed['prose_columns'][$i]['width'] ?? 0) > ($known['width'] ?? 0)) $shared[$key]['column']['prose_columns'][$i] = $observed['prose_columns'][$i];
+                    }
+                } else $shared[$key] = array('column' => $observed, 'pages' => array(), 'generic' => 0);
+                $shared[$key]['pages'][] = $page;
+                if (!isset($page['route_template'])) ++$shared[$key]['generic'];
             }
             $best = null;
-            foreach ($shared as $candidate) if (null === $best || $candidate['pages'] > $best['pages']) $best = $candidate;
-            if (null !== $best) return $best['column'] + array('separate' => true);
+            foreach ($shared as $candidate) if (null === $best || count($candidate['pages']) > count($best['pages']) || (count($candidate['pages']) === count($best['pages']) && $candidate['generic'] > $best['generic'])) $best = $candidate;
+            if (null !== $best) {
+                $titled = count(array_filter($best['pages'], ThemeTemplates::pageShowsTitle(...)));
+                return $best['column'] + array('title' => 2 * $titled > count($best['pages']), 'separate' => true);
+            }
         }
         $entry = $lone ? $this->initialDocuments[0] : (array_values(array_filter($this->initialDocuments, static fn(array $document): bool => !empty($document['entrypoint'])))[0] ?? null);
         if (null === $entry) return array();

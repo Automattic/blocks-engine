@@ -55,7 +55,8 @@ final class DeclarativeProseColumns
                 if ('p' === $tag && '' !== trim($element->textContent) && $width > ($best['width'] ?? 0) && $left >= 0 && $left + $width <= $viewport + 1) $best = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'grid' => $inGrid);
                 $tracks = null;
                 if ('grid' === ($s['display'] ?? '')) {
-                    $tracks = preg_split('/\s+/', trim($s['grid-template-columns'] ?? ''));
+                    // minmax(0, Nfr) is a fraction of the free space, as Nfr is.
+                    $tracks = preg_split('/\s+/', trim((string) preg_replace('/minmax\(\s*0(?:px)?\s*,\s*(\d*\.?\d+fr)\s*\)/i', '$1', $s['grid-template-columns'] ?? '')));
                     foreach ($tracks as $track) if (!preg_match('/^\d*\.?\d+fr$/', $track)) return;
                 }
                 $children = array_values(iterator_to_array($element->childNodes));
