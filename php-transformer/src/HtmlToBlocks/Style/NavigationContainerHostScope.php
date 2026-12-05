@@ -124,10 +124,11 @@ final class NavigationContainerHostScope
             if ( array() !== $declarations ) {
                 $rules .= ':root .wp-block-navigation' . $compound . ' .' . self::CONTAINER_CLASS . $compound . '{' . implode(';', $declarations) . '}';
             }
-            // The container carries the class without `wp-block-navigation`,
-            // so this compound reaches the root alone.
+            // Core's container also carries `wp-block-navigation` (from
+            // get_block_wrapper_attributes()) and the copied className, so
+            // the container is excluded for the reset to reach the root alone.
             if ( in_array(self::GRID_HOST, $properties, true) ) {
-                $rules .= ':root .wp-block-navigation' . $compound . '{' . self::GRID_ROOT_RESET . '}';
+                $rules .= ':root .wp-block-navigation' . $compound . ':not(.' . self::CONTAINER_CLASS . '){' . self::GRID_ROOT_RESET . '}';
             }
         }
         return $rules;
