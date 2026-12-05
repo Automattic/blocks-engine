@@ -178,10 +178,11 @@ final class SitePlanRun
     /**
      * The prose column pages authored after the import render in. A lone
      * entry page renders through front-page.html, leaving page.html to new
-     * pages, so its column is theirs. Otherwise captured pages share page.html
-     * and new pages need a separate template: they render in the column most
-     * of those captured pages share, as the pages beside them in the page
-     * lifecycle, else in the entry document's.
+     * pages, so its column is theirs. Otherwise new pages need a separate
+     * template: they render in the column most captured non-entry pages
+     * share, else in the entry document's. A captured page that renders
+     * through its own route template (its frame differs only in captured
+     * identity, say) is still a page beside them, so it counts as well.
      *
      * @param array<int,array<string,mixed>> $pages
      * @return array<string,mixed>
@@ -195,11 +196,11 @@ final class SitePlanRun
         };
         $lone = 1 === count($this->initialDocuments) && !empty($pages[0]['entrypoint']);
         if (!$lone) {
-            $generic = array();
-            foreach ($pages as $page) if ('page' === ($page['post_type'] ?? 'page') && empty($page['entrypoint']) && !isset($page['route_template']) && isset($page['source_path'])) $generic[$page['source_path']] = true;
+            $siblings = array();
+            foreach ($pages as $page) if ('page' === ($page['post_type'] ?? 'page') && empty($page['entrypoint']) && isset($page['source_path'])) $siblings[$page['source_path']] = true;
             $shared = array();
             foreach ($this->initialDocuments as $document) {
-                if (!isset($generic[$document['source_path'] ?? '']) || null === ($observed = $column($document))) continue;
+                if (!isset($siblings[$document['source_path'] ?? '']) || null === ($observed = $column($document))) continue;
                 $key = json_encode($observed);
                 $shared[$key] ??= array('column' => $observed, 'pages' => 0);
                 ++$shared[$key]['pages'];
@@ -500,6 +501,9 @@ final class SitePlanRun
         // settled. Variable chrome keeps the styling of its original route.
         $projectedSingles = EntryContentTemplates::project($pages, $templates, $blockThemeChrome['microformats']);
         if (array() !== $projectedSingles) $sharedTemplateTitles += ThemeTemplates::shareOverrides($pages, $parts, $templates, $projectedSingles);
+        // Factor only the final frame markup, after CSS delivery and pruning
+        // have seen each decoration in its original template context.
+        ThemeTemplates::shareFrameDecorations($templates, $parts, $shellFrames['frames'], $themeProjection['theme'], $pruned['dropped_classes'] ?? array());
         $themeProjection = ThemeTemplates::withCustomTemplates($themeProjection, $pages, $sharedTemplateTitles, $templates);
         $routes = RouteTable::forPages($pages);
         foreach ($assets as &$asset) unset($asset['reference_origin']); unset($asset);
@@ -773,7 +777,7 @@ final class SitePlanRun
             if (isset($units[$group][$index]['content_hash'])) $units[$group][$index]['content_hash'] = WordPressSitePlan::contentHash($pruned);
         }
         $bindings = BindingAnchors::rebased($declarations, $records, $before, $after, static fn (string $markup): string => UnreferencedEngineClasses::without($markup, $dropped));
-        return null === $bindings ? null : $units + array('declarations' => $bindings['declarations'], 'records' => $bindings['records']);
+        return null === $bindings ? null : $units + array('declarations' => $bindings['declarations'], 'records' => $bindings['records'], 'dropped_classes' => $dropped);
     }
     /**
      * Shell extraction already knows the final part markup, so a layout

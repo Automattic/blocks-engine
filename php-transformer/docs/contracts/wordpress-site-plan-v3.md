@@ -338,6 +338,14 @@ selector or paint-order compensation. Later article-template projection retains
 these occurrence-owned regions. Top-level shells can still bind through templates;
 heterogeneous responsive bundles retain their explicit viewport-partition contract.
 
+Generated templates can share byte-identical empty visual boxes from their
+captured frames via an uncategorized `shared_template_content` part. This
+happens after stylesheet delivery and selector pruning, so those passes still
+see each box in its original template context. Each reference stays in the
+original box position, and `unwrap_frontend` tells the generated bootstrap to
+remove the transport element so child and sibling selectors still see the
+original frontend structure.
+
 Navigation entities use the producer-owned `explicit_refs/v1` contract declared in
 `reference_semantics.navigation_entities`. Every factored `core/navigation` host
 has a `ref` of `{{wordpress-site-plan:navigation:navigation-<16hex>}}`, and retains
