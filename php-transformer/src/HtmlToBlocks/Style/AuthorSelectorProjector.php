@@ -119,7 +119,9 @@ final class AuthorSelectorProjector
      * The same arm reaches a figure built from the image's container, whose
      * image renders as a separate leaf. That figure is the container's box,
      * not the image's: the type-only arm leaves it out and the rule stays on
-     * its leaf.
+     * its leaf. It is named by its leaf marker and by the container's authored
+     * classes, which a shared template part lowered from another page keeps
+     * where the page's own marker is gone.
      * A positioned `svg` materialized as a standalone core/image is the same
      * case: left static, its figure falls into flow and the image renders at
      * the viewBox's intrinsic ratio instead of the author's stretched box.
@@ -134,8 +136,8 @@ final class AuthorSelectorProjector
             && in_array(CssValueInspector::comparable((string) ($this->styleResolver->structuralPresentationDeclarations($element)['position'] ?? '')), array( 'absolute', 'fixed' ), true);
     }
 
-    /** @param list<string> $leafFigureMarkers */
-    private function projectImageFigureSubjectSelector(string $selector, array $parsed, DOMElement $element, AuthorStylesheetProjectionContext $context, bool $namesOnlyPositionedImages, array $leafFigureMarkers): ?string
+    /** @param list<string> $leafFigureClasses */
+    private function projectImageFigureSubjectSelector(string $selector, array $parsed, DOMElement $element, AuthorStylesheetProjectionContext $context, bool $namesOnlyPositionedImages, array $leafFigureClasses): ?string
     {
         $tagName = strtolower($element->tagName);
         if ( 'img' !== $tagName && 'svg' !== $tagName ) {
@@ -214,11 +216,11 @@ final class AuthorSelectorProjector
             }
         }
 
-        if ( $positionedTypeSubject && array() === $subject['classes'] && array() === $subject['ids'] && array() !== $leafFigureMarkers ) {
+        if ( $positionedTypeSubject && array() === $subject['classes'] && array() === $subject['ids'] && array() !== $leafFigureClasses ) {
             if ( 1 === preg_match('/::|:(?:before|after|first-line|first-letter)\b/i', $projected) ) {
                 return null;
             }
-            $projected .= ':not(:where(.' . implode(',.', $leafFigureMarkers) . '))';
+            $projected .= ':not(:where(' . implode(',', array_map(static fn (string $class): string => '.' . CssIdent::escape($class), $leafFigureClasses)) . '))';
         }
 
         if ( ! (new CoreSelectorScoping())->selectorIsScoped($projected) ) {
@@ -1005,16 +1007,22 @@ final class AuthorSelectorProjector
         $figureSubjects = array();
         $otherMatches = array();
         $namesOnlyPositionedImages = array() === array_filter($matches, fn (DOMElement $element): bool => ! $this->isPositionedImage($element));
-        $leafFigureMarkers = array();
+        $leafFigureClasses = array();
         foreach ( $matches as $element ) {
-            $leafMarker = $context->selectorProjections->imageFigure($element->getNodePath() ?? '')['leafMarker'] ?? '';
-            if ( '' !== $leafMarker ) {
-                $leafFigureMarkers[] = $leafMarker;
+            $figure = $context->selectorProjections->imageFigure($element->getNodePath() ?? '');
+            if ( '' === ($figure['leafMarker'] ?? '') ) {
+                continue;
             }
+            $leafFigureClasses[] = $figure['leafMarker'];
+            $authored = array();
+            for ( $ancestor = $element->parentNode; $ancestor instanceof DOMElement && 'body' !== strtolower($ancestor->tagName); $ancestor = $ancestor->parentNode ) {
+                $authored = array_merge($authored, SourceDom::tokens(SourceDom::attr($ancestor, 'class')));
+            }
+            array_push($leafFigureClasses, ...array_intersect($figure['classes'], $authored));
         }
-        $leafFigureMarkers = array_values(array_unique($leafFigureMarkers));
+        $leafFigureClasses = array_values(array_unique($leafFigureClasses));
         foreach ( $matches as $element ) {
-            $figureSubject = $this->projectImageFigureSubjectSelector($selector, $parsed, $element, $context, $namesOnlyPositionedImages, $leafFigureMarkers);
+            $figureSubject = $this->projectImageFigureSubjectSelector($selector, $parsed, $element, $context, $namesOnlyPositionedImages, $leafFigureClasses);
             if ( null === $figureSubject ) {
                 $otherMatches[] = $element;
             } else {
