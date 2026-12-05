@@ -34,6 +34,8 @@ final class SourceStyleResolutionState
 
     /** @var array<int, array<string, mixed>> */
     private array $conditionalRules = array();
+    /** @var array<int, array<string, mixed>>|null */
+    private ?array $functionalConditionalRules = null;
 
     /** @var array<int, array<string, mixed>> */
     private array $navigationStateRules = array();
@@ -137,6 +139,7 @@ final class SourceStyleResolutionState
         $this->classPromotions = $classPromotions;
         $this->staticRules = $analysis['static'];
         $this->conditionalRules = $analysis['conditional'];
+        $this->functionalConditionalRules = null;
         $this->navigationStateRules = $analysis['navigation_state'];
         $this->ruleCandidateIndexes = array();
         $this->stateStyleFamilies = array();
@@ -162,6 +165,7 @@ final class SourceStyleResolutionState
         // Rule keys carry source order, so filtering preserves them.
         $this->staticRules = array_filter($this->staticRules, $isMatchable);
         $this->conditionalRules = array_filter($this->conditionalRules, $isMatchable);
+        $this->functionalConditionalRules = null;
         $this->pseudoElementRules = array_filter($this->pseudoElementRules, $isMatchable);
         $this->ruleCandidateIndexes = array();
         $this->matchedRules = array();
@@ -500,6 +504,23 @@ final class SourceStyleResolutionState
     public function conditionalRules(): array
     {
         return $this->conditionalRules;
+    }
+
+    /**
+     * Conditional rules, in source order, whose functional `:is()`,
+     * `:where()`, `:not()` or `:has()` selector the candidate index cannot
+     * settle: unsupported selectors, and supported ones carrying `:is()`,
+     * `:where()` or `:has()`.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function functionalConditionalRules(): array
+    {
+        return $this->functionalConditionalRules ??= array_filter($this->conditionalRules, function (array $rule): bool {
+            $selector = (string) ($rule['selector'] ?? '');
+            if (1 !== preg_match('/:(?:is|where|not|has)\s*\(/i', $selector)) return false;
+            return ! (($this->parsedSelector($selector)['supported'] ?? false) && ! preg_match('/:(?:is|where|has)\s*\(/i', $selector));
+        });
     }
 
     /** @return array<int, array<string, mixed>> */

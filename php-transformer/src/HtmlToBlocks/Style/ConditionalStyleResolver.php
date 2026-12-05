@@ -273,17 +273,14 @@ final class ConditionalStyleResolver implements ConditionalPresentation
                 $conditionalFamilies[ResponsivePropertyFamily::of($property)] = true;
             }
         }
-        foreach ($this->session->sourceStyleResolutionState()->conditionalRules() as $rule) {
+        foreach ($this->session->sourceStyleResolutionState()->functionalConditionalRules() as $rule) {
             $selector = (string) ($rule['selector'] ?? '');
             // Matching candidates already use the shared equal-value decision.
             // Functional selectors may evade the candidate index. Keep their
             // conservative class/id fallback unless the subject itself proves
             // a non-match (for example a different data-id).
             if ( isset($matchingSelectors[$selector])
-                || ( ($this->isSupportedCssSelector)($selector)
-                    && ! preg_match('/:(?:is|where|has)\s*\(/i', $selector) )
                 || $this->selectorSubjectProvesNonMatch($selector, $element)
-                || 1 !== preg_match('/:(?:is|where|not|has)\s*\(/i', $selector)
                 || ! ($this->unsupportedSelectorReferencesElement)($selector, $element)
             ) {
                 continue;
