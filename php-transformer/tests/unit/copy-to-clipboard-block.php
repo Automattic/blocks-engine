@@ -174,6 +174,28 @@ $loss = array_values(array_filter(
 ));
 $assert(array() !== $loss && 'interactive_behavior_loss' === ($loss[0]['loss_class'] ?? null), 'an unresolved copy target records the canonical interactive_behavior_loss class');
 
+// A label-only copy control copies content, never the captions of hidden
+// regions or the labels of the controls beside it. A form-control payload in
+// the control's scope is the copied text.
+foreach ( array(
+    'hidden manual-copy box' => array(
+        '<!doctype html><html><head><style>.share label{display:block}</style></head><body><main><section class="share"><button id="share-copy" type="button">Copy link</button><div hidden id="share-manual"><label for="share-url">Link to copy</label><input id="share-url" readonly></div></section></main></body></html>',
+        null,
+    ),
+    'action row beside a prepared textarea' => array(
+        '<main><section><h2>Prepare a post</h2><p>Copy the text below.</p><label for="t">Text and link</label><textarea id="t" readonly rows="3">' . "A title\nhttps://example.com/x/" . '</textarea><div class="actions"><button id="c" type="button">Copy the text and link</button><button hidden id="n" type="button">Share with device</button><a class="button" href="https://www.instagram.com/">Open Instagram</a><button id="x" type="button">Close</button></div></section></main>',
+        "A title\nhttps://example.com/x/",
+    ),
+) as $case => list( $html, $expected ) ) {
+    $result = ( new HtmlTransformer() )->transform($html)->toArray();
+    $block = $findCopy($result['blocks'] ?? array());
+    $assert($expected === ($block['attrs']['copyText'] ?? null), "$case: copies " . var_export($expected, true) . ', not ' . var_export($block['attrs']['copyText'] ?? null, true));
+    if ( null === $expected ) {
+        $markup = (string) ($result['serialized_blocks'] ?? '');
+        $assert(str_contains($markup, '<!-- wp:button {"anchor":"share-copy"') && str_contains($markup, '>Copy link</button>'), "$case: the control lowers to core/button");
+    }
+}
+
 // `data-copy` also names duplicate and clone commands. A quantity stepper
 // whose script duplicates the item it names is an ordinary button, even when
 // the same script writes something else to the clipboard elsewhere.

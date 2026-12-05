@@ -26,6 +26,9 @@ final class CopyToClipboardConverter implements ElementConverter
         'kopiuj', 'kopiera', 'kopier', 'kopioi',
     );
 
+    /** Controls and control captions, whose text is never a copy payload. */
+    private const CONTROL_TAGS = array( 'button' => true, 'select' => true, 'label' => true );
+
     /** A clipboard write in source script. */
     private const CLIPBOARD_WRITE = '/\\bclipboard\\s*(?:\\?\\.|\\.)\\s*write(?:Text)?\\s*\\(|\\bexecCommand\\s*\\(\\s*[\'"]copy[\'"]/';
 
@@ -212,16 +215,9 @@ final class CopyToClipboardConverter implements ElementConverter
             }
         }
 
-        foreach ( $element->getElementsByTagName('*') as $payload ) {
-            $tag = strtolower($payload->tagName);
-            if ( ! in_array($tag, array( 'textarea', 'input' ), true) ) {
-                continue;
-            }
-            // A form-control payload is copied verbatim: code keeps its line breaks and indentation.
-            $text = 'input' === $tag ? SourceDom::attr($payload, 'value') : ($payload->textContent ?? '');
-            if ( '' !== trim($text) ) {
-                return $text;
-            }
+        $payload = $this->formControlPayload($element);
+        if ( '' !== $payload ) {
+            return $payload;
         }
 
         $handlerText = $this->handlerCopyText($element);
@@ -286,7 +282,16 @@ final class CopyToClipboardConverter implements ElementConverter
             if ( $this->containsOtherCopyControl($parent, $element) ) {
                 break;
             }
-            $text = $this->visibleTextExcluding($parent, $element);
+            $payload = $this->formControlPayload($parent);
+            if ( '' !== $payload ) {
+                return $payload;
+            }
+            // Controls and their captions are not content. A scope whose only
+            // text is links is an action row; its link labels are not copied.
+            if ( '' === $this->visibleTextExcluding($parent, $element, self::CONTROL_TAGS + array( 'a' => true )) ) {
+                continue;
+            }
+            $text = $this->visibleTextExcluding($parent, $element, self::CONTROL_TAGS);
             if ( '' === $text || $text === $label || $this->isCopyIntentName($text) ) {
                 continue;
             }
@@ -295,6 +300,38 @@ final class CopyToClipboardConverter implements ElementConverter
         }
 
         return '';
+    }
+
+    /**
+     * The first rendered textarea or input value under the root, copied
+     * verbatim so code keeps its line breaks and indentation. A `hidden`
+     * subtree is not rendered, so it supplies no payload.
+     */
+    private function formControlPayload(DOMElement $root): string
+    {
+        foreach ( $root->getElementsByTagName('*') as $payload ) {
+            $tag = strtolower($payload->tagName);
+            if ( ! in_array($tag, array( 'textarea', 'input' ), true) || $this->isInHiddenSubtree($payload, $root) ) {
+                continue;
+            }
+            $text = 'input' === $tag ? SourceDom::attr($payload, 'value') : ($payload->textContent ?? '');
+            if ( '' !== trim($text) ) {
+                return $text;
+            }
+        }
+
+        return '';
+    }
+
+    private function isInHiddenSubtree(DOMElement $node, DOMElement $root): bool
+    {
+        for ( $current = $node; $current instanceof DOMElement && ! $current->isSameNode($root); $current = $current->parentNode ) {
+            if ( $current->hasAttribute('hidden') ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function containsOtherCopyControl(DOMElement $root, DOMElement $current): bool
@@ -311,14 +348,18 @@ final class CopyToClipboardConverter implements ElementConverter
         return false;
     }
 
-    private function visibleTextExcluding(DOMElement $root, ?DOMElement $excluded = null): string
+    /** @param array<string, true> $skippedTags Tags whose text is not counted, beyond form-control payloads. */
+    private function visibleTextExcluding(DOMElement $root, ?DOMElement $excluded = null, array $skippedTags = array()): string
     {
         $text = '';
-        $walk = function (mixed $node) use (&$walk, &$text, $excluded): void {
+        $walk = function (mixed $node) use (&$walk, &$text, $excluded, $skippedTags): void {
             if ( $node instanceof DOMElement
                 && ( ( null !== $excluded && $node->isSameNode($excluded) )
+                    || $node->hasAttribute('hidden')
                     || 'true' === strtolower(SourceDom::attr($node, 'aria-hidden'))
-                    || in_array(strtolower($node->tagName), array( 'textarea', 'input' ), true) ) ) {
+                    || in_array(strtolower($node->tagName), array( 'textarea', 'input' ), true)
+                    || isset($skippedTags[ strtolower($node->tagName) ])
+                    || ( array() !== $skippedTags && 'button' === strtolower(SourceDom::attr($node, 'role')) ) ) ) {
                 return;
             }
             if ( $node instanceof DOMText ) {
