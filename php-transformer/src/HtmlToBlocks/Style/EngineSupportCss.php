@@ -297,6 +297,13 @@ final class EngineSupportCss
                 . ':where(.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS
                 . ( str_contains($serializedBlocks, 'authored-carousel') ? ':not(.blocks-engine-authored-carousel__track>*)' : '' )
                 . ')>img{position:inherit;inset:inherit;z-index:inherit}'
+                // Opacity does not inherit, and a box-less figure paints
+                // nothing, so its carried opacity reaches the page only
+                // through the image. Gutenberg's figure keeps a box (and
+                // its opacity), so its image must not apply it again.
+                . ':where(.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . ':not(.editor-styles-wrapper *)'
+                . ( str_contains($serializedBlocks, 'authored-carousel') ? ':not(.blocks-engine-authored-carousel__track>*)' : '' )
+                . ')>img{opacity:inherit}'
                 // A propagated card link adds another synthetic box. Core's
                 // inline-block anchor would make percentage images shrink to
                 // their intrinsic width instead of the retained source host.

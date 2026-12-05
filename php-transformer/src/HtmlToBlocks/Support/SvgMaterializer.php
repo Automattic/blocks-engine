@@ -323,7 +323,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             $html = preg_replace_callback('/<svg\b[^>]*>/i', static fn (array $match): string => preg_replace('/\s(?:viewBox|width|height)\s*=\s*(["\']).*?\1/i', '', $match[0]) ?? $match[0], $html, 1) ?? $html;
             $html = preg_replace('/<svg\b/i', '<svg viewBox="' . $overflow['viewBox'] . '" width="' . $overflow['width'] . '" height="' . $overflow['height'] . '"', $html, 1) ?? $html;
         }
-        $assetHtml = SvgSanitizer::markup($html, true);
+        $assetHtml = SvgSanitizer::markup(StandaloneSvgAsset::withoutHostBoxPresentation($html), true);
         if ( '' === $assetHtml ) {
             return null;
         }
@@ -380,6 +380,13 @@ final class SvgMaterializer implements SvgElementMaterializer
         $dimensions = $this->cssOwnsMediaBox($element) ? array() : $this->svgImageDimensions($element, $html);
         $presentation = $this->styleResolver->presentationDeclarations($element);
         $sourceDisplay = CssValueInspector::declared($presentation, 'display');
+        // An absolutely positioned SVG is blockified and sits on no line, so
+        // its image must not keep an inline line box: its strut would grow
+        // the figure below the image and move a bottom-anchored image up.
+        if ( ! $richTextImage && in_array($sourceDisplay, array( '', 'inline', 'inline-block' ), true)
+            && in_array(CssValueInspector::declared($presentation, 'position'), array( 'absolute', 'fixed' ), true) ) {
+            $sourceDisplay = 'block';
+        }
         $parent = $element->parentNode;
         $parentPresentation = $parent instanceof DOMElement ? $this->styleResolver->structuralPresentationDeclarations($parent) : array();
         // display:contents is not a percentage containing block. The effective
