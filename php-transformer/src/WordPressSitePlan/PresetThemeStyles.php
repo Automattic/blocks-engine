@@ -53,8 +53,9 @@ final class PresetThemeStyles
     /**
      * @param array<string,array<string,mixed>> $usageBySource
      * @param list<string>|null $markups
+     * @param array<string,list<string>> $raisedRoot Per root usage key, the documents whose own body declarations outrank its Global Styles default (DesignSystem::dominantRoot()).
      */
-    public function __construct(private readonly PresetValues $values, private readonly PresetCascade $cascade, array $usageBySource, ?array $markups)
+    public function __construct(private readonly PresetValues $values, private readonly PresetCascade $cascade, array $usageBySource, ?array $markups, private readonly array $raisedRoot = array())
     {
         if (null !== $markups) {
             $this->renderedOwnFontTags = array();
@@ -134,14 +135,17 @@ final class PresetThemeStyles
         }
     }
 
-    public function yieldDefaults(string $css, CssStylesheetTransformer $transformer): string
+    /** @param list<string> $sources Source paths of the documents that load the stylesheet. */
+    public function yieldDefaults(string $css, CssStylesheetTransformer $transformer, array $sources = array()): string
     {
+        $raised = $this->raisedProperties($sources);
+        if (array() !== $raised) $css = self::raiseBodyDeclarations($css, $transformer, $raised);
         // Yield unconditional body paint to matching emitted defaults.
         // Split selector arms so a shared utility still owns its font on
         // non-heading targets, including class arms that AuthorStylesheetProjector
         // scoped away from engine roles. Keep that exclusion; :where preserves
         // the original specificity.
-        return $transformer->transform($css, function (string $prelude, string $body, array $ancestors): string|array {
+        return $transformer->transform($css, function (string $prelude, string $body, array $ancestors) use ($raised): string|array {
             foreach ($ancestors as $ancestor) {
                 if (!preg_match('/^@layer(?:\s|$)/', $ancestor)) return $prelude;
             }
@@ -177,7 +181,8 @@ final class PresetThemeStyles
                     }));
                     if (count($retained) !== count($declarations)) $kept = PresetValues::declarationText($retained);
                 }
-                if (isset($this->fontDefaults[$tag])) {
+                // A raised document's own canvas font differs from the default.
+                if (isset($this->fontDefaults[$tag]) && !('body' === $tag && array() === $ancestors && isset($raised['font-family']))) {
                     $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($kept), static fn(array $pair): bool => 'font-family' !== $pair[0])));
                 } elseif (1 === preg_match('/^h[1-6]$/i', $subjectTag = PresetCascade::subjectCompound($selector)) && $this->rendersDefaultFont(strtolower($subjectTag), $rawValue) && !$this->hasCompetingFont(strtolower($subjectTag))) {
                     // A descendant heading rule (`.hero h1`) restating the
@@ -222,6 +227,55 @@ final class PresetThemeStyles
             }
             return $rules;
         });
+    }
+
+    /**
+     * A document rendering its own root value instead of the Global Styles
+     * default keeps it: its unconditional bare `body` declarations of that
+     * value move above `:root :where(body)` (0,1,0), right after their rule,
+     * with the specificity shim the projected body margin uses. The rest of
+     * the rule keeps its place and specificity.
+     *
+     * @param array<string,true> $raised
+     */
+    private static function raiseBodyDeclarations(string $css, CssStylesheetTransformer $transformer, array $raised): string
+    {
+        return $transformer->transform($css, static function (string $prelude, string $body, array $ancestors) use ($raised): string|array {
+            if (array() !== $ancestors || str_contains($body, '{')) return $prelude;
+            $selectors = CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude);
+            if (!in_array('body', array_map(static fn(string $selector): string => strtolower(trim($selector)), $selectors), true)) return $prelude;
+            $declarations = PresetValues::declarationPairs($body);
+            $lifted = array_values(array_filter($declarations, static fn(array $pair): bool => isset($raised[$pair[0]]) && 1 !== preg_match('/!\s*important\s*$/i', $pair[1])));
+            if (array() === $lifted) return $prelude;
+            $stay = PresetValues::declarationText(array_values(array_filter($declarations, static fn(array $pair): bool => !in_array($pair, $lifted, true))));
+            $rules = array();
+            foreach ($selectors as $selector) {
+                if ('body' !== strtolower(trim($selector))) $rules[] = array('prelude' => trim($selector), 'body' => $body);
+                elseif ('' !== $stay) $rules[] = array('prelude' => trim($selector), 'body' => $stay);
+            }
+            $rules[] = array('prelude' => 'body:not(.be-c-0)', 'body' => PresetValues::declarationText($lifted));
+            return $rules;
+        });
+    }
+
+    /**
+     * Body properties whose declarations this stylesheet raises: those
+     * setting a root value whose Global Styles default every loading
+     * document overrides with its own.
+     *
+     * @param list<string> $sources
+     * @return array<string,true>
+     */
+    private function raisedProperties(array $sources): array
+    {
+        if (array() === $sources || array() === $this->raisedRoot) return array();
+        $properties = array();
+        foreach (array('background', 'background-color', 'color', 'font', 'font-family', 'font-size', 'line-height') as $property) {
+            foreach (RootStyleOwnership::keys($property) as $key) {
+                if (array() === array_diff($sources, $this->raisedRoot[$key] ?? array())) $properties[$property] = true;
+            }
+        }
+        return $properties;
     }
 
     /**

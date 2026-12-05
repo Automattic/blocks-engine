@@ -151,7 +151,7 @@ final class PresetBinding
         $this->tally = new PresetBindingTally();
         $this->values = new PresetValues($system, $usageBySource);
         $this->cascade = new PresetCascade($usageBySource);
-        $this->theme = new PresetThemeStyles($this->values, $this->cascade, $usageBySource, $markups);
+        $this->theme = new PresetThemeStyles($this->values, $this->cascade, $usageBySource, $markups, is_array($system->root['raised'] ?? null) ? $system->root['raised'] : array());
         $buttons = new PresetButtonStyles($system, $this->values, $this->cascade);
         $visitor = new CssStylesheetTransformer();
         foreach ($assets as $asset) {
@@ -792,7 +792,7 @@ final class PresetBinding
         $this->values->selectRoot($sources);
         try {
             $transformer = new CssStylesheetTransformer();
-            $css = $this->theme->yieldDefaults($css, $transformer);
+            $css = $this->theme->yieldDefaults($css, $transformer, $sources);
             return $this->stylesheets->bindStylesheetRules($transformer, $css);
         } finally {
             $this->values->selectRoot();

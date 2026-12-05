@@ -287,8 +287,9 @@ final class DesignSystem
 
     /**
      * @param array<string,array<string,mixed>> $usageBySource Usage keyed by document source path.
+     * @param array<string,list<array{key:string,value:string,loaders:list<string>}>> $rootOwnership Each document's own body declarations (RootStyleOwnership::collect()).
      */
-    public static function fromUsage(array $usageBySource): ?self
+    public static function fromUsage(array $usageBySource, array $rootOwnership = array()): ?self
     {
         $usageBySource = array_filter($usageBySource, static fn(mixed $usage): bool => is_array($usage) && self::USAGE_SCHEMA === ($usage['schema'] ?? null));
         if (array() === $usageBySource) return null;
@@ -368,17 +369,18 @@ final class DesignSystem
         arsort($rootPx);
         $rootFontPx = array() === $rootPx ? 16.0 : (float) rtrim((string) array_key_first($rootPx), 'px');
 
-        $root = self::unanimousRoot($usageBySource);
+        $root = self::dominantRoot($usageBySource, $rootOwnership);
         if (isset($root['font_family']) && self::buttonsInheritRootFamily($usageBySource, $root['font_family'])) $root['button_family_inherited'] = true;
         // An explicit pixel size replaces the UA medium keyword, which also
         // changes bare monospace sizing. Require root author evidence on every
         // document before applying the rendered size site-wide.
         foreach ($usageBySource as $usage) {
             if (true !== ($usage['root']['font_size_authored'] ?? false)) {
-                unset($root['font_size']);
+                unset($root['font_size'], $root['raised']['font_size']);
                 break;
             }
         }
+        if (array() === ($root['raised'] ?? null)) unset($root['raised']);
         $nearShades = array();
         $colors = self::palette($prominence, $textByColor, $backgroundByColor, $ctaByColor, $textOnBackground, $root, $sourceRoles, $nearShades);
         foreach ($colors as &$color) $color['name'] = self::sourceName($sourceRoles, $color['color'], 'color') ?? $color['name'];
@@ -1967,37 +1969,66 @@ final class DesignSystem
     }
 
     /**
-     * Root values (canvas background and body text typography) that every
-     * document renders identically and no document varies conditionally.
+     * Root values (canvas background and body text typography) for Global
+     * Styles: the value more than half the documents render, when no
+     * document varies it conditionally. Every other document must author
+     * its own value on `body`, in stylesheets only such documents load, and
+     * render exactly that value (RootStyleOwnership). Those declarations are
+     * raised above the Global Styles body rule, so the documents keep
+     * rendering their own design; `raised` lists them per value. A document
+     * rendering the user-agent or an inherited value would be repainted, so
+     * it keeps the value out of Global Styles. The background also needs an
+     * authored canvas on every document rendering the default.
      *
      * @param array<string,array<string,mixed>> $usageBySource
-     * @return array<string,string>
+     * @param array<string,list<array{key:string,value:string,loaders:list<string>}>> $rootOwnership
+     * @return array<string,mixed>
      */
-    private static function unanimousRoot(array $usageBySource): array
+    private static function dominantRoot(array $usageBySource, array $rootOwnership): array
     {
-        $values = array('background' => array(), 'color' => array(), 'font_family' => array(), 'font_size' => array(), 'line_height' => array());
-        $authoredBackground = true;
+        $families = array('background' => 'background', 'color' => 'color', 'font_family' => 'font-family', 'font_size' => 'font-size', 'line_height' => 'line-height');
+        $documents = array();
         $conditional = array();
-        foreach ($usageBySource as $usage) {
+        foreach ($usageBySource as $source => $usage) {
             $root = ArrayField::array($usage, 'root');
             // The body's cascaded size is not the html rem base or a text
             // run's class-owned size. Only shared root values can be defaults.
             $root['font_size'] = ($root['font_size_px'] ?? 0) > 0 ? CssLength::format((float) $root['font_size_px']) : '';
-            foreach ($values as $key => $_) $values[$key][(string) ($root[$key] ?? '')] = true;
-            $authoredBackground = $authoredBackground && true === ($root['background_authored'] ?? false);
+            $documents[(string) $source] = $root;
             foreach ($root['conditional'] ?? array() as $family) $conditional[(string) $family] = true;
         }
-        $root = array();
-        if ($authoredBackground && 1 === count($values['background']) && !isset($conditional['background'])) $root['background'] = (string) array_key_first($values['background']);
-        $color = (string) array_key_first($values['color']);
-        if (1 === count($values['color']) && '' !== $color && '#000000' !== $color && !isset($conditional['color'])) $root['color'] = $color;
-        $family = (string) array_key_first($values['font_family']);
-        if (1 === count($values['font_family']) && '' !== $family && !isset($conditional['font-family'])) $root['font_family'] = $family;
-        foreach (array('font_size' => 'font-size', 'line_height' => 'line-height') as $field => $property) {
-            $value = (string) array_key_first($values[$field]);
-            if (1 === count($values[$field]) && '' !== $value && !isset($conditional[$property])) $root[$field] = $value;
+        $result = array('raised' => array());
+        foreach ($families as $key => $family) {
+            if (isset($conditional[$family])) continue;
+            $counts = array();
+            foreach ($documents as $root) {
+                $value = (string) ($root[$key] ?? '');
+                $counts[$value] = ($counts[$value] ?? 0) + 1;
+            }
+            arsort($counts);
+            $value = (string) array_key_first($counts);
+            if ('' === $value || 2 * $counts[$value] <= count($documents) || ('color' === $key && '#000000' === $value)) continue;
+            $dissenting = array();
+            foreach ($documents as $source => $root) {
+                if ($value !== (string) ($root[$key] ?? '')) $dissenting[$source] = true;
+                elseif ('background' === $key && true !== ($root['background_authored'] ?? false)) continue 2;
+            }
+            foreach (array_keys($dissenting) as $source) {
+                $rendered = (string) ($documents[$source][$key] ?? '');
+                if ('font_family' === $key) $rendered = RootStyleOwnership::family($rendered);
+                elseif ('line_height' === $key) $rendered = strtolower(trim($rendered));
+                $owned = false;
+                foreach ($rootOwnership[$source] ?? array() as $declaration) {
+                    if ($key !== $declaration['key'] || array() !== array_diff($declaration['loaders'], array_keys($dissenting))) continue;
+                    if ('' === $rendered || $rendered !== $declaration['value']) continue 3;
+                    $owned = true;
+                }
+                if (!$owned) continue 2;
+            }
+            $result[$key] = $value;
+            if (array() !== $dissenting) $result['raised'][$key] = array_map('strval', array_keys($dissenting));
         }
-        return $root;
+        return $result;
     }
 
     /**
