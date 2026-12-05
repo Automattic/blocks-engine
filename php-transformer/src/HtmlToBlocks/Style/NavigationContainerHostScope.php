@@ -9,7 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMElement;
 
 /**
- * Neutralizes a navigation host's box sizing on Core's duplicated container list.
+ * Neutralizes a navigation host's box sizing and placement on Core's duplicated container list.
  *
  * Core renders a core/navigation `className` on both the `<nav>` root and its
  * inner `ul.wp-block-navigation__container`. When the source put the class on
@@ -19,7 +19,14 @@ use DOMElement;
  * one additive rule per host resets only the sizing properties the host sets
  * (width, min-/max-width, inline-axis margin and padding) on the duplicated
  * container.
- * Display, alignment and visibility are left to the author rules.
+ *
+ * The host's placement in its own parent (grid lines, self alignment) is
+ * restated on the container as placement inside the root, so it is reset too.
+ * A grid host lays its links out once: the container, which holds the links,
+ * keeps the source grid, and the root drops its copy of the source tracks, so
+ * it is a single-track grid the container fills rather than a second set of
+ * tracks squeezing the container into the first one.
+ * Display, alignment of the items and visibility are left to the author rules.
  */
 final class NavigationContainerHostScope
 {
@@ -45,7 +52,22 @@ final class NavigationContainerHostScope
         'padding-inline' => '0',
         'padding-inline-start' => '0',
         'padding-inline-end' => '0',
+        'grid-area' => 'auto',
+        'grid-column' => 'auto',
+        'grid-row' => 'auto',
+        'place-self' => 'auto',
+        'justify-self' => 'auto',
+        'align-self' => 'auto',
     );
+
+    /** Pseudo-property recorded when a host rule makes the host a grid. */
+    private const GRID_HOST = 'display:grid';
+
+    /**
+     * The root of a grid host keeps its display but no source tracks: one
+     * implicit track, sized by its only item, the container.
+     */
+    private const GRID_ROOT_RESET = 'grid-template:none;grid-auto-columns:auto;grid-auto-rows:auto';
 
     /**
      * Wrapper host class sets named by a source rule's subjects.
@@ -99,14 +121,22 @@ final class NavigationContainerHostScope
                     $declarations[] = $property . ':' . $value;
                 }
             }
-            $rules .= ':root .wp-block-navigation' . $compound . ' .' . self::CONTAINER_CLASS . $compound . '{' . implode(';', $declarations) . '}';
+            if ( array() !== $declarations ) {
+                $rules .= ':root .wp-block-navigation' . $compound . ' .' . self::CONTAINER_CLASS . $compound . '{' . implode(';', $declarations) . '}';
+            }
+            // The container carries the class without `wp-block-navigation`,
+            // so this compound reaches the root alone.
+            if ( in_array(self::GRID_HOST, $properties, true) ) {
+                $rules .= ':root .wp-block-navigation' . $compound . '{' . self::GRID_ROOT_RESET . '}';
+            }
         }
         return $rules;
     }
 
     /**
      * Neutralized properties a rule body sets to something other than the
-     * container's initial value.
+     * container's initial value, plus the grid-host marker when the body makes
+     * the host a grid.
      *
      * @return list<string>
      */
@@ -120,6 +150,10 @@ final class NavigationContainerHostScope
             [$name, $value] = array_map('trim', explode(':', $declaration, 2));
             $name = strtolower($name);
             $value = strtolower(trim((string) preg_replace('/!\s*important$/i', '', $value)));
+            if ( 'display' === $name && in_array($value, array( 'grid', 'inline-grid' ), true) ) {
+                $properties[] = self::GRID_HOST;
+                continue;
+            }
             if ( ! isset(self::RESETS[ $name ]) || in_array($value, array( self::RESETS[ $name ], '0', '0px' ), true) ) {
                 continue;
             }
