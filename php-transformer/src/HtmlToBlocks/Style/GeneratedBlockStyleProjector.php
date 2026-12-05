@@ -836,15 +836,7 @@ final class GeneratedBlockStyleProjector
     public function registerDirectFlexButton(string $marker, DOMElement $control, GeneratedSupportStylesheetState $generatedStyles): void
     {
         $parent = $control->parentNode;
-        // Which axis the parent lays out on is a classification question, and it
-        // has to be answered at the reference viewport the rest of the geometry
-        // is resolved for. The resting view sees only the mobile-first value, so
-        // a `flex-col md:flex-row` container reads as a column, its children read
-        // as cross-axis stretched, and a content-sized control gets pinned to
-        // `width:100%` for a column it is not in at the width being rendered.
-        $parentStyle = $parent instanceof DOMElement
-            ? SourceDeclarations::parse($this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($parent))
-            : array();
+        $parentStyle = $this->parentControlSurfaceStyle($control);
         $isColumn = str_starts_with(CssValueInspector::declared($parentStyle, 'flex-direction'), 'column');
         $stretchesCrossAxis = $isColumn && $this->columnFlexChildStretches($parentStyle, $control);
         $wrapper = ':where(.' . $marker . '.wp-block-buttons)';
@@ -925,6 +917,44 @@ final class GeneratedBlockStyleProjector
                 . ($isFlex ? $button . '{' . (! $isColumn || $stretchesCrossAxis ? 'width:100%!important;' : '') . 'height:100%}' . $link . '{' . ($fillsBorderBox ? 'box-sizing:border-box!important;' : '') . (! $hasWidth && (! $isColumn || $stretchesCrossAxis) ? 'width:100%!important;' : '') . 'height:100%}' : '')
                 . $stretchRule
         );
+    }
+
+    /**
+     * Whether the control is an item of a flex column that stretches it
+     * across the column's cross axis ({@see self::columnFlexChildStretches()}),
+     * so the box standing in for it must fill the column rather than hug its
+     * label. Shared by the direct-flex repair (outer wrapper participates)
+     * and the flattened-wrapper source-box modifiers (link participates).
+     */
+    public function stretchesAcrossColumnFlex(DOMElement $control): bool
+    {
+        if ( LayoutParticipation::FLEX_ITEM !== LayoutParticipation::resolve($control, $this->styleResolver)->context ) {
+            return false;
+        }
+        $parentStyle = $this->parentControlSurfaceStyle($control);
+
+        return in_array(CssValueInspector::declared($parentStyle, 'display'), array( 'flex', 'inline-flex' ), true)
+            && str_starts_with(CssValueInspector::declared($parentStyle, 'flex-direction'), 'column')
+            && $this->columnFlexChildStretches($parentStyle, $control);
+    }
+
+    /**
+     * Which axis the parent lays out on is a classification question, and it
+     * has to be answered at the reference viewport the rest of the geometry
+     * is resolved for. The resting view sees only the mobile-first value, so
+     * a `flex-col md:flex-row` container reads as a column, its children read
+     * as cross-axis stretched, and a content-sized control gets pinned to
+     * `width:100%` for a column it is not in at the width being rendered.
+     *
+     * @return array<string, string>
+     */
+    private function parentControlSurfaceStyle(DOMElement $control): array
+    {
+        $parent = $control->parentNode;
+
+        return $parent instanceof DOMElement
+            ? SourceDeclarations::parse($this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($parent))
+            : array();
     }
 
     /**
