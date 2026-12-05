@@ -709,6 +709,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             // list's flow axis.
             $navigationAttrs['layout'] = array( 'type' => 'flex', 'orientation' => 'vertical' );
         }
+        $navigationAttrs = $this->responsive->withNoWrapNavigationRow($navigationAttrs, $cluster, $listSource, $navigationContext);
         if ( $listSource instanceof DOMElement ) {
             $clusterSpacing = $this->responsive->resolvedNavigationSpacing($navigationContext->resolvedStyle($cluster));
             $blockGap = trim((string) ($clusterSpacing['blockGap'] ?? ''));
@@ -1005,6 +1006,8 @@ final class NavigationPattern implements PatternRecognizerInterface
                 $attrs['style']['spacing']['blockGap'] = $gap;
                 $attrs = $navigationContext->withBreakpointNavigationGap($attrs, $row);
             }
+            // The items are the row's own children, so the row decides whether they wrap.
+            $attrs = $this->responsive->withNoWrapNavigationRow($attrs, $row, null, $navigationContext);
             if ( $fold instanceof CapturedMenuDialogFold ) {
                 $overlay = $this->responsive->foldedOverlayAttributes($row, $fold, $attrs, $itemLinks, $converter, $createBlock, $navigationContext, $fallbacks);
                 if ( null === $overlay ) {
