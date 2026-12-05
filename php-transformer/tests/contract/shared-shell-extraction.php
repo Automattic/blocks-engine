@@ -431,6 +431,40 @@ $cases += array(
     ),
 );
 
+// Layers ahead of the wrapper that holds the header (a scrim, a search
+// overlay) repeat in every frame, so they join the header part in source
+// order; each template keeps only its wrappers and the references. An inert
+// holder opening the frame paints nothing and stays page-owned.
+
+$cases += array(
+    'site-wide leading layers move with header' => array(
+        $homeAndAbout,
+        static function (TransformerResult $result, Closure $assert): void {
+            $leadingResult = $result->toArray();
+            foreach ($leadingResult['source_reports']['compiled_site']['pages'] as &$leadingPage) {
+                $title = ucfirst(pathinfo($leadingPage['source_path'], PATHINFO_FILENAME));
+                $leadingPage['block_markup'] = '<!-- wp:group {"className":"page-inner"} --><div class="wp-block-group page-inner">'
+                    . '<!-- wp:group {"className":"embed-holder"} --><div class="wp-block-group embed-holder"></div><!-- /wp:group -->'
+                    . '<!-- wp:group {"className":"scrim blocks-engine-empty-visual-group"} --><div class="wp-block-group scrim blocks-engine-empty-visual-group"></div><!-- /wp:group -->'
+                    . '<!-- wp:group {"className":"search-layer"} --><div class="wp-block-group search-layer"><!-- wp:paragraph --><p>Search this site</p><!-- /wp:paragraph --></div><!-- /wp:group -->'
+                    . '<!-- wp:group {"className":"app"} --><div class="wp-block-group app">'
+                    . '<!-- wp:group {"className":"site-header","tagName":"header"} --><header class="wp-block-group site-header"><!-- wp:paragraph --><p>Shared masthead</p><!-- /wp:paragraph --></header><!-- /wp:group -->'
+                    . '<!-- wp:group {"tagName":"main"} --><main class="wp-block-group"><!-- wp:heading --><h2 class="wp-block-heading">' . $title . '</h2><!-- /wp:heading --></main><!-- /wp:group -->'
+                    . '<!-- wp:group {"className":"site-footer","tagName":"footer"} --><footer class="wp-block-group site-footer"><!-- wp:paragraph --><p>Shared colophon</p><!-- /wp:paragraph --></footer><!-- /wp:group -->'
+                    . '</div><!-- /wp:group --></div><!-- /wp:group -->';
+            }
+            unset($leadingPage);
+            $leadingPlan = (new WordPressSitePlan())->fromResult($leadingResult);
+            $leadingHeader = array_values(array_filter($leadingPlan['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)))[0]['canonical_block_markup'] ?? '';
+            $leadingTemplates = array_column($leadingPlan['templates'], 'canonical_block_markup', 'slug');
+            $assert(str_contains($leadingHeader, '"className":"scrim') && !str_contains($leadingHeader, 'embed-holder') && strpos($leadingHeader, '"className":"scrim') < strpos($leadingHeader, 'Search this site') && strpos($leadingHeader, 'Search this site') < strpos($leadingHeader, 'Shared masthead'), 'Leading frame chrome joins the header part in source order: ' . $leadingHeader);
+            $assert(array() !== $leadingTemplates, 'The frame is hoisted into templates.');
+            foreach ($leadingTemplates as $slug => $markup) $assert(!str_contains($markup, 'Search this site') && !str_contains($markup, '"className":"scrim') && str_contains($markup, '"className":"app"') && str_contains($markup, 'embed-holder') && 1 === substr_count($markup, '"slug":"header"'), "The {$slug} template keeps its wrappers and one header reference instead of repeating leading chrome: {$markup}");
+            WordPressSitePlan::assertValid($leadingPlan);
+        },
+    ),
+);
+
 // Site-wide layers after the footer (a consent banner) repeat in every frame,
 // so they join the footer part; each template keeps only its references.
 

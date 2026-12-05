@@ -959,6 +959,7 @@ final class SitePlanRun
         $shellFrames = $this->shellExtraction->hoistInlineShellFrames($leadingChrome['pages'], $parts, $shells['runtime_declarations']);
         $pages = $shellFrames['pages'];
         $folded = $this->shellExtraction->foldFrameTrailingChrome($shellFrames['frames'], $parts, $pages);
+        $folded = $this->shellExtraction->foldFrameLeadingChrome($folded['frames'], $folded['parts'], $pages, $shells['runtime_declarations']);
         $shellFrames['frames'] = $folded['frames'];
         $parts = $folded['parts'];
         // The generic page template is shared by routes that did not author it,
