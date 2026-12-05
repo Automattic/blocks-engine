@@ -1767,15 +1767,19 @@ final class ShellExtraction
      * run still renders immediately before the header's own blocks, though
      * layers that were siblings of an outer wrapper now nest inside the part.
      * An inert holder opening the frame (no content, no paint) is page-owned
-     * and stays where it is.
+     * and stays where it is. So is a layer a stylesheet selects through a
+     * child or sibling combinator (`#root>.stripe`): inside the part it would
+     * have another parent and other siblings and lose that styling. It and
+     * everything before it stay in the frame; only the rest of the run folds.
      *
      * @param array<string,array{opening:string,closing:string,shells:array<int,string>}> $frames
      * @param array<int,array<string,mixed>> $parts
      * @param array<int,array<string,mixed>> $pages
      * @param array<int,array<string,mixed>> $declarations
+     * @param list<string> $stylesheets
      * @return array{frames:array<string,array{opening:string,closing:string,shells:array<int,string>}>,parts:array<int,array<string,mixed>>}
      */
-    public function foldFrameLeadingChrome(array $frames, array $parts, array $pages, array $declarations): array
+    public function foldFrameLeadingChrome(array $frames, array $parts, array $pages, array $declarations, array $stylesheets = array()): array
     {
         $unchanged = array('frames' => $frames, 'parts' => $parts);
         $headers = array_keys(array_filter($parts, static fn(array $part): bool => 'header' === ($part['area'] ?? null) && 'inline_shared_shell' === ($part['placement']['kind'] ?? null)));
@@ -1804,6 +1808,8 @@ final class ShellExtraction
                 $preceding = array_map(static fn(int $id): array => array('start' => $nodes[$id]['offset'], 'end' => $nodes[$id]['end']), array_slice($siblings, 0, (int) array_search($cursor, $siblings, true)));
                 $ranges = array_merge($preceding, $ranges);
             }
+            $bound = self::positionBoundRanges($frame, $ranges, $positionSelectors ??= self::positionSelectors($stylesheets));
+            if (array() !== $bound) $ranges = array_slice($ranges, max($bound) + 1);
             // An inert holder (no content and no paint, such as an emptied
             // embed) opening the frame is page-owned; it stays in place.
             while (array() !== $ranges) {
@@ -1829,6 +1835,63 @@ final class ShellExtraction
         $parts[$partIndex]['canonical_block_markup'] = $partMarkup;
         $parts[$partIndex]['content_hash'] = WordPressSitePlan::contentHash($partMarkup);
         return array('frames' => $frames, 'parts' => $parts);
+    }
+
+    /**
+     * Selectors whose subject is related to its parent or a sibling (`a>b`,
+     * `a+b`, `a~b`), parsed for matching.
+     *
+     * @param list<string> $stylesheets
+     * @return list<array<string,mixed>>
+     */
+    private static function positionSelectors(array $stylesheets): array
+    {
+        $selectors = array();
+        foreach ($stylesheets as $stylesheet) {
+            if (!preg_match('/[>+~]/', $stylesheet)) continue;
+            (new \Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer())->visitStyleRules($stylesheet, static function (string $prelude) use (&$selectors): void {
+                foreach (\Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
+                    $parsed = \Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher::parse(trim($selector));
+                    if ($parsed['supported'] && in_array(end($parsed['combinators']), array('>', '+', '~'), true)) $selectors[trim($selector)] = $parsed;
+                }
+            });
+        }
+        return array_values($selectors);
+    }
+
+    /**
+     * Indexes of the ranges whose root element one of $selectors matches
+     * where the frame renders it, inside the site blocks wrapper.
+     *
+     * @param array{opening:string,closing:string} $frame
+     * @param list<array{start:int,end:int}> $ranges
+     * @param list<array<string,mixed>> $selectors
+     * @return list<int>
+     */
+    private static function positionBoundRanges(array $frame, array $ranges, array $selectors): array
+    {
+        if (array() === $selectors || array() === $ranges) return array();
+        $marker = 'data-blocks-engine-fold-range';
+        $opening = $frame['opening'];
+        foreach (array_reverse($ranges, true) as $index => $range) {
+            $open = strpos($opening, '-->', $range['start']);
+            if (false === $open || 1 !== preg_match('/<[a-zA-Z][a-zA-Z0-9-]*/', $opening, $tag, PREG_OFFSET_CAPTURE, $open) || $tag[0][1] >= $range['end']) continue;
+            $at = $tag[0][1] + strlen($tag[0][0]);
+            $opening = substr_replace($opening, ' ' . $marker . '="' . $index . '"', $at, 0);
+        }
+        $html = (string) preg_replace('/<!--.*?-->/s', '', $opening . $frame['closing']);
+        $document = \Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization::parseDocument('<div class="wp-site-blocks">' . $html . '</div>');
+        $bound = array();
+        foreach ((new \DOMXPath($document))->query('//*[@' . $marker . ']') ?: array() as $element) {
+            if (!$element instanceof \DOMElement) continue;
+            foreach ($selectors as $selector) {
+                if (\Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher::matches($element, $selector, true)['matches']) {
+                    $bound[] = (int) $element->getAttribute($marker);
+                    break;
+                }
+            }
+        }
+        return $bound;
     }
 
     /**
