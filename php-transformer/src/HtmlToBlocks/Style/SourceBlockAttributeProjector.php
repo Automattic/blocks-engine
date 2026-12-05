@@ -1248,6 +1248,9 @@ final class SourceBlockAttributeProjector
                 'color' => array('text' => 'inherit'),
             );
         }
+        if ($this->carriesInlineFlowLinkRun($container)) {
+            $attrs['className'] .= ' ' . self::INLINE_ANCHOR_CARRIER_CLASS;
+        }
         $anchors = $container->getElementsByTagName('a');
         if (0 === $anchors->length) return $attrs;
         foreach ($anchors as $anchor) if (!$anchor instanceof DOMElement || !$this->sourceAnchorHasNoTextDecoration($anchor)) return $attrs;
@@ -1359,6 +1362,41 @@ final class SourceBlockAttributeProjector
         }
         $display = CssValueInspector::comparable((string) ($this->styleResolver->structuralPresentationDeclarations($next)['display'] ?? ''));
         return in_array($display, array('', 'block', 'flex', 'grid', 'flow-root', 'table'), true);
+    }
+
+    /**
+     * Whether the carrier of $container's content holds direct links that
+     * lay out in plain inline flow at every viewport. Such links own no
+     * flex/grid slot, so the carrier keeps a focusable inline box instead of
+     * the boxless one layout-owning links need: an editor cannot focus a
+     * display:contents RichText root, and clicking it selects the parent.
+     */
+    private function carriesInlineFlowLinkRun(DOMElement $container): bool
+    {
+        $flow = array( 'display' => array( '', 'block', 'flow-root', 'list-item', 'inline', 'inline-block' ) );
+        $inline = array( 'display' => array( '', 'inline' ), 'float' => array( '', 'none' ), 'position' => array( '', 'static', 'relative' ) );
+        $hasLink = false;
+        foreach ( $container->childNodes as $child ) {
+            if ( ! $child instanceof DOMElement ) continue;
+            $hasLink = $hasLink || 'a' === strtolower($child->tagName);
+            if ( ! $this->declaresOnlyAtAnyViewport($child, $inline) ) return false;
+        }
+
+        return $hasLink && $this->declaresOnlyAtAnyViewport($container, $flow);
+    }
+
+    /** @param array<string, array<int, string>> $allowed Values each property may take, '' standing for undeclared. */
+    private function declaresOnlyAtAnyViewport(DOMElement $element, array $allowed): bool
+    {
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array_keys($allowed));
+        $declared['display'][] = (string) ($this->styleResolver->structuralPresentationDeclarations($element)['display'] ?? '');
+        foreach ( $declared as $property => $values ) {
+            foreach ( $values as $value ) {
+                if ( ! in_array(CssValueInspector::comparable((string) $value), $allowed[ $property ] ?? array( '' ), true) ) return false;
+            }
+        }
+
+        return true;
     }
 
     private function isDirectChildOfAuthorOwnedLayout(DOMElement $element): bool
