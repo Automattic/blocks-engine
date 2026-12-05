@@ -216,7 +216,9 @@ final class SharedChromeStylesheets
         }
         if ($first === $run || array() === $stateGate) return $inheritedSubject ? '' : $selector;
         $gate = $gates > 0 ? implode(' ', array_slice($compounds, 0, $gates)) . ' ' : '';
-        $wrappers = array_values(array_unique(array_map(static fn (string $root): string => ':has(> ' . (in_array($root[0], array('#', '.'), true) ? $root : '#' . CssIdent::escape($root)) . ')', $roots)));
+        // The editor canvas renders the part without the root's id; the root
+        // keeps it as its editor anchor class, so a wrapper names both.
+        $wrappers = array_values(array_unique(array_merge(...array_map(static fn (string $root): array => array_map(static fn (string $hook): string => ':has(> ' . $hook . ')', self::wrapperRoots($root)), $roots))));
         if (array() !== $scope) {
             // The variant group is the part's own child wrapper (`.data-blocks-engine-capture-mobile-document > #footer`),
             // or an ancestor of the wrapper that holds the chrome.
@@ -253,6 +255,20 @@ final class SharedChromeStylesheets
         if ('id' !== $hook[0]) return false;
         $base = preg_replace('/' . preg_quote(CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX, '/') . '[a-z][a-z0-9_-]*$/', '', $hook[1]) ?? $hook[1];
         return $base !== $hook[1] && isset($context['id'][$base]);
+    }
+
+    /**
+     * A wrapper root's hooks: its id, which it carries on the front end, and
+     * the editor anchor class it carries in the editor canvas instead.
+     *
+     * @return list<string>
+     */
+    private static function wrapperRoots(string $root): array
+    {
+        if ('.' === $root[0]) return array($root);
+        $hook = '#' === $root[0] ? $root : '#' . CssIdent::escape($root);
+        $id = substr($hook, 1);
+        return preg_match('/^[_a-zA-Z][\w-]*$/', $id) ? array($hook, '.' . EngineMarker::editorAnchorClass($id)) : array($hook);
     }
 
     /** The variant scope a compound names, as a compound the wrapper arm can require. */

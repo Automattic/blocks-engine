@@ -593,10 +593,10 @@ $reanchor = new ReflectionMethod(SharedChromeStylesheets::class, 'reanchoredDeta
 $context = array('class' => array(), 'id' => array('page-root' => true));
 
 $selectors = array(
-    'editor alias for detached ancestor' => array(':where(.blocks-engine-editor-anchor-page-root):not(#be-i-0) :where(.menu) .item', ':is(:where(.blocks-engine-editor-anchor-page-root):not(#be-i-0),:where(:has(> #site-chrome))) :where(.menu) .item'),
+    'editor alias for detached ancestor' => array(':where(.blocks-engine-editor-anchor-page-root):not(#be-i-0) :where(.menu) .item', ':is(:where(.blocks-engine-editor-anchor-page-root):not(#be-i-0),:where(:has(> #site-chrome),:has(> .blocks-engine-editor-anchor-site-chrome))) :where(.menu) .item'),
     'unrelated ancestor' => array('.page-only .item', '.page-only .item'),
     'chrome root selector' => array('#site-chrome .item', '#site-chrome .item'),
-    'source ID for detached ancestor' => array('#page-root .item', ':is(#page-root,:where(:has(> #site-chrome))) .item'),
+    'source ID for detached ancestor' => array('#page-root .item', ':is(#page-root,:where(:has(> #site-chrome),:has(> .blocks-engine-editor-anchor-site-chrome))) .item'),
     'utility ancestor' => array('.wp-site-blocks .item', '.wp-site-blocks .item'),
 );
 foreach ($selectors as $name => [$selector, $expected]) {

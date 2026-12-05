@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 
 // A splash home page hides the shared header and footer with a rule on a
@@ -49,18 +50,26 @@ $assert = static function (bool $ok, string $message) use (&$failures): void {
 $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
 $parts = array_column($plan['template_parts'], 'canonical_block_markup', 'slug');
 $assert(isset($parts['header'], $parts['footer']), 'The shared header and footer are template parts.');
+// The editor canvas renders blocks without their anchor ids; an element keeps
+// its source id as an editor anchor class. A browser does not match `#id`
+// against that class, so the editor render renames the anchor prefix in the
+// markup and the CSS alike (as the importer's class naming does), and the
+// selector matcher cannot lend the class an id's meaning.
+$anchor = static fn (string $text): string => str_replace(EngineMarker::EDITOR_ANCHOR_PREFIX, 'editor-anchor-', $text);
+foreach (array('front end' => false, 'editor' => true) as $view => $editor)
 foreach ($plan['pages'] as $route) {
     $path = $route['source_path'];
     $template = $templates['index.html' === $path ? 'front-page' : 'page'] ?? $templates['page'];
     // Render the route as WordPress does: parts in place, content in post-content.
     $markup = preg_replace_callback('/<!-- wp:template-part (\{.*?\}) \/-->/', static fn (array $m): string => '<div class="wp-block-template-part">' . ($parts[json_decode($m[1], true)['slug']] ?? '') . '</div>', $template);
     $markup = preg_replace('/<!-- wp:post-content\b[^>]*\/-->/', '<div class="wp-block-post-content">' . str_replace('$', '\$', $route['canonical_block_markup']) . '</div>', (string) $markup);
+    if ($editor) $markup = (string) preg_replace('/\sid="[^"]*"/', '', $anchor((string) $markup));
     $dom = HtmlSerialization::parseDocument('<html class="' . ($route['document_metadata']['root_attributes']['class'] ?? '') . '"><body>' . $markup . '</body></html>');
     $hiding = array();
     foreach ($plan['assets'] as $asset) {
-        if ('css' !== ($asset['kind'] ?? null) || 'editor' === ($asset['stylesheet_target'] ?? null)) continue;
+        if ('css' !== ($asset['kind'] ?? null) || ($editor ? 'frontend' : 'editor') === ($asset['stylesheet_target'] ?? null)) continue;
         if (!array_filter($asset['scopes'] ?? array(array('kind' => 'global')), static fn (array $scope): bool => 'global' === $scope['kind'] || $path === ($scope['source_path'] ?? null))) continue;
-        (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $prelude, string $body) use (&$hiding): void {
+        (new CssStylesheetTransformer())->visitStyleRules($editor ? $anchor($asset['content']) : $asset['content'], static function (string $prelude, string $body) use (&$hiding): void {
             if (!preg_match('/(?:^|;)\s*display\s*:\s*none/i', $body)) return;
             foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $arm) $hiding[] = CssSelectorMatcher::parse(trim($arm));
         });
@@ -71,9 +80,9 @@ foreach ($plan['pages'] as $route) {
             ++$landmarks;
             $hidden = (bool) array_filter($hiding, static fn (array $selector): bool => CssSelectorMatcher::matches($element, $selector)['matches']);
             $device = $element->parentNode instanceof DOMElement ? $element->parentNode->getAttribute('data-be-d') : '';
-            $assert('index.html' === $path ? $hidden : !$hidden, "$path $device $tag is " . ($hidden ? 'hidden' : 'visible'));
+            $assert('index.html' === $path ? $hidden : !$hidden, "$view: $path $device $tag is " . ($hidden ? 'hidden' : 'visible'));
         }
     }
-    $assert($landmarks >= 2, "$path renders its header and footer");
+    $assert($landmarks >= 2, "$view: $path renders its header and footer");
 }
 exit($failures ? 1 : 0);
