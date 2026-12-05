@@ -2403,7 +2403,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             'spreadmethod', 'stop-color', 'stop-opacity', 'stroke', 'stroke-dasharray',
             'stroke-dashoffset', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit',
             'stitchtiles', 'stroke-opacity', 'stroke-width', 'stddeviation', 'style', 'surfacescale',
-            'tablevalues', 'targetx', 'targety', 'text-anchor', 'text-rendering', 'textlength', 'startoffset',
+            'tabindex', 'tablevalues', 'targetx', 'targety', 'text-anchor', 'text-rendering', 'textlength', 'startoffset',
             'transform', 'type',
             'values', 'vector-effect', 'version', 'viewbox', 'width', 'x', 'x1', 'x2',
             'xchannelselector', 'xlink:href', 'xml:space', 'y', 'y1', 'y2', 'ychannelselector', 'zoomandpan', 'in', 'in2', 'title',
