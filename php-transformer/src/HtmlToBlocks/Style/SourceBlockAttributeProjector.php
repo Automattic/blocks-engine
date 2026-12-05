@@ -14,6 +14,13 @@ use DOMElement;
 final class SourceBlockAttributeProjector
 {
     public const SYNTHETIC_PARAGRAPH_CLASS = 'blocks-engine-synthetic-paragraph';
+    /**
+     * A heading element core saves for a source control that was not a
+     * heading (a `<summary>` lowered to core/accordion-heading). Author type
+     * selectors for its tag never matched that control, so they are projected
+     * to exclude it (AuthorSelectorProjector::rewriteSourceTagTypes()).
+     */
+    public const SYNTHETIC_HEADING_CLASS = 'blocks-engine-synthetic-heading';
     /** A synthetic paragraph that is itself a lowered block-level source box, not a transparent carrier. */
     public const SOURCE_BOX_PARAGRAPH_CLASS = 'blocks-engine-source-box-paragraph';
     /** A synthetic link paragraph that keeps an inline box, so the editor can focus its RichText root. */
@@ -115,6 +122,7 @@ final class SourceBlockAttributeProjector
             self::PROPAGATED_LINK_CLASS,
             self::PROPAGATED_LINK_COLOR_CLASS,
         ),
+        'core/accordion-heading' => array(self::SYNTHETIC_HEADING_CLASS),
         'core/video'     => array(self::SYNTHETIC_FILL_VIDEO_FIGURE_CLASS, self::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS),
         'core/image'     => array(
             self::SYNTHETIC_IMAGE_FIGURE_CLASS,

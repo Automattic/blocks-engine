@@ -153,7 +153,7 @@ foreach ( $endIconVariants as $variant => $endIconItem ) {
     $assert(2 === substr_count($endBlocks, '<!-- wp:accordion-heading'), $variant . ': the disclosure list converts to core/accordion', $endBlocks);
     preg_match('/<!-- wp:accordion-heading (\{.*?\}) -->/', $endBlocks, $endHeading);
     $endHeadingAttrs = json_decode($endHeading[1] ?? 'null', true);
-    $endMarker = (string) ( $endHeadingAttrs['className'] ?? '' );
+    $endMarker = preg_match('/blocks-engine-accordion-toggle-[0-9a-f]{12}/', (string) ( $endHeadingAttrs['className'] ?? '' ), $endMarkerMatch) ? $endMarkerMatch[0] : '';
     $assert(str_contains((string) ( $endHeadingAttrs['metadata']['blocksEngineIcon'] ?? '' ), 'M5 12h14M12 5v14'), $variant . ': the source end icon is carried as the heading icon', $endBlocks);
     $assert(str_contains(rawurldecode($endCss), 'M5 12h14M12 5v14') && str_contains($endCss, 'toggle-icon{width:24px;height:24px'), $variant . ': the icon slot shows the source artwork at the source size', $endCss);
     preg_match('/\.wp-block-accordion-heading\.' . preg_quote($endMarker, '/') . '>\.wp-block-accordion-heading__toggle\{([^}]*)\}/', $endCss, $toggleRule);
