@@ -438,11 +438,11 @@ $assert(str_contains($unlinkedWrappedImageMarkup, '<!-- wp:image') && str_contai
 
 $imageCarrierButton = ( new HtmlTransformer() )->transform('<main><button class="gallery-trigger" type="button"><div class="gallery-frame"><media-image class="source-image"><img src="product.jpg" alt="Product"></media-image></div><svg aria-hidden="true"><path d="M0 0h1v1z"/></svg></button></main>')->toArray();
 $imageCarrierButtonMarkup = (string) ($imageCarrierButton['serialized_blocks'] ?? '');
-$assert(str_contains($imageCarrierButtonMarkup, '<!-- wp:custom/responsive-media') && str_contains($imageCarrierButtonMarkup, 'product.jpg'), 'an unlabeled image carrier control retains its inline custom image host');
+$assert(str_contains($imageCarrierButtonMarkup, '<!-- wp:image') && str_contains($imageCarrierButtonMarkup, 'src="product.jpg"') && str_contains($imageCarrierButtonMarkup, 'wp-block-group source-image') && ! str_contains($imageCarrierButtonMarkup, '/responsive-media'), 'an unlabeled image carrier control keeps its custom image host box around native media');
 $assert(! str_contains($imageCarrierButtonMarkup, '<!-- wp:button'), 'an unlabeled image carrier control does not route media through core/button RichText');
 $multiImageCarrierButton = ( new HtmlTransformer() )->transform('<main><button class="gallery-trigger" type="button"><media-image><img src="one.jpg" alt="Product"></media-image><media-image><img src="two.jpg" alt="Product"></media-image></button></main>')->toArray();
 $multiImageCarrierButtonMarkup = (string) ($multiImageCarrierButton['serialized_blocks'] ?? '');
-$assert(2 === substr_count($multiImageCarrierButtonMarkup, '<!-- wp:custom/responsive-media') && str_contains($multiImageCarrierButtonMarkup, 'one.jpg') && str_contains($multiImageCarrierButtonMarkup, 'two.jpg'), 'an unlabeled multi-image gallery control retains every custom image host');
+$assert(2 === substr_count($multiImageCarrierButtonMarkup, '<!-- wp:image') && str_contains($multiImageCarrierButtonMarkup, 'src="one.jpg"') && str_contains($multiImageCarrierButtonMarkup, 'src="two.jpg"') && ! str_contains($multiImageCarrierButtonMarkup, '/responsive-media'), 'an unlabeled multi-image gallery control exposes every hosted image as native media');
 $assert(! str_contains($multiImageCarrierButtonMarkup, '<!-- wp:button'), 'an unlabeled multi-image gallery control does not flatten image alternatives into button RichText');
 
 $paragraphSvgResult = ( new HtmlTransformer() )->transform(
