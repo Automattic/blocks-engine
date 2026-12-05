@@ -22,22 +22,40 @@ $source = '<style>
   <p>Indoor digital advertising.</p>
   <nav class="links" aria-label="Footer navigation"><a href="/a/">Advertise with us</a><a href="/b/">Host a screen</a><a href="/c/">Get in touch</a><a href="/privacy/">Privacy notice</a></nav>
 </div></div></footer>';
-$result = (new HtmlTransformer())->transform($source)->toArray();
-$css = implode("\n", array_column(array_filter($result['assets'], static fn (array $a): bool => 'css' === ($a['kind'] ?? '')), 'content'));
-
 // Navigation is dynamic: materialize Core's render, which puts the block's
 // className on both the wrapper and the container (get_inner_blocks_html()).
 // get_block_wrapper_attributes() also gives the container the block's
 // generated `wp-block-navigation` class, after the className (#7988).
-$markup = (string) preg_replace_callback('/<!-- wp:navigation (\{.*?\}) -->/', static function (array $m): string {
-    $class = (string) (json_decode($m[1], true)['className'] ?? '');
-    return '<nav class="wp-block-navigation is-layout-flex ' . $class . '"><ul class="wp-block-navigation__container ' . $class . ' wp-block-navigation">';
-}, $result['serialized_blocks']);
-$markup = str_replace('<!-- /wp:navigation -->', '</ul></nav>', $markup);
-$markup = (string) preg_replace_callback('/<!-- wp:navigation-link (\{.*?\}) \/-->/', static function (array $m): string {
-    $attrs = json_decode($m[1], true);
-    return '<li class="wp-block-navigation-item wp-block-navigation-link"><a class="wp-block-navigation-item__content" href="' . $attrs['url'] . '"><span class="wp-block-navigation-item__label">' . $attrs['label'] . '</span></a></li>';
-}, $markup);
+$materialize = static function (string $source): array {
+    $result = (new HtmlTransformer())->transform($source)->toArray();
+    $css = implode("\n", array_column(array_filter($result['assets'], static fn (array $a): bool => 'css' === ($a['kind'] ?? '')), 'content'));
+    $markup = (string) preg_replace_callback('/<!-- wp:navigation (\{.*?\}) -->/', static function (array $m): string {
+        $class = (string) (json_decode($m[1], true)['className'] ?? '');
+        return '<nav class="wp-block-navigation is-layout-flex ' . $class . '"><ul class="wp-block-navigation__container ' . $class . ' wp-block-navigation">';
+    }, $result['serialized_blocks']);
+    $markup = str_replace('<!-- /wp:navigation -->', '</ul></nav>', $markup);
+    $markup = (string) preg_replace_callback('/<!-- wp:navigation-link (\{.*?\}) \/-->/', static function (array $m): string {
+        $attrs = json_decode($m[1], true);
+        return '<li class="wp-block-navigation-item wp-block-navigation-link"><a class="wp-block-navigation-item__content" href="' . $attrs['url'] . '"><span class="wp-block-navigation-item__label">' . $attrs['label'] . '</span></a></li>';
+    }, $markup);
+    return array($css, $markup);
+};
+[$css, $markup] = $materialize($source);
+
+// The reduced footer of #7992: each source link is a grid item that fills
+// its track and centers its own label. Core makes the <li> the grid item and
+// lays the link out as a flex item inside it; the link must still fill the
+// cell, so every label starts where the source's does.
+$centeredSource = '<style>
+.links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 22px;width:276px}
+.links a{display:flex;justify-content:center;align-items:center;text-align:center;min-height:44px;font-size:14px}
+</style>
+<footer><nav class="links" aria-label="Footer navigation">
+  <a href="/advertise">Advertise with VCS</a><a href="/host">Host a screen</a>
+  <a href="/contact">Get in touch</a><a href="/privacy">Privacy notice</a>
+</nav></footer>';
+[$centeredCss, $centeredMarkup] = $materialize($centeredSource);
+
 // Core's navigation and flex-layout rules for this surface.
 $core = '.is-layout-flex{display:flex;flex-wrap:wrap;align-items:center}'
     . '.wp-block-navigation{position:relative;--navigation-layout-direction:row;--navigation-layout-wrap:wrap;--navigation-layout-justify:flex-start;--navigation-layout-align:center}'
@@ -53,7 +71,9 @@ if ('' === $chrome) throw new RuntimeException('Browser required for the navigat
 $measure = static function (string $html, string $listSelector) use ($dir, $chrome): string {
     $file = $dir . '/' . bin2hex(random_bytes(4)) . '.html';
     file_put_contents($file, $html . '<script>const r=e=>Math.round(e.getBoundingClientRect().width*2)/2;const list=document.querySelector(' . json_encode($listSelector) . ');'
-        . 'const nav=list.closest("nav");document.body.dataset.geometry=[r(nav),r(list),getComputedStyle(list).gridTemplateColumns,...[...list.children].map(r)].join("|")</script>');
+        . 'const nav=list.closest("nav");const x=list.getBoundingClientRect().left;'
+        . 'const label=a=>{const g=document.createRange();g.selectNodeContents(a);return Math.round(g.getBoundingClientRect().left-x)};'
+        . 'document.body.dataset.geometry=[r(nav),r(list),getComputedStyle(list).gridTemplateColumns,...[...list.children].map(r),...[...list.querySelectorAll("a")].map(label)].join("|")</script>');
     $output = (string) shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome)
         . ' --headless --no-sandbox --disable-gpu --user-data-dir=' . escapeshellarg($dir . '/profile')
         . ' --window-size=390,800 --dump-dom --virtual-time-budget=1000 '
@@ -71,7 +91,15 @@ try {
         throw new RuntimeException('The source must render one centered two-column grid: ' . $expected);
     }
     if ($expected !== $actual) {
-        throw new RuntimeException('The links grid must be laid out once (nav|grid|tracks|items): expected ' . $expected . ', got ' . $actual);
+        throw new RuntimeException('The links grid must be laid out once (nav|grid|tracks|items|labels): expected ' . $expected . ', got ' . $actual);
+    }
+    $expected = $measure('<!doctype html><html><head><style>body{margin:0}</style></head><body>' . $centeredSource, 'nav.links');
+    $actual = $measure('<!doctype html><html><head><style>body{margin:0}' . $core . '</style><style>' . $centeredCss . '</style></head><body>' . $centeredMarkup, 'ul.wp-block-navigation__container');
+    if (!preg_match('/^276\|276\|127px 127px\|/', $expected)) {
+        throw new RuntimeException('The centered source must render two 127px tracks: ' . $expected);
+    }
+    if ($expected !== $actual) {
+        throw new RuntimeException('Each link must fill its cell and center its label (nav|grid|tracks|items|labels): expected ' . $expected . ', got ' . $actual);
     }
 } finally {
     shell_exec('rm -rf ' . escapeshellarg($dir));
