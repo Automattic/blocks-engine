@@ -472,7 +472,7 @@ final class EngineSupportCss
             // after this support sheet, preserving even universal author rules.
             // Emit only for markup using this contract, keeping unrelated
             // CSS-owned flow documents' stylesheets unchanged.
-            if ( preg_match('/class="(?=[^"]*\bis-layout-flex\b)(?=[^"]*\b' . self::CSS_OWNED_FLOW_CLASS . '\b)[^"]*"/', $serializedBlocks) ) {
+            if ( AuthorLayoutOwnership::emitsCssOwnedFlex($serializedBlocks) ) {
                 $parts[] = ':root:root :where(.wp-block-group.' . self::CSS_OWNED_FLOW_CLASS . '.is-layout-flex)>:where(*' . self::notZeroMarginBox($serializedBlocks) . '){margin:revert}';
             }
         }

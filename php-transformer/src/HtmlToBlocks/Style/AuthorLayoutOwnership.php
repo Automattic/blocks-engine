@@ -130,6 +130,12 @@ final class AuthorLayoutOwnership
         return $attrs;
     }
 
+    /** Whether $markup carries a native flex group whose child flow the author's CSS owns. */
+    public static function emitsCssOwnedFlex(string $markup): bool
+    {
+        return 1 === preg_match('/class="(?=[^"]*\bis-layout-flex\b)(?=[^"]*\b' . self::CSS_OWNED_FLOW_CLASS . '\b)[^"]*"/', $markup);
+    }
+
     /**
      * Pass unsafe CSS-owned height exclusions to IntrinsicVisualMediaHeight::apply().
      * createBlock() strips this flag before serializing block markup.
