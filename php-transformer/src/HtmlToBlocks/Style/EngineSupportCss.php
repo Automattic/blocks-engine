@@ -55,6 +55,16 @@ final class EngineSupportCss
 
     private const CSS_OWNED_GRID_CLASS = AuthorLayoutOwnership::CSS_OWNED_GRID_CLASS;
 
+    /**
+     * Non-inherited properties that paint an image box, relayed from a
+     * box-less synthetic figure ({@see self::boxlessImageFigurePaintRelay()}).
+     * `mask` and `animation` are shorthands: `inherit` reaches every longhand.
+     */
+    private const BOXLESS_FIGURE_RELAYED_PAINT = array(
+        'opacity', 'filter', 'backdrop-filter', 'mix-blend-mode', 'isolation',
+        'clip-path', 'mask', 'box-shadow', 'animation', 'transform-origin',
+    );
+
 
     /**
      * Synthesized boxes whose zero-margin reset ({@see self::coreDefaultResetCss()})
@@ -297,13 +307,6 @@ final class EngineSupportCss
                 . ':where(.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS
                 . ( str_contains($serializedBlocks, 'authored-carousel') ? ':not(.blocks-engine-authored-carousel__track>*)' : '' )
                 . ')>img{position:inherit;inset:inherit;z-index:inherit}'
-                // Opacity does not inherit, and a box-less figure paints
-                // nothing, so its carried opacity reaches the page only
-                // through the image. Gutenberg's figure keeps a box (and
-                // its opacity), so its image must not apply it again.
-                . ':where(.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . ':not(.editor-styles-wrapper *)'
-                . ( str_contains($serializedBlocks, 'authored-carousel') ? ':not(.blocks-engine-authored-carousel__track>*)' : '' )
-                . ')>img{opacity:inherit}'
                 // A propagated card link adds another synthetic box. Core's
                 // inline-block anchor would make percentage images shrink to
                 // their intrinsic width instead of the retained source host.
@@ -325,6 +328,13 @@ final class EngineSupportCss
                 // image sits on the source baseline and keeps its line-box strut.
                 // At the author image bridge's weight, a source alignment still wins.
                 . 'figure.wp-block-image:where(.' . $strutFigure . ') img{vertical-align:baseline}';
+        }
+        $boxlessFigures = array_values(array_filter(
+            array( SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS, SourceBlockAttributeProjector::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS ),
+            static fn (string $figure): bool => str_contains($serializedBlocks, $figure)
+        ));
+        if ( array() !== $boxlessFigures ) {
+            $parts[] = self::boxlessImageFigurePaintRelay($boxlessFigures, str_contains($serializedBlocks, 'authored-carousel'), str_contains($serializedBlocks, 'wp-block-gallery'));
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS) ) {
             // The figure stands in for the paragraph that wrapped this image.
@@ -524,6 +534,39 @@ final class EngineSupportCss
         }
 
         return $parts;
+    }
+
+    /**
+     * The inline and strut synthetic image figures render as
+     * `display:contents`, yet the author's class rule, inline-style carriers
+     * and state rules all land on them. Inherited properties still reach the
+     * image, but a box-less figure paints nothing, so its non-inherited paint
+     * (filter, blending, clipping, masks, shadows, isolation, opacity, and an
+     * animation with its transform origin) would never reach the page.
+     * The image is the box that renders in the source's place: relay these
+     * from the figure at zero weight, so a rule the author wrote for the
+     * image itself still wins. Inheriting the figure's computed value
+     * follows every rule that reaches the figure (conditional, `:hover`,
+     * transitions) without replaying each one on the leaf.
+     *
+     * Where the figure keeps a box it paints these itself, and the image
+     * must not apply them a second time: Gutenberg's selectable figure, an
+     * authored-carousel slide, whose figure the carousel restores to a block
+     * box, and an image in a core gallery, whose figure core lays out as a
+     * flex box. (An authored display stays off these figures:
+     * {@see AuthorStylesheetProjector}.)
+     *
+     * @param list<string> $figures
+     */
+    private static function boxlessImageFigurePaintRelay(array $figures, bool $carousel, bool $gallery): string
+    {
+        $exclusions = ':not(.editor-styles-wrapper *)'
+            . ( $carousel ? ':not(.blocks-engine-authored-carousel__track>*)' : '' )
+            . ( $gallery ? ':not(.wp-block-gallery *)' : '' );
+        $selectors = array_map(static fn (string $figure): string => '.' . $figure . $exclusions, $figures);
+        $declarations = array_map(static fn (string $property): string => $property . ':inherit', self::BOXLESS_FIGURE_RELAYED_PAINT);
+
+        return ':where(' . implode(',', $selectors) . ')>img{' . implode(';', $declarations) . '}';
     }
 
     /**

@@ -703,6 +703,9 @@ final class AuthorStylesheetProjector
             : array();
         $svgLeaf = $this->svgImageLeafOwnership($prelude, $body, array_diff_key($declarations, $svgFigureBox), $svgImagePrelude, $context);
         $body = $svgLeaf['body'];
+        $boxlessDisplay = $this->boxlessFigureDisplayProjection($prelude, $body, $declarations, '' !== $imagePrelude || '' !== $svgImagePrelude, $context);
+        $body = $boxlessDisplay['body'];
+        $imagePlacement['rules'] = $boxlessDisplay['rules'] . $imagePlacement['rules'];
         $imageRule = '' === $imagePrelude
             ? ''
             : $this->imageProjectionBridgeRule($prelude, $imagePrelude, $declarations, $context);
@@ -762,7 +765,7 @@ final class AuthorStylesheetProjector
             return $this->withEditorProjectionRules($css, $prelude, $body, $context);
         }
 
-        $inner = array_diff_key($declarations, $margins, $svgLeaf['owned']);
+        $inner = array_diff_key($declarations, $margins, $svgLeaf['owned'], $boxlessDisplay['owned']);
         $rules = '' === $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($inner)
             ? ''
             : $this->rewriteStyleRule($prelude, $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($inner), $context, $inConditional);
@@ -2455,6 +2458,47 @@ final class AuthorStylesheetProjector
             'body' => implode(';', $retained),
             'rules' => $originalRules . implode(',', $leaves) . '{' . $placed . '}',
             'owned' => $placement,
+        );
+    }
+
+    /**
+     * The inline and strut synthetic image figures stand in for no source
+     * box: they render as `display:contents`, and their line rule
+     * ({@see self::lineImageFigureRule()}) already gives the image leaf the
+     * display the author wrote. Left on the figure as well, an authored
+     * display that outranks the engine's `display:contents` gives the figure
+     * a box of its own, around the image that is the source box. That box
+     * then paints what the figure carries on top of the image, which relays
+     * it ({@see EngineSupportCss}). Keep the authored display off those two
+     * figures; every other subject of the rule keeps it.
+     *
+     * @param array<string, string> $declarations
+     * @return array{body: string, rules: string, owned: array<string, string>}
+     */
+    private function boxlessFigureDisplayProjection(string $prelude, string $body, array $declarations, bool $reachesImage, AuthorStylesheetProjectionContext $context): array
+    {
+        $figures = array_values(array_filter(
+            array( SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS, SourceBlockAttributeProjector::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS ),
+            static fn (string $class): bool => str_contains($context->emittedMarkup, $class)
+        ));
+        if ( ! $reachesImage || array() === $figures || ! isset($declarations['display']) ) {
+            return array( 'body' => $body, 'rules' => '', 'owned' => array() );
+        }
+        $retained = array();
+        foreach ( CssValueSplitter::splitTopLevel($body, array(';')) as $declaration ) {
+            if ( 'display' !== strtolower(trim((string) strtok($declaration, ':'))) ) {
+                $retained[] = $declaration;
+            }
+        }
+        $guarded = array_map(static fn (string $selector): string => self::canMatchSyntheticImageFigure($selector)
+            ? rtrim($selector) . ':not(:where(.' . implode(',.', $figures) . '))'
+            : rtrim($selector), CssStylesheetTransformer::splitSelectorList($this->rewriteSelectorPrelude($prelude, $context, false, false, true)) ?? array());
+        $display = array( 'display' => $declarations['display'] );
+
+        return array(
+            'body' => implode(';', $retained),
+            'rules' => array() === $guarded ? '' : implode(',', $guarded) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($display) . '}',
+            'owned' => $display,
         );
     }
 
