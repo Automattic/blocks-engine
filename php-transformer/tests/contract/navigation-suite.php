@@ -526,7 +526,7 @@ $lateNavigationAttrs = $lateNavigationStyle['blocks'][0]['attrs'] ?? array();
 $lateNavigationCss = implode("\n", array_column($lateNavigationStyle['assets'] ?? array(), 'content'));
 $assert(! isset($lateNavigationLinkAttrs['style']['color']['text']) && str_contains($lateNavigationCss, '.footer-links a{color:#637188'), 'stylesheet rules after the first 200 preserve navigation text color through projected CSS');
 $assert('monospace' === ($lateNavigationLinkAttrs['style']['typography']['fontFamily'] ?? ''), 'stylesheet rules after the first 200 preserve navigation typography');
-$assert(! isset($lateNavigationAttrs['customTextColor']) && str_contains($lateNavigationCss, '.footer-links a{color:#637188'), 'late shared link color remains in navigation CSS when metadata rejects the context attr');
+$assert('#637188' === ($lateNavigationAttrs['customTextColor'] ?? '') && str_contains($lateNavigationCss, '.footer-links a{color:#637188'), 'late shared link color reaches core navigation context and remains in navigation CSS');
 
 $headerCluster = ( new HtmlTransformer() )->transform(
     '<header class="site-header"><a class="site-logo" href="/">Acme Lab</a><nav class="primary-nav" aria-label="Primary"><a class="nav-link" href="/work">Work</a><a class="nav-link" href="/docs"><span>Docs</span></a></nav><form class="site-search" role="search" action="/search"><label for="q">Search</label><input id="q" type="search" name="q" placeholder="Search docs"><button type="submit">Search</button></form><div class="header-actions"><a class="cta" href="/start" style="padding:10px 16px;background:#135e96">Get started</a></div></header>'

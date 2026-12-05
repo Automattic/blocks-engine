@@ -2011,6 +2011,8 @@ final class NavigationStyleProjector
         $rules = array();
         $currentColors = array();
         $defaultColors = array();
+        $defaultSuffixes = array();
+        $defaultContents = array();
         foreach ( $matches as $match ) {
             $attrs = json_decode($match[1], true);
             if ( ! is_array($attrs) ) {
@@ -2049,6 +2051,8 @@ final class NavigationStyleProjector
                     . $content . $restingSuffix;
                 $rules[$expectedClass] = $selector . '{color:' . $color . '}';
                 $defaultColors[$expectedClass] = $color;
+                $defaultSuffixes[$expectedClass] = $restingSuffix;
+                $defaultContents[$expectedClass] = $content;
             }
 
             if ( in_array('blocks-engine-current-navigation-item', $classes, true) ) {
@@ -2070,6 +2074,17 @@ final class NavigationStyleProjector
 
                 $classes = SourceDom::tokens((string) ($attrs['className'] ?? ''));
                 foreach ( $classes as $className ) {
+                    if ( isset($defaultColors[$className]) ) {
+                        // A navigation with a text colour owns its links'
+                        // resting colour: the links at its default colour rest
+                        // at the navigation's, past the author's rules for the
+                        // link classes on the item and adaptive chrome on the
+                        // anchor. Their states keep their rules, and the
+                        // current item's rule stays more specific.
+                        $item = '.has-text-color.' . $className . ' .wp-block-navigation-item.' . $className;
+                        $restingSuffix = $defaultSuffixes[$className];
+                        $rules['owned:' . $className] = $item . $restingSuffix . ',' . $item . $defaultContents[$className] . $restingSuffix . '{color:inherit}';
+                    }
                     if ( isset($defaultColors[$className]) && in_array('blocks-engine-native-responsive-navigation', $classes, true) ) {
                         $selector = '.wp-block-navigation.blocks-engine-native-responsive-navigation.' . $className;
                         $rules['responsive:' . $className] = $selector . '>.wp-block-navigation__responsive-container-open,'
