@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 
+use Automattic\BlocksEngine\PhpTransformer\Support\CarriedAsset;
 use DOMDocument;
 use DOMElement;
 
@@ -190,12 +191,13 @@ final class SvgSanitizer
     private static function safeHref(string $value, string $tag, bool $localReferencesOnly): bool
     {
         $value = trim($value);
-        if ( in_array($tag, array( 'image', 'feImage' ), true) && preg_match('~^data:image/(?:png|jpeg|gif|webp|avif);base64,[a-z0-9+/=\s]+$~iD', $value) ) {
+        // One policy with carried SVG assets (CarriedAsset::passiveSvgHref()).
+        if ( CarriedAsset::embeddedSvgRaster($value, $tag) ) {
             return SourceDom::safeFallbackUrl($value, 'src');
         }
         // General inline conversion can resolve references against the page.
         // Standalone assets and strict inline payloads only allow local references or embedded raster data.
-        return SourceDom::safeFallbackUrl($value, 'href') && ('' === $value || str_starts_with($value, '#') || (! $localReferencesOnly && in_array($tag, array( 'a', 'use', 'image', 'feImage' ), true)));
+        return SourceDom::safeFallbackUrl($value, 'href') && ('' === $value || CarriedAsset::passiveSvgHref($value, $tag) || (! $localReferencesOnly && in_array($tag, array( 'a', 'use', 'image', 'feImage' ), true)));
     }
 
     private static function inertMetadataAttribute(string $name): bool
