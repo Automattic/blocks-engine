@@ -181,11 +181,13 @@ final class SharedChromeStylesheets
             $gates = $index + 1;
         }
         $scope = array();
+        $deviceScoped = false;
         foreach ($compounds as $index => $compound) {
             if ($index < $gates) continue;
             if (!isset($compounds[$index + 1]) || in_array($compounds[$index + 1], array('>', '+', '~'), true)) break;
             $variantScope = self::responsiveVariantScope($compound);
             if (null === $variantScope) break;
+            $deviceScoped = $deviceScoped || str_starts_with($variantScope, ':is([');
             $scope[] = $variantScope;
         }
         $first = $gates + count($scope);
@@ -214,11 +216,14 @@ final class SharedChromeStylesheets
             $run = $index + 1;
             $stateGate = $compoundGate;
         }
-        if ($first === $run || array() === $stateGate) return $inheritedSubject ? '' : $selector;
+        // A device-document scope is re-anchored for route state only: a route
+        // whose own ancestor class hides or restyles the shell. Every other
+        // device-scoped ancestor run keeps reaching the chrome it did before.
+        if ($first === $run || array() === $stateGate || (null === $stateGate && $deviceScoped)) return $inheritedSubject ? '' : $selector;
         $gate = $gates > 0 ? implode(' ', array_slice($compounds, 0, $gates)) . ' ' : '';
         // The editor canvas renders the part without the root's id; the root
         // keeps it as its editor anchor class, so a wrapper names both.
-        $wrappers = array_values(array_unique(array_merge(...array_map(static fn (string $root): array => array_map(static fn (string $hook): string => ':has(> ' . $hook . ')', self::wrapperRoots($root)), $roots))));
+        $wrappers = array_values(array_unique(array_map(static fn (string $hook): string => ':has(> ' . $hook . ')', array_merge(...array_map(self::wrapperRoots(...), $roots)))));
         if (array() !== $scope) {
             // The variant group is the part's own child wrapper (`.data-blocks-engine-capture-mobile-document > #footer`),
             // or an ancestor of the wrapper that holds the chrome.
