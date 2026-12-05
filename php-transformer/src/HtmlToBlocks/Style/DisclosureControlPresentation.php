@@ -309,7 +309,10 @@ final class DisclosureControlPresentation
         if ( $hasContentCarrier && ! in_array($nativeSummaryDisplay, array('list-item', ''), true) ) {
             $carrierCss = $this->disclosureControlCarriedCss($control, array() !== $conditionalDisplay, true, true);
         }
-        $conditionalPresentation = $this->conditionalPresentation($control, $isSummary);
+        // A native summary lowered to an accordion toggle carries its resting
+        // gap (accordionToggleBoxCss); its conditioned gap travels the same way
+        // its conditioned padding does, or the label wraps at the wrong width.
+        $conditionalPresentation = $this->conditionalPresentation($control, $isSummary || null !== $summaryDeclarations);
         $titleCss = str_starts_with($prefix, 'blocks-engine-accordion-toggle-')
             ? $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($this->disclosureSummaryLabelTypography($control)) : '';
         $controlDisplay = CssValueInspector::declared($this->styles->resolvedPresentationDeclarations($control), 'display');
