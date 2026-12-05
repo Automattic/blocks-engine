@@ -8,7 +8,8 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssFluidLength;
 
 /**
  * Resolve only normal block flow, stretched single-column flex flow and
- * explicit fractional grids; unknown layouts fail closed.
+ * explicit fractional grids (`fr` or `minmax(0, fr)` tracks); unknown layouts
+ * fail closed.
  */
 final class DeclarativeProseColumns
 {
@@ -55,8 +56,8 @@ final class DeclarativeProseColumns
                 if ('p' === $tag && '' !== trim($element->textContent) && $width > ($best['width'] ?? 0) && $left >= 0 && $left + $width <= $viewport + 1) $best = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'grid' => $inGrid);
                 $tracks = null;
                 if ('grid' === ($s['display'] ?? '')) {
-                    $tracks = preg_split('/\s+/', trim($s['grid-template-columns'] ?? ''));
-                    foreach ($tracks as $track) if (!preg_match('/^\d*\.?\d+fr$/', $track)) return;
+                    $tracks = self::fractionalTracks($s['grid-template-columns'] ?? '');
+                    if (null === $tracks) return;
                 }
                 $children = array_values(iterator_to_array($element->childNodes));
                 $children = array_values(array_filter($children, static fn($child): bool => $child instanceof DOMElement));
@@ -64,6 +65,9 @@ final class DeclarativeProseColumns
                 $total = null === $tracks ? 0 : array_sum(array_map('floatval', $tracks));
                 foreach ($children as $index => $child) {
                     if (null === $tracks) $visit($child, $left, $width, $inGrid, $flex);
+                    // Every item of a one-column grid sits in that column,
+                    // whichever row it is placed in.
+                    elseif (1 === count($tracks)) $visit($child, $left, $width, true);
                     elseif ($index < count($tracks) && $total > 0) {
                         $space = $width - $gap * (count($tracks) - 1);
                         $offset = array_sum(array_map('floatval', array_slice($tracks, 0, $index))) / $total * $space + $index * $gap;
@@ -81,6 +85,26 @@ final class DeclarativeProseColumns
         $positioned = array_filter($columns, static fn(array $column): bool => $column['grid'] || abs($column['left'] - ($column['viewport'] - $column['left'] - $column['width'])) > 1);
         if (array() === $positioned) return array();
         return array_map(static function (array $column): array { unset($column['grid']); return $column; }, $columns);
+    }
+
+    /**
+     * Each column track's flex factor, or null unless every track is
+     * fractional. A `minmax()` with a zero minimum shares the free space as
+     * its flexible maximum does, ignoring the content minimum a bare `fr`
+     * track keeps.
+     *
+     * @return list<float>|null
+     */
+    private static function fractionalTracks(string $template): ?array
+    {
+        $template = strtolower(trim($template));
+        if ('' === $template || !preg_match_all('/minmax\(\s*0(?:px)?\s*,\s*(\d*\.?\d+)fr\s*\)|(\d*\.?\d+)fr|(\S+)/', $template, $matches, PREG_SET_ORDER)) return null;
+        $tracks = array();
+        foreach ($matches as $match) {
+            if (isset($match[3]) && '' !== $match[3]) return null;
+            $tracks[] = (float) ('' !== $match[1] ? $match[1] : $match[2]);
+        }
+        return $tracks;
     }
 
     /** @param array<string,string> $s */

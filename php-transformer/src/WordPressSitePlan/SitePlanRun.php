@@ -180,8 +180,9 @@ final class SitePlanRun
      * entry page renders through front-page.html, leaving page.html to new
      * pages, so its column is theirs. Otherwise captured pages share page.html
      * and new pages need a separate template: they render in the column most
-     * of those captured pages share, as the pages beside them in the page
-     * lifecycle, else in the entry document's.
+     * of the captured non-entry pages share (route overrides included), as the
+     * pages beside them in the page lifecycle, else in the entry document's.
+     * `title_sources` names the pages that column came from.
      *
      * @param array<int,array<string,mixed>> $pages
      * @return array<string,mixed>
@@ -196,17 +197,21 @@ final class SitePlanRun
         $lone = 1 === count($this->initialDocuments) && !empty($pages[0]['entrypoint']);
         if (!$lone) {
             $generic = array();
-            foreach ($pages as $page) if ('page' === ($page['post_type'] ?? 'page') && empty($page['entrypoint']) && !isset($page['route_template']) && isset($page['source_path'])) $generic[$page['source_path']] = true;
+            // A route override only restates its page's chrome; the page
+            // still renders its content in the page lifecycle's column.
+            foreach ($pages as $page) if ('page' === ($page['post_type'] ?? 'page') && empty($page['entrypoint']) && isset($page['source_path'])) $generic[$page['source_path']] = true;
             $shared = array();
             foreach ($this->initialDocuments as $document) {
                 if (!isset($generic[$document['source_path'] ?? '']) || null === ($observed = $column($document))) continue;
                 $key = json_encode($observed);
-                $shared[$key] ??= array('column' => $observed, 'pages' => 0);
+                $shared[$key] ??= array('column' => $observed, 'pages' => 0, 'source_paths' => array());
                 ++$shared[$key]['pages'];
+                $shared[$key]['source_paths'][] = (string) $document['source_path'];
             }
             $best = null;
             foreach ($shared as $candidate) if (null === $best || $candidate['pages'] > $best['pages']) $best = $candidate;
-            if (null !== $best) return $best['column'] + array('separate' => true);
+            // Those pages also decide whether new pages show their title.
+            if (null !== $best) return $best['column'] + array('separate' => true, 'title_sources' => $best['source_paths']);
         }
         $entry = $lone ? $this->initialDocuments[0] : (array_values(array_filter($this->initialDocuments, static fn(array $document): bool => !empty($document['entrypoint'])))[0] ?? null);
         if (null === $entry) return array();
