@@ -7,9 +7,8 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTree;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\StylesheetScopes;
 
 // Support allocated per owner subset is bundled per route (#7279): each route
-// loads at most two route-owned support sheets per delivery key, its own rules
-// and the rules it shares with other routes (#8044), with the same cascade as
-// before, and never another route's exclusive rules (#6458).
+// loads at most one route-owned support sheet per delivery key, in the same
+// rule order as before, and never another route's exclusive rules (#6458).
 $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
 };
@@ -33,14 +32,6 @@ $rules = static function (array $assets, string $route) use ($loads): array {
     }
     return $sequence;
 };
-// Bundling may only move a rule past rules for other elements: each route
-// keeps the same rules, and rules for one selector keep their order.
-$cascade = static function (array $sequence): array {
-    $bySelector = array();
-    foreach ($sequence as $rule) $bySelector[substr($rule, 0, (int) strpos($rule, '{'))][] = $rule;
-    ksort($bySelector);
-    return $bySelector;
-};
 $input = array(
     $sheet('.h{color:navy}', null, 'before-author'),
     $sheet('.a1{color:teal}', array('index.html'), 'before-author'),
@@ -59,19 +50,16 @@ $output = $fold->invoke(null, $input, $documents, $routes);
 $contents = array_column($output, 'content');
 $assert(count($contents) === count(array_unique($contents)), 'No two support sheets are byte-identical: ' . json_encode($contents));
 foreach ($routes as $route) {
-    $assert($cascade($rules($input, $route)) === $cascade($rules($output, $route)), 'Each route keeps its support cascade: ' . $route . ' ' . json_encode($rules($output, $route)));
+    $assert($rules($input, $route) === $rules($output, $route), 'Each route keeps its exact support rule sequence: ' . $route . ' ' . json_encode($rules($output, $route)));
     $owned = array();
     foreach ($output as $asset) if ($loads($asset, $route) && !in_array('global', array_column($asset['scopes'], 'kind'), true)) $owned[] = $asset['stylesheet_placement'];
-    $assert(array() === array_filter(array_count_values($owned), static fn(int $count): bool => $count > 2), 'Each route loads at most two route-owned support sheets per delivery key: ' . $route);
+    $assert(count($owned) === count(array_unique($owned)), 'Each route loads at most one route-owned support sheet per delivery key: ' . $route);
     foreach ($exclusive as $owner => $exclusiveRules) if ($owner !== $route) foreach ($exclusiveRules as $rule) {
         $assert(!in_array($rule, $rules($output, $route), true), 'No route receives another route\'s exclusive rules: ' . $route . ' ' . $rule);
     }
 }
-// Routes sharing the same subsets share one subset bundle.
-$sharedBefore = array_values(array_filter($output, static fn(array $asset): bool => '.ab{color:olive}' === $asset['content']));
-$sharedOwners = array_column($sharedBefore[0]['scopes'] ?? array(), 'source_path');
-sort($sharedOwners);
-$assert(1 === count($sharedBefore) && array('about.html', 'index.html') === $sharedOwners, 'Routes with the same shared support load one subset bundle: ' . json_encode($sharedBefore));
+$owned = array_filter($output, static fn(array $asset): bool => 'after-author' === $asset['stylesheet_placement'] && !in_array('global', array_column($asset['scopes'], 'kind'), true));
+$assert(4 === count($owned), 'Four routes with distinct support load four after-author bundles.');
 // Shared rules stay in the shared global sheet.
 $global = array_values(array_filter($output, static fn(array $asset): bool => in_array('global', array_column($asset['scopes'], 'kind'), true)));
 $assert(array('.h{color:navy}', '.g{color:red}') === array_column($global, 'content'), 'Rules every route loads stay global.');

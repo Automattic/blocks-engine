@@ -18,9 +18,8 @@ use InvalidArgumentException;
  * A stylesheet's scopes come from its compilation owner, its inline or link
  * references, or the whole site when every canonical document links it.
  * Generated support rules are then split by their exact consumers and bundled
- * per route: rules every route loads stay global, and each route loads a
- * bundle of its own rules and a bundle of the rules it shares with other
- * routes, so no route loads another route's support.
+ * per route: rules every route loads stay global, and each route loads one
+ * bundle of the rest, so no route loads another route's support.
  */
 final class StylesheetScopes
 {
@@ -204,21 +203,18 @@ final class StylesheetScopes
     /**
      * Bundle each run of adjacent support sheets with one delivery (placement,
      * target and media; layer order travels in the content) per route, so a
-     * route loads at most two route-owned support resources per run, its own
-     * rules and the rules it shares with other routes, instead of one per
-     * owner subset it belongs to (#7279).
+     * route loads at most one route-owned support resource per run instead of
+     * one per owner subset it belongs to (#7279).
      *
      * Within a run, global members fold into the shared global resource, which
      * every route caches. A member scoped to a subset of routes is copied into
-     * each owner route's subset bundle, in its original order, so every route
-     * loads exactly the rules it loaded before and never another route's
-     * support, however inert it would be there (#6458). Rules only one route
-     * loads go into that route's own bundle, so routes that belong to the same
-     * subsets end up with byte-identical subset bundles (#8044). A subset member
-     * larger than SUBSET_SHEET_THRESHOLD bytes is not copied: duplicating it
-     * would cost more than the request it saves, so it keeps one resource for
-     * its owner set. Bundles that end up byte-identical (two routes with the
-     * same support) are delivered as one resource scoped to both routes.
+     * each owner route's bundle, in its original order, so every route loads
+     * exactly the rules it loaded before and never another route's support,
+     * however inert it would be there (#6458). A subset member larger than
+     * SUBSET_SHEET_THRESHOLD bytes is not copied: duplicating it would cost
+     * more than the request it saves, so it keeps one resource for its owner
+     * set. Bundles that end up byte-identical (two routes with the same
+     * support) are delivered as one resource scoped to both routes.
      *
      * Each bundle takes the position of its first member, so a member that
      * joins a bundle moves ahead of every later stylesheet delivered in the
@@ -367,10 +363,8 @@ final class StylesheetScopes
             $key = $delivery($asset);
             if (null === $key) { $slots[] = array('asset' => $asset, 'item' => array('fixed' => true) + $member); continue; }
             // The bundles this member joins: the global resource, its route's
-            // bundle, each owner route's subset bundle for a subset sheet, or
-            // its own owner set's resource for a subset sheet too large to copy.
-            // Keeping subset copies apart from the route's own rules lets
-            // routes with the same subsets share one resource (#8044).
+            // bundle, each owner route's bundle for a subset sheet, or its own
+            // owner set's resource for a subset sheet too large to copy.
             $placements = array();
             if (null === $owners) $placements[''] = $member;
             elseif (1 === count($owners) || strlen((string) $asset['content']) > self::SUBSET_SHEET_THRESHOLD) $placements[implode("\0", $owners)] = $member;
@@ -379,7 +373,7 @@ final class StylesheetScopes
                 $copy['owners'] = array($owner);
                 $copy['copy'] = true;
                 $copy['asset']['scopes'] = array_slice(array_values(array_filter($asset['scopes'], static fn(array $scope): bool => $owner === ($scope['source_path'] ?? null))), 0, 1);
-                $placements[$owner . "\0subset"] = $copy;
+                $placements[$owner] = $copy;
             }
             foreach ($placements as $owner => $placed) {
                 $bundle = $key . "\0" . $owner;

@@ -74,15 +74,17 @@ final class RouteStylesheetDeliveries
      * block markup does not spell out (body and post classes, alignment,
      * navigation and pagination state): never pruned by absence.
      */
-    private const GENERATED_CLASS = '/^(?:wp-|is-|has-|(?!' . self::MINTED_CLASS . ')blocks-engine-|be-|route-class-|editor-|block-editor-|components-|align|screen-reader|skip-link|current|menu|sub-menu|page|post|type-|status-|format-|category-|tag-|taxonomy-|items-justified-|open-on-|size-|attachment-|columns-|logged-in|admin-bar|home$|blog$|archive|single|search|error404|custom-|comment|even$|odd$|depth-|thread-|bypost|byuser|avatar|emoji|children$|sticky|hentry|nav-)/i';
+    private const GENERATED_CLASS = '/^(?:wp-|is-|has-|(?!' . self::MINTED_CLASS . ')(?:blocks-engine-|be-)|route-class-|editor-|block-editor-|components-|align|screen-reader|skip-link|current|menu|sub-menu|page|post|type-|status-|format-|category-|tag-|taxonomy-|items-justified-|open-on-|size-|attachment-|columns-|logged-in|admin-bar|home$|blog$|archive|single|search|error404|custom-|comment|even$|odd$|depth-|thread-|bypost|byuser|avatar|emoji|children$|sticky|hentry|nav-)/i';
     /**
      * Engine classes the compiler mints from a content hash for the elements
      * it styles (`blocks-engine-subject-class-<hash>`,
-     * `blocks-engine-control-<hash>-0`): spelled only in the markup of those
-     * elements, never added at render, so they are pruned by absence exactly
-     * like an authored class.
+     * `blocks-engine-control-<hash>-0`, and the `be-m-<hash>` class a
+     * compiled source selector puts on the elements it matched): spelled
+     * only in the markup of those elements, never added at render, so they
+     * are pruned by absence exactly like an authored class. A route copy
+     * then leaves out another route's compiled rules (#8044).
      */
-    private const MINTED_CLASS = 'blocks-engine-(?:[a-z-]+-[0-9a-f]{12}-\d+|subject-class-[0-9a-f]{12})$';
+    private const MINTED_CLASS = '(?:blocks-engine-(?:[a-z-]+-[0-9a-f]{12}-\d+|subject-class-[0-9a-f]{12})|be-m-[0-9a-f]+)$';
     /**
      * Classes core's dynamic blocks and template tags render that no block
      * markup spells (post content, image lightbox, navigation overlay,
