@@ -532,6 +532,7 @@ final class StyleAttributeMapper
             }
         }
 
+        $sideColorFromGlobal = '';
         $global = array();
         foreach ( array( 'width', 'style', 'color' ) as $component ) {
             $global[ $component ] = $this->borderComponentCandidate($declarations, $positions, $component, '', $resolveValue);
@@ -573,8 +574,16 @@ final class StyleAttributeMapper
             if ( $global['style']['declared'] && '' !== $style && 'none' !== $style ) {
                 $border['style'] = $style;
             }
+            // Without a global style, Core's has-border-color class turns every
+            // side solid, so a global color would paint sides whose source style
+            // is none. When some sides do not paint, carry the color on the
+            // painting sides only.
             if ( $global['color']['declared'] && '' !== $colorValue && in_array(true, $paintingSides, true) ) {
-                $border['color'] = $colorValue;
+                if ( ! isset($border['style']) && in_array(false, $paintingSides, true) ) {
+                    $sideColorFromGlobal = $colorValue;
+                } else {
+                    $border['color'] = $colorValue;
+                }
             }
         }
         $hasGlobalBorder = isset($border['width']) || isset($border['style']) || isset($border['color']);
@@ -611,6 +620,9 @@ final class StyleAttributeMapper
                 if ( ( ($sideDeclared['color'] ?? false) || $hasGlobalBorder ) && '' !== $sideColor && $paintingSides[ $side ] ) {
                     $sideValues['color'] = $sideColor;
                 }
+            }
+            if ( '' !== $sideColorFromGlobal && ! isset($sideComponents['color']) && $paintingSides[ $side ] ) {
+                $sideValues['color'] = $sideColorFromGlobal;
             }
             if ( array() !== $sideValues ) {
                 $border[ $side ] = $sideValues;
