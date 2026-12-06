@@ -171,4 +171,44 @@ final class ShellRuntimeBindings
         foreach (array_keys($touched) as $declarationIndex) $declarations[$declarationIndex]['payload']['entities'] = array_values($declarations[$declarationIndex]['payload']['entities']);
         return $declarations;
     }
+
+    /**
+     * A route joining a part whose bindings already anchor on it: drop the
+     * route's own entities and let the part's equivalent entities replace
+     * their fallbacks. Device copies of one binding share an equivalence
+     * key, so entities pair up by key in order. Null when the route's
+     * bindings are not the part's.
+     *
+     * @param array<int,array<string,mixed>> $declarations
+     * @param list<array{declaration:int|string,entity:int|string}> $refs
+     * @return array<int,array<string,mixed>>|null
+     */
+    public static function joinSharedShellBindings(array $declarations, array $refs, string $partSourcePath): ?array
+    {
+        $anchored = array();
+        foreach ($declarations as $declarationIndex => $declaration) foreach ($declaration['payload']['entities'] ?? array() as $entityIndex => $entity) {
+            if (!is_array($entity) || $partSourcePath !== ($entity['source_path'] ?? null)) continue;
+            $key = EntityEquivalence::key($entity, (string) ($declaration['type'] ?? ''));
+            if (null === $key) return null;
+            $anchored[$key][] = array($declarationIndex, $entityIndex);
+        }
+        $pairs = array();
+        foreach ($refs as $ref) {
+            $key = EntityEquivalence::key($declarations[$ref['declaration']]['payload']['entities'][$ref['entity']], (string) ($declarations[$ref['declaration']]['type'] ?? ''));
+            if (null === $key || array() === ($anchored[$key] ?? array())) return null;
+            $pairs[] = array(array_shift($anchored[$key]), $ref);
+        }
+        if (array() !== array_merge(...array_values($anchored))) return null;
+        $drop = array();
+        foreach ($pairs as [[$declarationIndex, $entityIndex], $ref]) {
+            $kept = &$declarations[$declarationIndex]['payload']['entities'][$entityIndex];
+            $dropped = $declarations[$ref['declaration']]['payload']['entities'][$ref['entity']];
+            $identities = array_values(array_unique(array_filter(array_merge(array($kept['fallback_identity'] ?? null), $kept['replaced_fallback_identities'] ?? array(), array($dropped['fallback_identity'] ?? null), $dropped['replaced_fallback_identities'] ?? array()), static fn($identity): bool => is_string($identity) && '' !== $identity)));
+            sort($identities, SORT_STRING);
+            if (1 < count($identities)) $kept['replaced_fallback_identities'] = $identities;
+            unset($kept);
+            $drop[] = array('declaration' => $ref['declaration'], 'entity' => $ref['entity']);
+        }
+        return self::applySharedShellBindingHoist($declarations, array('keep' => array(), 'drop' => $drop), $partSourcePath);
+    }
 }
