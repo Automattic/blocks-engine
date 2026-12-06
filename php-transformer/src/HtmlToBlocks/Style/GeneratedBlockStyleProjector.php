@@ -368,10 +368,31 @@ final class GeneratedBlockStyleProjector
             }
         }
 
+        // The chrome's `buttontext` is the colour the source button shows,
+        // whatever its container passes down. State it as the block's own
+        // colour, as an inherited colour is: the owner's text colour control
+        // then shows and replaces it, and a container colour does not reach
+        // a button the source never let it reach. Clearing it falls back to
+        // the guarded `color:revert`, the same user-agent value. The chrome
+        // guard owns this button's support CSS, so the colour needs no
+        // generated rule of its own.
+        $userAgentColor = $this->savesUserAgentChrome($anchor, $attrs)
+            && '' === trim((string) ($attrs['style']['color']['text'] ?? ''))
+            && '' === trim((string) ($attrs['textColor'] ?? ''))
+            && ! NativeButtonChrome::ownsColor($anchor, $this->styleResolver);
+        if ( $userAgentColor ) {
+            $inheritedColor = 'buttontext';
+        }
+
         if ( '' !== $inheritedColor && ( '' === trim((string) ($attrs['style']['color']['text'] ?? '')) || self::isInheritedCssWideValue((string) $attrs['style']['color']['text']) ) ) {
             $mappedColor = $this->styleResolver->styleAttributeMapper()->map(array( 'color' => $inheritedColor ))['style']['color']['text'] ?? '';
             if ( '' !== trim((string) $mappedColor) ) {
                 $attrs['style']['color']['text'] = $mappedColor;
+                // Saved inline, the colour leads the link's style, which is the
+                // order a transform of that saved markup reads it back in.
+                if ( $userAgentColor ) {
+                    $attrs['style'] = array( 'color' => $attrs['style']['color'] ) + $attrs['style'];
+                }
             }
         }
 
@@ -387,7 +408,7 @@ final class GeneratedBlockStyleProjector
         return array(
             'attrs' => $attrs,
             'text_alignment' => $textAlignment,
-            'color_changed' => $existingTextColor !== (string) ($attrs['style']['color']['text'] ?? ''),
+            'color_changed' => ! $userAgentColor && $existingTextColor !== (string) ($attrs['style']['color']['text'] ?? ''),
         );
     }
 
