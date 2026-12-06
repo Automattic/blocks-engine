@@ -17,12 +17,12 @@
   },
   "expected_blocks": [
     { "path": "blocks.0", "name": "core/buttons" },
-    { "path": "blocks.0.innerBlocks.0", "name": "core/button", "attrs": { "className": "text-primary hover:underline", "tagName": "button", "text": "Sign in" } }
+    { "path": "blocks.0.innerBlocks.0", "name": "core/button", "attrs": { "className": "text-primary hover:underline blocks-engine-native-button-939bbed0727f-0", "tagName": "button", "text": "Sign in" } }
   ],
   "expected_fallbacks": [],
   "expect": [
     { "path": "status", "assert": "equals", "value": "success" },
     { "path": "serialized_blocks", "assert": "contains", "value": "<!-- wp:buttons -->" },
-    { "path": "serialized_blocks", "assert": "contains", "value": "wp-element-button\" style=\"border-radius:0px;line-height:normal\">Sign in</button>" }
+    { "path": "serialized_blocks", "assert": "contains", "value": "wp-element-button\" style=\"line-height:normal\">Sign in</button>" }
   ]
 }

@@ -339,7 +339,9 @@ final class GeneratedBlockStyleProjector
     {
         $existingTextColor = (string) ($attrs['style']['color']['text'] ?? '');
         $anchorDeclarations = $this->styleResolver->presentationDeclarations($anchor);
-        $anchorColorInherits = ! isset($anchorDeclarations['color']) || self::isInheritedCssWideValue((string) $anchorDeclarations['color']);
+        // The user-agent chrome paints `buttontext`, not the parent's colour.
+        $anchorColorInherits = ( ! isset($anchorDeclarations['color']) && ! $this->savesUserAgentChrome($anchor, $attrs) )
+            || self::isInheritedCssWideValue((string) ($anchorDeclarations['color'] ?? ''));
         $anchorTextAlignmentInherits = ! isset($anchorDeclarations['text-align']) || self::isInheritedCssWideValue((string) $anchorDeclarations['text-align']);
         $inheritedColor = '';
         $inheritedTextAlignment = '';
@@ -526,7 +528,9 @@ final class GeneratedBlockStyleProjector
                 $declarations[] = 'width:fit-content';
                 $declarations = array_merge($declarations, $fitCap);
             }
-            if ( ! $this->sourceControlHasVisibleBorder($sourceControl, $sourceDeclarations) ) {
+            // User-agent chrome keeps its native frame through the default guard.
+            if ( ! $this->savesUserAgentChrome($sourceControl, $attrs)
+                && ! $this->sourceControlHasVisibleBorder($sourceControl, $sourceDeclarations) ) {
                 if ( '' === trim((string) ($style['border']['style'] ?? '')) ) {
                     $guardedDeclarations[':not([style*="border-style"]):not([style*="border-top-style"])'][] = 'border-style:none!important';
                 }
@@ -707,8 +711,13 @@ final class GeneratedBlockStyleProjector
         $generatedStyles->appendNativeButton($marker, '.' . $marker . '.' . $marker . '>.wp-block-button__link{' . implode(';', $rule) . '}');
     }
 
-    public function registerNativeButtonDefaultBackgroundGuard(string $marker, DOMElement $sourceControl, GeneratedSupportStylesheetState $generatedStyles, bool $blockHasInlineBackground = false): bool
+    /** @param array<string, mixed> $attrs core/button attributes; chrome applies only to a saved `<button>`. */
+    public function registerNativeButtonDefaultBackgroundGuard(string $marker, DOMElement $sourceControl, GeneratedSupportStylesheetState $generatedStyles, bool $blockHasInlineBackground = false, array $attrs = array()): bool
     {
+        if ( $this->savesUserAgentChrome($sourceControl, $attrs) ) {
+            $this->registerNativeButtonUserAgentChrome($marker, $sourceControl, $generatedStyles, $blockHasInlineBackground);
+            return true;
+        }
         if ( $blockHasInlineBackground ) return false;
         $sourceDeclarations = SourceDeclarations::parse(
             $this->styleResolver->specificityResolvedPresentationStyle($sourceControl)
@@ -727,6 +736,46 @@ final class GeneratedBlockStyleProjector
         if ( '' !== $media ) $rule = '@media ' . $media . '{' . $rule . '}';
         $generatedStyles->appendNativeButton($marker, $rule);
         return true;
+    }
+
+    /**
+     * Whether the core/button saves a `<button>` for a source button painting
+     * the user-agent chrome. Reverting on a saved anchor would restore the
+     * link colours instead of the control chrome.
+     *
+     * @param array<string, mixed> $attrs
+     */
+    public function savesUserAgentChrome(DOMElement $sourceControl, array $attrs): bool
+    {
+        return 'button' === strtolower((string) ($attrs['tagName'] ?? ''))
+            && NativeButtonChrome::userAgentPainted($sourceControl, $this->styleResolver);
+    }
+
+    /**
+     * Revert the theme's button paint to the user-agent chrome the source
+     * `<button>` rendered with. Each family yields to an inline block style,
+     * so the owner's own button controls still win in the editor.
+     */
+    private function registerNativeButtonUserAgentChrome(string $marker, DOMElement $sourceControl, GeneratedSupportStylesheetState $generatedStyles, bool $blockHasInlineBackground): void
+    {
+        $link = '.' . $marker . '.' . $marker . '>.wp-block-button__link';
+        $rules = '';
+        if ( ! $blockHasInlineBackground ) {
+            $background = $link . ':not([style*="background"]):not(.has-background)';
+            // Authored interaction fills stay with their projected selectors.
+            foreach ( $this->styleResolver->sourceBackgroundInteractionStates($sourceControl) as $state ) {
+                $background .= ':not(:' . $state . ')';
+            }
+            $rules .= $background . '{background-color:revert!important}';
+        }
+        $rules .= $link . ':not([style*="border-style"]):not([style*="border-top-style"]){border-style:revert!important}'
+            . $link . ':not([style*="border-width"]):not([style*="border-top-width"]){border-width:revert!important}'
+            . $link . ':not([style*="border-color"]):not([style*="border-top-color"]):not(.has-border-color){border-color:revert!important}'
+            . $link . ':not([style*="radius"]){border-radius:revert!important}';
+        if ( ! NativeButtonChrome::ownsColor($sourceControl, $this->styleResolver) ) {
+            $rules .= $link . ':not(.has-text-color){color:revert!important}';
+        }
+        $generatedStyles->appendNativeButton($marker, $rules);
     }
 
     /** @param array<string, string> $sourceDeclarations */

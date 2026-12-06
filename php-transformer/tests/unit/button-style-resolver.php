@@ -428,8 +428,9 @@ $assert(
     $translucentMarkup
 );
 
-// A button whose source authors no colour or border gains none, so the theme
-// keeps painting it rather than having an opaque default frozen into the block.
+// A button whose source authors no colour or border gains none inline: its
+// user-agent chrome is reverted by guarded support CSS rather than an opaque
+// default frozen into the block, so the owner's button controls still apply.
 $unpaintedButton = ( new HtmlTransformer() )->transform(
     '<style>.plain{padding:10px 16px;font-weight:600}</style><section><button class="plain" type="button">Start</button></section>'
 )->toArray();
@@ -437,8 +438,8 @@ $unpaintedStyle = $unpaintedButton['blocks'][0]['innerBlocks'][0]['attrs']['styl
 $unpaintedMarkup = (string) ($unpaintedButton['serialized_blocks'] ?? '');
 
 $assert(
-    ! isset($unpaintedStyle['color']) && array('radius' => '0px') === ($unpaintedStyle['border'] ?? null),
-    'a button with no authored colour or border gains only its square source radius',
+    ! isset($unpaintedStyle['color']) && ! isset($unpaintedStyle['border']),
+    'a button with no authored colour, border or corners gains no frozen paint; its user-agent chrome is reverted in support CSS',
     (string) json_encode($unpaintedStyle)
 );
 $assert(
