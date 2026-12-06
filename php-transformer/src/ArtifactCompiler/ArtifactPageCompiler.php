@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CoreHtmlFallbackEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BlockCompilationOutput;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformerAnalysisCache;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CatalogProductEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Css\AuthorCascadeLayerOrder;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache;
@@ -182,6 +183,8 @@ final class ArtifactPageCompiler
             'native_document_context'   => true,
             'site_selector_pruner'      => preg_match('/<html\b/i', $html) ? $this->stylesheets->siteSelectorPruner($files) : null,
             'source_has_purchase_affordance' => $this->sourceHasPurchaseAffordance($files),
+            // Product evidence for card recognition: the caller's declared catalog.
+            'catalog_products'          => CatalogProductEvidence::optionFromRuntimeDeclarations($runtimeDeclarations),
             'declarative_state_html'    => $html,
             'static_css'                => trim(implode("\n", array_column($stylesheetPayloads, 'content'))),
             'stylesheet_payloads'       => $stylesheetPayloads,
