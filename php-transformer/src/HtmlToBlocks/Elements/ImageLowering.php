@@ -526,6 +526,15 @@ final class ImageLowering
         if ( ! $nativeImage && ! $independentGalleryImage && $this->sourceElementClassifier->requiresResponsiveImageCarrier($image, $hasDisplayWidth) ) {
             return $this->responsiveMediaBlock($link ?? $figure ?? $picture ?? $image);
         }
+        // core/image saves no <picture>. Without a source figure or link, its
+        // <figure> is the box that stands in for the picture, so the picture's
+        // identity (and the author rules selecting it) moves there rather than
+        // riding only in selection metadata where no saved markup carries it.
+        // A linked picture keeps its box inside the link, where core cannot
+        // put a figure.
+        if ( null === $figure && null === $link && $picture instanceof DOMElement && $this->pictureCarriesIdentity($picture) ) {
+            $figure = $picture;
+        }
 
         $originalUrl = $this->imageUrls->sourceUrl($image);
         $url = $this->imageUrls->resolvedAssetUrl($originalUrl);
@@ -789,7 +798,7 @@ final class ImageLowering
             }
         }
 
-        $selection = $this->authoredImageSelection($image, (string) $attrs['url'], $picture);
+        $selection = $this->authoredImageSelection($image, (string) $attrs['url'], $picture, $figure === $picture);
         if ( array() !== $selection ) {
             $attrs['metadata'] = array_merge(ArrayField::array($attrs, 'metadata'), array( 'blocksEngineImageSelection' => $selection ));
         }
@@ -882,7 +891,7 @@ final class ImageLowering
      *
      * @return array<string, mixed>
      */
-    private function authoredImageSelection(DOMElement $image, string $src, ?DOMElement $picture = null): array
+    private function authoredImageSelection(DOMElement $image, string $src, ?DOMElement $picture = null, bool $pictureIsFigure = false): array
     {
         $loading       = strtolower(trim(SourceDom::attr($image, 'loading')));
         $loading       = in_array($loading, array( 'lazy', 'eager' ), true) ? $loading : '';
@@ -927,7 +936,9 @@ final class ImageLowering
                 }
             }
             $selection['picture'] = array();
-            foreach ( $picture->attributes as $attribute ) {
+            // The figure already carries the identity of a picture it stands
+            // in for; restoring it on the picture would apply its rules twice.
+            foreach ( $pictureIsFigure ? array() : $picture->attributes as $attribute ) {
                 if ( in_array($attribute->name, array('class', 'style', 'id', 'title', 'dir', 'lang', 'hidden', 'role'), true) || str_starts_with($attribute->name, 'aria-') || str_starts_with($attribute->name, 'data-') ) {
                     $selection['picture'][$attribute->name] = $attribute->value;
                 }
@@ -1152,6 +1163,17 @@ final class ImageLowering
         });
 
         return implode(' ', $classes);
+    }
+
+    /** Whether author CSS can address the picture as a box of its own. */
+    private function pictureCarriesIdentity(DOMElement $picture): bool
+    {
+        foreach ( array( 'class', 'id', 'style' ) as $name ) {
+            if ( '' !== trim(SourceDom::attr($picture, $name)) ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** @return array<string, mixed>|null */
