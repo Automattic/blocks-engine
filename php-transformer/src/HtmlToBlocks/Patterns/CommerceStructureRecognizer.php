@@ -330,7 +330,8 @@ final class CommerceStructureRecognizer
 
     /**
      * Whether the card is a product of the caller's declared catalog: it shows
-     * a product image and its name links to a declared product.
+     * a product photo (an `img`, not an inline SVG glyph such as a link arrow)
+     * and its name links to a declared product.
      */
     private function namesCatalogProduct(DOMElement $card, string $name): bool
     {
@@ -338,7 +339,7 @@ final class CommerceStructureRecognizer
         $catalog = $document instanceof DOMDocument ? (self::$catalogDocuments[$document] ?? null) : null;
         if (null === $catalog) return false;
         $url = $this->productLinkUrl($card, $name);
-        return null !== $url && $catalog->namesProduct($url) && null !== $this->productImage($card);
+        return null !== $url && $catalog->namesProduct($url) && null !== $this->productPhoto($card);
     }
 
     /**
@@ -1472,11 +1473,12 @@ final class CommerceStructureRecognizer
     }
 
     /**
-     * The card's primary image as a generic { src, alt } pair, or null.
+     * The card's first `img` as a generic { src, alt } pair, or null. Inline
+     * SVG glyphs (arrows, badges) are not photos.
      *
      * @return array<string, string>|null
      */
-    private function productImage(DOMElement $card): ?array
+    private function productPhoto(DOMElement $card): ?array
     {
         foreach ( $card->getElementsByTagName('img') as $image ) {
             if ( ! $image instanceof DOMElement ) {
@@ -1496,6 +1498,19 @@ final class CommerceStructureRecognizer
                 'alt' => trim(SourceDom::attr($image, 'alt')),
             ), static fn (mixed $value): bool => '' !== $value);
         }
+
+        return null;
+    }
+
+    /**
+     * The card's primary image as a generic { src, alt } pair, or null.
+     *
+     * @return array<string, string>|null
+     */
+    private function productImage(DOMElement $card): ?array
+    {
+        $image = $this->productPhoto($card);
+        if (null !== $image) return $image;
 
         if (null !== $this->svgImageReference) {
             $candidates = iterator_to_array($card->getElementsByTagName('svg'));

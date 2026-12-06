@@ -669,7 +669,10 @@ final class CommerceFallbackReporter
                 }
             }
             $role = $this->slotRole($values, $products);
-            $roleTaken = null !== $role && isset($roleCounts[$role]) && 1 < $roleCounts[$role];
+            // Only an exact name is unambiguous when repeated: a card that
+            // draws its title twice (over the media and in its caption) shows
+            // the product's name in each copy.
+            $roleTaken = null !== $role && 'name' !== $role && isset($roleCounts[$role]) && 1 < $roleCounts[$role];
             $role = $roleTaken ? null : $role;
             $varies = count(array_unique(array_column($values, 'markup'))) > 1 || count($values) < count($cards);
             // An opaque, single-block card can contain several product fields

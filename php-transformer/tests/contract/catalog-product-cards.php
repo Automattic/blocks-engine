@@ -79,4 +79,24 @@ $assert(array() === ($collections['product_grids'] ?? array()), 'Without a catal
 [, $collections] = $compile($card('graham-cracker-pie', 'Graham Cracker Pie'), $catalog);
 $assert(array() === ($collections['product_grids'] ?? array()), 'A card linking to an undeclared route is not a product grid: ' . json_encode($collections['product_grids'] ?? null));
 
-echo "catalog-product-cards: ok (catalog card binds as a one-card grid with image and name slots; no catalog or undeclared link stays static)\n";
+// 4. A link carrying only an inline SVG glyph (an announcement bar's arrow)
+// is not a product photo, even when it names a catalog product.
+$announcement = '<li class="announcement-bar"><a class="announcement-bar__link" href="/products/vanilla-wafers"><p class="announcement-bar__message">'
+    . '<span>Announcing Vanilla Wafers - Available Jan 2027</span><svg class="icon icon-arrow" viewBox="0 0 14 10"><path d="M8.5.8l4 4-4 4"/></svg></p></a></li>';
+[, $collections] = $compile($announcement, $catalog);
+$assert(array() === ($collections['product_grids'] ?? array()), 'An announcement link with an arrow glyph is not a product card: ' . json_encode($collections['product_grids'] ?? null));
+
+// 5. A card that draws its title twice (over the media and in its caption)
+// binds both copies to the product name; neither stays a hardcoded name.
+$twice = '<li class="grid__item"><div class="card-wrapper"><div class="card__inner">'
+    . '<div class="card__media"><img src="/media/classic-grahams.png" alt="Classic Grahams"></div>'
+    . '<div class="card__content"><h3 class="card__heading"><a href="/products/classic-grahams-6-75oz">Classic Grahams</a></h3></div></div>'
+    . '<div class="card__content"><h3 class="card__heading h5"><a href="/products/classic-grahams-6-75oz">Classic Grahams</a></h3></div>'
+    . '</div></li>';
+[, $collections] = $compile($twice, $catalog);
+$grids = $collections['product_grids'] ?? array();
+$assert(1 === count($grids), 'A one-card collection with a doubled title is a product grid: ' . json_encode(array_keys($collections)));
+$roles = array_count_values(array_column($grids[0]['item_template']['slots'] ?? array(), 'role'));
+$assert(1 === ($roles['image'] ?? 0) && 2 === ($roles['name'] ?? 0) && ! isset($roles['field']), 'Both title copies are name slots: ' . json_encode($roles));
+
+echo "catalog-product-cards: ok (catalog card binds as a one-card grid with image and name slots; no catalog, undeclared link or glyph-only link stays static)\n";
