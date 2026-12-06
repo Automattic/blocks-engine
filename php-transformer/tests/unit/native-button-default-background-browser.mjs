@@ -37,16 +37,36 @@ try {
 			`unpainted brand focus remains source-transparent at ${width}px`,
 		);
 		await sourcePage.locator('a').last().hover();
-		await page.locator('.wp-block-button__link').last().hover();
+		await page.locator('a.wp-block-button__link').last().hover();
 		const sourceHover = await sourcePage.locator('a').last().evaluate(element => getComputedStyle(element).backgroundColor);
-		const candidateHover = await page.locator('.wp-block-button__link').last().evaluate(element => getComputedStyle(element).backgroundColor);
+		const candidateHover = await page.locator('a.wp-block-button__link').last().evaluate(element => getComputedStyle(element).backgroundColor);
 		assert.equal(candidateHover, sourceHover, `responsive hover fill remains source-owned at ${width}px`);
 		await sourcePage.locator('a').last().focus();
-		await page.locator('.wp-block-button__link').last().focus();
+		await page.locator('a.wp-block-button__link').last().focus();
 		const sourceFocus = await sourcePage.locator('a').last().evaluate(element => getComputedStyle(element).backgroundColor);
-		const candidateFocus = await page.locator('.wp-block-button__link').last().evaluate(element => getComputedStyle(element).backgroundColor);
+		const candidateFocus = await page.locator('a.wp-block-button__link').last().evaluate(element => getComputedStyle(element).backgroundColor);
 		assert.equal(sourceFocus, 'rgb(170, 0, 170)', 'source fixture has an authored focus fill');
 		assert.equal(candidateFocus, sourceFocus, `authored focus fill remains source-owned at ${width}px`);
+		// A source <button> with no authored background, border or corners
+		// paints the browser's own button chrome; core/button must keep it.
+		const chrome = element => {
+			const style = getComputedStyle(element);
+			return [style.backgroundColor, style.borderTopStyle, style.borderTopWidth, style.borderTopColor, style.borderTopLeftRadius, style.color];
+		};
+		const sourceButton = sourcePage.locator('button.native');
+		const candidateButton = page.locator('button.wp-block-button__link');
+		await sourcePage.mouse.move(0, 0);
+		await page.mouse.move(0, 0);
+		await sourcePage.evaluate(() => document.activeElement?.blur());
+		await page.evaluate(() => document.activeElement?.blur());
+		assert.deepEqual(await candidateButton.evaluate(chrome), await sourceButton.evaluate(chrome), `native button keeps its user-agent chrome at ${width}px`);
+		// Native appearance survives only without an author border radius,
+		// which no computed value shows; compare the painted control.
+		assert.equal(
+			Buffer.compare(await candidateButton.screenshot(), await sourceButton.screenshot()),
+			0,
+			`native button paints the same control at ${width}px`,
+		);
 		await sourcePage.close();
 		await page.close();
 	}
