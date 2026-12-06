@@ -897,8 +897,11 @@ final class AuthorSelectorProjectionState
         return $this->imageLinkMarkers;
     }
 
-    /** Remember which figure a source image became, and what identity the figure carries. */
-    public function recordImageFigure(string $path, string $className, string $anchor, bool $linked, string $leafMarker = ''): void
+    /**
+     * Remember which figure a source image became, what identity the figure
+     * carries, and the classes its saved inner link keeps from the source link.
+     */
+    public function recordImageFigure(string $path, string $className, string $anchor, bool $linked, string $leafMarker = '', string $linkClassName = ''): void
     {
         if ( '' === $path ) {
             return;
@@ -908,10 +911,11 @@ final class AuthorSelectorProjectionState
             'anchor' => $anchor,
             'linked' => $linked,
             'leafMarker' => $leafMarker,
+            'linkClasses' => array_values(array_filter(SourceDom::tokens($linkClassName), static fn (string $class): bool => '' !== $class)),
         );
     }
 
-    /** @return array{classes: list<string>, anchor: string, linked: bool, leafMarker: string}|null */
+    /** @return array{classes: list<string>, anchor: string, linked: bool, leafMarker: string, linkClasses: list<string>}|null */
     public function imageFigure(string $path): ?array
     {
         return $this->imageFigures[$path] ?? null;
