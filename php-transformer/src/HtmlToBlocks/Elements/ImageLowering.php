@@ -619,9 +619,12 @@ final class ImageLowering
         // a wrapper the transform flattens (e.g. `.hero-frame img`) is lost once
         // the carrier element is gone. Promote it to native aspectRatio/scale
         // attributes so WordPress reproduces the authored crop. `+` never
-        // overrides an attribute already resolved above.
-        $shape = $this->imageDimensions->shapeConstraintAttributes($image, $width, $height);
-        $attrs += $shape;
+        // overrides an attribute already resolved above. A property a source
+        // condition also sets stays in the projected stylesheet instead, so
+        // the saved inline style cannot outrank the conditioned value.
+        $shape = $this->imageDimensions->shapeConstraint($image, $width, $height);
+        $lowered = $this->imageDimensions->shapeConstraintAttributes($image, $shape);
+        $attrs += $lowered;
         // A fixed width AND height that already state the promoted ratio are the
         // image's used size (a 42px x 42px avatar with `aspect-ratio:42/42`),
         // not file metadata competing with a stylesheet-owned crop. Keep them
@@ -672,7 +675,7 @@ final class ImageLowering
             $image,
             (string) ($attrs['width'] ?? ''),
             (string) ($attrs['height'] ?? ''),
-            isset($shape['aspectRatio']),
+            isset($lowered['aspectRatio']),
             '' === (string) ($attrs['width'] ?? '') && $this->imageDimensions->authorResolvesDimensionToAuto($image, 'width'),
             '' === (string) ($attrs['height'] ?? '') && $this->imageDimensions->authorResolvesDimensionToAuto($image, 'height'),
             $figure

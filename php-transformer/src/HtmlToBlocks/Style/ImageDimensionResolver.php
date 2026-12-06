@@ -45,9 +45,13 @@ final class ImageDimensionResolver
      * style carries BOTH an explicit, well-formed aspect-ratio AND
      * object-fit:cover|contain. Plain images gain nothing.
      *
+     * This is the crop the reference viewport resolves, whether or not it can
+     * become block attributes; {@see shapeConstraintAttributes()} keeps only
+     * the part that can.
+     *
      * @return array<string, string>
      */
-    public function shapeConstraintAttributes(DOMElement $image, string $width, string $height): array
+    public function shapeConstraint(DOMElement $image, string $width, string $height): array
     {
         $declarations = $this->styles->imageBox()->imageShapeDeclarations($image);
         $aspectRatio  = $this->normalizedAspectRatio(
@@ -92,6 +96,37 @@ final class ImageDimensionResolver
             'aspectRatio' => $aspectRatio,
             'scale'       => $scale,
         );
+    }
+
+    /**
+     * The part of {@see shapeConstraint()} that core/image may save as
+     * attributes.
+     *
+     * core/image saves aspectRatio and scale as inline styles on the <img>,
+     * and an inline style outranks every projected author rule. When a source
+     * condition (`@media (max-width:767px){.pano img{aspect-ratio:1.45}}`)
+     * also sets the property, the source's conditioned value beats its resting
+     * value; the saved inline style would beat both. Such a property stays in
+     * the projected stylesheet, which keeps its conditions and cascade order,
+     * exactly as conditioned width and height do in
+     * {@see imageDisplayDimension()}. A source inline value outranks the
+     * conditions in the source too, so it is still lowered.
+     *
+     * @param array<string, string> $shape The result of {@see shapeConstraint()}.
+     * @return array<string, string>
+     */
+    public function shapeConstraintAttributes(DOMElement $image, array $shape): array
+    {
+        $declarations = $this->styles->imageBox()->imageShapeDeclarations($image);
+        foreach (array( 'aspectRatio' => 'aspect-ratio', 'scale' => 'object-fit' ) as $attribute => $property) {
+            if (isset($shape[$attribute])
+                && ($declarations[$property]['inline'] ?? false) !== true
+                && $this->styles->imageBox()->imageAxisVariesByViewport($image, $property)) {
+                unset($shape[$attribute]);
+            }
+        }
+
+        return $shape;
     }
 
     /** @param array<string, array<string, mixed>> $declarations */
