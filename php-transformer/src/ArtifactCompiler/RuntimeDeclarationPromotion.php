@@ -213,13 +213,33 @@ final class RuntimeDeclarationPromotion
         }
     }
 
-    /** Catalog commerce wins; detected rows retain all compiled page evidence. */
+    /**
+     * Catalog commerce wins; detected rows retain all compiled page evidence.
+     * Rows pointing at one source route are one product; slug is the fallback.
+     */
     private function mergeCatalogProducts(array $catalog, array $detected): array
     {
-        $products = array_column($detected, null, 'slug');
+        $products = array();
+        $routes = array();
+        foreach ($detected as $row) {
+            $route = self::productRoute($row);
+            $slug = null !== $route && isset($routes[$route]) ? $routes[$route] : $row['slug'];
+            if (isset($products[$slug])) {
+                // A row named from the route's id yields to the one named from its title.
+                $kept = $products[$slug];
+                unset($products[$slug]);
+                if (null !== $route && $kept['slug'] === basename($route)) list($kept, $row) = array($row, $kept);
+                $bindings = array_merge($kept['bindings'] ?? array(), $row['bindings'] ?? array());
+                $row = $kept + $row;
+                if (array() !== $bindings) $row['bindings'] = $bindings;
+            }
+            $products[$row['slug']] = $row;
+            if (null !== $route) $routes[$route] = $row['slug'];
+        }
         $merged = array();
         foreach ($catalog as $row) {
-            $slug = $row['slug'];
+            $route = self::productRoute($row);
+            $slug = null !== $route && isset($routes[$route], $products[$routes[$route]]) ? $routes[$route] : $row['slug'];
             if (isset($products[$slug])) {
                 $product = $products[$slug];
                 foreach (array('name', 'regular_price', 'sale_price', 'currency', 'description', 'sku', 'source_id', 'image', 'images', 'tags', 'variants', 'stock_status', 'category', 'categories', 'category_paths', 'brands', 'price_presentation', 'gallery') as $field) {
@@ -232,5 +252,15 @@ final class RuntimeDeclarationPromotion
             }
         }
         return array_merge($merged, array_values($products));
+    }
+
+    /** Case-insensitive source path without a trailing `/` or `/index.html`. */
+    private static function productRoute(array $row): ?string
+    {
+        $url = $row['source_route'] ?? $row['url'] ?? null;
+        $path = is_string($url) ? parse_url($url, PHP_URL_PATH) : null;
+        if (!is_string($path)) return null;
+        $route = rtrim(preg_replace('~/index\.html$~i', '', rtrim(strtolower($path), '/')) ?? '', '/');
+        return '' === $route ? null : $route;
     }
 }
