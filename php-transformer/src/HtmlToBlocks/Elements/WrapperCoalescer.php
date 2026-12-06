@@ -128,8 +128,11 @@ final class WrapperCoalescer
         $hasSemanticRegion = in_array($cursor['attrs']['tagName'] ?? null, $semanticTags, true)
             || array() !== array_filter($ancestorChain, static fn (array $entry): bool => in_array($entry['descriptor']['tagName'], $semanticTags, true));
         $depthBudget = $hasSemanticRegion && ! $semanticRegion ? 8 : self::MAX_NATIVE_WRAPPER_DEPTH;
-        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain, count($ancestorChain), static fn (): bool => $wrapperHeight > $depthBudget
-                || count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH)->isFold()) {
+        // A shell is only worth its non-core block when folding every chain
+        // below could bring this branch within the document budget.
+        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain, count($ancestorChain), fn (): bool => ($wrapperHeight > $depthBudget
+                || count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH)
+                && $depth - 1 + $this->compressedBlockHeight($block) <= self::MAX_NATIVE_WRAPPER_DEPTH)->isFold()) {
             return $this->foldWrapperChain($ancestorChain, $this->normalizeWrapperChain($cursor, $depth + 1));
         }
 
@@ -142,6 +145,10 @@ final class WrapperCoalescer
         // nesting would breach an editability budget, or around
         // non-core terminals that need shell transport.
         $terminalName = (string) ($terminal['blockName'] ?? '');
+        // A branch that stays over budget once every chain in it folds gains
+        // nothing from a shell: native nesting is within budget for it.
+        $withinDepthBudget = $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= EditabilityPolicy::THRESHOLDS['max_nesting_depth']
+            || $depth - 1 + $this->compressedBlockHeight($block) > EditabilityPolicy::THRESHOLDS['max_nesting_depth'];
         $nativeGroupTree = (('core/freeform' === $terminalName
                 && (array() === ($terminal['innerBlocks'] ?? array())
                     || array() !== array_filter($terminal['innerBlocks'] ?? array(), static fn (array $child): bool => 'core/group' === ($child['blockName'] ?? null))))
@@ -149,7 +156,7 @@ final class WrapperCoalescer
             && ('core/freeform' === $terminalName
                 || ('core/group' === $terminalName && array() === ($terminal['innerBlocks'] ?? array()))
                 || array() === array_filter($chain, fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, (('div' === ($chain[0]['descriptor']['tagName'] ?? null) || ('nav' === ($chain[0]['descriptor']['tagName'] ?? null) && $this->isCapturedControlBox($terminal))) ? array('div', 'nav') : array('div')), true)))
-            && $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= EditabilityPolicy::THRESHOLDS['max_nesting_depth'];
+            && $withinDepthBudget;
         // Native Group ancestors remain editable even when their terminal is a generated
         // block or an extraction slot. The terminal's transport does not require
         // transporting its native parent boxes in a generated shell too.
@@ -170,7 +177,7 @@ final class WrapperCoalescer
         }
         $nativeGroupTree = $nativeGroupTree || (('core/freeform' !== $terminalName || $hasSourceBox)
             && array() === array_filter($chain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, $nativeTags, true))
-            && $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= EditabilityPolicy::THRESHOLDS['max_nesting_depth']);
+            && $withinDepthBudget);
         // The ratio budget belongs to the document, not each component. An
         // empty visual branch can have no content leaves while the complete
         // document is comfortably within budget; folding it buys no policy gain.
@@ -231,6 +238,39 @@ final class WrapperCoalescer
         }
 
         return 'core/freeform' === ($block['blockName'] ?? null) ? $height : $height + 1;
+    }
+
+    /**
+     * The fewest levels a block can occupy in the saved tree: every run of
+     * foldable wrappers that {@see self::collectWrapperChain()} could fold
+     * into one layout shell counts once. A branch deeper than the budget even
+     * at this height stays over budget however its chains are saved.
+     *
+     * @param array<string,mixed> $block
+     */
+    private function compressedBlockHeight(array $block): int
+    {
+        $run = 0;
+        $cursor = $block;
+        $inner = array();
+        while (null !== $this->foldableWrapperDescriptor($cursor)) {
+            ++$run;
+            $inner = ArrayField::array($cursor, 'innerBlocks');
+            if (1 !== count($inner)) break;
+            $cursor = $inner[0];
+        }
+        if (2 > $run) {
+            $inner = ArrayField::array($block, 'innerBlocks');
+            $own = 'core/freeform' === ($block['blockName'] ?? null) ? 0 : 1;
+        } else {
+            $own = 1;
+        }
+        $height = 0;
+        foreach ($inner as $child) {
+            if (is_array($child)) $height = max($height, $this->compressedBlockHeight($child));
+        }
+
+        return $own + $height;
     }
 
     /** @param array<string,mixed> $block @return array{chain:array<int,array{block:array<string,mixed>,descriptor:array<string,mixed>}>,terminal:array<string,mixed>,boundary:?string} */
