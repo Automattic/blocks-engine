@@ -99,12 +99,19 @@ final class RouteShellVariants
      * that still carries such a landmark, so it moves to a route variant
      * once it shares a destination, image or text with the shared part.
      *
+     * Bindings stay anchored on the route markup as each variant leaves it:
+     * a later area (a mobile header after a desktop footer in a device
+     * bundle) must read its own bindings at their current positions.
+     *
      * @param array<int,array<string,mixed>> $pages @param array<int,array<string,mixed>> $parts @param array<int,array<string,mixed>> $diagnostics @param array<int,array<string,mixed>> $runtimeDeclarations @param array{ids:array<string,true>,patterns:list<array{0:string,1:string}>,classes?:array<string,true>,richtext?:array<string,true>} $stylesheetIds
      * @param \Closure(string, array<string,mixed>): ?string $withoutNestedShell
+     * @param \Closure(array<int,array<string,mixed>>, array<string,string>, array<string,string>): array<int,array<string,mixed>> $reanchorPageBindings Declarations, route markup before and after, by source path.
      * @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,runtime_declarations:array<int,array<string,mixed>>,diagnostics:array<int,array<string,mixed>>}
      */
-    public function withRouteLocalShellVariants(array $pages, array $parts, array $diagnostics, array $runtimeDeclarations, \Closure $withoutNestedShell, array $stylesheetIds = array('ids' => array(), 'patterns' => array())): array
+    public function withRouteLocalShellVariants(array $pages, array $parts, array $diagnostics, array $runtimeDeclarations, \Closure $withoutNestedShell, \Closure $reanchorPageBindings, array $stylesheetIds = array('ids' => array(), 'patterns' => array())): array
     {
+        $reanchor = static fn(array $declarations, array $before, array $after): array => $before['canonical_block_markup'] === $after['canonical_block_markup'] ? $declarations
+            : $reanchorPageBindings($declarations, array($before['source_path'] => $before['canonical_block_markup']), array($after['source_path'] => $after['canonical_block_markup']));
         foreach ($parts as $part) {
             $area = (string) ($part['area'] ?? '');
             if (!in_array($area, array('header', 'footer'), true)) continue;
@@ -137,8 +144,9 @@ final class RouteShellVariants
                 $rows = $this->discovery->nestedLandmarkCandidates(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($page['canonical_block_markup']), $page['source_path'], $area, $captureEdges);
                 $bundle = $this->routeDeviceBundlePart($pages, $index, $area, $rows, $parts, $partLandmark, $runtimeDeclarations, $withoutNestedShell, $stylesheetIds['richtext'] ?? array());
                 if (null !== $bundle) {
-                    [$pages, $parts, $diagnostic] = $bundle;
+                    [$pages, $parts, $diagnostic, $runtimeDeclarations] = $bundle;
                     $diagnostics[] = $diagnostic;
+                    $runtimeDeclarations = $reanchor($runtimeDeclarations, $page, $pages[$index]);
                     continue;
                 }
                 if (1 !== count($rows)) continue;
@@ -194,6 +202,7 @@ final class RouteShellVariants
                     unset($diagnostic);
                 }
                 $pages = $variants['pages'];
+                $runtimeDeclarations = $reanchor($runtimeDeclarations, $page, $pages[$index]);
                 array_push($parts, ...$variants['parts']);
                 array_push($diagnostics, ...$variants['diagnostics']);
             }
@@ -209,11 +218,13 @@ final class RouteShellVariants
      * leaving every device copy in post content. Routes with the same bundle
      * markup share one part, as do routes whose bundles differ only in
      * RichText markers no stylesheet names {@see sameBundleMarkup()}.
+     * Runtime bindings in the bundle (a cart link) move with it, as they do
+     * for the dominant bundle part.
      *
      * @param array<int,array<string,mixed>> $pages @param list<array<string,mixed>> $rows @param array<int,array<string,mixed>> $parts @param array<int,array<string,mixed>> $runtimeDeclarations
      * @param \Closure(string, array<string,mixed>): ?string $withoutNestedShell
      * @param array<string,true> $styledRichTextMarkers RichText markers a stylesheet selector names.
-     * @return array{0:array<int,array<string,mixed>>,1:array<int,array<string,mixed>>,2:array<string,mixed>}|null
+     * @return array{0:array<int,array<string,mixed>>,1:array<int,array<string,mixed>>,2:array<string,mixed>,3:array<int,array<string,mixed>>}|null
      */
     private function routeDeviceBundlePart(array $pages, int $index, string $area, array $rows, array $parts, string $partLandmark, array $runtimeDeclarations, \Closure $withoutNestedShell, array $styledRichTextMarkers = array()): ?array
     {
@@ -224,7 +235,9 @@ final class RouteShellVariants
         // Each device copy must show the shared part's chrome.
         foreach ($rows as $row) if (array() === array_intersect(self::chromeReferences($row['markup']), self::chromeReferences($partLandmark))) return null;
         $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, $rows);
-        if ($bindings['blocked'] || array() !== $bindings['refs']) return null;
+        if ($bindings['blocked']) return null;
+        $hoist = array() === $bindings['refs'] ? null : $this->bindings->sharedShellBindingHoist($runtimeDeclarations, $pages, array($index), array($index => $bindings['refs']), $candidate, $area);
+        if (array() !== $bindings['refs'] && null === $hoist) return null;
         $withoutShell = $withoutNestedShell($page['canonical_block_markup'], $candidate);
         if (null === $withoutShell || '' === trim($withoutShell) || $this->discovery->retainsResponsiveVariantLandmark($withoutShell, $area)) return null;
         $templateSlug = TemplateSlugs::forPage($page);
@@ -233,11 +246,13 @@ final class RouteShellVariants
         $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($withoutShell);
         foreach ($parts as $key => $part) {
             if ('route_device_bundle' !== ($part['provenance']['reason'] ?? null) || $area !== $part['area'] || !self::sameBundleMarkup($markup, (string) $part['canonical_block_markup'], $styledRichTextMarkers)) continue;
+            $joined = null === $hoist ? $runtimeDeclarations : ShellRuntimeBindings::joinSharedShellBindings($runtimeDeclarations, $bindings['refs'], (string) $part['source_path']);
+            if (null === $joined) continue;
             $parts[$key]['placement']['template_slugs'][] = $templateSlug;
             $parts[$key]['placement']['excluded_template_slugs'] = array_values(array_diff($part['placement']['excluded_template_slugs'], array($templateSlug)));
             $parts[$key]['provenance']['sources'][$page['source_path']] = ArrayField::string($candidate, 'source_hash');
             ksort($parts[$key]['provenance']['sources'], SORT_STRING);
-            return array($pages, $parts, array('code' => 'wordpress_site_plan_shell_route_variant_extracted', 'severity' => 'info', 'message' => "Bound a route's device {$area} copies to an existing route variant part.", 'area' => $area, 'slug' => $part['slug'], 'page_count' => 1, 'source_paths' => array($page['source_path'])));
+            return array($pages, $parts, array('code' => 'wordpress_site_plan_shell_route_variant_extracted', 'severity' => 'info', 'message' => "Bound a route's device {$area} copies to an existing route variant part.", 'area' => $area, 'slug' => $part['slug'], 'page_count' => 1, 'source_paths' => array($page['source_path'])), $joined);
         }
         // A bound part applies to every route override it does not exclude.
         $otherOverrides = array();
@@ -250,7 +265,8 @@ final class RouteShellVariants
         $sourcePath = 'wordpress-site-plan/shared/' . $slug;
         $title = self::routeVariantTitle($area, $page, count($parts) + 1);
         $parts[] = array('source_path' => $sourcePath . '#' . $area, 'slug' => $slug, 'title' => $title, 'post_type' => 'wp_template_part', 'parent_source_path' => '', 'entrypoint' => false, 'area' => $area, 'tag_name' => 'div', 'placement' => array('kind' => 'shared_shell', 'source_path' => $sourcePath, 'template_slugs' => array($templateSlug), 'excluded_template_slugs' => array_keys($otherOverrides)), 'canonical_block_markup' => $markup, 'metadata' => array(), 'document_metadata' => array('source_context' => array('source_path' => $sourcePath . '#' . $area, 'kind' => 'template_part'), 'title' => $title, 'title_declaration' => array('order' => 0, 'placement' => 'head'), 'meta' => array(), 'links' => array(), 'scripts' => array()), 'provenance' => ShellExtraction::shellProvenance($area, 'extracted', 'route_device_bundle', array(array($candidate)), hash('sha256', (string) $candidate['identity_markup'])), 'reconciliation_identity' => WordPressSitePlan::identity('template-part', $sourcePath . '#' . $area, 'parts/' . $slug . '.html'), 'content_hash' => WordPressSitePlan::contentHash($markup)) + (is_array($candidate['ancestor_context'] ?? null) ? array('ancestor_context' => $candidate['ancestor_context']) : array());
-        return array($pages, $parts, array('code' => 'wordpress_site_plan_shell_route_variant_extracted', 'severity' => 'info', 'message' => "Extracted a route's device {$area} copies as an editable template part.", 'area' => $area, 'slug' => $slug, 'page_count' => 1, 'source_paths' => array($page['source_path'])));
+        $runtimeDeclarations = null === $hoist ? $runtimeDeclarations : ShellRuntimeBindings::applySharedShellBindingHoist($runtimeDeclarations, $hoist, $sourcePath . '#' . $area);
+        return array($pages, $parts, array('code' => 'wordpress_site_plan_shell_route_variant_extracted', 'severity' => 'info', 'message' => "Extracted a route's device {$area} copies as an editable template part.", 'area' => $area, 'slug' => $slug, 'page_count' => 1, 'source_paths' => array($page['source_path'])), $runtimeDeclarations);
     }
 
     /**
