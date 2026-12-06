@@ -78,9 +78,6 @@ final class RouteLinks
             }
             $offset = $match[0][1] + strlen($match[0][0]);
         }
-        // Authored controls keep source attributes as name/value pairs, and
-        // save() renders the link from that pair, so it resolves with the markup.
-        $content = preg_replace_callback('/("name"\s*:\s*"(?:href|action)"\s*,\s*"value"\s*:\s*")([^"]+)(")/i', $replace, $content) ?? $content;
         // Route tokens and relative links retain their existing mapping. Only
         // absolute item destinations need URL serialization before shell/menu
         // identity is computed; emission uses these same attributes.
@@ -200,19 +197,6 @@ final class RouteLinks
             $changed = false;
             $walk = function (array $value) use (&$walk, &$changed, $linkKeys, $origin): array {
                 foreach ($value as $key => $item) {
-                    // A `sourceAttributes` name/value pair saves as that
-                    // attribute. Elsewhere `name`/`value` are a control's own
-                    // fields: a hidden input named "action" keeps its value.
-                    if ('sourceAttributes' === $key && is_array($item)) {
-                        foreach ($item as $index => $pair) {
-                            if (!is_array($pair) || !is_string($pair['name'] ?? null) || !is_string($pair['value'] ?? null) || !in_array(strtolower($pair['name']), array('href', 'action'), true)) continue;
-                            $resolved = $this->unresolvedNavigationReference($pair['value'], $origin);
-                            if (null === $resolved) continue;
-                            $value[$key][$index]['value'] = html_entity_decode($resolved, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-                            $changed = true;
-                        }
-                        continue;
-                    }
                     if (is_array($item)) { $value[$key] = $walk($item); continue; }
                     if (!is_string($key) || !is_string($item) || !in_array(strtolower($key), $linkKeys, true)) continue;
                     $resolved = $this->unresolvedNavigationReference($item, $origin);
