@@ -43,14 +43,15 @@ foreach (array('all-copy' => $owners, 'subset-copy' => array_slice($owners, 0, 3
 }
 $allCopy = array_values(array_filter($support, static fn(array $asset): bool => str_contains($asset['content'], '.all-copy{box-sizing:content-box}')));
 $assert(1 === count($allCopy) && array(array('kind' => 'global')) === $allCopy[0]['scopes'], 'Support every route loads is written once, globally.');
-// Each route loads the global sheet and one route bundle: the five distinct
-// bundles (two routes share a byte-identical one) plus the global sheet.
-$assert(5 === count($support), 'Support folds into one bundle per route: ' . count($support));
+// Each route loads the global sheet, a bundle of the support it shares with
+// other routes and a bundle of its own: routes with the same shared support
+// load one bundle (#8044), so four route bundles plus the global sheet.
+$assert(5 === count($support), 'Support folds into at most two bundles per route: ' . count($support));
 $assert(count($support) === count(array_unique(array_column($support, 'content'))), 'No two support resources are byte-identical.');
 $assert(str_contains($bootstrap, "if ( true )"), 'Global support also loads on WordPress-native routes.');
 foreach ($owners as $owner) {
     $loaded = $routeSupport($owner);
-    $assert(count(array_filter($loaded, static fn(array $asset): bool => 'global' !== $asset['scopes'][0]['kind'])) <= 1, 'Each route loads at most one route-owned support sheet: ' . $owner);
+    $assert(count(array_filter($loaded, static fn(array $asset): bool => 'global' !== $asset['scopes'][0]['kind'])) <= 2, 'Each route loads at most two route-owned support sheets: ' . $owner);
     $seen = array();
     foreach ($loaded as $asset) {
         $assert('' !== trim($asset['content']), 'Support resources are never empty.');
@@ -96,6 +97,27 @@ foreach (ThemeBootstrap::documentStylesheets($cascadePlan, 'index.html') as $sty
 $reset = strpos($cascadeCss, ':where(.blocks-engine-layout-child-button)>.wp-block-button__link{display:inline!important');
 $modifier = strpos($cascadeCss, '-display-inline-flex)>.wp-block-button__link{display:inline-flex!important}');
 $assert(false !== $reset && false !== $modifier && $modifier > $reset, 'The delivered inline-flex modifier follows the generic inline reset.');
+// Support shared by many, but not all, routes is written once and loaded by
+// exactly its routes, not repeated in every route's own bundle (#8044).
+$articleFiles = array('site.css' => '.share-widget{width:300px;padding:11px}', 'index.html' => '<!doctype html><html><head><link rel="stylesheet" href="site.css"></head><body><main><p>Home</p></main></body></html>');
+for ($i = 0; $i < 8; ++$i) {
+    $articleFiles['site.css'] .= '.article-' . $i . '{width:' . (400 + $i) . 'px;padding:' . (20 + $i) . 'px}';
+    $articleFiles['article-' . $i . '.html'] = '<!doctype html><html><head><link rel="stylesheet" href="site.css"></head><body><main><div class="article-' . $i . '"><p>Article ' . $i . '</p></div><div class="share-widget"><p>Share</p></div></main></body></html>';
+}
+$articlePlan = (new WordPressSitePlan())->fromCompilerResult((new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $articleFiles))->toArray());
+WordPressSitePlan::assertValid($articlePlan);
+$supportsClass = static fn(array $asset, string $class): bool => 'css' === ($asset['kind'] ?? null) && 1 === preg_match('/(?:^|[},\s])\.' . preg_quote($class, '/') . '(?=[,{])[^{}]*\{box-sizing:content-box\}/', (string) ($asset['content'] ?? ''));
+$shared = array_values(array_filter($articlePlan['assets'], static fn(array $asset): bool => $supportsClass($asset, 'share-widget')));
+$assert(1 === count($shared), 'Support shared by a subset of routes is written once, not once per route: ' . count($shared) . ' copies.');
+foreach (array_keys($articleFiles) as $document) {
+    if (!str_ends_with($document, '.html')) continue;
+    $loaded = array_column(ThemeBootstrap::documentStylesheets($articlePlan, $document), 'target_path');
+    $assert(('index.html' !== $document) === in_array($shared[0]['target_path'], $loaded, true), 'Shared support loads on exactly its routes: ' . $document);
+    for ($i = 0; $i < 8; ++$i) {
+        $own = array_filter($articlePlan['assets'], static fn(array $asset): bool => $supportsClass($asset, 'article-' . $i) && in_array($asset['target_path'], $loaded, true));
+        $assert(('article-' . $i . '.html' === $document) === (array() !== $own), 'Route-owned support stays on its route: article-' . $i . ' on ' . $document);
+    }
+}
 echo "Support cascade order: PASS\n";
 $realisticFiles = require __DIR__ . '/support-owner-set-realistic-fixture.php';
 $realistic = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $realisticFiles))->toArray()['source_reports']['wordpress_site_plan'];
