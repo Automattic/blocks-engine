@@ -60,9 +60,10 @@ final class ThemeJsonProjection
      *
      * @param list<string> $documentPaths All documents to which site-wide styles apply.
      * @param list<string> $evidenceDocumentPaths Documents that retire author stylesheets.
+     * @param list<string> $syntheticDocumentPaths Generated route parents among $documentPaths: they have no source rendering to preserve, so they never veto a shared default.
      * @return array{assets:array<int,array<string,mixed>>,theme:array<string,mixed>,provenance:array<int,array<string,mixed>>,presets:array<string,array<string,string>>,responsive_breakpoints:array<string,mixed>|null}
      */
-    public function project(array $assets, array $documentPaths = array(), ?DesignSystem $system = null, array $evidenceDocumentPaths = array()): array
+    public function project(array $assets, array $documentPaths = array(), ?DesignSystem $system = null, array $evidenceDocumentPaths = array(), array $syntheticDocumentPaths = array()): array
     {
         $this->authorDefinitionsRetired = array() !== $evidenceDocumentPaths;
         $deliveryAssets = $assets;
@@ -190,7 +191,7 @@ final class ThemeJsonProjection
             if (isset($elementFamilies[$key])) unset($selected[$elementFamilies[$key]]);
             $elementFamilies[$key] = $index;
         }
-        $selected = $this->sharedDefaults(array_values($selected), $assets, $documentPaths);
+        $selected = $this->sharedDefaults(array_values($selected), $assets, array_values(array_diff($documentPaths, $syntheticDocumentPaths)), array('element:a' . "\n" . 'color' => is_array($system?->root['raised']['link_color'] ?? null) ? $system->root['raised']['link_color'] : array()));
         $responsiveBreakpoints = ResponsiveBreakpoints::fromAssets($assets);
         $theme = $this->theme($selected, $presets, $this->fontFaces($assets, $documentPaths), $responsiveBreakpoints['viewport'], $system);
         if (null !== $system) $theme = $this->withSystem($theme, $system, $presets, array_replace($this->authoredElementProperties($deliveryAssets, $variables), $contestedProperties));
@@ -264,14 +265,27 @@ final class ThemeJsonProjection
      * can be promoted. Conflicting contenders stay in source CSS: asset order
      * alone cannot prove the winner of a document's specificity/layer cascade.
      * Presets are collected before this gate because they do not apply styles.
+     * A document that keeps its own value above the default
+     * (DesignSystem::dominantRoot() `raised`) neither needs nor contests
+     * it: its own stylesheets drop out, and the rest must reach every other
+     * document.
      *
      * @param array<int,array<string,mixed>> $candidates
      * @param array<int,array<string,mixed>> $assets
      * @param list<string> $documentPaths
+     * @param array<string,list<string>> $raised Per target and property, the documents raising their own value.
      * @return array<int,array<string,mixed>>
      */
-    private function sharedDefaults(array $candidates, array $assets, array $documentPaths): array
+    private function sharedDefaults(array $candidates, array $assets, array $documentPaths, array $raised = array()): array
     {
+        $raised = array_map(static fn(array $sources): array => array_fill_keys($sources, true), array_filter($raised));
+        $candidates = array_values(array_filter($candidates, static function (array $candidate) use ($raised, $assets): bool {
+            $own = $raised[$candidate['target'] . "\n" . $candidate['property']] ?? null;
+            if (null === $own) return true;
+            $scopes = $assets[$candidate['asset']]['scopes'] ?? array(array('kind' => 'global'));
+            foreach ($scopes as $scope) if (!is_string($scope['source_path'] ?? null) || !isset($own[$scope['source_path']])) return true;
+            return array() === $scopes;
+        }));
         $evidence = array();
         foreach ($candidates as $candidate) {
             $key = $candidate['target'] . "\n" . $candidate['property'];
@@ -283,12 +297,12 @@ final class ThemeJsonProjection
                 elseif (is_string($scope['source_path'] ?? null)) $evidence[$key]['documents'][$scope['source_path']] = true;
             }
         }
-        return array_values(array_filter($candidates, static function (array $candidate) use ($evidence, $documentPaths): bool {
+        return array_values(array_filter($candidates, static function (array $candidate) use ($evidence, $documentPaths, $raised): bool {
             $entry = $evidence[$candidate['target'] . "\n" . $candidate['property']];
             if (1 !== count($entry['values'])) return false;
             if (!empty($entry['global'])) return true;
             if (array() === $documentPaths) return false;
-            foreach ($documentPaths as $path) if (!isset($entry['documents'][$path])) return false;
+            foreach ($documentPaths as $path) if (!isset($entry['documents'][$path]) && !isset($raised[$candidate['target'] . "\n" . $candidate['property']][$path])) return false;
             return true;
         }));
     }
@@ -318,11 +332,11 @@ final class ThemeJsonProjection
     }
 
     /**
-     * Keeps a target and property declared only in route-gated arms when
-     * those arms together reach every document: a negated gate leaves out
-     * only routes that some positive gate names. Otherwise the gated arms
+     * Keeps a target and property declared only in route-gated arms when, in
+     * every stylesheet declaring it, those arms together reach every document
+     * (DocumentRootContext::gatesCoverEveryRoute()). Otherwise the gated arms
      * style some routes only, which Global Styles cannot state, and the
-     * property stays source-owned. An ungated arm reaches every document.
+     * property stays source-owned.
      *
      * @param list<array<string,mixed>> $candidates
      * @param array<string,true> $unrepresentable
@@ -330,20 +344,14 @@ final class ThemeJsonProjection
      */
     private static function withRouteCoveredCandidates(array $candidates, array &$unrepresentable): array
     {
-        $coverage = array();
+        $gates = array();
         foreach ($candidates as $candidate) {
             $key = $candidate['target'] . "\n" . $candidate['property'];
-            $coverage[$key] ??= array('ungated' => false, 'excluded' => null, 'included' => array());
-            foreach ($candidate['gates'] as $gate) {
-                if (null === $gate) { $coverage[$key]['ungated'] = true; continue; }
-                $classes = array_fill_keys($gate['classes'], true);
-                if (!$gate['negated']) $coverage[$key]['included'] += $classes;
-                else $coverage[$key]['excluded'] = null === $coverage[$key]['excluded'] ? $classes : array_intersect_key($coverage[$key]['excluded'], $classes);
-            }
+            foreach ($candidate['gates'] as $gate) $gates[$key][$candidate['asset']][] = $gate;
         }
         $covered = array();
-        foreach ($coverage as $key => $entry) {
-            $covered[$key] = $entry['ungated'] || (null !== $entry['excluded'] && array() === array_diff_key($entry['excluded'], $entry['included']));
+        foreach ($gates as $key => $byAsset) {
+            $covered[$key] = array() === array_filter($byAsset, static fn(array $assetGates): bool => !DocumentRootContext::gatesCoverEveryRoute($assetGates));
             if (!$covered[$key]) $unrepresentable[$key] = true;
         }
         return array_values(array_filter($candidates, static fn(array $candidate): bool => $covered[$candidate['target'] . "\n" . $candidate['property']]));

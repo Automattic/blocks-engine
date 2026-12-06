@@ -76,6 +76,27 @@ final class DocumentRootContext
         return array('negated' => 'not' === $match[1], 'classes' => array_values($classes), 'selector' => $match[4]);
     }
 
+    /**
+     * Whether arms with these route gates (routeGate(), null for an ungated
+     * arm) together reach every document: an ungated arm does, and negated
+     * gates do when every route they all leave out is named by a positive
+     * gate. Positive gates alone name some routes only.
+     *
+     * @param list<array{negated:bool,classes:list<string>,selector:string}|null> $gates
+     */
+    public static function gatesCoverEveryRoute(array $gates): bool
+    {
+        $excluded = null;
+        $included = array();
+        foreach ($gates as $gate) {
+            if (null === $gate) return true;
+            $classes = array_fill_keys($gate['classes'], true);
+            if (!$gate['negated']) $included += $classes;
+            else $excluded = null === $excluded ? $classes : array_intersect_key($excluded, $classes);
+        }
+        return null !== $excluded && array() === array_diff_key($excluded, $included);
+    }
+
     /** Stable per-document route class from the compile-time source identity, used by CSS and the root registry alike. */
     public static function routeClass(string $identity, int $length = 8): string
     {

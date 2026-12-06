@@ -18,9 +18,6 @@ final class PresetThemeStyles
     /** CSS-wide keywords a link element colour may state instead of a colour. */
     private const CSS_WIDE_KEYWORDS = array('inherit', 'initial', 'revert', 'revert-layer', 'unset');
 
-    /** The engine-role exclusion control projection appends to a retained type-selector arm. */
-    private const ROLE_EXCLUSION = ':not\(:where\(\.blocks-engine-role-[a-z]+(?:\s*,\s*\.blocks-engine-role-[a-z]+)*\)\)';
-
     /** FONT_RESET_TAGS that block markup always serializes (form controls render server-side). */
     private const OWN_FONT_PHRASING_TAGS = array('code', 'kbd', 'samp', 'pre');
 
@@ -62,7 +59,7 @@ final class PresetThemeStyles
     /**
      * @param array<string,array<string,mixed>> $usageBySource
      * @param list<string>|null $markups
-     * @param array<string,list<string>> $raisedRoot Per root usage key, the documents whose own body declarations outrank its Global Styles default (DesignSystem::dominantRoot()).
+     * @param array<string,list<string>> $raisedRoot Per root usage key, the documents whose own body or bare link declarations outrank its Global Styles default (DesignSystem::dominantRoot()).
      */
     public function __construct(private readonly PresetValues $values, private readonly PresetCascade $cascade, array $usageBySource, ?array $markups, private readonly array $raisedRoot = array())
     {
@@ -154,7 +151,7 @@ final class PresetThemeStyles
     public function yieldDefaults(string $css, CssStylesheetTransformer $transformer, array $sources = array()): string
     {
         $raised = $this->raisedProperties($sources);
-        if (array() !== $raised) $css = self::raiseBodyDeclarations($css, $transformer, $raised);
+        if (array() !== $raised) $css = self::raiseDeclarations($css, $transformer, $raised);
         // Yield unconditional body paint to matching emitted defaults.
         // Split selector arms so a shared utility still owns its font on
         // non-heading targets, including class arms that AuthorStylesheetProjector
@@ -210,7 +207,7 @@ final class PresetThemeStyles
                     }
                 }
                 // A raised document's own canvas font differs from the default.
-                if (isset($this->fontDefaults[$tag]) && !('body' === $tag && array() === $ancestors && isset($raised['font-family']))) {
+                if (isset($this->fontDefaults[$tag]) && !('body' === $tag && array() === $ancestors && isset($raised['body']['font-family']))) {
                     $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($kept), static fn(array $pair): bool => 'font-family' !== $pair[0])));
                 } elseif (1 === preg_match('/^h[1-6]$/i', $subjectTag = PresetCascade::subjectCompound($selector)) && $this->rendersDefaultFont(strtolower($subjectTag), $rawValue) && !$this->hasCompetingFont(strtolower($subjectTag))) {
                     // A descendant heading rule (`.hero h1`) restating the
@@ -266,16 +263,13 @@ final class PresetThemeStyles
     }
 
     /**
-     * Whether a selector arm states the link element default: a bare `a`,
-     * also with the engine-role exclusion control projection appends or the
-     * zero-weight route gate route-variant scoping puts in front of it. Only
-     * while the emitted theme states a link colour.
+     * Whether a selector arm states the link element default
+     * (RootStyleOwnership::isLinkArm()), while the emitted theme states a
+     * link colour.
      */
     private function isLinkArm(string $selector): bool
     {
-        if (null === $this->linkColorDefault) return false;
-        $selector = DocumentRootContext::routeGate($selector)['selector'] ?? $selector;
-        return 1 === preg_match('/^a(?:' . self::ROLE_EXCLUSION . ')?$/i', trim($selector));
+        return null !== $this->linkColorDefault && RootStyleOwnership::isLinkArm($selector);
     }
 
     /** Whether an author link colour renders the emitted link element colour. */
@@ -291,47 +285,63 @@ final class PresetThemeStyles
     /**
      * A document rendering its own root value instead of the Global Styles
      * default keeps it: its unconditional bare `body` declarations of that
-     * value move above `:root :where(body)` (0,1,0), right after their rule,
-     * with the specificity shim the projected body margin uses. The rest of
-     * the rule keeps its place and specificity.
+     * value move above the Global Styles body rule, right after their rule,
+     * with the specificity shim the projected body margin uses
+     * (`body:not(.be-c-0)`). Its bare link colour moves above the
+     * `elements.link` rule, `a:where(:not(.wp-element-button))` (0,0,1), with
+     * one type shim (`a:not(be-t-0)`, 0,0,2): a class rule that beats the
+     * author link colour today (`.button{color:white}`) still beats the
+     * raised copy (RootStyleOwnership). The rest of the rule keeps its place
+     * and specificity.
      *
-     * @param array<string,true> $raised
+     * @param array<string,array<string,true>> $raised Raised properties per subject (`body`, `a`).
      */
-    private static function raiseBodyDeclarations(string $css, CssStylesheetTransformer $transformer, array $raised): string
+    private static function raiseDeclarations(string $css, CssStylesheetTransformer $transformer, array $raised): string
     {
         return $transformer->transform($css, static function (string $prelude, string $body, array $ancestors) use ($raised): string|array {
             if (array() !== $ancestors || str_contains($body, '{')) return $prelude;
             $selectors = CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude);
-            if (!in_array('body', array_map(static fn(string $selector): string => strtolower(trim($selector)), $selectors), true)) return $prelude;
             $declarations = PresetValues::declarationPairs($body);
-            $lifted = array_values(array_filter($declarations, static fn(array $pair): bool => isset($raised[$pair[0]]) && 1 !== preg_match('/!\s*important\s*$/i', $pair[1])));
-            if (array() === $lifted) return $prelude;
-            $stay = PresetValues::declarationText(array_values(array_filter($declarations, static fn(array $pair): bool => !in_array($pair, $lifted, true))));
-            $rules = array();
-            foreach ($selectors as $selector) {
-                if ('body' !== strtolower(trim($selector))) $rules[] = array('prelude' => trim($selector), 'body' => $body);
-                elseif ('' !== $stay) $rules[] = array('prelude' => trim($selector), 'body' => $stay);
+            $lifted = array();
+            foreach ($selectors as $index => $selector) {
+                $subject = 'body' === strtolower(trim($selector)) ? 'body' : (RootStyleOwnership::isLinkArm($selector) ? 'a' : null);
+                if (null === $subject || !isset($raised[$subject])) continue;
+                $pairs = array_values(array_filter($declarations, static fn(array $pair): bool => isset($raised[$subject][$pair[0]]) && 1 !== preg_match('/!\s*important\s*$/i', $pair[1])));
+                if (array() !== $pairs) $lifted[$index] = array($subject, $pairs);
             }
-            $rules[] = array('prelude' => 'body:not(.be-c-0)', 'body' => PresetValues::declarationText($lifted));
-            return $rules;
+            if (array() === $lifted) return $prelude;
+            $rules = $raisedRules = array();
+            foreach ($selectors as $index => $selector) {
+                if (!isset($lifted[$index])) {
+                    $rules[] = array('prelude' => trim($selector), 'body' => $body);
+                    continue;
+                }
+                [$subject, $pairs] = $lifted[$index];
+                $stay = PresetValues::declarationText(array_values(array_filter($declarations, static fn(array $pair): bool => !in_array($pair, $pairs, true))));
+                if ('' !== $stay) $rules[] = array('prelude' => trim($selector), 'body' => $stay);
+                $raisedRules[] = array('prelude' => 'body' === $subject ? 'body:not(.be-c-0)' : trim($selector) . ':not(be-t-0)', 'body' => PresetValues::declarationText($pairs));
+            }
+            return array_merge($rules, $raisedRules);
         });
     }
 
     /**
-     * Body properties whose declarations this stylesheet raises: those
-     * setting a root value whose Global Styles default every loading
-     * document overrides with its own.
+     * Properties whose declarations this stylesheet raises, per subject
+     * (`body`, `a`): those setting a root value whose Global Styles default
+     * every loading document overrides with its own.
      *
      * @param list<string> $sources
-     * @return array<string,true>
+     * @return array<string,array<string,true>>
      */
     private function raisedProperties(array $sources): array
     {
         if (array() === $sources || array() === $this->raisedRoot) return array();
         $properties = array();
-        foreach (array('background', 'background-color', 'color', 'font', 'font-family', 'font-size', 'line-height') as $property) {
-            foreach (RootStyleOwnership::keys($property) as $key) {
-                if (array() === array_diff($sources, $this->raisedRoot[$key] ?? array())) $properties[$property] = true;
+        foreach (array('body' => array('background', 'background-color', 'color', 'font', 'font-family', 'font-size', 'line-height'), 'a' => array('color')) as $subject => $candidates) {
+            foreach ($candidates as $property) {
+                foreach (RootStyleOwnership::keys($property, $subject) as $key) {
+                    if (array() === array_diff($sources, $this->raisedRoot[$key] ?? array())) $properties[$subject][$property] = true;
+                }
             }
         }
         return $properties;

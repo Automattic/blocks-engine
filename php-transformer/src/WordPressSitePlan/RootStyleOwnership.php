@@ -8,6 +8,8 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssFontFamily;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
 
@@ -27,10 +29,27 @@ use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
  * Only unconditional, unlayered, normal-importance declarations of a bare
  * `body` selector count; anything else keeps the root value unprojected.
  *
+ * The link element works the same way under the `link_color` key: a bare
+ * `a{color}` rule states what every unclassed link renders, Global Styles
+ * prints `elements.link` as `a:where(:not(.wp-element-button))`, and a
+ * dissenting document's own bare link colour is raised to `a:not(be-t-0)`
+ * (0,0,2). That stays below a class rule (`.button{color:white}`) that
+ * beats it today; a document with an equal-weight colour rule (`p a{…}`)
+ * the raised copy could newly outrank cannot own its link colour.
+ *
  * @internal
  */
 final class RootStyleOwnership
 {
+    /**
+     * The engine-role exclusion control projection appends to a link arm
+     * (`a:not(:where(.blocks-engine-role-control))`).
+     */
+    public const ROLE_EXCLUSION = ':not\(:where\(\.blocks-engine-role-[a-z]+(?:\s*,\s*\.blocks-engine-role-[a-z]+)*\)\)';
+
+    /** Root usage keys each bare link property sets. */
+    private const LINK_PROPERTY_KEYS = array('color' => array('link_color'));
+
     /** Root usage keys each body property sets. */
     private const PROPERTY_KEYS = array(
         'background' => array('background'),
@@ -43,13 +62,13 @@ final class RootStyleOwnership
     );
 
     /**
-     * Each document's own body declarations of root values, normalized like
-     * its root usage (DesignSystem::dominantRoot()), with the documents that
-     * load the declaring stylesheet.
+     * Each document's own body declarations of root values and its own bare
+     * link colour, normalized like its root usage (DesignSystem::dominantRoot()),
+     * with the documents that load the declaring stylesheet.
      *
      * @param array<int,array<string,mixed>> $assets Compiled stylesheet rows.
      * @param array<string,array<string,mixed>> $usageBySource
-     * @return array<string,list<array{key:string,value:string,loaders:list<string>}>>
+     * @return array<string,list<array{key:string,value:string,loaders:list<string>,outranked?:bool}>>
      */
     public static function collect(array $assets, array $usageBySource): array
     {
@@ -68,7 +87,8 @@ final class RootStyleOwnership
             $media = strtolower(trim((string) ($asset['media'] ?? '')));
             if (array() === $loaders || ('' !== $media && 'all' !== $media)) continue;
             $declarations = self::bodyDeclarations($asset['content']);
-            if (array() === $declarations) continue;
+            [$links, $outranked] = self::linkDeclarations($asset['content']);
+            if (array() === $declarations && array() === $links && !$outranked) continue;
             $loaders = array_keys($loaders);
             sort($loaders, SORT_STRING);
             foreach ($unconditional as $source => $applies) {
@@ -78,9 +98,49 @@ final class RootStyleOwnership
                         $owned[$source][] = array('key' => $key, 'value' => $normalized, 'loaders' => $loaders);
                     }
                 }
+                // Route-gated arms state the stylesheet's link colour only
+                // when they share one value and together reach every route.
+                if (array() !== $links) {
+                    $values = array_unique(array_map(static fn(array $link): string => self::linkColor($link['value'], $usageBySource[$source]), $links));
+                    $value = 1 === count($values) && DocumentRootContext::gatesCoverEveryRoute(array_column($links, 'gate')) ? (string) reset($values) : '';
+                    $owned[$source][] = array('key' => 'link_color', 'value' => $value, 'loaders' => $loaders);
+                }
+                // A rule the raised link copy would newly outrank makes this
+                // document unable to own its link colour, whoever loads it.
+                if ($outranked) $owned[$source][] = array('key' => 'link_color', 'value' => '', 'loaders' => array((string) $source), 'outranked' => true);
             }
         }
         return $owned;
+    }
+
+    /**
+     * The bare link colour each document renders, from its own collected
+     * declarations (collect()): one value every loaded stylesheet agrees on,
+     * else an empty string, which matches nothing.
+     *
+     * @param array<string,list<array{key:string,value:string,loaders:list<string>,outranked?:bool}>> $owned
+     * @return array<string,string>
+     */
+    public static function linkColors(array $owned): array
+    {
+        $colors = array();
+        foreach ($owned as $source => $declarations) {
+            $values = array();
+            foreach ($declarations as $declaration) if ('link_color' === $declaration['key'] && true !== ($declaration['outranked'] ?? false)) $values[$declaration['value']] = true;
+            if (array() !== $values) $colors[(string) $source] = 1 === count($values) ? (string) array_key_first($values) : '';
+        }
+        return $colors;
+    }
+
+    /**
+     * Whether a selector arm states the link element default: a bare `a`,
+     * also with the engine-role exclusion control projection appends or the
+     * zero-weight route gate route-variant scoping puts in front of it.
+     */
+    public static function isLinkArm(string $selector): bool
+    {
+        $selector = DocumentRootContext::routeGate($selector)['selector'] ?? $selector;
+        return 1 === preg_match('/^a(?:' . self::ROLE_EXCLUSION . ')?$/i', trim($selector));
     }
 
     /**
@@ -88,9 +148,59 @@ final class RootStyleOwnership
      *
      * @return list<string>
      */
-    public static function keys(string $property): array
+    public static function keys(string $property, string $subject = 'body'): array
     {
-        return self::PROPERTY_KEYS[strtolower($property)] ?? array();
+        return ('a' === $subject ? self::LINK_PROPERTY_KEYS : self::PROPERTY_KEYS)[strtolower($property)] ?? array();
+    }
+
+    /**
+     * Normal-importance colours of unconditional link arms (isLinkArm()),
+     * with each arm's route gate, and whether the stylesheet has a colour
+     * rule the raised link copy (0,0,2) could newly outrank: another arm of
+     * that weight whose subject can be a link (`p a`, `nav a`), or one this
+     * reading cannot weigh.
+     *
+     * @return array{0:list<array{value:string,gate:array{negated:bool,classes:list<string>,selector:string}|null}>,1:bool}
+     */
+    private static function linkDeclarations(string $css): array
+    {
+        $links = array();
+        $outranked = false;
+        (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $prelude, string $body, array $ancestors) use (&$links, &$outranked): void {
+            if (str_contains($body, '{')) return;
+            $colors = array_values(array_filter(CssRuleAnalyzer::declarationList($body), static fn(array $declaration): bool => in_array($declaration['name'], array('color', 'all'), true) && 1 !== preg_match('/!\s*important\s*$/i', $declaration['value'])));
+            if (array() === $colors) return;
+            foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
+                if (self::isLinkArm($selector)) {
+                    if (array() !== $ancestors) continue;
+                    // An `all` reset leaves no single stated colour.
+                    foreach ($colors as $declaration) $links[] = array('value' => 'color' === $declaration['name'] ? $declaration['value'] : '', 'gate' => DocumentRootContext::routeGate($selector));
+                    continue;
+                }
+                if (str_contains($selector, '::')) continue;
+                $parsed = CssSelectorMatcher::parse(trim($selector));
+                if (!($parsed['supported'] ?? false)) { $outranked = true; continue; }
+                $weight = CssSelectorMatcher::specificityCounts($parsed);
+                if (0 !== $weight['ids'] || 0 !== $weight['classes'] || 2 !== $weight['types']) continue;
+                $subject = CssSelectorTokenizer::tokenize(trim($selector))['rightmost_compound'];
+                if (1 !== preg_match('/^([a-z][a-z0-9-]*)/i', $subject, $type) || 'a' === strtolower($type[1])) $outranked = true;
+            }
+        });
+        return array($links, $outranked);
+    }
+
+    /**
+     * A link colour in comparable form: an opaque colour's hex, `inherit`
+     * for the keywords that render the parent colour; otherwise an empty
+     * string, which matches nothing.
+     *
+     * @param array<string,mixed> $usage
+     */
+    private static function linkColor(string $value, array $usage): string
+    {
+        $value = strtolower(trim(self::resolve($value, is_array($usage['root_design_tokens'] ?? null) ? $usage['root_design_tokens'] : array())));
+        if (in_array($value, array('inherit', 'currentcolor'), true)) return 'inherit';
+        return CssColor::opaque($value) ? (string) CssColor::hex($value) : '';
     }
 
     /**

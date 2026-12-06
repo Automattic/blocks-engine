@@ -104,4 +104,77 @@ if (isset($theme['styles']['elements']['link']['color'])) throw new RuntimeExcep
 $theme = $projected(':where(:root:not(.be-rs-0a1b2c3d)) a,:where(:root.be-rs-0a1b2c3d) a{color:#772f3b}');
 if (!isset($theme['styles']['elements']['link']['color']['text'])) throw new RuntimeException('Complementary route-set gates reach every route');
 
+// Most documents share one stylesheet with a bare link colour; standalone
+// pages load only their own <style> with another one. The majority colour is
+// the link element default, and each standalone page keeps its own: Global
+// Styles prints `elements.link` as `a:where(:not(.wp-element-button))`
+// (0,0,1), so the page's own link colour is raised to (0,0,2), still below
+// the page's class rule on a link (`.button{color:white}`, 0,1,0). The
+// majority and the raised documents are judged as for the body
+// (DesignSystem::dominantRoot()).
+$standaloneSite = static function (string $standaloneCss) use ($palette): array {
+    $shared = static fn(string $title): string => '<!doctype html><html><head><title>' . $title . '</title><link rel="stylesheet" href="/style.css"></head><body><main><h1>' . $title . '</h1><p>Text <a href="/x">link</a></p></main></body></html>';
+    $standalone = static fn(string $title, string $css): string => '<!doctype html><html><head><title>' . $title . '</title><style>' . $css . '</style></head><body><main><h1>' . $title . '</h1><p>Read <a href="/y">more</a></p><p><a class="button" href="/doc.pdf">Download</a></p></main></body></html>';
+    $plan = (new ArtifactCompiler())->compile(array(
+        'entrypoint' => 'index.html',
+        'files' => array(
+            'style.css' => 'body{margin:0;background:#faf8f2;color:#192b2b}a{color:#772f3b;text-underline-offset:4px}@media print{a{color:black}}',
+            'index.html' => $shared('Home'),
+            'about/index.html' => $shared('About'),
+            'contact/index.html' => $shared('Contact'),
+            'notes/index.html' => $shared('Notes'),
+            // Its missing parents become generated route pages, which have
+            // no source rendering to preserve and do not veto the default.
+            'library/guides/intro/index.html' => $shared('Intro'),
+            'agents/index.html' => $standalone('Agents', $standaloneCss),
+            'saisies/index.html' => $standalone('Saisies', 'body{margin:0;background:#f6f4ee;color:#202a36}a{color:#136893}.button{display:inline-block;background:#16344d;color:white;padding:12px 23px}'),
+        ),
+    ))->sourceReports['wordpress_site_plan'];
+    $theme = array();
+    $sheets = array();
+    foreach ($plan['writes'] as $write) if ('theme.json' === $write['target_path']) $theme = json_decode($write['payload']['data'], true);
+    foreach ($plan['assets'] ?? array() as $asset) {
+        if ('css' !== ($asset['kind'] ?? null) || 'editor' === ($asset['stylesheet_target'] ?? 'both') || !is_string($asset['content'] ?? null)) continue;
+        foreach ($asset['scopes'] ?? array() as $scope) $sheets[is_string($scope['source_path'] ?? null) ? $scope['source_path'] : '*'][] = $asset['content'];
+    }
+    // Screen colour declarations on link arms, per document stylesheet.
+    $links = array();
+    foreach ($sheets as $source => $contents) foreach ($contents as $css) {
+        (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $selector, string $body, array $ancestors) use (&$links, $source): void {
+            if (array() !== $ancestors) return;
+            foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array() as $arm) {
+                $arm = trim((string) preg_replace('/^:where\(:root[^\s]*\)\s+/', '', trim($arm)));
+                if (1 !== preg_match('/^a(?::not\([^()]*(?:\([^()]*\))?[^()]*\))*$|^\.button$/', $arm)) continue;
+                foreach (CssRuleAnalyzer::declarationList($body) as $declaration) if ('color' === $declaration['name']) $links[$source][] = array($arm, strtolower($declaration['value']));
+            }
+        });
+    }
+    $link = $theme['styles']['elements']['link']['color']['text'] ?? null;
+    if (is_string($link) && 1 === preg_match('/^var:preset\|color\|([a-z0-9-]+)$/', $link, $slug)) $link = $palette($theme)[$slug[1]] ?? $link;
+    return array(is_string($link) ? strtolower($link) : null, $links);
+};
+$standaloneLink = static function (array $links, string $source, string $hex): ?string {
+    foreach ($links[$source] ?? array() as [$arm, $value]) if (str_starts_with($arm, 'a') && str_contains($value, $hex)) return $arm;
+    return null;
+};
+[$link, $links] = $standaloneSite('body{margin:0;background:#f7f5ef;color:#142c3b}a{color:#174c65}.button{display:inline-block;background:#173b4b;color:white;padding:12px 20px}');
+if ('#772f3b' !== $link) throw new RuntimeException('standalone: the majority bare link colour must be the link element default, got ' . json_encode($link));
+foreach (array('index.html', 'about/index.html') as $source) {
+    foreach ($links[$source] ?? array() as [$arm, $value]) if (str_contains($value, '772f3b')) throw new RuntimeException("standalone: $source must yield the majority link colour to Global Styles, kept $arm{color:$value}");
+}
+foreach (array('agents/index.html' => '174c65', 'saisies/index.html' => '136893') as $source => $hex) {
+    $arm = $standaloneLink($links, $source, $hex);
+    // (0,0,2): one type shim on the bare link arm, no class weight.
+    if (null === $arm || 1 !== preg_match('/^a:not\(be-t-0\)$/', $arm)) throw new RuntimeException("standalone: $source must keep its own link colour raised above the link element rule, got " . json_encode($links[$source] ?? null));
+    $button = array_values(array_filter($links[$source], static fn(array $entry): bool => '.button' === $entry[0]));
+    if (array() === $button || !str_contains($button[0][1], 'white')) throw new RuntimeException("standalone: $source keeps its class link colour above the raised copy");
+}
+
+// A standalone page whose own `p a{color}` (0,0,2) beats its bare link
+// colour today would lose to the raised copy: the link colour stays
+// source-owned on every document.
+[$link, $links] = $standaloneSite('body{margin:0;background:#f7f5ef;color:#142c3b}p a{color:#0a5c36}a{color:#174c65}.button{color:white}');
+if (null !== $link) throw new RuntimeException('standalone outranked: a link colour the raised copy would newly outrank keeps the link element unprojected, got ' . json_encode($link));
+if (null === $standaloneLink($links, 'index.html', '772f3b') && null === $standaloneLink($links, '*', '772f3b')) throw new RuntimeException('standalone outranked: the shared link colour stays source-owned');
+
 fwrite(STDOUT, "Link element color passed\n");
