@@ -70,7 +70,11 @@ currency is inferred from price symbols. Malformed values are dropped with a
 `product_currency_invalid` warning diagnostic, leaving the rest of the row intact.
 
 Caller catalogs declared as `entity_collection:products` with schema
-`generic/products/v1` merge with detected products by `slug`. Caller rows own
+`generic/products/v1` merge with detected products that share their source
+route (`source_route` or `url` path, case-insensitive, ignoring a trailing `/`
+or `/index.html`), falling back to `slug`; the detected row keeps its slug.
+Detected rows sharing one source route collapse into one product, keeping the
+slug not named from the route's last segment. Caller rows own
 `name`, `regular_price`, `sale_price`, `currency`, `description`, `sku`, `image`, `images`, `tags`,
 `variants`, `stock_status`, `category`, `categories`, `category_paths`, and `brands` when supplied; detection retains
 bindings, compiled detail-page `source_path`/`url`, `whole_page_candidate`,
