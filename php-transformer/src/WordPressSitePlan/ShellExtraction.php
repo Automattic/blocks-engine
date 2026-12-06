@@ -191,7 +191,7 @@ final class ShellExtraction
         $this->bindings->resolveManifestEntities($declarations, $records);
         // Every footer tail of every source compares its markers against the
         // same stylesheets: index their marker arms once, not per comparison.
-        $markerArms = array('assets' => array(), 'parsed' => array());
+        $markerArms = array('assets' => array());
         $footers = array_filter($parts, static fn (array $part): bool => 'footer' === ($part['area'] ?? null) && 'shared_shell' === ($part['placement']['kind'] ?? null));
         $done = 0;
         $total = count($footers);
