@@ -52,10 +52,10 @@ final class CommerceStructureRecognizer
      * Retain full-page schema evidence when conversion parses only the body,
      * and the caller's declared product catalog for the document's cards.
      */
-    public static function registerSourceDocument(DOMDocument $document, string $sourceHtml, ?CatalogProductEvidence $catalog = null): void
+    public static function registerSourceDocument(DOMDocument $document, bool $hasSingleProduct, ?CatalogProductEvidence $catalog = null): void
     {
         self::$singleProductDocuments ??= new WeakMap();
-        self::$singleProductDocuments[$document] = SchemaProductEvidence::hasSingleProduct($sourceHtml);
+        self::$singleProductDocuments[$document] = $hasSingleProduct;
         self::$catalogDocuments ??= new WeakMap();
         if (null !== $catalog) {
             self::$catalogDocuments[$document] = $catalog;

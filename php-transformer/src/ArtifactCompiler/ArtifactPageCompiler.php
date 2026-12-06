@@ -186,6 +186,7 @@ final class ArtifactPageCompiler
             // Product evidence for card recognition: the caller's declared catalog.
             'catalog_products'          => CatalogProductEvidence::optionFromRuntimeDeclarations($runtimeDeclarations),
             'declarative_state_html'    => $html,
+            'structured_data'           => $this->documentStructuredData($sourcePath, $files),
             'static_css'                => trim(implode("\n", array_column($stylesheetPayloads, 'content'))),
             'stylesheet_payloads'       => $stylesheetPayloads,
             // Rule analysis reads each occurrence with its imports expanded in
@@ -308,6 +309,15 @@ final class ArtifactPageCompiler
     /**
      * @param array<int, array<string, mixed>> $files
      */
+    /** @return array<int,mixed> JSON-LD records an inert script policy moved into document metadata. */
+    private function documentStructuredData(string $sourcePath, array $files): array
+    {
+        foreach ($files as $file) {
+            if ($sourcePath === ($file['path'] ?? null) && is_array($file['metadata']['structured_data'] ?? null)) return $file['metadata']['structured_data'];
+        }
+        return array();
+    }
+
     private function safeHtmlDocumentHtml(string $html, string $entryPath, array $files): string
     {
         $html = $this->withoutMaterializedScriptTags($html, $entryPath, $files);

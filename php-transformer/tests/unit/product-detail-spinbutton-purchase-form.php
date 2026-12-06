@@ -41,13 +41,53 @@ $pageCandidates = static function (array $result, string $path): array {
     return array();
 };
 
-$result = $compile($schema);
-$detailRows = array_values(array_filter($entities($result, 'products'), static fn (array $row): bool => $detailPath === ($row['source_path'] ?? null)));
-$assert(1 === count($detailRows), 'The declared product owns the detail page.');
-$roles = array_map(static fn (array $binding): ?string => $binding['source_path'] === $detailPath ? ($binding['role'] ?? null) : null, $detailRows[0]['bindings'] ?? array());
-$assert(in_array('commerce_add_to_cart_form', $roles, true), 'The spinbutton purchase form binds to the product as its add-to-cart form.');
-$assert('blocks-engine/whole-page-candidate/v1' === ($detailRows[0]['whole_page_candidate'] ?? null), 'The product claims its detail page.');
-$assert(1 === count($pageCandidates($result, $detailPath)), 'The detail page has exactly one whole-page candidate.');
+// The declaring page owns one product however its declaration reaches the
+// compiler: one JSON-LD block, the same product declared twice with `@id`s
+// that differ only by query, or (SSI's staged path) JSON-LD that the inert
+// script policy moved into `metadata.structured_data`, alongside a listing card
+// and a caller catalog row naming the same route.
+$route = '/product/draw-from-concealment/14';
+$staged = static function (array $artifact): array {
+    $compiler = new ArtifactCompiler();
+    $shared = $compiler->prepareShared($artifact);
+    $plans = array();
+    foreach ($artifact['files'] as $file) {
+        $plans[] = $compiler->compilePreparedPages($shared, array($compiler->preparePage($artifact, $shared, $file['path'])))[$file['path']];
+    }
+    return $compiler->compose($shared, $plans)->toArray();
+};
+$ssiArtifact = static function () use ($index, $schema, $detail, $detailPath, $route): array {
+    $structured = array(array('type' => 'application/ld+json', 'data' => json_decode((string) preg_replace('~</?script[^>]*>~', '', $schema), true)));
+    return array(
+        'entrypoint' => 'index.html',
+        'files'      => array(
+            array('path' => 'index.html', 'mime_type' => 'text/html', 'content' => $index, 'metadata' => array('route_path' => '/')),
+            array('path' => $detailPath, 'mime_type' => 'text/html', 'content' => $detail(''), 'metadata' => array('route_path' => $route, 'structured_data' => $structured)),
+        ),
+        'metadata'   => array('runtime_declarations' => array(array(
+            'kind'        => 'entity_collection',
+            'type'        => 'products',
+            'source_path' => 'content-index.json',
+            'payload'     => array('schema' => 'generic/products/v1', 'entities' => array(array('slug' => '14', 'name' => 'Draw From Concealment', 'regular_price' => '200.00', 'source_route' => $route))),
+        ))),
+    );
+};
+$duplicate = $schema . str_replace('/14#product', '/14?cs=true&cst=custom#product', $schema);
+$cases = array(
+    'single declaration'          => $compile($schema),
+    'duplicate declarations'      => $compile($duplicate),
+    'staged SSI with catalog row' => $staged($ssiArtifact()),
+);
+foreach ($cases as $name => $result) {
+    $products = $entities($result, 'products');
+    $owners = array_values(array_filter($products, static fn (array $row): bool => $detailPath === ($row['source_path'] ?? null)));
+    $routed = array_filter($products, static fn (array $row): bool => $route === ($row['source_route'] ?? null) || $detailPath === ($row['source_path'] ?? null));
+    $assert(1 === count($owners) && 1 === count($routed), "$name: exactly one product owns the detail page.");
+    $roles = array_map(static fn (array $binding): ?string => $binding['source_path'] === $detailPath ? ($binding['role'] ?? null) : null, $owners[0]['bindings'] ?? array());
+    $assert(in_array('commerce_add_to_cart_form', $roles, true), "$name: the spinbutton purchase form binds to the product as its add-to-cart form.");
+    $assert('blocks-engine/whole-page-candidate/v1' === ($owners[0]['whole_page_candidate'] ?? null), "$name: the product claims its detail page.");
+    $assert(1 === count($pageCandidates($result, $detailPath)), "$name: the detail page has exactly one whole-page candidate.");
+}
 
 // Without the page's Product declaration the same form sells nothing.
 $plain = $compile('');
