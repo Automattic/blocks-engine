@@ -126,9 +126,10 @@ final class ShellCandidateDiscovery
      * context. Missing evidence keeps the class significant. The emitted copy
      * keeps its original class, so support-CSS projection still sees its rules.
      *
-     * @param array{assets: array<int|string, array{arms: list<array{0: list<string>, 1: string, 2: string}>, classes: array<string, list<int>>}>, parsed: array<string, array<string, mixed>>} $markerArms
-     *        Marker arms of each stylesheet and parsed arms, shared by every
-     *        comparison of one footer pass.
+     * @param array{assets: array<int|string, array{arms: list<array{0: list<string>, 1: string, 2: string}>, classes: array<string, list<int>>}>} $markerArms
+     *        Marker arms of each stylesheet, shared by every comparison of one
+     *        footer pass. Parsed arms come from the matcher's bounded cache:
+     *        a pass-long copy of every parsed arm grew with the arms.
      */
     public static function engineMarkerChromeIdentity(string $markup, string $source, array $assets, array &$markerArms, string $documentMarkup): string
     {
@@ -156,7 +157,7 @@ final class ShellCandidateDiscovery
                 foreach ($index['classes'][$class] ?? array() as $armIndex) {
                     [$ancestors, $arm, $body] = $index['arms'][$armIndex];
                     if (!isset($applies[$arm])) {
-                        $parsed = $markerArms['parsed'][$arm] ??= CssSelectorMatcher::parse($arm);
+                        $parsed = CssSelectorMatcher::parse($arm);
                         $applies[$arm] = !$parsed['supported'] || null !== $parsed['pseudo_state_suffix_span'];
                         foreach ($elements ?: array() as $element) {
                             if ($applies[$arm]) break;

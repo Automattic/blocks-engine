@@ -29,8 +29,18 @@ final class CssRuleTreeCache
      * at every pass; keeping all of them held each copy's text and offsets
      * until the step ended, so memory grew with routes times sheet size.
      * Trees are pure functions of their text, so an evicted one is reparsed.
+     * One tree up to this size is still cached on its own.
      */
     public const MAX_TREE_BYTES = 33554432;
+
+    /**
+     * Source bytes all of one cache's unretained trees share. A tree's
+     * offsets take about three times its text in heap, and a device-selected
+     * capture parses thousands of small route sheets during one compose
+     * step: a 32 MiB budget let those trees hold about 100 MB of a 512 MB
+     * import (#8039). Past this, the oldest trees go first.
+     */
+    public const TREE_BUDGET_BYTES = 8388608;
 
     /** @var array<string, CssRuleTree> */
     private array $trees = array();
@@ -109,7 +119,7 @@ final class CssRuleTreeCache
         // Evict the oldest unretained trees, so the budget bounds this cache
         // whatever the number of distinct stylesheets a step reads.
         foreach ($this->trees as $source => $_) {
-            if ($this->treeBytes + $bytes <= self::MAX_TREE_BYTES) break;
+            if ($this->treeBytes + $bytes <= self::TREE_BUDGET_BYTES) break;
             if (isset($this->retained[$source])) continue;
             $this->treeBytes -= strlen((string) $source);
             unset($this->trees[$source], $this->counts[$source]);

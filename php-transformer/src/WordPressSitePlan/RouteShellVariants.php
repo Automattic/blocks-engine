@@ -950,15 +950,26 @@ final class RouteShellVariants
     public static function withWordmarkRouteState(array $pages, array $assets): array
     {
         $properties = array('color', 'text-decoration', 'text-decoration-line', 'font-size', 'font-family', 'font-style', 'font-weight', 'letter-spacing', 'line-height', 'text-transform');
+        // Only rules a wordmark element could be a candidate for are kept.
+        // Every route's sheet of a device-selected capture carries thousands
+        // of gated arms, and keeping each one's parsed selector held over
+        // 100 MB while the shells were extracted (#8039). The limits still
+        // count every rule with a declaration, retained or not.
+        $subjectKeys = self::wordmarkSubjectKeys($pages);
+        $offered = 0;
+        $retain = static function (array $parsed) use ($subjectKeys, &$offered): bool {
+            ++$offered;
+            return self::wordmarkSubjectCandidate($parsed, $subjectKeys);
+        };
         // A truncated analysis leaves the pages as they are, so neither stops
         // short of the rule limit nor walks the stylesheets past it: every
-        // scanned selector is retained, so scanning one more than the limit
-        // is exactly when the rule limit would truncate.
+        // scanned selector is offered to the filter, so offering one more than
+        // the limit is exactly when keeping every rule would have truncated.
         $analysis = (new \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer())->analyze(
             array_values(array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))),
-            '', array('*'), 4000000, 50000, 100000, 16, null, 50000
+            '', array('*'), 4000000, 50000, 100000, 16, $retain, 50000
         );
-        if ($analysis['truncated']) return $pages;
+        if ($analysis['truncated'] || $offered > 50000) return $pages;
         $entry = null;
         $entryTitle = '';
         foreach ($pages as $page) {
@@ -968,11 +979,12 @@ final class RouteShellVariants
         }
         if (null === $entry) return $pages;
         $subjectIndex = \Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::build($analysis['rules']);
+        $offered = 0;
         $visibility = (new \Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer())->analyze(
             array_values(array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))),
-            '', array('display'), 4000000, 50000, 100000, 16, null, 50000
+            '', array('display'), 4000000, 50000, 100000, 16, $retain, 50000
         );
-        if ($visibility['truncated']) return $pages;
+        if ($visibility['truncated'] || $offered > 50000) return $pages;
         $visibilityIndex = \Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::build($visibility['rules']);
         $fragments = array();
         $evidence = array(); $applicable = 0;
@@ -1324,6 +1336,61 @@ final class RouteShellVariants
                 if (preg_match('/^margin(?:-(?:top|right|bottom|left))?$/', $name) && preg_match('/^0(?:px)?$/', $value)) continue;
                 return true;
             }
+        }
+        return false;
+    }
+
+    /**
+     * Ids and classes of every element in a fragment withWordmarkRouteState()
+     * reads: header candidates' group, heading and paragraph blocks, parsed as
+     * that pass parses them. Editor anchor classes stand for their ids too, as
+     * CssSubjectIndex::entries() reads them.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @return array{ids:array<string,true>,classes:array<string,true>}
+     */
+    public static function wordmarkSubjectKeys(array $pages): array
+    {
+        $keys = array('ids' => array(), 'classes' => array());
+        $seen = array();
+        foreach ($pages as $page) {
+            if (!empty($page['synthetic'])) continue;
+            foreach ($page['shell_candidates'] ?? array() as $candidate) {
+                if ('header' !== $candidate['area'] || !empty($candidate['device_document_bundle'])) continue;
+                $markup = $candidate['rest_markup'] ?? $candidate['markup'];
+                foreach (ShellCandidateDiscovery::blockNodes(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup)) as $node) {
+                    if (!in_array($node['name'], array('group', 'heading', 'paragraph'), true)) continue;
+                    $fragment = substr($markup, $node['offset'], $node['end'] - $node['offset']);
+                    if (isset($seen[$fragment])) continue;
+                    $seen[$fragment] = true;
+                    $body = HtmlSerialization::parseDocument('<body>' . $fragment . '</body>')->getElementsByTagName('body')->item(0);
+                    if (null === $body) continue;
+                    foreach ($body->getElementsByTagName('*') as $element) {
+                        if ($element->hasAttribute('id')) $keys['ids'][$element->getAttribute('id')] = true;
+                        foreach (preg_split('/[\x09\x0A\x0C\x0D\x20]+/', trim($element->getAttribute('class'))) ?: array() as $class) {
+                            $keys['classes'][$class] = true;
+                            $anchoredId = EngineMarker::editorAnchorId($class);
+                            if (null !== $anchoredId) $keys['ids'][$anchoredId] = true;
+                        }
+                    }
+                }
+            }
+        }
+        return $keys;
+    }
+
+    /**
+     * Whether CssSubjectIndex::entries() can return a rule with this selector
+     * for an element carrying only these ids and classes. Tag, attribute and
+     * universal subjects always can.
+     *
+     * @param array<string,mixed> $parsed
+     * @param array{ids:array<string,true>,classes:array<string,true>} $keys
+     */
+    public static function wordmarkSubjectCandidate(array $parsed, array $keys): bool
+    {
+        foreach (\Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::buckets($parsed) as [$bucket, $key]) {
+            if (('ids' !== $bucket && 'classes' !== $bucket) || isset($keys[$bucket][$key])) return true;
         }
         return false;
     }
