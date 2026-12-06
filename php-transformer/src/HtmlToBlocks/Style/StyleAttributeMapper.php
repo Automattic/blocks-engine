@@ -166,6 +166,10 @@ final class StyleAttributeMapper
             $classes[]      = 'has-background';
             $declarations[] = 'background:' . $gradient;
         }
+        // Core's save() marks a link colour; elements support paints it at render.
+        if ( $forSave && '' !== trim((string) ($style['elements']['link']['color']['text'] ?? '')) ) {
+            $classes[] = 'has-link-color';
+        }
 
         $border = ArrayField::array($style, 'border');
         if ( '' !== trim((string) ($border['color'] ?? '')) ) {

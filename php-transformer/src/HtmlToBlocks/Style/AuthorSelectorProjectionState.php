@@ -69,6 +69,9 @@ final class AuthorSelectorProjectionState
     /** @var array<string, true> Source paths whose stylesheet background a core/cover consumed. */
     private array $consumedCoverBackgroundPaths = array();
 
+    /** @var array<string, string> Source link paths whose colour, keyed to the declared value, a container block owns. */
+    private array $containerOwnedLinkColors = array();
+
     /** @var array<string, true> */
     private array $buttonLabelPaths = array();
 
@@ -497,6 +500,20 @@ final class AuthorSelectorProjectionState
     public function consumedCoverBackground(string $path): bool
     {
         return isset($this->consumedCoverBackgroundPaths[$path]);
+    }
+
+    /** A container block's link colour control owns the declared colour of the link at `$path`. */
+    public function recordContainerOwnedLinkColor(string $path, string $value): void
+    {
+        if ( '' !== $path ) {
+            $this->containerOwnedLinkColors[$path] = $value;
+        }
+    }
+
+    /** The declared colour a container block owns for the link at `$path`; '' when none. */
+    public function containerOwnedLinkColor(string $path): string
+    {
+        return $this->containerOwnedLinkColors[$path] ?? '';
     }
 
     public function markSocialAnchor(DOMElement $anchor): string
