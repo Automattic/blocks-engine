@@ -380,6 +380,9 @@ final class DesignSystem
                 break;
             }
         }
+        // The theme.json projection states the shared bare link colour from
+        // the author rules; the root only says whose own colour is raised.
+        unset($root['link_color']);
         if (array() === ($root['raised'] ?? null)) unset($root['raised']);
         $nearShades = array();
         $colors = self::palette($prominence, $textByColor, $backgroundByColor, $ctaByColor, $textOnBackground, $root, $sourceRoles, $nearShades);
@@ -1978,7 +1981,8 @@ final class DesignSystem
      * rendering their own design; `raised` lists them per value. A document
      * rendering the user-agent or an inherited value would be repainted, so
      * it keeps the value out of Global Styles. The background also needs an
-     * authored canvas on every document rendering the default.
+     * authored canvas on every document rendering the default. The bare
+     * link colour (`link_color`) follows the same rule for `elements.link`.
      *
      * @param array<string,array<string,mixed>> $usageBySource
      * @param array<string,list<array{key:string,value:string,loaders:list<string>}>> $rootOwnership
@@ -1986,14 +1990,18 @@ final class DesignSystem
      */
     private static function dominantRoot(array $usageBySource, array $rootOwnership): array
     {
-        $families = array('background' => 'background', 'color' => 'color', 'font_family' => 'font-family', 'font_size' => 'font-size', 'line_height' => 'line-height');
+        $families = array('background' => 'background', 'color' => 'color', 'font_family' => 'font-family', 'font_size' => 'font-size', 'line_height' => 'line-height', 'link_color' => 'link-color');
         $documents = array();
         $conditional = array();
+        $linkColors = RootStyleOwnership::linkColors($rootOwnership);
         foreach ($usageBySource as $source => $usage) {
             $root = ArrayField::array($usage, 'root');
             // The body's cascaded size is not the html rem base or a text
             // run's class-owned size. Only shared root values can be defaults.
             $root['font_size'] = ($root['font_size_px'] ?? 0) > 0 ? CssLength::format((float) $root['font_size_px']) : '';
+            // The colour a bare `a` rule gives every unclassed link; the
+            // theme.json projection states the shared one as `elements.link`.
+            $root['link_color'] = $linkColors[(string) $source] ?? '';
             $documents[(string) $source] = $root;
             foreach ($root['conditional'] ?? array() as $family) $conditional[(string) $family] = true;
         }
