@@ -50,7 +50,7 @@ $cases = array(
         (new AuthorLayoutBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-button' => array(
-        '4fb8068a076627d663e94557b2efd561e9394e6130a696c4649ad7428008b45a',
+        '0696d1c8e599e87594332d4d1007afa2cb2374e30366d5896014de304141768f',
         (new AuthoredButtonBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-carousel' => array(

@@ -764,12 +764,15 @@ final class AuthoredFormControlBlockConverter
             ksort($safeAttributes);
             $ariaLabel = '' !== $semantics['ariaLabel'] ? $semantics['ariaLabel'] : $ariaLabel;
         }
+        $href = $safeAttributes['href'] ?? '';
+        unset($safeAttributes['href']);
         $sourceAttributes = array();
         foreach ($safeAttributes as $name => $value) {
             $sourceAttributes[] = array('name' => $name, 'value' => $value);
         }
         return array_filter(array(
             'tagName' => AuthoredButtonBlockGenerator::isRoleButton($button) ? strtolower($button->tagName) : '',
+            'href' => $href,
             'type' => $type,
             'id' => SourceDom::attr($button, 'id'),
             'name' => SourceDom::attr($button, 'name'),
