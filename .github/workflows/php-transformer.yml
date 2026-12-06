@@ -243,6 +243,13 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/standalone-break-runs-browser.mjs
 
+      - name: Verify a core copy button copies its payload
+        working-directory: php-transformer
+        run: |
+          export COPY_BUTTON_CORE_ARTIFACT_DIR="$RUNNER_TEMP"
+          php tests/unit/copy-button-core.php
+          PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/copy-button-core-browser.mjs
+
       - name: Verify unreferenced SVG definition carrier footprints
         working-directory: php-transformer
         run: php tests/unit/unreferenced-definitions-svg-footprint.php

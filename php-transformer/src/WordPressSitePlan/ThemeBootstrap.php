@@ -787,6 +787,10 @@ PHP;
             $lines[] = CapturedDialogRuntime::bootstrap();
         }
         self::serve($lines, $served, $units, 'dialogs');
+        if (self::markupContains($documents, RenderMetadataVocabulary::COPY_TO_CLIPBOARD)) {
+            $lines[] = CopyToClipboardRuntime::bootstrap();
+        }
+        self::serve($lines, $served, $units, 'copy_to_clipboard');
         if (self::markupContains($documents, CaptureEvidence::RESPONSIVE_FRAGMENT)) {
             $fragmentScript = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\ResponsiveFragmentRuntime::script();
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_script( 'blocks-engine-responsive-fragments', false, array(), null, true ); wp_enqueue_script( 'blocks-engine-responsive-fragments' ); wp_add_inline_script( 'blocks-engine-responsive-fragments', " . var_export($fragmentScript, true) . " ); } );";

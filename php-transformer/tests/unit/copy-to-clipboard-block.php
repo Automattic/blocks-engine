@@ -6,6 +6,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\CompanionPluginPayload;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\CopyToClipboardBlockGenerator;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 
 $assert = static function (bool $condition, string $message): void {
@@ -22,6 +23,17 @@ $findCopy = static function (array $blocks) use (&$findCopy): ?array {
         }
         if ( is_string($block['blockName'] ?? null) && str_ends_with((string) $block['blockName'], '/copy-to-clipboard') ) {
             return $block;
+        }
+        // A text-label control is a core/button whose metadata holds the
+        // payload (copy-button-core.php); read it through the same fields.
+        $core = $block['attrs']['metadata'][RenderMetadataVocabulary::COPY_TO_CLIPBOARD] ?? null;
+        if ( 'core/button' === ($block['blockName'] ?? null) && is_array($core) ) {
+            return array( 'blockName' => 'core/button', 'attrs' => array_filter(array(
+                'copyText' => $core['text'],
+                'label' => trim(strip_tags((string) ($block['attrs']['text'] ?? $block['innerHTML'] ?? ''))),
+                'ariaLabel' => (string) ($block['attrs']['ariaLabel'] ?? ''),
+                'copiedAnnouncement' => $core['announcement'],
+            ), static fn (string $value): bool => '' !== $value) );
         }
         $nested = $findCopy(is_array($block['innerBlocks'] ?? null) ? $block['innerBlocks'] : array());
         if ( null !== $nested ) {
@@ -67,12 +79,21 @@ $contract = ( new HtmlTransformer() )->transform(
     '<main><button type="button" data-clipboard-text="Hello from data">Copy</button></main>'
 )->toArray();
 $contractBlock = $findCopy($contract['blocks'] ?? array());
-$assert(null !== $contractBlock, 'data-clipboard-text uses the copy-to-clipboard companion');
-$assert('custom/copy-to-clipboard' === ($contractBlock['blockName'] ?? null), 'the default generated namespace is used');
-$assert('Hello from data' === ($contractBlock['attrs']['copyText'] ?? null) && 'Copy' === ($contractBlock['attrs']['label'] ?? null), 'the copied payload and visible label stay editable attributes');
-$contractMarkup = (string) ($contract['serialized_blocks'] ?? '');
-$assert(str_contains($contractMarkup, '<button type="button"') && str_contains($contractMarkup, 'data-blocks-engine-copy="true"') && str_contains($contractMarkup, 'aria-live="polite"'), 'saved markup keeps a real button, the copy contract, and a live region');
-$assert('pass' === ($contract['source_reports']['wp_block_validity']['status'] ?? null), 'copy-to-clipboard serialization is editor-valid');
+$assert(null !== $contractBlock, 'data-clipboard-text is copy evidence');
+$assert('core/button' === ($contractBlock['blockName'] ?? null), 'a text-label copy control stays an editable core/button');
+$assert('Hello from data' === ($contractBlock['attrs']['copyText'] ?? null) && 'Copy' === ($contractBlock['attrs']['label'] ?? null) && 'Copied' === ($contractBlock['attrs']['copiedAnnouncement'] ?? null), 'the copied payload, visible label and feedback stay with the block');
+$assert('pass' === ($contract['source_reports']['wp_block_validity']['status'] ?? null), 'the core copy button is editor-valid');
+
+// Content core/button cannot hold (here, an icon-only control) keeps the companion.
+$companion = ( new HtmlTransformer() )->transform(
+    '<main><button type="button" data-clipboard-text="Hello from data" aria-label="Copy"><img src="copy.svg" alt="" width="12" height="12"></button></main>'
+)->toArray();
+$companionBlock = $findCopy($companion['blocks'] ?? array());
+$assert('custom/copy-to-clipboard' === ($companionBlock['blockName'] ?? null), 'the default generated namespace is used');
+$assert('Hello from data' === ($companionBlock['attrs']['copyText'] ?? null), 'the companion copied payload stays an editable attribute');
+$companionMarkup = (string) ($companion['serialized_blocks'] ?? '');
+$assert(str_contains($companionMarkup, '<button type="button"') && str_contains($companionMarkup, 'data-blocks-engine-copy="true"') && str_contains($companionMarkup, 'aria-live="polite"'), 'saved markup keeps a real button, the copy contract, and a live region');
+$assert('pass' === ($companion['source_reports']['wp_block_validity']['status'] ?? null), 'copy-to-clipboard serialization is editor-valid');
 
 $target = ( new HtmlTransformer() )->transform(
     '<main><p id="payload">Targeted source text</p><button type="button" data-clipboard-target="#payload">Copy</button></main>'
@@ -259,7 +280,7 @@ foreach ( array(
     $assert(! str_contains($generator->markup(array( 'iconHtml' => $icon )), '<svg'), 'saved markup drops non-passive SVG icons');
 }
 
-$definition = $contract['source_reports']['generated_blocks'][0] ?? array();
+$definition = $companion['source_reports']['generated_blocks'][0] ?? array();
 $view = (string) ($definition['view_js'] ?? '');
 $editor = (string) ($definition['assets']['index.js'] ?? '');
 $assert('custom/copy-to-clipboard' === ($definition['block_json']['name'] ?? null) && str_contains($editor, "registerBlockType( 'custom/copy-to-clipboard'") && 'file:./view.js' === ($definition['block_json']['viewScript'] ?? null) && isset($definition['assets']['style.css']), 'the companion declares the generated block name and ships editor, view, and style assets');
@@ -269,7 +290,7 @@ $payload = ( new CompanionPluginPayload() )->fromBlockTypes(array(), array(), ar
 $assert('copy-to-clipboard' === ($payload['blocks'][0]['name'] ?? null) && str_contains((string) ($payload['blocks'][0]['view_js'] ?? $payload['blocks'][0]['assets']['view.js'] ?? ''), 'clipboard.writeText'), 'the companion plugin payload preserves the view script');
 
 $consumer = ( new HtmlTransformer() )->transform(
-    '<article><p>Namespaced payload.</p><button type="button" data-copy-text="Namespaced payload.">Copy</button></article>',
+    '<article><p>Namespaced payload.</p><button type="button" data-copy-text="Namespaced payload." aria-label="Copy"><img src="copy.svg" alt=""></button></article>',
     array( 'generated_block_namespace' => 'acme-site' )
 )->toArray();
 $consumerBlock = $findCopy($consumer['blocks'] ?? array());
