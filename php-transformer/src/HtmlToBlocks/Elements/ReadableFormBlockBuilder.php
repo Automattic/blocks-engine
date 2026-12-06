@@ -74,6 +74,9 @@ final class ReadableFormBlockBuilder
     /** @var array<int, list<DOMElement>> Each control's own frames, between its caption level and the control. */
     private array $controlBoxes = array();
 
+    /** @var array<string, array<string, mixed>|null> Flow content lowered ahead of its walk position, keyed by node path. */
+    private array $flowBlocks = array();
+
     /**
      * Whole-form facts for the forms the current build reads, keyed by form.
      * Scoped to one build, which already fixes the form's control inventory,
@@ -177,6 +180,7 @@ final class ReadableFormBlockBuilder
         }
         $this->fieldBoxes = array();
         $this->controlBoxes = array();
+        $this->flowBlocks = array();
         $this->form = $form;
         $this->controlElements = FormWorkflowControlInventory::elements($form, $this->metadataBuilder, $this->session);
         // Each field box asks how many controls an ancestor holds; count them
@@ -385,18 +389,38 @@ final class ReadableFormBlockBuilder
             // Keeping each DOM wrapper as a separate block inflates form entity
             // nesting past the runtime declaration bound without adding editability.
             if ($ownsShell && ! $isFieldset) {
-                while (1 === count($descendants) && 'control' !== $descendants[0]['kind']) {
+                while (true) {
+                    // Graph entries that hold no control and lower to no block
+                    // (an empty live region recorded as a spacer) are not
+                    // part of the chain's structure.
+                    $structural = array_values(array_filter($descendants, fn (array $descendant): bool => 'control' === $descendant['kind']
+                        || $this->holdsControl($descendant['id'], $children)
+                        || ! $this->lowersToNoFlowBlock($descendant['element'], $fallbacks)));
+                    if (1 !== count($structural) || 'control' === $structural[0]['kind']) break;
                     // Hoisting through authored flow content would discard it.
+                    // A sibling that lowers to no block has nothing to discard,
+                    // so it does not end the chain.
                     $hasFlow = false;
+                    $hasEmptySibling = false;
                     foreach ($elements[count($elements) - 1]->childNodes as $child) {
-                        if ($child instanceof DOMElement && ! $child->isSameNode($descendants[0]['element'])) $hasFlow = true;
+                        if (! $child instanceof DOMElement || $child->isSameNode($structural[0]['element'])) continue;
+                        if ($this->lowersToNoFlowBlock($child, $fallbacks)) {
+                            $hasEmptySibling = true;
+                        } else {
+                            $hasFlow = true;
+                        }
                     }
                     if ($hasFlow) break;
-                    $next = $descendants[0];
+                    $next = $structural[0];
                     $nextElement = $next['element'];
                     $nextOwnedLabel = 'label' === strtolower($nextElement->tagName) && '' !== $this->metadataBuilder->labelText($nextElement);
                     $nextIsFrame = null !== $controlBox && $this->isControlBoxFrame($controlBox, $nextElement);
                     if ('fieldset' === strtolower($nextElement->tagName) || $nextOwnedLabel || (! $nextIsFrame && ! $nextElement->hasAttributes() && ! isset($graphNodes[$next['id']]))) break;
+                    // Beside an empty slot (a field's error region), the chain
+                    // continues only into a wrapper laying out several control
+                    // items. A single item's frames start their own shell, so a
+                    // provider replacing that field's box keeps this wrapper.
+                    if ($hasEmptySibling && null === $controlBox && 2 > $this->controlItemCount($next['id'], $children)) break;
                     $elements[] = $nextElement;
                     $descendants = $children[$next['id']] ?? array();
                 }
@@ -586,10 +610,39 @@ final class ReadableFormBlockBuilder
      */
     private function pushFlowContent(array &$blocks, DOMElement $element, array &$fallbacks): void
     {
-        $block = $this->flowTree?->element($element, $fallbacks, false);
+        $path = (string) $element->getNodePath();
+        if ( array_key_exists($path, $this->flowBlocks) ) {
+            $block = $this->flowBlocks[$path];
+            unset($this->flowBlocks[$path]);
+        } else {
+            $block = $this->flowTree?->element($element, $fallbacks, false);
+        }
         if ( null !== $block ) {
             $blocks[] = $block;
         }
+    }
+
+    /**
+     * Whether a wrapper's child outside the layout graph, which the walk
+     * lowers as flow content, lowers to nothing. The lowering is kept, so the
+     * walk reaching the child converts it once.
+     *
+     * @param array<int, array<string, mixed>> $fallbacks
+     */
+    private function lowersToNoFlowBlock(DOMElement $element, array &$fallbacks): bool
+    {
+        if ( 'legend' === strtolower($element->tagName)
+            || isset($this->honeypotCopy[(string) $element->getNodePath()])
+            || '' !== SourceDom::renderedTextContent($element)
+            || array() !== FormControlClassifier::controlElements($element)
+            || ! $this->isFlowContent($element) ) {
+            return false;
+        }
+        $path = (string) $element->getNodePath();
+        if ( ! array_key_exists($path, $this->flowBlocks) ) {
+            $this->flowBlocks[$path] = $this->flowTree?->element($element, $fallbacks, false);
+        }
+        return null === $this->flowBlocks[$path];
     }
 
     /**
@@ -622,6 +675,16 @@ final class ReadableFormBlockBuilder
             }
         }
         return false;
+    }
+
+    /**
+     * Child entries that are, or hold, a control.
+     *
+     * @param array<string, list<array<string, mixed>>> $children
+     */
+    private function controlItemCount(string $id, array $children): int
+    {
+        return count(array_filter($children[$id] ?? array(), fn (array $child): bool => 'control' === $child['kind'] || $this->holdsControl($child['id'], $children)));
     }
 
     /**
