@@ -1175,8 +1175,12 @@ final class CommerceFallbackReporter
         }
         foreach ( $body->getElementsByTagName('form') as $form ) {
             $selector = SourceDom::elementSelector($form);
+            // On the page its Product declaration owns, a form holding the
+            // product's quantity and add-to-cart action is its purchase form
+            // even when that action is a script button with no form `action`.
             if ( isset($reported[$selector]) || SourceDom::hasNonAuthoredAncestor($form)
-                || 'commerce_add_to_cart' !== FormRuntimeRequirementAnalyzer::formIntent($form) ) continue;
+                || ('commerce_add_to_cart' !== FormRuntimeRequirementAnalyzer::formIntent($form)
+                    && ! FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($form)) ) continue;
             $fallbacks[] = FallbackDiagnostic::build(array(
                 'type' => 'html',
                 'reason' => 'commerce_controls_require_runtime',
