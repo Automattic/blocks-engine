@@ -1117,10 +1117,10 @@ final class CommerceFallbackReporter
      *
      * @param array<int, array<string, mixed>> $fallbacks
      */
-    public function appendCommerceControlsFallbacks(DOMElement $body, array &$fallbacks, string $sourceHtml = ''): void
+    public function appendCommerceControlsFallbacks(DOMElement $body, array &$fallbacks, bool $hasSingleProduct = false): void
     {
-        $this->appendPurchaseFormFallbacks($body, $fallbacks, $sourceHtml);
-        $this->appendFormlessPurchaseFallbacks($body, $fallbacks, $sourceHtml);
+        $this->appendPurchaseFormFallbacks($body, $fallbacks, $hasSingleProduct);
+        $this->appendFormlessPurchaseFallbacks($body, $fallbacks, $hasSingleProduct);
         $emitted = 0;
         foreach ( $body->getElementsByTagName('*') as $element ) {
             if ( ! $element instanceof DOMElement ) {
@@ -1164,9 +1164,9 @@ final class CommerceFallbackReporter
      *
      * @param array<int, array<string, mixed>> $fallbacks
      */
-    private function appendPurchaseFormFallbacks(DOMElement $body, array &$fallbacks, string $sourceHtml): void
+    private function appendPurchaseFormFallbacks(DOMElement $body, array &$fallbacks, bool $hasSingleProduct): void
     {
-        if ( ! SchemaProductEvidence::hasSingleProduct($sourceHtml) ) return;
+        if ( ! $hasSingleProduct ) return;
         $reported = array();
         foreach ( $fallbacks as $fallback ) {
             if ( 'commerce_add_to_cart' === ($fallback['form_intent'] ?? '') && ! empty($fallback['binding']) ) {
@@ -1175,8 +1175,12 @@ final class CommerceFallbackReporter
         }
         foreach ( $body->getElementsByTagName('form') as $form ) {
             $selector = SourceDom::elementSelector($form);
+            // On the page its Product declaration owns, a form holding the
+            // product's quantity and add-to-cart action is its purchase form
+            // even when that action is a script button with no form `action`.
             if ( isset($reported[$selector]) || SourceDom::hasNonAuthoredAncestor($form)
-                || 'commerce_add_to_cart' !== FormRuntimeRequirementAnalyzer::formIntent($form) ) continue;
+                || ('commerce_add_to_cart' !== FormRuntimeRequirementAnalyzer::formIntent($form)
+                    && ! FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($form)) ) continue;
             $fallbacks[] = FallbackDiagnostic::build(array(
                 'type' => 'html',
                 'reason' => 'commerce_controls_require_runtime',
@@ -1231,13 +1235,12 @@ final class CommerceFallbackReporter
      *
      * @param array<int, array<string, mixed>> $fallbacks
      */
-    private function appendFormlessPurchaseFallbacks(DOMElement $body, array &$fallbacks, string $sourceHtml): void
+    private function appendFormlessPurchaseFallbacks(DOMElement $body, array &$fallbacks, bool $hasSingleProduct): void
     {
         $regions = array();
         $optionRegions = array();
         $counterpartRegions = array();
         $counterpartQuantityRegions = array();
-        $hasSingleProduct = null;
         foreach ( $body->getElementsByTagName('*') as $element ) {
             if ( SourceDom::hasNonAuthoredAncestor($element) || ListingControlsRecognizer::inSearchContext($element) ) {
                 continue;
@@ -1273,7 +1276,6 @@ final class CommerceFallbackReporter
                 // A price and checkout control alone can describe a paywall or
                 // upsell. Outside a grid, require the compiler's product evidence,
                 // or a capture-declared counterpart of a proven purchase control.
-                $hasSingleProduct ??= SchemaProductEvidence::hasSingleProduct($sourceHtml);
                 if ( null === $this->recognizer->productCardData($element) || ! $hasSingleProduct ) {
                     $token = $this->responsiveCounterpartToken($control);
                     if ( null !== $token ) {
