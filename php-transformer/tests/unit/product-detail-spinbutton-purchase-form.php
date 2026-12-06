@@ -12,8 +12,8 @@ $assert = static function (bool $ok, string $message): void {
     if (!$ok) throw new RuntimeException($message);
 };
 $index = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Acme</title></head><body>
-<header><a href="/">Acme</a></header>
-<main><h1>Featured</h1><div class="grid"><div class="card"><a href="/product/draw-from-concealment/14"><img src="/media/a.png" alt="Draw From Concealment"></a><p><a href="/product/draw-from-concealment/14">Draw From Concealment</a></p><p class="price">$200.00</p></div></div></main>
+<header><a href="/">Acme</a> <a href="/cart/">Cart</a></header>
+<main><h1>Featured</h1><form method="get"><label for="sort">Sort by</label><select id="sort" name="sort_by"><option value="featured">Featured</option><option value="price-ascending">Price: low to high</option></select></form><div class="grid" style="display:grid"><article><a href="/product/draw-from-concealment/14"><img src="/media/a.png" alt="Draw From Concealment"></a><h2><a href="/product/draw-from-concealment/14">Draw From Concealment</a></h2><p>$200.00</p></article><article><a href="/product/nra-basic-pistol/9"><img src="/media/b.png" alt="NRA Basic Pistol"></a><h2><a href="/product/nra-basic-pistol/9">NRA Basic Pistol</a></h2><p>$250.00</p></article></div></main>
 <footer><p>© Acme</p></footer></body></html>';
 $schema = '<script type="application/ld+json">{"@context":"http://schema.org/","@type":"WebPage","mainEntity":{"@type":"Product","@id":"https://acme.example/product/draw-from-concealment/14#product","name":"Draw From Concealment","image":["/media/a.png"],"description":"An advanced course.","offers":{"@type":"Offer","priceCurrency":"USD","price":200,"availability":"http://schema.org/InStock"}}}</script>';
 $detail = static fn (string $head): string => '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Draw From Concealment | Acme</title>
@@ -68,7 +68,7 @@ $ssiArtifact = static function () use ($index, $schema, $detail, $detailPath, $r
             'kind'        => 'entity_collection',
             'type'        => 'products',
             'source_path' => 'content-index.json',
-            'payload'     => array('schema' => 'generic/products/v1', 'entities' => array(array('slug' => '14', 'name' => 'Draw From Concealment', 'regular_price' => '200.00', 'source_route' => $route))),
+            'payload'     => array('schema' => 'generic/products/v1', 'entities' => array(array('slug' => '14', 'name' => 'Draw From Concealment', 'regular_price' => '200.00', 'source_route' => $route), array('slug' => '9', 'name' => 'NRA Basic Pistol', 'regular_price' => '250.00', 'source_route' => '/product/nra-basic-pistol/9'))),
         ))),
     );
 };
@@ -87,6 +87,12 @@ foreach ($cases as $name => $result) {
     $assert(in_array('commerce_add_to_cart_form', $roles, true), "$name: the spinbutton purchase form binds to the product as its add-to-cart form.");
     $assert('blocks-engine/whole-page-candidate/v1' === ($owners[0]['whole_page_candidate'] ?? null), "$name: the product claims its detail page.");
     $assert(1 === count($pageCandidates($result, $detailPath)), "$name: the detail page has exactly one whole-page candidate.");
+    // Every grid card names a product the collection declares, however the
+    // catalog merge renamed it.
+    $slugs = array_column($products, 'slug');
+    foreach ($entities($result, 'product_grids') as $grid) {
+        foreach ($grid['items'] ?? array() as $item) $assert(in_array($item['product'] ?? null, $slugs, true), "$name: grid card names declared product " . json_encode($item['product'] ?? null) . '.');
+    }
 }
 
 // Without the page's Product declaration the same form sells nothing.
