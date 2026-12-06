@@ -16,6 +16,9 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache;
 /** Identifies route-specific shell parts and normalizes route-local presentation for sharing. */
 final class RouteShellVariants
 {
+    /** Page key holding each area's bracketed route-edge shell, by area, until shell extraction ends. */
+    public const ROUTE_EDGE_ROWS = '_route_edge_shells';
+
     public function __construct(
         private readonly RouteLinks $links,
         private readonly ShellCandidateDiscovery $discovery,
@@ -142,6 +145,9 @@ final class RouteShellVariants
                 $excluded = array_filter($diagnostics, static fn(array $d): bool => $area === ($d['area'] ?? null) && (bool) array_filter($d['exclusions'] ?? array(), static fn(array $e): bool => $page['source_path'] === ($e['source_path'] ?? null) && 'non_equivalent' === ($e['reason'] ?? null)));
                 if (array() === $excluded) continue;
                 $rows = $this->discovery->nestedLandmarkCandidates(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($page['canonical_block_markup']), $page['source_path'], $area, $captureEdges);
+                // Without a landmark block, the route's own chrome edge is its
+                // shell, as it is for the routes the shared part came from.
+                $edgeRow = array() === $rows && array() !== ($rows = self::routeEdgeRows($page, $area));
                 $bundle = $this->routeDeviceBundlePart($pages, $index, $area, $rows, $parts, $partLandmark, $runtimeDeclarations, $withoutNestedShell, $stylesheetIds['richtext'] ?? array());
                 if (null !== $bundle) {
                     [$pages, $parts, $diagnostic, $runtimeDeclarations] = $bundle;
@@ -164,7 +170,9 @@ final class RouteShellVariants
                 // route-specific presentation (#6723), not an article header:
                 // it moves to its own variant part rather than staying content.
                 $copy = self::chromeCopy($row['markup']);
-                $pageChrome = !empty($row['document_level']) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? '')) && array() !== array_intersect(self::chromeReferences($row['markup']), self::chromeReferences($partLandmark));
+                // A bracketed route edge is proven chrome by the repeated
+                // blocks around it {@see bracketedEdgeLength()}.
+                $pageChrome = $edgeRow || !empty($row['document_level']) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? '')) && array() !== array_intersect(self::chromeReferences($row['markup']), self::chromeReferences($partLandmark));
                 if (!$anchorVariant && !$pageChrome && (array() === $copy || $copy !== $partCopy)) continue;
                 $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array($row));
                 if ($bindings['blocked']) continue;
@@ -208,6 +216,20 @@ final class RouteShellVariants
             }
         }
         return array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $runtimeDeclarations, 'diagnostics' => $diagnostics);
+    }
+
+    /**
+     * The bracketed route edge recorded for a route {@see bracketedEdgeLength()},
+     * while its range still holds the markup the edge pass recorded.
+     *
+     * @param array<string,mixed> $page
+     * @return list<array<string,mixed>>
+     */
+    private static function routeEdgeRows(array $page, string $area): array
+    {
+        $row = $page[self::ROUTE_EDGE_ROWS][$area] ?? null;
+        if (!is_array($row) || substr((string) $page['canonical_block_markup'], $row['offset'], $row['length']) !== $row['markup']) return array();
+        return array($row);
     }
 
     /**
@@ -502,6 +524,23 @@ final class RouteShellVariants
                 $candidate = array('area' => $area, 'markup' => $markup, 'template_part_markup' => ShellCandidateDiscovery::landmarkPartMarkup(self::withoutEdgeCurrentState($markup, $pages[$index]), $area), 'identity_markup' => 'route-edge:' . $identity, 'source_path' => $pages[$index]['source_path'], 'offset' => $range['offset'], 'length' => $range['length'], 'route_edge' => true);
                 if ($nested) $candidate += array('nested_shell' => true, 'additional_ranges' => array());
                 $pages[$index]['shell_candidates'] = array_merge(array_values(array_filter($pages[$index]['shell_candidates'] ?? array(), static fn(array $row): bool => $area !== ($row['area'] ?? null))), array($candidate));
+            }
+            $shared = array_slice($edges[$first], 0, $length);
+            foreach ($edges as $index => $edge) {
+                // Only a route with no candidate of its own: a landmark keeps
+                // its own placement path.
+                if (in_array($index, $group['indexes'], true) || array_filter($pages[$index]['shell_candidates'] ?? array(), static fn(array $row): bool => $area === ($row['area'] ?? null))) continue;
+                $end = self::bracketedEdgeLength($shared, $edge);
+                if (null === $end || $nested !== !empty($edge[0]['nested'])) continue;
+                $range = self::edgeRange($edge, $end);
+                $markup = substr((string) $pages[$index]['canonical_block_markup'], $range['offset'], $range['length']);
+                if (!self::carriesChrome($markup)) continue;
+                $candidate = array('area' => $area, 'markup' => $markup, 'template_part_markup' => ShellCandidateDiscovery::landmarkPartMarkup(self::withoutEdgeCurrentState($markup, $pages[$index]), $area), 'identity_markup' => 'route-edge:' . hash('sha256', implode("\0", array_column(array_slice($edge, 0, $end), 'identity'))), 'source_path' => $pages[$index]['source_path'], 'offset' => $range['offset'], 'length' => $range['length'], 'route_edge' => true);
+                if ($nested) $candidate += array('nested_shell' => true, 'additional_ranges' => array());
+                $pages[$index]['shell_candidates'] = array_merge(array_values(array_filter($pages[$index]['shell_candidates'] ?? array(), static fn(array $row): bool => $area !== ($row['area'] ?? null))), array($candidate));
+                // Population passes consume shell candidates; keep the edge
+                // so a route left out of every part can still become a variant.
+                $pages[$index][self::ROUTE_EDGE_ROWS][$area] = $candidate;
             }
         }
         return compact('pages', 'parts', 'diagnostics');
@@ -802,6 +841,30 @@ final class RouteShellVariants
             if (self::carriesChrome(substr((string) $pages[$indexes[0]]['canonical_block_markup'], $range['offset'], $range['length']))) $groups[] = array('indexes' => $indexes, 'length' => $best['length']);
             foreach ($indexes as $index) unset($edges[$index]);
         }
+    }
+
+    /**
+     * How many of a route's edge blocks the shared edge brackets: the route's
+     * edge opens with one of the shared edge's blocks and reaches the shared
+     * edge's last block, holding its own blocks between them. Repetition on
+     * both sides proves the blocks between are that route's presentation of
+     * the same chrome (a home page's heading logo), not page content.
+     *
+     * @param list<array{offset:int,length:int,identity:string,nested:bool}> $shared
+     * @param list<array{offset:int,length:int,identity:string,nested:bool}> $edge
+     */
+    private static function bracketedEdgeLength(array $shared, array $edge): ?int
+    {
+        $identities = array_column($shared, 'identity');
+        $last = end($identities);
+        if (count($identities) < 2 || !in_array($edge[0]['identity'] ?? null, array_slice($identities, 0, -1), true)) return null;
+        foreach ($edge as $position => $block) {
+            if (0 === $position || $block['identity'] !== $last) continue;
+            // Some block between the two must be the route's own.
+            $between = array_column(array_slice($edge, 1, $position - 1), 'identity');
+            return array() !== array_diff($between, $identities) ? $position + 1 : null;
+        }
+        return null;
     }
 
     /**

@@ -751,6 +751,40 @@ final class ShellExtraction
         return count($rows);
     }
 
+    /**
+     * Resolve one route population inside an extraction. The nested pass ends
+     * by anchoring the bindings left on its routes on the markup it received
+     * {@see withSourceAnchoredPageBindings()} and starts its own anchor
+     * record, so the enclosing pass keeps its record across it. The caller
+     * then anchors those bindings on the routes' final population markup
+     * {@see withPopulationAnchoredBindings()}.
+     *
+     * @param array<int,array<string,mixed>> $subset @param array<string,true> $reservedSlugs @param array<int,array<string,mixed>> $runtimeDeclarations
+     * @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,runtime_declarations:array<int,array<string,mixed>>,diagnostics:array<int,array<string,mixed>>}
+     */
+    private function populationSharedShells(array $subset, array $reservedSlugs, array $runtimeDeclarations, array $runtimeEntityRecords, bool $partitionTypes, bool $partitionHeaders, array $assets): array
+    {
+        $origins = $this->reanchoredOrigins;
+        $resolved = $this->sharedShells($subset, $reservedSlugs, $runtimeDeclarations, $runtimeEntityRecords, $partitionTypes, $partitionHeaders, $assets);
+        $this->reanchoredOrigins = $origins;
+        return $resolved;
+    }
+
+    /**
+     * Bindings left on a population's routes anchored on the markup the
+     * population gave them: its parts left the routes and its part slugs were
+     * renamed in them. A later area of the enclosing pass (a footer variant
+     * after a population header left the route) reads them at their current
+     * positions instead of as blocks that cannot move with that area.
+     *
+     * @param array<int,array<string,mixed>> $declarations @param array<int,array<string,mixed>> $subset Routes as the population received them. @param array<int,array<string,mixed>> $pages
+     * @return array<int,array<string,mixed>>
+     */
+    private function withPopulationAnchoredBindings(array $declarations, array $subset, array $pages): array
+    {
+        return $this->withReanchoredPageBindings($declarations, array_column($subset, 'canonical_block_markup', 'source_path'), array_column(array_intersect_key($pages, $subset), 'canonical_block_markup', 'source_path'));
+    }
+
     /** @param array<int,array<string,mixed>> $pages @param array<string,true> $reservedSlugs @param array<int,array<string,mixed>> $runtimeDeclarations @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,runtime_declarations:array<int,array<string,mixed>>,diagnostics:array<int,array<string,mixed>>} */
     public function sharedShells(array $pages, array $reservedSlugs = array(), array $runtimeDeclarations = array(), array $runtimeEntityRecords = array(), bool $partitionTypes = true, bool $partitionHeaders = true, array $assets = array()): array
     {
@@ -1151,7 +1185,7 @@ final class ShellExtraction
             }
             $populationReserved = $reservedSlugs;
             unset($populationReserved['header']);
-            $resolved = $this->sharedShells($subset, $populationReserved, $runtimeDeclarations, $runtimeEntityRecords, $partitionTypes, false, $assets);
+            $resolved = $this->populationSharedShells($subset, $populationReserved, $runtimeDeclarations, $runtimeEntityRecords, $partitionTypes, false, $assets);
             $runtimeDeclarations = $resolved['runtime_declarations'];
             $adoptedSources = array();
             foreach ($resolved['pages'] as $index => $page) {
@@ -1185,6 +1219,7 @@ final class ShellExtraction
                 $page['content_hash'] = WordPressSitePlan::contentHash($markup);
                 $pages[$index] = $page;
             }
+            $runtimeDeclarations = $this->withPopulationAnchoredBindings($runtimeDeclarations, $subset, $pages);
             array_push($parts, ...$resolved['parts']);
             array_push($diagnostics, ...$resolved['diagnostics']);
             $runtimeDeclarations = RuntimeDeclarations::normalizeForComposition($runtimeDeclarations);
@@ -1252,7 +1287,7 @@ final class ShellExtraction
                 $subset[$index] = $pages[$index];
                 $subset[$index]['shell_candidates'] = array_values(array_filter($pages[$index]['shell_candidates'] ?? array(), static fn(array $candidate): bool => $area === $candidate['area']));
             }
-            $resolved = $this->sharedShells($subset, $reservedSlugs, $runtimeDeclarations, $runtimeEntityRecords, false, true, $assets);
+            $resolved = $this->populationSharedShells($subset, $reservedSlugs, $runtimeDeclarations, $runtimeEntityRecords, false, true, $assets);
             $renames = array();
             $runtimeDeclarations = $resolved['runtime_declarations'];
             foreach ($resolved['parts'] as &$part) {
@@ -1289,6 +1324,7 @@ final class ShellExtraction
                 $page['content_hash'] = WordPressSitePlan::contentHash($page['canonical_block_markup']);
                 $pages[$index] = $page;
             }
+            $runtimeDeclarations = $this->withPopulationAnchoredBindings($runtimeDeclarations, $subset, $pages);
             array_push($parts, ...$resolved['parts']);
             array_push($diagnostics, ...$resolved['diagnostics']);
             $runtimeDeclarations = RuntimeDeclarations::normalizeForComposition($runtimeDeclarations);
