@@ -797,7 +797,6 @@ final class CommerceFallbackReporter
      */
     private function priceGroupPaths(array $cards, array $products): array
     {
-        $compact = static fn (string $text): string => (string) preg_replace('/\s+/u', '', $text);
         $candidates = array();
         foreach ( $cards as $leaves ) {
             foreach ( array_keys($leaves) as $path ) {
@@ -817,7 +816,6 @@ final class CommerceFallbackReporter
             $path = (string) $path;
             $holdsPrice = true;
             foreach ( $cards as $index => $leaves ) {
-                $price = $compact(is_string($products[$index]['price'] ?? null) ? $products[$index]['price'] : '');
                 $text = '';
                 foreach ( $leaves as $leafPath => $leaf ) {
                     if ( (string) $leafPath === $path || str_starts_with((string) $leafPath, $path . '.') ) {
@@ -825,7 +823,7 @@ final class CommerceFallbackReporter
                     }
                 }
                 // Short, like the price slot: the amount and its qualifier.
-                if ( '' === $price || ! str_contains($compact($text), $price) || mb_strlen($compact($text)) > 3 * mb_strlen($price) + 8 ) {
+                if ( ! self::showsPrice($text, $products[$index]['price'] ?? null) ) {
                     $holdsPrice = false;
                     break;
                 }
@@ -1054,6 +1052,33 @@ final class CommerceFallbackReporter
      * @param array<int, array{markup:string, inner:string, text:string}> $values
      * @param list<array<string,mixed>> $products
      */
+    /**
+     * Whether a short leaf text shows the product's price.
+     *
+     * Leaf text has its whitespace collapsed, while a captured price keeps the
+     * source's no-break space ("€\u{a0}15,00"), so compare without whitespace.
+     * A leaf that is only a currency-marked amount also shows the price when
+     * the amounts agree in another locale format ("15,00 €" for "€15.00").
+     */
+    private static function showsPrice(string $text, mixed $price): bool
+    {
+        $compact = static fn (string $value): string => (string) preg_replace('/\s+/u', '', $value);
+        $shown = $compact($text);
+        $price = is_string($price) ? $compact($price) : '';
+        if ( '' === $price || '' === $shown ) {
+            return false;
+        }
+        if ( str_contains($shown, $price) ) {
+            return mb_strlen($shown) <= 3 * mb_strlen($price) + 8;
+        }
+        if ( ! preg_match('/^(?:\p{Sc}|[A-Z]{3})?\d[\d.,]*(?:\p{Sc}|[A-Z]{3})?$/u', $shown) || ! preg_match('/\p{Sc}|[A-Z]{3}/u', $shown) ) {
+            return false;
+        }
+        $amount = SchemaProductEvidence::productPrice($shown);
+
+        return '' !== $amount && $amount === SchemaProductEvidence::productPrice($price);
+    }
+
     private function slotRole(array $values, array $products): ?string
     {
         $tests = array(
@@ -1061,7 +1086,7 @@ final class CommerceFallbackReporter
             'name'        => static fn (array $value, array $product): bool => is_string($product['name'] ?? null) && '' !== $product['name'] && $value['text'] === $product['name'],
             // A sale card shows both prices in one leaf, so the price leaf is
             // the short leaf that contains the regular price.
-            'price'       => static fn (array $value, array $product): bool => is_string($product['price'] ?? null) && '' !== trim($product['price']) && str_contains($value['text'], trim($product['price'])) && mb_strlen($value['text']) <= 3 * mb_strlen(trim($product['price'])) + 8,
+            'price'       => static fn (array $value, array $product): bool => self::showsPrice($value['text'], $product['price'] ?? null),
             'description' => static fn (array $value, array $product): bool => is_string($product['description'] ?? null) && '' !== $product['description'] && $value['text'] === trim($product['description']),
             'image'       => static fn (array $value, array $product): bool => is_string($product['image']['src'] ?? null) && '' !== basename((string) parse_url($product['image']['src'], PHP_URL_PATH)) && str_contains($value['inner'], basename((string) parse_url($product['image']['src'], PHP_URL_PATH))),
         );
