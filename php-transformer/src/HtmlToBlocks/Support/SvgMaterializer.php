@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontFamily;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
+use Automattic\BlocksEngine\PhpTransformer\Support\CarriedAsset;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\UrlSafety;
@@ -1917,9 +1918,16 @@ final class SvgMaterializer implements SvgElementMaterializer
         }
         // Only anchor destinations are exempt; external use/image references
         // must continue to fail the ordinary image compatibility checks.
+        // A raster embedded as base64 data is part of the image document.
         $referenceMarkup = $inPageDocument ? (preg_replace('/<a\b[^>]*>/i', '', $html) ?? $html) : $html;
-        if ( preg_match('/\s(?:href|xlink:href)\s*=\s*(["\'])(?!#)[^"\']+\1/i', $referenceMarkup) ) {
-            return false;
+        preg_match_all('/<([a-z][\w:-]*)\b([^>]*)>/i', $referenceMarkup, $tags, PREG_SET_ORDER);
+        foreach ( $tags as $tag ) {
+            preg_match_all('/\s(?:href|xlink:href)\s*=\s*(["\'])((?!#)[^"\']+)\1/i', $tag[2], $references);
+            foreach ( $references[2] as $reference ) {
+                if ( ! CarriedAsset::embeddedSvgRaster(html_entity_decode($reference, ENT_QUOTES | ENT_HTML5), $tag[1]) ) {
+                    return false;
+                }
+            }
         }
         if ( ! $inPageDocument && $this->usesAuthorFontFace($html) ) {
             return false;
