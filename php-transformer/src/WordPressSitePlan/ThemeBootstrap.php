@@ -824,6 +824,10 @@ PHP;
         if (self::markupContains($documentsWithMenus, 'blocksEngineRuntimeAttributes') || self::markupContains($documentsWithMenus, 'blocksEngineControlBox') || self::markupContains($documentsWithMenus, RenderMetadataVocabulary::LABEL_FOR)) {
             $lines[] = RuntimeAttributesRuntime::source();
         }
+        // A copy button is core/button metadata the theme publishes as runtime attributes.
+        if (self::markupContains($documents, RenderMetadataVocabulary::COPY_TO_CLIPBOARD)) {
+            $lines[] = CopyToClipboardRuntime::bootstrap();
+        }
         self::serve($lines, $served, $units, 'runtime_attributes');
         foreach (EditorRestingStateRuntime::MARKERS as $marker) {
             if (!self::markupContains($documentsWithMenus, $marker)) continue;

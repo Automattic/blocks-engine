@@ -6,14 +6,22 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\FallbackDiagnostic;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\CopyToClipboardBlockGenerator;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonPattern;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use DOMDocument;
 use DOMElement;
 use DOMText;
 use LogicException;
 
-/** Promotes a copy-to-clipboard control onto the companion block. */
+/**
+ * Keeps a copy-to-clipboard control's behavior. A control core/button can
+ * express (a text label) stays that core button, and its metadata names the
+ * payload the theme publishes as the copy contract; anything else (an icon, a
+ * nested payload or label structure) uses the companion block.
+ */
 final class CopyToClipboardConverter implements ElementConverter
 {
     /** @var list<string> */
@@ -44,8 +52,10 @@ final class CopyToClipboardConverter implements ElementConverter
     /** How far, in bytes, an attribute read may sit from a clipboard write and still feed it. */
     private const SCRIPT_BINDING_WINDOW = 240;
 
-    public function __construct(private readonly HtmlTransformerSession $session)
-    {
+    public function __construct(
+        private readonly HtmlTransformerSession $session,
+        private readonly ?PatternTreeConverter $tree = null
+    ) {
     }
 
     /** @param array<int, array<string, mixed>> $fallbacks */
@@ -83,7 +93,58 @@ final class CopyToClipboardConverter implements ElementConverter
             return ConversionOutcome::unhandled();
         }
 
-        return ConversionOutcome::handled($this->block($element, $copyText));
+        return ConversionOutcome::handled($this->coreButton($element, $copyText, $fallbacks) ?? $this->block($element, $copyText));
+    }
+
+    /**
+     * The control as the core/button the native button path lowers it to,
+     * carrying the copy payload in metadata, or null when core/button cannot
+     * hold its content.
+     *
+     * @param array<int, array<string, mixed>> $fallbacks
+     * @return array<string, mixed>|null
+     */
+    private function coreButton(DOMElement $element, string $copyText, array &$fallbacks): ?array
+    {
+        // core/button's label is phrasing RichText: artwork would become alt
+        // text and a nested form-control payload would leave the control.
+        if ( null === $this->tree || '' === $this->visibleLabel($element) || $this->hasNonPhrasingContent($element) ) {
+            return null;
+        }
+        $candidateFallbacks = $fallbacks;
+        $block = $this->tree->patterns($element, $candidateFallbacks, array( ButtonPattern::class ));
+        if ( 'core/buttons' === ($block['blockName'] ?? null) && 1 === count($block['innerBlocks'] ?? array()) ) {
+            $button = &$block['innerBlocks'][0];
+        } elseif ( 'core/button' === ($block['blockName'] ?? null) ) {
+            $button = &$block;
+        } else {
+            return null;
+        }
+        if ( 'core/button' !== ($button['blockName'] ?? null) || array() !== ($button['innerBlocks'] ?? array()) ) {
+            return null;
+        }
+        // core/button has no accessible-name attribute; the authored name
+        // rides with the payload so the theme can publish it on the control.
+        $button['attrs']['metadata'][RenderMetadataVocabulary::COPY_TO_CLIPBOARD] = array_filter(array(
+            'text' => $copyText,
+            'announcement' => 'Copied',
+            'label' => trim(SourceDom::attr($element, 'aria-label')),
+        ), static fn (string $value, string $key): bool => 'text' === $key || '' !== $value, ARRAY_FILTER_USE_BOTH);
+        unset($button);
+        $fallbacks = $candidateFallbacks;
+
+        return $block;
+    }
+
+    private function hasNonPhrasingContent(DOMElement $element): bool
+    {
+        foreach ( $element->getElementsByTagName('*') as $descendant ) {
+            if ( ! in_array(strtolower($descendant->tagName), array( 'span', 'strong', 'b', 'em', 'i', 'u', 'small', 'mark', 'sub', 'sup', 'abbr', 'code', 'br' ), true) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @return array<string, mixed> */

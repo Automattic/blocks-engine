@@ -927,7 +927,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this->session,
                 $this->styleResolver
             ),
-            new CopyToClipboardConverter($this->session),
+            new CopyToClipboardConverter($this->session, $this),
             $formDispatcher,
             $searchBlockConverter,
             $this->runtimeIslands,
