@@ -63,10 +63,9 @@ $assert(is_callable($render), 'The runtime filters core/button rendering');
 // The saved markup is what core renders; read it from the serialized block.
 $saved = (string) $copy['innerHTML'];
 $published = $render($saved, $copy);
-$expectedButton = '<button type="button" class="wp-block-button__link wp-element-button"';
 $assert(str_contains($published, 'data-blocks-engine-copy="true"') && str_contains($published, 'data-blocks-engine-copy-text="' . htmlspecialchars($payload, ENT_QUOTES) . '"') && str_contains($published, 'data-blocks-engine-copy-announcement="Copied"'), 'The published button carries the copy payload and feedback: ' . $published);
 $assert(1 === preg_match('/<button\b[^>]*class="wp-block-button__link[^"]*"[^>]*data-blocks-engine-copy="true"[^>]*aria-label="Copy the text and link"[^>]*>Copy the text and link<span class="blocks-engine-copy-to-clipboard__status" aria-live="polite"><\/span><\/button>\s*<\/div>\s*$/', $published), 'The native control owns the copy contract, a stable accessible name and the live region: ' . $published);
-$assert(str_starts_with(trim($saved), '<div') && str_contains($saved, $expectedButton), 'Core saves its own button shape');
+$assert(str_starts_with(trim($saved), '<div') && 1 === preg_match('/<button type="button" class="wp-block-button__link[^"]*\bwp-element-button"/', $saved), 'Core saves its own button shape');
 $edited = $copy;
 $edited['attrs']['metadata'][RenderMetadataVocabulary::COPY_TO_CLIPBOARD]['text'] = '"><script>alert(1)</script>';
 $assert(!str_contains($render($saved, $edited), '<script>'), 'The payload is escaped as an attribute value');

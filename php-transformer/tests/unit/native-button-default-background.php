@@ -28,4 +28,9 @@ $assert(1 === preg_match('/(blocks-engine-control-[0-9a-f]+-\d+)/', (string) ($n
 foreach (array('background-color', 'border-style', 'border-width', 'border-color', 'border-radius') as $property) {
 	$assert(1 === preg_match('/\.' . preg_quote($nativeMarker[1], '/') . '\.' . preg_quote($nativeMarker[1], '/') . '>\.wp-block-button__link[^{]*\{[^}]*' . preg_quote($property, '/') . ':revert!important/', $fixture['css']), "user-agent painted button reverts {$property} to the browser chrome");
 }
+// The user-agent chrome paints `buttontext`, not the colour the button's
+// container passes down. That visible colour is the button's own value, so it
+// is a block attribute the owner's text colour control shows and replaces.
+$assert('buttontext' === ($nativeButton['attrs']['style']['color']['text'] ?? null), 'user-agent painted button carries its buttontext colour as its own block colour');
+$assert(1 === preg_match('/<button[^>]*class="[^"]*\bhas-text-color\b[^"]*"[^>]*style="[^"]*color:buttontext/', $fixture['candidate']), 'saved button link owns its text colour');
 fwrite(STDOUT, "native button default background tests: passed\n");

@@ -60,6 +60,18 @@ try {
 		await sourcePage.evaluate(() => document.activeElement?.blur());
 		await page.evaluate(() => document.activeElement?.blur());
 		assert.deepEqual(await candidateButton.evaluate(chrome), await sourceButton.evaluate(chrome), `native button keeps its user-agent chrome at ${width}px`);
+		// The owner's colour on a container does not repaint the button,
+		// which keeps the source buttontext as its own block colour; the
+		// button's own colour control still wins.
+		await page.locator('header').evaluate(element => { element.style.color = 'rgb(11, 28, 16)'; });
+		await sourcePage.locator('header').evaluate(element => { element.style.color = 'rgb(11, 28, 16)'; });
+		assert.equal(await candidateButton.evaluate(element => getComputedStyle(element).color), await sourceButton.evaluate(element => getComputedStyle(element).color), `container colour leaves the native button's own colour at ${width}px`);
+		assert.match(await candidateButton.getAttribute('class'), /\bhas-text-color\b/, 'native button owns its text colour');
+		await candidateButton.evaluate(element => { element.style.color = 'rgb(11, 28, 17)'; });
+		assert.equal(await candidateButton.evaluate(element => getComputedStyle(element).color), 'rgb(11, 28, 17)', `the button's own colour control wins at ${width}px`);
+		await candidateButton.evaluate(element => { element.style.color = 'buttontext'; });
+		await page.locator('header').evaluate(element => { element.style.color = ''; });
+		await sourcePage.locator('header').evaluate(element => { element.style.color = ''; });
 		// Native appearance survives only without an author border radius,
 		// which no computed value shows; compare the painted control.
 		assert.equal(

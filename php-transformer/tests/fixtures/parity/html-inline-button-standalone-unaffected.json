@@ -23,6 +23,6 @@
   "expect": [
     { "path": "status", "assert": "equals", "value": "success" },
     { "path": "serialized_blocks", "assert": "contains", "value": "<!-- wp:buttons -->" },
-    { "path": "serialized_blocks", "assert": "contains", "value": "wp-element-button\" style=\"line-height:normal\">Sign in</button>" }
+    { "path": "serialized_blocks", "assert": "contains", "value": "has-text-color wp-element-button\" style=\"color:buttontext;line-height:normal\">Sign in</button>" }
   ]
 }
