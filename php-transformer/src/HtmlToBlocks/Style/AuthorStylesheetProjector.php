@@ -3274,10 +3274,10 @@ final class AuthorStylesheetProjector
             return $rule;
         }
         $boxlessFill = array() === $moved ? '' : $this->boxlessFigureFillRule($imagePrelude, $declarations, $context);
-        $rule = $boxlessFill . $imagePrelude . '{' . $this->imageProjectionBridgeDeclarations($declarations, false, false, false, array() !== $moved, '' === $boxlessFill) . '}';
+        $rule = $boxlessFill . $imagePrelude . '{' . $this->imageProjectionBridgeDeclarations($declarations, false, false, false, array() !== $moved, '' === $boxlessFill, false) . '}';
         $movedPrelude = array() === $moved ? '' : $this->projectAuthorImageSelectorPrelude(implode(',', $moved), $context);
 
-        return '' === $movedPrelude ? $rule : $rule . $movedPrelude . '{border-radius:inherit' . $fillBody . '}';
+        return '' === $movedPrelude ? $rule : $rule . $movedPrelude . '{border-radius:inherit;object-fit:inherit;object-position:inherit' . $fillBody . '}';
     }
 
     /**
@@ -3398,7 +3398,7 @@ final class AuthorStylesheetProjector
     }
 
     /** @param array<string, string> $declarations */
-    private function imageProjectionBridgeDeclarations(array $declarations, bool $preserveObjectFit = false, bool $inheritRadius = true, bool $fillPercentageBox = false, bool $projectDimensions = true, bool $fillFigureBox = true): string
+    private function imageProjectionBridgeDeclarations(array $declarations, bool $preserveObjectFit = false, bool $inheritRadius = true, bool $fillPercentageBox = false, bool $projectDimensions = true, bool $fillFigureBox = true, bool $inheritCrop = true): string
     {
         $bridge = array( 'display:block' );
         $position = strtolower(trim((string) ($declarations['position'] ?? '')));
@@ -3435,9 +3435,15 @@ final class AuthorStylesheetProjector
                     . (str_contains($declarations[$property], '!important') ? '!important' : '');
             }
         }
-        $objectFit = $this->explicitObjectFit($declarations);
-        $bridge[] = 'object-fit:' . ($preserveObjectFit && '' !== $objectFit ? $objectFit : 'inherit');
-        $bridge[] = 'object-position:inherit';
+        // A bare image subject paints the image itself, so its verbatim
+        // source rule already states its crop. Inheriting the figure's crop
+        // here would replace that rule's, or another rule's, at a higher
+        // specificity, just as inheriting the figure's corners would.
+        if ( $inheritCrop ) {
+            $objectFit = $this->explicitObjectFit($declarations);
+            $bridge[] = 'object-fit:' . ($preserveObjectFit && '' !== $objectFit ? $objectFit : 'inherit');
+            $bridge[] = 'object-position:inherit';
+        }
         if ( $inheritRadius ) {
             $bridge[] = 'border-radius:inherit';
         }
