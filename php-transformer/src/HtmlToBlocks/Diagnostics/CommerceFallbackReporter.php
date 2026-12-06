@@ -1551,9 +1551,21 @@ final class CommerceFallbackReporter
         }));
     }
 
-    /** Hidden carts outside the page's main content are reusable site chrome. */
+    /**
+     * Cart drawers are reusable site chrome: a cart in a dialog anywhere, or a
+     * hidden cart outside the page's main content. A dialog overlays the page
+     * rather than being part of it, so it is a drawer even when no ancestor
+     * hides it in the captured markup (a theme hiding it through a class).
+     */
     private function cartViewPlacement(DOMElement $scope): string
     {
+        for ( $node = $scope; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( 'dialog' === strtolower($node->tagName)
+                || in_array(strtolower(SourceDom::attr($node, 'role')), array( 'dialog', 'alertdialog' ), true)
+                || 'true' === strtolower(SourceDom::attr($node, 'aria-modal')) ) {
+                return 'site_chrome';
+            }
+        }
         $hidden = SourceDom::hasAriaHiddenAncestor($scope);
         for ( $node = $scope; $node instanceof DOMElement; $node = $node->parentNode ) {
             if ( 'main' === strtolower($node->tagName) || 'main' === strtolower(SourceDom::attr($node, 'role')) ) {

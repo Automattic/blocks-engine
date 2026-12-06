@@ -284,7 +284,12 @@ final class RuntimeEntityCollector
         $selector = ArrayField::string($fallback, 'selector');
         $binding = $fallback['binding'] ?? null;
         if ( '' === $selector || ! is_array($binding) || 'generic/block-binding/v1' !== ($binding['schema'] ?? null) || ! is_string($binding['search_block_markup'] ?? null) || '' === trim($binding['search_block_markup']) ) return null;
-        return array('source_path' => $sourcePath, 'selector' => $selector, 'bindings' => array(array_merge($binding, array('source_path' => $sourcePath))));
+        $view = array('source_path' => $sourcePath, 'selector' => $selector, 'bindings' => array(array_merge($binding, array('source_path' => $sourcePath))));
+        // A drawer's `site_chrome` placement tells a provider to lower it to
+        // its drawer surface, whichever document the drawer is compiled into.
+        $placement = ArrayField::string($fallback, 'placement');
+        if ( '' !== $placement ) $view['placement'] = $placement;
+        return $view;
     }
 
     /** @param array<string,mixed> $fallback */
