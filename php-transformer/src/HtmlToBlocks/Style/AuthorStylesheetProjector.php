@@ -2690,8 +2690,11 @@ final class AuthorStylesheetProjector
             'tab-size', 'text-align', 'text-indent', 'text-shadow', 'text-transform',
             'visibility', 'white-space', 'word-spacing', 'writing-mode',
         );
+        // Restate the declarations as authored: a `font` shorthand stays one,
+        // so the restatement binds to presets exactly as the front-end rule
+        // it mirrors does, and keeps the same font stack.
         $declarations = array_filter(
-            SourceDeclarations::parse($body),
+            SourceDeclarations::verbatim($body),
             static fn (string $name): bool => str_starts_with($name, '--')
                 || 'font' === $name
                 || str_starts_with($name, 'font-')
