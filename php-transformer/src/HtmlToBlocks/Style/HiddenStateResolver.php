@@ -91,6 +91,7 @@ final class HiddenStateResolver
             || $this->isDecorativeHiddenElement($element)
             || $this->isExplicitlyInactiveState($element)
             || $this->isHiddenPositionedLayer($element, $declarations)
+            || $this->isInactiveCrossFadeFrame($element, $declarations)
             || $this->hasKeyboardFocusReveal($element, $declarations)
             || $this->session->authorSelectorProjectionState()->isRuntimeAttributePath(SourceDom::sourceElementIdentity($element))
             || $this->hasRetainedCaptureDialogTrigger($element)
@@ -443,6 +444,42 @@ final class HiddenStateResolver
         return in_array($position, array( 'absolute', 'fixed' ), true);
     }
 
+    /**
+     * An inactive frame of a cross-faded slideshow (Swiper's or FlexSlider's
+     * fade effect): the script writes an inline opacity on every frame and
+     * exactly one is opaque. The frames share one stage, so revealing an
+     * inactive frame adds no reachable content and only paints it over the
+     * active one.
+     *
+     * @param array<string, string> $declarations
+     */
+    private function isInactiveCrossFadeFrame(DOMElement $element, array $declarations): bool
+    {
+        $parent = $element->parentNode;
+        $opacity = CssValueInspector::declared($declarations, 'opacity');
+        if ( ! $parent instanceof DOMElement || ! is_numeric($opacity) || 0.0 !== (float) $opacity ) {
+            return false;
+        }
+
+        $frames = 0;
+        $opaque = 0;
+        foreach ( SourceDom::elementElementChildren($parent) as $frame ) {
+            if ( $frame->tagName !== $element->tagName ) {
+                continue;
+            }
+            $frameOpacity = CssValueInspector::declared(SourceDeclarations::inline($frame), 'opacity');
+            if ( ! is_numeric($frameOpacity) ) {
+                return false;
+            }
+            ++$frames;
+            if ( 0.0 < (float) $frameOpacity ) {
+                ++$opaque;
+            }
+        }
+
+        return 1 < $frames && 1 === $opaque;
+    }
+
     /** @return list<string> */
     public function closedStateRepairCssRules(): array
     {
@@ -707,11 +744,11 @@ final class HiddenStateResolver
         return $hasFocusRule && ! self::visuallyHidden($focused);
     }
 
-    /** Whether the source paints nothing for this element at rest: not displayed, transparent, off-screen, or clipped away. */
+    /** Whether the source paints nothing for this element at rest: not displayed, transparent, off-screen, translated out of its own box, or clipped away. */
     public function isVisuallyHiddenAtRest(DOMElement $element): bool
     {
         return self::visuallyHidden(array_map(static fn (array $values): string => (string) end($values), ($this->conditionalStyle)()->authorDeclaredValuesAtAnyViewport(
-            $element, array('position', 'left', 'right', 'top', 'bottom', 'display', 'visibility', 'opacity', 'clip', 'clip-path')
+            $element, array('position', 'left', 'right', 'top', 'bottom', 'display', 'visibility', 'opacity', 'clip', 'clip-path', 'transform')
         )));
     }
 
@@ -724,6 +761,7 @@ final class HiddenStateResolver
             foreach ( array('left', 'top', 'right', 'bottom') as $edge ) {
                 if ( 1 === preg_match('/^(-[0-9.]+)px$/', $value($edge), $match) && (float) $match[1] <= -40 ) return true;
             }
+            if ( self::isOutOfViewTransform($value('transform')) ) return true;
         }
         return 1 === preg_match('/^rect\\(\\s*0(?:px)?[ ,]+0(?:px)?[ ,]+0(?:px)?[ ,]+0(?:px)?\\s*\\)$/', $value('clip'))
             || in_array($value('clip-path'), array('inset(50%)', 'inset(100%)'), true);

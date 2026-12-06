@@ -1,8 +1,9 @@
+import { launchHeadlessChrome } from '../Support/headless-chrome.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const fixture = JSON.parse(readFileSync(process.env.EMPTY_FLEX_ITEM_ARTIFACT, 'utf8'));
-const browser = await chromium.launch({ headless: true });
+const browser = await launchHeadlessChrome(chromium);
 try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     for (const shrink of [false, true]) {

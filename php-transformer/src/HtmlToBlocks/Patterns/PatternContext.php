@@ -14,6 +14,7 @@ use Closure;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DisclosureControlPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 
@@ -175,6 +176,12 @@ final class PatternContext
             fn (string $value): string => $this->styles->customProperties->resolve($value, $element)
         );
         return array_merge($mapped['attrs'] ?? array(), array('style' => $mapped['style'] ?? array()));
+    }
+
+    /** How the source element takes part in its parent's formatting context. */
+    public function layoutParticipation(DOMElement $element): ?LayoutParticipation
+    {
+        return null === $this->styles ? null : LayoutParticipation::resolve($element, $this->styles);
     }
 
     /** @return array<string, string> Resolved source CSS for social row layout and sizing. */

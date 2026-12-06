@@ -39,7 +39,11 @@ $header = (string) $headers[0]['canonical_block_markup'];
 $assert(! str_contains($header, '<img') && ! str_contains($header, '<svg') && ! str_contains($header, '200px'), 'The icon an ancestor-scoped rule hides stays hidden in the shared part: ' . $header);
 // `#app :where(.cta)` styles the call-to-action as a button on every member page.
 $assert(str_contains($header, '<!-- wp:button ') && str_contains($header, 'Order now'), 'The call-to-action stays one button.');
-$assert(str_contains($header, 'border-radius:999px') && str_contains($header, 'border-width:1px'), 'The ancestor-scoped button styles resolve in the shared part.');
+// The site's only button look may move to the theme's button element.
+$theme = array();
+foreach ($plan['writes'] as $write) if ('theme.json' === $write['target_path']) $theme = json_decode($write['payload']['data'], true, 512, JSON_THROW_ON_ERROR);
+$radius = str_contains($header, 'border-radius:999px') || '999px' === ($theme['styles']['elements']['button']['border']['radius'] ?? null);
+$assert($radius && str_contains($header, 'border-width:1px'), 'The ancestor-scoped button styles resolve in the shared part.');
 
 // The ancestor context only supplies style resolution: it never becomes
 // content of the part, and a page's own wrapper id does not seed the shell.
@@ -50,6 +54,9 @@ $assert(str_starts_with(ltrim($header), '<!-- wp:group {"anchor":"masthead"'), '
 $pages = array_column($plan['pages'], 'canonical_block_markup', 'source_path');
 $assert(str_contains((string) $pages['index.html'], 'Order today'), 'The entry route keeps its own inline header.');
 $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
-$assert(str_contains((string) ($templates['page-team'] ?? ''), '"slug":"header"') && ! str_contains((string) $templates['page-team'], 'Order now'), 'A member route renders the shared header part instead of a copy.');
+// A member route renders through its own route template or the generic page template.
+$teamPage = array_values(array_filter($plan['pages'], static fn (array $page): bool => 'team.html' === ($page['source_path'] ?? null)))[0] ?? array();
+$teamTemplate = (string) ($templates[$teamPage['metadata']['post_meta']['_wp_page_template'] ?? 'page'] ?? '');
+$assert(str_contains($teamTemplate, '"slug":"header"') && ! str_contains($teamTemplate, 'Order now'), 'A member route renders the shared header part instead of a copy.');
 
 fwrite(STDOUT, "shared-part-ancestor-scope contract passed\n");

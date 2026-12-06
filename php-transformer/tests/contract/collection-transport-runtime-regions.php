@@ -38,11 +38,11 @@ $cases = array(
     'rendered store notice still shows' => array("\n\t\t\t" . $template . $banner . "\n\t\t", true, array(185, 0), array(0, 112)),
 );
 
-$browser = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v chromium 2>/dev/null'));
+$browser = HeadlessChrome::find();
 if ('' === $browser) {
     // Public emitted-CSS fallback when no real browser is installed.
     if (! str_contains($css, '.' . $wrappers['collection'] . '>.wc-block-components-notices:not(:has(>:not(template))){display:none')) throw new RuntimeException('The collection CSS hides an empty runtime notices region.');
-    echo "PASS: emitted notices rule (no Chromium)\n";
+    echo "PASS: emitted notices rule\n";
     return;
 }
 
@@ -67,7 +67,7 @@ $html .= <<<'HTML'
 HTML;
 try {
     file_put_contents($page, $html);
-    $dom = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($browser) . ' --headless --no-sandbox --disable-gpu --dump-dom ' . escapeshellarg('file://' . $page) . ' 2>/dev/null');
+    $dom = shell_exec(HeadlessChrome::command($browser) . ' --dump-dom ' . escapeshellarg('file://' . $page) . ' 2>/dev/null');
     if (! preg_match('/data-measurements="([^"]+)"/', (string) $dom, $match)) throw new RuntimeException('Browser did not return collection measurements');
     $measurements = json_decode(html_entity_decode($match[1], ENT_QUOTES), true, 512, JSON_THROW_ON_ERROR);
     $index = 0;

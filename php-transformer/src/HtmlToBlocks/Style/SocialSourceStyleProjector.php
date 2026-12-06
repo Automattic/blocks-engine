@@ -35,9 +35,15 @@ final class SocialSourceStyleProjector
         $fontOnly = $fontOnly && !$artwork;
         $marker = 'blocks-engine-social-source-item-' . substr(hash('sha256', $anchor->getNodePath() ?? ''), 0, 12);
         $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . $marker);
+        // A clipped or hidden accessible label is not the glyph: its 1px box
+        // would shrink the native icon to nothing.
         $glyph = null;
+        $hidden = $this->styles->hiddenState();
         foreach ($anchor->childNodes as $child) {
-            if ($child instanceof DOMElement && in_array(strtolower($child->tagName), array('span', 'svg', 'img'), true)) { $glyph = $child; break; }
+            if (!$child instanceof DOMElement || !in_array(strtolower($child->tagName), array('span', 'svg', 'img'), true)) continue;
+            if ($hidden->isVisuallyClippedBox($child) || $hidden->isVisuallyHiddenAtRest($child)) continue;
+            $glyph = $child;
+            break;
         }
         // A clipped accessible label can precede the artwork. Find the host
         // of captured generated content, not simply the first span. This also

@@ -5,7 +5,10 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMElement;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormRuntimeRequirementAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\GallerySequence;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
@@ -58,6 +61,55 @@ final class ProductDetailPageEvidence
         return $groups;
     }
 
+    /**
+     * Whether the source paints nothing for an element: `hidden`, not displayed,
+     * or clipped to a screen-reader box by its author styles.
+     *
+     * Price candidates nest (a price box, its wrappers, the purchase column)
+     * and are revisited at every enclosing scope, so each element's verdict
+     * is resolved once and only against the rules its subject could match.
+     *
+     * @param list<array<string, mixed>> $stylesheets
+     * @return \Closure(DOMElement): bool
+     */
+    private static function hiddenBoxTest(array $stylesheets): \Closure
+    {
+        $properties = array('display', 'visibility', 'position', 'overflow', 'width', 'height', 'clip', 'clip-path');
+        $resolve = AuthorStyleRules::resolver(AuthorStyleRules::declaring($stylesheets, $properties));
+        // Holding the element keeps its wrapper, and so its identity, alive.
+        $verdicts = new \SplObjectStorage();
+        return static function (DOMElement $element) use ($properties, $resolve, $verdicts): bool {
+            if ($verdicts->offsetExists($element)) return $verdicts[$element];
+            $hidden = $element->hasAttribute('hidden');
+            if (!$hidden) {
+                $style = $resolve($element, $properties, StyleResolver::DESKTOP_REFERENCE_WIDTH);
+                $hidden = CssValueInspector::hidesBox($style) || CssValueInspector::isVisuallyClippedBox($style);
+            }
+            $verdicts[$element] = $hidden;
+            return $hidden;
+        };
+    }
+
+    /**
+     * The text a visitor reads in an element, without descendants the source
+     * hides (a screen-reader-only label beside a price is not its suffix).
+     *
+     * @param \Closure(DOMElement): bool $hidden
+     */
+    private static function paintedText(DOMElement $element, \Closure $hidden): string
+    {
+        $text = '';
+        foreach ($element->childNodes as $child) {
+            if (!$child instanceof DOMElement) {
+                if (XML_TEXT_NODE === $child->nodeType || XML_CDATA_SECTION_NODE === $child->nodeType) $text .= $child->textContent;
+                continue;
+            }
+            if (in_array(strtolower($child->tagName), array('script', 'style', 'template'), true) || $hidden($child)) continue;
+            $text .= self::paintedText($child, $hidden);
+        }
+        return $text;
+    }
+
     /** Resolve only the caption of this control's own option group. */
     private static function optionGroupLabel(DOMElement $select): string
     {
@@ -100,6 +152,38 @@ final class ProductDetailPageEvidence
             $caption = implode(' ', $parts);
         }
         return rtrim(trim(preg_replace('/\s+/u', ' ', $caption) ?? ''), ': ');
+    }
+
+    /**
+     * A form's radio choices labelled only by a price are the variations of
+     * a variable product, each at its own price, once however many radio
+     * groups repeat them, when their range is the declared AggregateOffer's.
+     * A visitor-entered custom amount has no variation and is reported as
+     * dropped (#8056).
+     */
+    private static function fillPricedChoiceVariants(array &$row, array $schema, DOMElement $form, string $source, array &$diagnostics, \Closure $record): void
+    {
+        $priced = FormRuntimeRequirementAnalyzer::pricedChoices($form);
+        $variants = array();
+        foreach ($priced['choices'] as $choice) {
+            $price = SchemaProductEvidence::productPrice($choice['label']);
+            $label = '' !== $choice['legend'] ? $choice['legend'] : 'Amount';
+            $key = SchemaProductEvidence::productSlug($label);
+            $value = SchemaProductEvidence::productSlug($choice['label']);
+            if ('' === $price || '' === $key || '' === $value) return;
+            $variants[$price] ??= array('attributes' => array(array('key' => $key, 'label' => $label, 'value' => $value, 'value_label' => $choice['label'])), 'regular_price' => $price, 'stock_status' => $row['stock_status'] ?? 'instock');
+        }
+        $offer = $schema['offers'] ?? array();
+        if (array_is_list($offer)) $offer = $offer[0] ?? array();
+        $prices = array_map('floatval', array_keys($variants));
+        if (count($variants) < 2 || 'AggregateOffer' !== ($offer['@type'] ?? null)
+            || (float) SchemaProductEvidence::productPrice($offer['lowPrice'] ?? null) !== min($prices)
+            || (float) SchemaProductEvidence::productPrice($offer['highPrice'] ?? null) !== max($prices)) return;
+        $row['variants'] = array_values($variants);
+        $record('variants');
+        if (array() !== $priced['custom']) {
+            $diagnostics[] = array('code' => 'product_page_custom_amount_dropped', 'severity' => 'warning', 'source_path' => $source, 'slug' => $row['slug'], 'message' => 'A visitor-entered custom amount has no variable-product equivalent and was dropped; only the fixed amounts import as variations.', 'selector' => SourceDom::elementSelector($priced['custom'][0]));
+        }
     }
 
     public static function fill(array &$row, array $schema, array $purchase, array $files, array $pageRoutes, string $entryRoot, array &$diagnostics, ?\Closure $sourceStylesheets = null): void
@@ -160,12 +244,19 @@ final class ProductDetailPageEvidence
         }
         $owner = $elements[$purchase['selector'] ?? ''] ?? null;
         if (!$owner instanceof DOMElement) return;
+        if ('form' === strtolower($owner->tagName) && !array_key_exists('hasVariant', $schema) && !isset($row['variants'])) self::fillPricedChoiceVariants($row, $schema, $owner, $source, $diagnostics, $record);
         $recognizer = new CommerceStructureRecognizer();
+        $hidden = null;
         for ($scope = $owner; $scope instanceof DOMElement && !in_array($scope->tagName, array('body', 'html'), true); $scope = $scope->parentNode) {
             $facts = array();
             foreach ($scope->getElementsByTagName('*') as $field) {
                 if (!in_array($field->tagName, array('p', 'div', 'span', 'ins'), true) || !$recognizer->isPriceElement($field)) continue;
-                $fact = CommerceStructureRecognizer::pricePresentation($field->textContent, (string) ($row['sale_price'] ?? $row['regular_price'] ?? ''));
+                $price = (string) ($row['sale_price'] ?? $row['regular_price'] ?? '');
+                $fact = CommerceStructureRecognizer::pricePresentation($field->textContent, $price);
+                if (!$fact) continue;
+                // Only an affix candidate pays for the cascade: drop what the source hides.
+                $hidden ??= self::hiddenBoxTest($sourceStylesheets ? $sourceStylesheets($html, $source) : array());
+                $fact = CommerceStructureRecognizer::pricePresentation(self::paintedText($field, $hidden), $price);
                 if ($fact) $facts[serialize($fact)] = $fact;
             }
             if (!$facts) continue;

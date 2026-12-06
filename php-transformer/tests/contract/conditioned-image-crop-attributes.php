@@ -19,8 +19,7 @@ $result = (new HtmlTransformer())->transform($source)->toArray();
 $css = implode("\n", array_column(array_filter($result['assets'], static fn (array $a): bool => 'css' === ($a['kind'] ?? '')), 'content'));
 $markup = (string) preg_replace('/src="[^"]*"/', 'src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221536%22 height=%221024%22/%3E"', $result['serialized_blocks']);
 
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v google-chrome || command -v chromium'));
-if ('' === $chrome) throw new RuntimeException('Browser required for conditioned image crop contract.');
+$chrome = HeadlessChrome::find(true);
 $dir = sys_get_temp_dir() . '/conditioned-image-crop-' . bin2hex(random_bytes(6));
 mkdir($dir);
 $script = '<script>document.body.dataset.probe=[...document.querySelectorAll("figure img")].map(i=>{const r=i.getBoundingClientRect();'
@@ -30,8 +29,8 @@ try {
         file_put_contents($dir . '/test.html', '<!doctype html><body style="margin:0"><style>' . $css . '</style>'
             . sprintf($wrapper, $markup) . $script);
         foreach (array(390 => '1.45:cover,1.45:contain', 1200 => '1.70:cover,1.70:cover') as $width => $expected) {
-            $output = (string) shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome)
-                . ' --headless --no-sandbox --disable-gpu --user-data-dir=' . escapeshellarg($dir . '/profile')
+            $output = (string) shell_exec(HeadlessChrome::command($chrome)
+                . ' --user-data-dir=' . escapeshellarg($dir . '/profile')
                 . ' --window-size=' . $width . ',800 --dump-dom --virtual-time-budget=1000 '
                 . escapeshellarg('file://' . $dir . '/test.html') . ' 2>/dev/null');
             $probe = preg_match('/data-probe="([^"]*)"/', $output, $match) ? $match[1] : 'no probe';

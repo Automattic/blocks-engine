@@ -498,6 +498,16 @@ final class StyleResolver implements ElementPresentationResolver
     }
 
     /**
+     * Whether this element's block is emitted with a native `layout.type: grid`
+     * attribute, so core layout support owns its tracks, its gap and its
+     * items' placement.
+     */
+    public function emitsCoreGridLayout(DOMElement $element): bool
+    {
+        return $this->parentEmitsCoreGridLayout($element);
+    }
+
+    /**
      * Whether the block hosting this element's parent is emitted with a
      * native `layout.type: grid` attribute, mirroring the layout attribute
      * and CSS-ownership demotion the emitters apply.
@@ -1989,7 +1999,10 @@ final class StyleResolver implements ElementPresentationResolver
         // Author #id rules for an id shared across document variants are
         // projected as :is(#id,.anchor-class), so every copy needs the class:
         // the editor wrapper's id is block-<clientId>, not the source id.
-        if ( ! $renamedForVariant && ! in_array(strtolower($element->tagName), array('article', 'aside', 'div', 'footer', 'header', 'main', 'section'), true) ) {
+        // An attribute-ancestry rule that binds its subject by this id is
+        // restated on the class in the editor sheet as well.
+        if ( ! $renamedForVariant && ! in_array(strtolower($element->tagName), array('article', 'aside', 'div', 'footer', 'header', 'main', 'section'), true)
+            && ! $this->session->authorSelectorProjectionState()->isBoundByOwnId($element->getNodePath() ?? '') ) {
             $this->scopedAnchorIdentities ??= ScopedAnchorSelectorProjection::identities($this->session->authorStyleAnalysis());
             if ( ! isset($this->scopedAnchorIdentities[ $anchor ]) ) {
                 return '';

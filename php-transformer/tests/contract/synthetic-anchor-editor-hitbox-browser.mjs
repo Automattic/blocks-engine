@@ -1,8 +1,9 @@
+import { launchHeadlessChrome } from '../Support/headless-chrome.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const { markup, css } = JSON.parse(readFileSync(process.env.SYNTHETIC_ANCHOR_EDITOR_ARTIFACT, 'utf8'));
-const browser = await chromium.launch({ headless: true });
+const browser = await launchHeadlessChrome(chromium);
 try {
     const page = await browser.newPage();
     for (const editor of [false, true]) {

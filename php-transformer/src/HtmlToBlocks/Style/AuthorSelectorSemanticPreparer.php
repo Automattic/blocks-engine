@@ -397,6 +397,11 @@ final class AuthorSelectorSemanticPreparer
                 // live gate keeps selecting exactly these subjects.
                 $gateOnly = ! preg_match($dataAncestry, EngineMarker::withoutDeviceDocumentGate($ancestry));
                 foreach ( $this->matchingSourceElements($authorStyles, $selector, $parsed) as $element ) {
+                    // The projection binds an id-carrying subject by its own
+                    // id, gated or not; the editor needs its anchor class.
+                    if ( self::hasSafeAnchor($element->getAttribute('id')) ) {
+                        $projections->bindByOwnId($element->getNodePath() ?? '');
+                    }
                     if ( $gateOnly && self::insidePublishedDeviceDocument($element) ) {
                         continue;
                     }

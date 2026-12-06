@@ -36,7 +36,7 @@ final class PresetCascade
 
     /** @var array<string,list<array{tokens:list<string>,negated:list<string>,attributes:list<array{0:string,1:string|null}>,outranks_preset_class:bool}>> `!important` rules per property family. */
     private array $importantRules = array();
-    /** @var array<string,list<array{tokens:list<string>|null,negated:list<string>,fragment:string}>> `[style*=…]` selectors per family; null tokens reach any element. */
+    /** @var array<string,list<array{tokens:list<string>|null,negated:list<string>,fragment:string,subject:string|null}>> `[style*=…]` selectors per family; null tokens reach any element, and `subject` is the compound reading the subject's own style text. */
     private array $styleTextRules = array();
     /** @var array<string,array<string,list<array{0:string,1:string}>>> Per button box family (`border-radius`, `padding`), the declarations of rules naming each control marker. */
     private array $controlBoxRules = array();
@@ -115,12 +115,19 @@ final class PresetCascade
             // A class-only handoff leaves style="..." byte-for-byte intact,
             // including the presence/absence tested by reset selectors.
             foreach ($preservesStyleText ? array() : ($this->styleTextRules[$family] ?? array()) as $rule) {
-                // A shared engine class is not enough to make a selector for
-                // another element type read this element's style attribute.
-                $tags = array_values(array_filter($rule['tokens'] ?? array(), static fn(string $token): bool => str_starts_with($token, 'tag:')));
-                if (array() !== $tags && array() === array_intersect_key(array_flip($tags), $tokens)) continue;
-                if (null !== $rule['tokens'] && array() === array_intersect_key(array_flip($rule['tokens']), $tokens)) continue;
-                if (array() !== array_intersect_key(array_flip($rule['negated']), $finalClasses)) continue;
+                // The element's own start tag decides a subject the matcher
+                // reads, before binding or after it adds classes.
+                $reads = null === $rule['subject'] ? null : self::styleReaderMatches($rule['subject'], $tokens);
+                if (false === $reads && $finalClasses !== $tokens) $reads = self::styleReaderMatches($rule['subject'], $finalClasses);
+                if (false === $reads) continue;
+                if (null === $reads) {
+                    // A shared engine class is not enough to make a selector for
+                    // another element type read this element's style attribute.
+                    $tags = array_values(array_filter($rule['tokens'] ?? array(), static fn(string $token): bool => str_starts_with($token, 'tag:')));
+                    if (array() !== $tags && array() === array_intersect_key(array_flip($tags), $tokens)) continue;
+                    if (null !== $rule['tokens'] && array() === array_intersect_key(array_flip($rule['tokens']), $tokens)) continue;
+                    if (array() !== array_intersect_key(array_flip($rule['negated']), $finalClasses)) continue;
+                }
                 if (!$staysInline || $addsDeclaration || 1 !== preg_match('/^[a-z-]*:?$/', strtolower(trim($rule['fragment'], ' ;')))) return false;
             }
             if ($staysInline) continue;
@@ -250,7 +257,7 @@ final class PresetCascade
                 $tokens = null === $subject || array() === $subject['tokens'] ? null : $subject['tokens'];
                 foreach ($matches[1] as $fragment) foreach (array('color', 'background', 'font-size', 'font-family', 'padding', 'margin') as $family) {
                     if ('' === $fragment || str_contains(strtolower($fragment), $family) || str_contains($family, strtolower(trim($fragment, ' :;')))) {
-                        $this->styleTextRules[$family][] = array('tokens' => $tokens, 'negated' => $subject['negated'] ?? array(), 'fragment' => (string) $fragment);
+                        $this->styleTextRules[$family][] = array('tokens' => $tokens, 'negated' => $subject['negated'] ?? array(), 'fragment' => (string) $fragment, 'subject' => null === $subject ? null : self::subjectCompound($selector));
                     }
                 }
             }
@@ -466,6 +473,55 @@ final class PresetCascade
         if (!$parsed['supported']) return false;
         $weight = CssSelectorMatcher::specificityCounts($parsed);
         return array($weight['ids'], $weight['classes'], $weight['types']) < array(0, 1, 0);
+    }
+
+    /**
+     * Whether a subject compound that reads the style text (`[style*=color]`)
+     * selects an element with these tokens for some style text, or null when
+     * that is not decidable here. Subject tokens alone cannot say: an `:is()`
+     * alternative or a `:not()` argument names classes the subject need not
+     * carry (a span reader's `:is(span:not(:where(.x)),:where(.y))`). The
+     * matcher decides on the element's own start tag, with the style test
+     * holding and failing in turn. It is undecidable without a known start
+     * tag, with more than one style test or an attribute value test, or when
+     * the compound reads more than its subject.
+     *
+     * @param array<string,true> $tokens
+     */
+    private static function styleReaderMatches(string $compound, array $tokens): ?bool
+    {
+        if (!isset($tokens[self::KNOWN_ATTRIBUTES]) || !preg_match_all('/\[\s*style\b[^\]]*\]/i', $compound, $readers) || 1 !== count(array_unique($readers[0]))) return null;
+        $compound = str_replace($readers[0][0], '[data-be-style-reader]', $compound);
+        // Start-tag tokens keep attribute values lowercased only.
+        if (1 === preg_match('/\[[^\]]*=/', $compound)) return null;
+        $parsed = CssSelectorMatcher::parse($compound);
+        if (!CssSelectorMatcher::dependsOnlyOnSubject($parsed)) return null;
+        $tag = null;
+        $attributes = array('class' => array());
+        foreach (array_keys($tokens) as $token) {
+            [$kind, $value] = array_pad(explode(':', $token, 2), 2, '');
+            if ('tag' === $kind) $tag = $value;
+            elseif ('class' === $kind) $attributes['class'][] = $value;
+            elseif ('id' === $kind) $attributes['id'] = $value;
+            elseif ('attr' === $kind && str_contains($value, '=')) {
+                [$name, $attribute] = explode('=', $value, 2);
+                if (!in_array($name, array('class', 'id', 'style'), true)) $attributes[$name] = $attribute;
+            }
+        }
+        if (null === $tag) return null;
+        try {
+            $element = (new \DOMDocument())->createElement($tag);
+            foreach ($attributes as $name => $value) $element->setAttribute($name, is_array($value) ? implode(' ', $value) : $value);
+        } catch (\DOMException) {
+            return null;
+        }
+        foreach (array(false, true) as $reads) {
+            if ($reads) $element->setAttribute('data-be-style-reader', '');
+            $match = CssSelectorMatcher::matches($element, $parsed);
+            if (!$match['supported']) return null;
+            if ($match['matches']) return true;
+        }
+        return false;
     }
 
     /** The selector's last compound, after its final combinator. */

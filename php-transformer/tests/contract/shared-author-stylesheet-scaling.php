@@ -14,6 +14,7 @@ require_once __DIR__ . '/../../vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactFileIndex;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactStylesheets;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\ButtonElementStyles;
 use Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticCssCascade;
 use Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticStyleParityRunner;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
@@ -102,7 +103,9 @@ $assert(array() !== ($pageMarkers[0] ?? array()) && 1 === count(array_unique(arr
 $assetsByTarget = array_column($large['plan']['assets'] ?? array(), null, 'target_path');
 $resolved = array();
 foreach ( $large['plan']['pages'] ?? array() as $planPage ) {
-    $css = '';
+    // WordPress prints the button element's Global Styles before the theme
+    // stylesheets; the shared `.cta` look lives there.
+    $css = ButtonElementStyles::css($large['plan']);
     foreach ( ThemeBootstrap::documentStylesheets($large['plan'], (string) $planPage['source_path']) as $stylesheet ) {
         $css .= "\n" . (string) ($assetsByTarget[$stylesheet['target_path']]['content'] ?? '');
     }
@@ -129,7 +132,8 @@ foreach ( $large['plan']['pages'] ?? array() as $planPage ) {
     $resolved[(string) $planPage['source_path']] = $probe;
 }
 $first = $resolved['a.html'] ?? array();
-$assert('#123456' === strtolower((string) ($first['control']['background-color'] ?? '')) && '1rem' === ($first['intro']['font-size'] ?? null), 'authored control and paragraph styles resolve on the entry page', (string) json_encode($first));
+// With the presets defined, `.intro` resolves its `medium` preset (16px).
+$assert('#123456' === strtolower((string) ($first['control']['background-color'] ?? '')) && in_array($first['intro']['font-size'] ?? null, array('1rem', '16px'), true), 'authored control and paragraph styles resolve on the entry page', (string) json_encode($first));
 $assert(1 === count(array_unique(array_map('serialize', $resolved))), 'every page resolves the same styles under its own cascade', (string) json_encode(array_slice($resolved, 0, 3)));
 
 // Context-free rules reaching page-specific content. Every page has its own
@@ -566,7 +570,8 @@ $assert(!str_contains($markerText, 'blocks-engine-control-') && str_contains($ma
 $assert($markerSizes[10] < 1.2 * $markerSizes[2] && $markerSizes[10] - $markerSizes[6] < 1.2 * ($markerSizes[6] - $markerSizes[2]) + 512, 'site-wide sheet bytes stay roughly constant in the page count', json_encode($markerSizes));
 $markerProbe = static function (array $plan, array $row): array {
     $assets = array_column($plan['assets'], null, 'target_path');
-    $css = '';
+    // The shared button look may be the theme's button element.
+    $css = ButtonElementStyles::css($plan);
     foreach (ThemeBootstrap::documentStylesheets($plan, $row['source_path']) as $sheet) $css .= "\n" . ($assets[$sheet['target_path']]['content'] ?? '');
     $dom = new DOMDocument();
     @$dom->loadHTML('<html><body>' . StaticStyleParityRunner::candidateHtmlFromSerializedBlocks($row['canonical_block_markup']) . '</body></html>');

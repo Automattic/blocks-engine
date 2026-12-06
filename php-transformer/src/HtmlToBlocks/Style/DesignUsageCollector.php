@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\BoxTreeWrapperEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
@@ -102,6 +103,8 @@ final class DesignUsageCollector
     private array $prosePadding = array(0.0, 0.0);
     /** @var array<string,array{viewport:int,left:float,width:float}> */
     private array $proseColumns = array();
+    /** @var list<array{viewport:int,left:float,width:float}> Every body paragraph's column, per viewport. */
+    private array $proseColumnCandidates = array();
     /** @var array<string,array<string,array<string,true>>> Class list => property => observations. */
     private array $classStyles = array();
     /** @var list<array<string,mixed>> One observation per rendered heading, never inherited from a text descendant. */
@@ -120,7 +123,12 @@ final class DesignUsageCollector
     /** Upper bound on the `light-dark()` values one finding lists. */
     private const SCHEME_COLOR_LIMIT = 10;
 
-    public function __construct(private readonly StyleResolver $resolver)
+    /**
+     * @param BoxTreeWrapperEvidence|null $capture The route's bound capture evidence. Usage is what renders, and a
+     *        subtree the capture observed `display: none` at every viewport rendered nothing, even when the static
+     *        cascade cannot tell (a container style query, a script-set state).
+     */
+    public function __construct(private readonly StyleResolver $resolver, private readonly ?BoxTreeWrapperEvidence $capture = null)
     {
     }
 
@@ -136,7 +144,7 @@ final class DesignUsageCollector
         $this->elements = 0;
         $this->proseWidth = null;
         $this->prosePadding = array(0.0, 0.0);
-        $this->proseColumns = array();
+        $this->proseColumns = $this->proseColumnCandidates = array();
         // Browser boxes prove columns that max-width alone cannot describe,
         // including prose in a grid. Keep the widest body paragraph per viewport.
         if (null !== $boxEvidence) {
@@ -152,12 +160,15 @@ final class DesignUsageCollector
                     $width = (float) ($box['width'] ?? 0);
                     $left = (float) ($box['x'] ?? 0);
                     $viewport = (int) ($viewports[$name]['width'] ?? 0);
-                    if ($width <= 0 || $left < 0 || $left + $width > $viewport + 1 || $width <= ($this->proseColumns[$name]['width'] ?? 0)) continue;
+                    if ($width <= 0 || $left < 0 || $left + $width > $viewport + 1) continue;
+                    $this->proseColumnCandidates[] = array('viewport' => $viewport, 'left' => $left, 'width' => $width);
+                    if ($width <= ($this->proseColumns[$name]['width'] ?? 0)) continue;
                     $this->proseColumns[$name] = array('viewport' => $viewport, 'left' => $left, 'width' => $width);
                 }
             }
         }
-        if (array() === $viewports) $this->proseColumns = DeclarativeProseColumns::collect($body, $this->resolver);
+        if (array() === $viewports) ['columns' => $this->proseColumns, 'candidates' => $this->proseColumnCandidates] = DeclarativeProseColumns::collect($body, $this->resolver);
+        $this->proseColumnCandidates = array_values(array_unique(array_map(static fn(array $column): array => array('viewport' => $column['viewport'], 'left' => self::number($column['left']), 'width' => self::number($column['width'])), $this->proseColumnCandidates), SORT_REGULAR));
         $this->headingTypography = $this->buttonLooks = $this->buttonContextFamilies = $this->schemeColors = array();
         $resolvedRootPx = $this->resolver->typography()->documentRootFontSize($body);
         $this->rootPx = $resolvedRootPx ?? 16.0;
@@ -238,7 +249,8 @@ final class DesignUsageCollector
             'button_context_families' => $this->buttonContextFamilies,
             'total_mass' => max(1, $mass),
             'element_count' => $this->elements,
-        ) + (array() === $this->proseColumns ? array() : array('prose_columns' => array_values($this->proseColumns)));
+        ) + (array() === $this->proseColumns ? array() : array('prose_columns' => array_values($this->proseColumns)))
+            + (array() === $this->proseColumnCandidates ? array() : array('prose_column_candidates' => $this->proseColumnCandidates));
     }
 
     /**
@@ -323,12 +335,19 @@ final class DesignUsageCollector
         $tag = strtolower($element->tagName);
         if (in_array($tag, self::SKIPPED_TAGS, true) || $element->hasAttribute('hidden')) return 0;
         $declarations = $this->declarations($element);
-        $display = strtolower(trim($declarations['display'] ?? ''));
-        if ('none' === $display) {
+        if ($this->neverDisplayed($element)) return 0;
+        if ('none' === $this->keyword($declarations['display'] ?? '')) {
             if ($this->shownAtReference($element)) $this->walkReferenceHeadings($element, $parent, $declarations);
             return 0;
         }
         return $this->walkVisible($element, $parent, $declarations, $tag);
+    }
+
+    /** Whether the capture observed the element `display: none` at every viewport. */
+    private function neverDisplayed(DOMElement $element): bool
+    {
+        $display = $this->capture?->usedValues($element, 'display');
+        return null !== $display && array('none') === array_values(array_unique($display));
     }
 
     /**
@@ -403,8 +422,18 @@ final class DesignUsageCollector
             $contextFamily = is_string($parent['family']) ? $parent['family'] : '';
             $this->buttonContextFamilies[$contextFamily] = ($this->buttonContextFamilies[$contextFamily] ?? 0) + 1;
         }
-        if ($this->buttonElements->offsetExists($element) && isset($declarations['border-radius'], $declarations['font-size'])) {
-            $lookDeclarations = array_map(self::clean(...), $declarations);
+        // A button look is a styled control: an authored corner. Its size
+        // joins the look only when the button states one; an inherited size
+        // belongs to the surrounding text, not to the button. A styled
+        // `<button>` with no authored corner renders the square default its
+        // core/button restates (ButtonPatternContext::nativePresentationStyle()),
+        // so it votes that corner; one painting the user-agent chrome does not.
+        $corner = $declarations['border-radius'] ?? null;
+        if (null === $corner && 'button' === $tag && $this->buttonElements->offsetExists($element)
+            && array() === array_intersect_key($declarations, array_flip(array('border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius')))
+            && !NativeButtonChrome::userAgentPainted($element, $this->resolver)) $corner = '0px';
+        if ($this->buttonElements->offsetExists($element) && null !== $corner) {
+            $lookDeclarations = array_map(self::clean(...), array('border-radius' => $corner) + $declarations);
             $padding = $this->paddingObservations($lookDeclarations, (float) $context['size']);
             if (array() === array_filter($padding, static fn(string $value): bool => '' === $value || str_starts_with($value, '!'))) $lookDeclarations['padding'] = ($padding['padding-top'] === $padding['padding-bottom'] && $padding['padding-right'] === $padding['padding-left'])
                 ? ($padding['padding-top'] === $padding['padding-right'] ? $padding['padding-top'] : $padding['padding-top'] . ' ' . $padding['padding-right']) : implode(' ', array_values($padding));
@@ -413,6 +442,7 @@ final class DesignUsageCollector
             $look = array();
             foreach (array('font-family' => 'font_family', 'font-size' => 'font_size', 'font-weight' => 'font_weight', 'text-transform' => 'text_transform', 'letter-spacing' => 'letter_spacing', 'border-radius' => 'radius', 'padding' => 'padding', 'background-color' => 'background', 'color' => 'color') as $property => $field) {
                 $value = 'background' === $field ? $background : ($lookDeclarations[$property] ?? null);
+                if ('font_size' === $field && !isset($declarations['font-size'])) continue;
                 $family = 'background' === $field ? 'background' : $property;
                 $color = in_array($field, array('background', 'color'), true);
                 $conditional = in_array($family, $context['conditional'], true) || ($color && self::schemeDependent((string) $value)) || $this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, $family)

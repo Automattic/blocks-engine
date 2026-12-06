@@ -228,7 +228,8 @@ $cases['grouped control selector alternatives'] = array(
 
 // The phone frame is nested in the desktop document, not a sibling document.
 $fixture = (string) file_get_contents(__DIR__ . '/fixtures/nested-device-only-shared-chrome.html');
-$head = '';
+// The capture's selection script chooses the device at runtime.
+$head = '<script ' . CaptureEvidence::DEVICE_SELECTION . '=""></script>';
 foreach (array('mobile', 'desktop') as $device) {
     $head .= '<link rel="stylesheet" href="/' . $device . '.css" media="not all" '
         . CaptureEvidence::DEVICE_STYLE . '="' . $device . '" ' . CaptureEvidence::SOURCE_MEDIA . '="all">';
@@ -285,7 +286,7 @@ $cases['linked and inline device selection'] = array(
 
 // Per-device stylesheets share a document gate; only the link's capture device
 // style keeps the mobile rule off desktop. Their chrome slices must stay apart.
-$head = '';
+$head = '<script data-blocks-engine-capture-device-selection=""></script>';
 $files = array();
 foreach (array('desktop' => 980, 'mobile' => 320) as $device => $width) {
     $head .= '<link rel="stylesheet" href="' . $device . '.css" media="not all" data-blocks-engine-capture-source-media="all" data-blocks-engine-capture-device-style="' . $device . '">';

@@ -1,9 +1,10 @@
+import { launchHeadlessChrome } from '../Support/headless-chrome.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const fixtures = JSON.parse(readFileSync(process.env.BODY_CONTEXT_ARTIFACT, 'utf8'));
-const browser = await chromium.launch({ headless: true });
+const browser = await launchHeadlessChrome(chromium);
 const evidence = [];
 let checks = 0;
 try {

@@ -85,14 +85,18 @@ final class NavigationOpenerPresentation
         $icon[''] ??= array();
         // A wrapped SVG's intrinsic attributes need not describe its painted
         // box: its wrapper can size it through inherited tokens or percentages.
+        // The wrapper is the icon's box inside the control's padding, so the
+        // nearest sized wrapper's dimensions become the native SVG's own; on
+        // the button they would include its padding and shrink the artwork.
         if (!$svg->parentNode->isSameNode($control)) {
+            $wrapped = array();
             for ($wrapper = $svg->parentNode; $wrapper instanceof DOMElement && !$wrapper->isSameNode($control); $wrapper = $wrapper->parentNode) {
                 $dimensions = $this->styles->conditionalStyle()->authoredControlPresentation($wrapper, array('width', 'height'));
                 foreach ($dimensions as $condition => $values) {
                     foreach ($values as $property => $value) {
-                        $value = $this->styles->customProperties->resolveAtViewport($value, $wrapper, StyleResolver::MOBILE_REFERENCE_WIDTH);
-                        $button[$condition][$property] ??= $value;
-                        $icon[$condition][$property] = '100%';
+                        if (isset($wrapped[$condition][$property])) continue;
+                        $wrapped[$condition][$property] = true;
+                        $icon[$condition][$property] = $this->styles->customProperties->resolveAtViewport($value, $wrapper, StyleResolver::MOBILE_REFERENCE_WIDTH);
                     }
                 }
             }

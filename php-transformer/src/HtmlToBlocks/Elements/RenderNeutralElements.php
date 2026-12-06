@@ -82,6 +82,25 @@ final class RenderNeutralElements
         return $this->renderNeutralWrapper($element, true, true, false, false);
     }
 
+    /**
+     * Whether a div's own box is indistinguishable from its absence: every
+     * matched author and inline declaration restates what an unstyled block
+     * box already computes (a type reset's zero margin, padding, border and
+     * outline, an unpainted background, a baseline alignment or a gap a
+     * block box never lays out). Unlike a render-neutral wrapper, inherited
+     * text declarations count as presentation, so folding the wrapper into
+     * its child changes nothing a descendant inherits.
+     */
+    public function isInitialBlockBoxWrapper(DOMElement $element): bool
+    {
+        return WrapperDecision::renderNeutralWrapper(
+            $this,
+            $element,
+            true,
+            fn (): bool => $this->declarationsAreRenderNeutral($element, false, false, false, true)
+        )->isFold();
+    }
+
     private function renderNeutralWrapper(DOMElement $element, bool $stylesPrepared, bool $ignoreEmptyHostResets, bool $allowInertPositioning, bool $allowInheritedText): bool
     {
         // Custom-element convention removal precedes selector preparation.
@@ -148,7 +167,7 @@ final class RenderNeutralElements
      * The geometry input of {@see WrapperDecision::renderNeutralWrapper()}:
      * every matched author and inline declaration is neutral.
      */
-    private function declarationsAreRenderNeutral(DOMElement $element, bool $ignoreEmptyHostResets, bool $allowInertPositioning, bool $allowInheritedText): bool
+    private function declarationsAreRenderNeutral(DOMElement $element, bool $ignoreEmptyHostResets, bool $allowInertPositioning, bool $allowInheritedText, bool $allowInitialBlockBox = false): bool
     {
         // Attribute spelling is not presentation. Check matched author rules
         // (including conditional rules) as well as the inline declarations.
@@ -191,6 +210,7 @@ final class RenderNeutralElements
         $inheritedText = array('white-space', 'color', 'font', 'font-family', 'font-size', 'font-style', 'font-weight', 'font-variant', 'line-height', 'letter-spacing', 'word-spacing', 'text-align', 'text-transform', 'text-indent');
         foreach ($declarations as $property => $value) {
             if (!($allowInheritedText && in_array($property, $inheritedText, true)) && !('display' === $property && 'contents' === trim($value))
+                && !($allowInitialBlockBox && $this->restatesInitialBlockBox($property, $value))
                 && !($allowInertPositioning && 'position' === $property && in_array(trim(CssValueInspector::comparable($value)), array('relative', 'static'), true))) {
                 return false;
             }
@@ -380,6 +400,30 @@ final class RenderNeutralElements
             return null;
         }
         return $this->session->sourceStyleResolutionState()->selectorMatchCache->matches($element, $host, $parsed, $anyState)['matches'];
+    }
+
+    /**
+     * Whether a declaration on a div restates what its unstyled block box
+     * computes. Only `display: block` keeps the box a block box, so a gap or
+     * a vertical alignment has nothing to lay out or align.
+     */
+    private function restatesInitialBlockBox(string $property, string $value): bool
+    {
+        $value = CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
+        if ( $this->isEmptyHostReset($property, $value) ) {
+            return true;
+        }
+        if ( 1 === preg_match('/^(?:border|outline)(?:-(?:top|right|bottom|left))?(?:-(?:width|style))?$/', $property) ) {
+            return 1 === preg_match('/^(?:0(?:px)?|none)(?:\s+(?:0(?:px)?|none))*$/', $value);
+        }
+        return match ($property) {
+            'display' => 'block' === $value,
+            'background' => in_array($value, array('0 0', '0% 0%', 'none', 'transparent', 'none transparent', 'transparent none'), true),
+            'background-color' => in_array($value, array('transparent', 'rgba(0,0,0,0)'), true),
+            'background-image' => 'none' === $value,
+            'vertical-align', 'gap', 'row-gap', 'column-gap' => true,
+            default => false,
+        };
     }
 
     /** Global box-model resets do not paint or size an otherwise empty host. */

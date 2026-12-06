@@ -74,6 +74,8 @@ final class InlineGeometry
             'align-items',
             'justify-content',
             'gap',
+            'row-gap',
+            'column-gap',
             'grid-gap',
         );
     }
@@ -444,7 +446,7 @@ final class InlineGeometry
             if ( ! in_array($inlineDisplay, array( 'flex', 'inline-flex' ), true) ) {
                 $properties = array_values(array_diff(
                     $properties,
-                    array( 'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'gap' )
+                    array( 'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'gap', 'row-gap', 'column-gap' )
                 ));
             }
         } else {
@@ -498,7 +500,12 @@ final class InlineGeometry
             if (in_array($property, $excludedProperties, true)) {
                 continue;
             }
-            $rawValue = trim((string) ($declarations[$property] ?? ($forcedDeclarations[$property] ?? '')));
+            // A forced declaration stands in only for its own forced property.
+            // Mapper-synthesized values (blockGap serialized as `gap`) must not
+            // invent a declaration the source never made: a `gap` would
+            // overwrite the axis a lone row-gap/column-gap leaves at normal.
+            $fallback = in_array($property, $forcedProperties, true) ? ($forcedDeclarations[$property] ?? '') : '';
+            $rawValue = trim((string) ($declarations[$property] ?? $fallback));
             $value = isset($unsupportedProperties[$property])
                 ? CssValueInspector::carriableDeclarationValue($rawValue)
                 : trim(preg_replace('/\s*!\s*important\s*$/i', '', $rawValue) ?? $rawValue);

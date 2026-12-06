@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\StyledSourceClassBoundary;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
+use Closure;
 use DOMElement;
 
 /**
@@ -195,6 +196,18 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
     }
 
     /**
+     * Every guard that keeps a single-child flow wrapper, for the refusal
+     * ledger: {@see WrapperDecision::wrapperRetentionRefusals()} (#8254).
+     *
+     * @param Closure(): bool $isAuthorOwnedLayoutChild
+     * @return list<string>
+     */
+    public function wrapperRetentionRefusals(DOMElement $element, Closure $isAuthorOwnedLayoutChild): array
+    {
+        return WrapperDecision::wrapperRetentionRefusals($this, $element, $isAuthorOwnedLayoutChild);
+    }
+
+    /**
      * Elide only a neutral chain, not a media shell whose positioned child
      * requires an intrinsic-size carrier. Keep identity on its real box.
      */
@@ -369,9 +382,13 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
         return WrapperDecision::scriptState($this, $element, true)->isPreserve();
     }
 
-    /** Whether, and why, a wrapper holds script-observed state: {@see WrapperDecision::scriptState()} (#7471). */
-    public function scriptStateDisposition(DOMElement $element): WrapperDisposition
+    /**
+     * Whether, and why, a wrapper holds script-observed state: {@see WrapperDecision::scriptState()} (#7471).
+     * With `$coreCarriesDevice`, a folded device variant's tag alone is not
+     * such state, because the Core block built for the wrapper carries it.
+     */
+    public function scriptStateDisposition(DOMElement $element, bool $coreCarriesDevice = false): WrapperDisposition
     {
-        return WrapperDecision::scriptState($this, $element);
+        return WrapperDecision::scriptState($this, $element, false, $coreCarriesDevice);
     }
 }

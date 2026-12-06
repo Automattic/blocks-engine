@@ -39,7 +39,11 @@ final class AuthorLayoutBlockLowering implements AuthorLayoutLowering
     /** @param array<int, array<string, mixed>> $fallbacks */
     public function authorLayoutBlockFromElement(DOMElement $element, array &$fallbacks): array
     {
-        if ( ! $this->emptyVisualRetention->scriptStateDisposition($element)->isPreserve() ) {
+        // The block built here is a Core block, which carries a folded device
+        // variant's tag itself (BlockMaterializer), so that tag alone does
+        // not keep the wrapper as a layout shell.
+        $scriptState = $this->emptyVisualRetention->scriptStateDisposition($element, true)->isPreserve();
+        if ( ! $scriptState ) {
             $paragraph = $this->textOnlyLayoutDivParagraph($element);
             if ( null !== $paragraph ) {
                 return $paragraph;
@@ -48,7 +52,7 @@ final class AuthorLayoutBlockLowering implements AuthorLayoutLowering
         $children = $this->tree->children($element, $fallbacks, true);
         // A wrapper holding script-observed state keeps its own box: a layout
         // shell, or a published core/group for a captured listbox surface.
-        if ( $this->emptyVisualRetention->scriptStateDisposition($element)->isPreserve() ) {
+        if ( $scriptState ) {
             return $this->layoutShells->scriptStateBlock($element, $children);
         }
         $isAuthorOwnedLayout = $this->authorLayoutOwnership->isAuthorOwnedLayout($element);

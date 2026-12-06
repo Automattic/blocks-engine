@@ -36,19 +36,9 @@ final class NativeButtonChrome
         return true;
     }
 
-    /**
-     * Whether the author states the button's foreground; otherwise it is the
-     * user-agent `buttontext`. Stating `buttontext` itself, as a lowered
-     * button's saved colour does, keeps the user-agent foreground.
-     */
+    /** Whether the author states the button's foreground; otherwise it is the user-agent `buttontext`. */
     public static function ownsColor(DOMElement $element, StyleResolver $resolver): bool
     {
-        foreach ( $resolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'color' ))['color'] ?? array() as $value ) {
-            if ( 'buttontext' !== CssValueInspector::comparable((string) $value) ) {
-                return true;
-            }
-        }
-
-        return false;
+        return array() !== $resolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'color' ));
     }
 }

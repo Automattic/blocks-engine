@@ -27,15 +27,18 @@ final class EntityEquivalence
 
     /**
      * Whether `$entity` binds the same entity as `$canonical` once the canonical
-     * copy drops the selector attribute markers `$entity` does not carry.
+     * copy drops the stable selector markers `$entity` does not carry.
      *
-     * An attribute marker named for a selector is the same class on every
-     * document, and it does nothing unless an emitted rule names it. A route
-     * that loads one more stylesheet than the others (a lazily linked sheet,
-     * for example) marks the same chrome with that sheet's selectors as well.
-     * Its copy covers every other route's copy: keeping it adds classes the
-     * other routes' rules never name, and loses none they do. The reverse
-     * (an entity carrying a marker the canonical lacks) is not covered.
+     * An attribute marker named for a selector, like a source tag marker named
+     * for a type selector (`:not(input)`), is the same class on every document,
+     * and it does nothing unless an emitted rule names it. A route that loads
+     * one more stylesheet than the others (a lazily linked sheet, or page CSS
+     * only the home route carries) marks the same chrome with that sheet's
+     * selectors as well. Its copy covers every other route's copy: keeping it
+     * adds classes the other routes' rules never name, and loses none they do.
+     * A field that holds only such a marker (a control's `source_tag_marker`)
+     * is dropped with it. The reverse (an entity carrying a marker the
+     * canonical lacks) is not covered.
      *
      * @param array<string,mixed> $entity
      * @param array<string,mixed> $canonical
@@ -48,14 +51,17 @@ final class EntityEquivalence
         array_walk_recursive($entity, static function (mixed $value) use (&$carried): void {
             if (is_string($value)) foreach (preg_split('/\s+/', $value) ?: array() as $token) $carried[$token] = true;
         });
-        $extra = static fn (string $token): bool => 'attribute' === EngineMarker::markerKind($token) && !isset($carried[$token]);
+        $extra = static function (string $token) use ($carried): bool {
+            $kind = EngineMarker::markerKind($token);
+            return ('attribute' === $kind || (is_string($kind) && str_starts_with($kind, 'source-'))) && !isset($carried[$token]);
+        };
         $reduce = static function (array $value) use (&$reduce, $extra): array {
             $list = array_is_list($value);
             foreach ($value as $name => $child) {
                 if (is_array($child)) {
                     $value[$name] = $reduce($child);
-                } elseif (is_string($child) && str_contains($child, 'blocks-engine-attribute-')) {
-                    if ($list && $extra($child)) {
+                } elseif (is_string($child) && (str_contains($child, 'blocks-engine-attribute-') || str_contains($child, 'blocks-engine-source-'))) {
+                    if ($extra($child)) {
                         unset($value[$name]);
                         continue;
                     }
@@ -76,12 +82,22 @@ final class EntityEquivalence
      * sibling elements on different pages. A form's source contract losses
      * report what its page's whole stylesheet set could not express; they
      * describe that capture, not the form.
+     * A capture's device-document gate names which captured documents a rule
+     * was written for, not what it selects: the entity is already bound to
+     * an element in one document. A route whose page-only overrides keep its
+     * stylesheet inline writes a shared rule once per document
+     * (`:where([…="desktop"]) .a`), where the other routes' shared sheet gates
+     * both documents at once; the selected element and declaration agree.
      * Normalize grid area shorthand to the equivalent row/column longhands.
      */
     private static function withoutSourcePaths(array $value): array
     {
         unset($value['source_path'], $value['provenance'], $value['source_order'], $value['diagnostics'], $value['source_contract_losses']);
-        foreach (array('selector', 'source_selector') as $key) if (is_string($value[$key] ?? null) && self::isStructuralSelector($value[$key])) unset($value[$key]);
+        foreach (array('selector', 'source_selector') as $key) {
+            if (!is_string($value[$key] ?? null)) continue;
+            if (self::isStructuralSelector($value[$key])) unset($value[$key]);
+            else $value[$key] = EngineMarker::withoutDeviceDocumentGate($value[$key]);
+        }
         if (is_string($value['area'] ?? null) && 4 === count($lines = array_map('trim', explode('/', $value['area'])))) {
             unset($value['area']);
             $value['row'] = $lines[0] . ' / ' . $lines[2];

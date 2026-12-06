@@ -47,8 +47,7 @@ if (2 !== substr_count($markup, '<!-- wp:accordion-heading ') || !str_contains($
     throw new RuntimeException('Both summaries lower to core accordion headings beside the real heading.');
 }
 
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v google-chrome || command -v chromium'));
-if ('' === $chrome) throw new RuntimeException('Browser required for the accordion summary rendered contract.');
+$chrome = HeadlessChrome::find(true);
 $dir = sys_get_temp_dir() . '/accordion-summary-gap-' . bin2hex(random_bytes(6));
 mkdir($dir);
 // Label: the text box of the first question. Toggle: the summary or core's
@@ -60,8 +59,8 @@ $script = 'const label=document.querySelector(L),toggle=document.querySelector(T
 $probe = static function (string $html, string $label, string $toggle, string $name) use ($chrome, $dir, $script): array {
     file_put_contents($dir . '/' . $name . '.html', '<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body>' . $html
         . '<script>const L=' . json_encode($label) . ',T=' . json_encode($toggle) . ';' . $script . '</script></body></html>');
-    $output = (string) shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome)
-        . ' --headless --no-sandbox --disable-gpu --hide-scrollbars --user-data-dir=' . escapeshellarg($dir . '/profile-' . $name)
+    $output = (string) shell_exec(HeadlessChrome::command($chrome)
+        . ' --hide-scrollbars --user-data-dir=' . escapeshellarg($dir . '/profile-' . $name)
         . ' --window-size=390,900 --dump-dom --virtual-time-budget=1000 '
         . escapeshellarg('file://' . $dir . '/' . $name . '.html') . ' 2>/dev/null');
     $probe = preg_match('/data-probe="([^"]*)"/', $output, $match) ? json_decode(html_entity_decode($match[1]), true) : null;

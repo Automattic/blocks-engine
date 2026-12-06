@@ -65,13 +65,13 @@ $cases = array(
     'inline source padding stays authoritative (#5208)' => array($padded, $padded['markup'], array(4, 12, 4, 12)),
 );
 
-$browser = getenv('CHROME_PATH') ?: (is_executable('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome') ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : trim((string) shell_exec('command -v chromium || command -v google-chrome || true')));
+$browser = HeadlessChrome::find();
 if ('' === $browser) {
     // Public emitted-CSS fallback when no real browser is installed: the
     // fallback is an ordinary declaration, so any projected padding outranks it.
     $rule = LayoutParticipation::transferredFlexContainerPaddingRule('.' . $neutralButton . '.flex,.' . $neutralButton . '.inline-flex');
     if (! str_contains($chips['css'], $rule) || str_contains($rule, '!important')) throw new RuntimeException('The transferred padding fallback yields to projected padding: ' . $rule);
-    echo "PASS: emitted transferred padding fallback (no Chromium)\n";
+    echo "PASS: emitted transferred padding fallback\n";
     return;
 }
 
@@ -93,7 +93,7 @@ $html .= <<<'HTML'
 HTML;
 try {
     file_put_contents($page, $html);
-    $dom = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($browser) . ' --headless --no-sandbox --disable-gpu --dump-dom ' . escapeshellarg('file://' . $page) . ' 2>/dev/null');
+    $dom = shell_exec(HeadlessChrome::command($browser) . ' --dump-dom ' . escapeshellarg('file://' . $page) . ' 2>/dev/null');
     if (! preg_match('/data-measurements="([^"]+)"/', (string) $dom, $match)) throw new RuntimeException('Browser did not return button padding measurements');
     $measurements = json_decode(html_entity_decode($match[1], ENT_QUOTES), true, 512, JSON_THROW_ON_ERROR);
     $index = 0;

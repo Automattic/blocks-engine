@@ -101,27 +101,12 @@ final class ShellRuntimeBindings
      */
     public function sharedShellBindingHoist(array $declarations, array $pages, array $indexes, array $shellBindings, array $first, string $area): ?array
     {
-        $canonical = null;
-        foreach ($indexes as $index) if (($pages[$index]['source_path'] ?? null) === ($first['source_path'] ?? null)) $canonical = $index;
+        $canonical = self::canonicalRoute($pages, $indexes, $first);
         // A complete device bundle retains every disjoint variant in the part;
         // its positioned descendant bindings can move together with that bundle.
         if (null === $canonical || !isset($shellBindings[$canonical]) || !empty($first['nested_shell']) && empty($first['device_document_bundle']) && array() !== ($first['additional_ranges'] ?? array())) return null;
         $partMarkup = (string) ($first['template_part_markup'] ?? '');
-        // The canonical page's entities are the ones kept, so each other page's
-        // entity must be equivalent to, or covered by, the canonical one.
-        $entityAt = static fn (array $ref): array => $declarations[$ref['declaration']]['payload']['entities'][$ref['entity']];
-        $typeAt = static fn (array $ref): string => (string) ($declarations[$ref['declaration']]['type'] ?? '');
-        $canonicalRefs = array_values($shellBindings[$canonical]);
-        foreach ($indexes as $index) {
-            $refs = array_values($shellBindings[$index] ?? array());
-            if (count($refs) !== count($canonicalRefs)) return null;
-            foreach ($refs as $position => $ref) {
-                $kept = $canonicalRefs[$position];
-                $key = EntityEquivalence::key($entityAt($ref), $typeAt($ref));
-                if (null === $key || $typeAt($ref) !== $typeAt($kept)) return null;
-                if ($key !== EntityEquivalence::key($entityAt($kept), $typeAt($kept)) && !EntityEquivalence::coveredBy($entityAt($ref), $entityAt($kept), $typeAt($ref))) return null;
-            }
-        }
+        if (array() !== $this->uncoveredShellBindingRoutes($declarations, $indexes, $shellBindings, $canonical)) return null;
         $keep = array();
         $partRanges = (new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($partMarkup))->ranges();
         $pageMarkup = $pages[$canonical]['canonical_block_markup'];
@@ -146,6 +131,48 @@ final class ShellRuntimeBindings
         }
         foreach ($keep as $position => $ref) { $identities = array_values(array_unique($ref['replaced_fallback_identities'])); sort($identities, SORT_STRING); $keep[$position]['replaced_fallback_identities'] = $identities; }
         return array('keep' => $keep, 'drop' => $drop);
+    }
+
+    /**
+     * Cluster routes whose shell bindings the canonical route's copy does not
+     * stand for: the canonical page's entities are the ones kept, so each other
+     * page must bind as many entities, each equivalent to, or covered by, the
+     * canonical one at the same position (EntityEquivalence::coveredBy()).
+     * The canonical route is never listed.
+     *
+     * @param array<int,array<string,mixed>> $declarations
+     * @param array<int,int> $indexes
+     * @param array<int,list<array<string,mixed>>> $shellBindings
+     * @return list<int>
+     */
+    public function uncoveredShellBindingRoutes(array $declarations, array $indexes, array $shellBindings, int $canonical): array
+    {
+        $entityAt = static fn (array $ref): array => $declarations[$ref['declaration']]['payload']['entities'][$ref['entity']];
+        $typeAt = static fn (array $ref): string => (string) ($declarations[$ref['declaration']]['type'] ?? '');
+        $canonicalRefs = array_values($shellBindings[$canonical] ?? array());
+        $uncovered = array();
+        foreach ($indexes as $index) {
+            $refs = array_values($shellBindings[$index] ?? array());
+            if (count($refs) !== count($canonicalRefs)) { $uncovered[] = $index; continue; }
+            foreach ($refs as $position => $ref) {
+                $kept = $canonicalRefs[$position];
+                $key = EntityEquivalence::key($entityAt($ref), $typeAt($ref));
+                if (null === $key || $typeAt($ref) !== $typeAt($kept) || ($key !== EntityEquivalence::key($entityAt($kept), $typeAt($kept)) && !EntityEquivalence::coveredBy($entityAt($ref), $entityAt($kept), $typeAt($ref)))) { $uncovered[] = $index; continue 2; }
+            }
+        }
+        return $uncovered;
+    }
+
+    /**
+     * The cluster route whose markup becomes the shared part.
+     *
+     * @param array<int,array<string,mixed>> $pages @param array<int,int> $indexes @param array<string,mixed> $first
+     */
+    public static function canonicalRoute(array $pages, array $indexes, array $first): ?int
+    {
+        $canonical = null;
+        foreach ($indexes as $index) if (($pages[$index]['source_path'] ?? null) === ($first['source_path'] ?? null)) $canonical = $index;
+        return $canonical;
     }
 
     /**

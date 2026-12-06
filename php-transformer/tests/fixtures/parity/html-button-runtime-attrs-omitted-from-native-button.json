@@ -22,7 +22,7 @@
   "expected_fallbacks": [],
   "expect": [
     { "path": "status", "assert": "equals", "value": "success" },
-    { "path": "serialized_blocks", "assert": "contains", "value": "<button type=\"button\" class=\"wp-block-button__link has-text-color wp-element-button\" style=\"color:buttontext;line-height:normal\" title=\"Donate $15 monthly\">$15</button>" },
+    { "path": "serialized_blocks", "assert": "contains", "value": "<button type=\"button\" class=\"wp-block-button__link wp-element-button\" style=\"line-height:normal\" title=\"Donate $15 monthly\">$15</button>" },
     { "path": "serialized_blocks", "assert": "not_contains", "value": "data-amount" },
     { "path": "serialized_blocks", "assert": "not_contains", "value": "aria-label" },
     { "path": "serialized_blocks", "assert": "not_contains", "value": "aria-controls" },

@@ -21,6 +21,8 @@ final class GeneratedBlockStyleProjector
         private readonly HtmlTransformerSession $session
     ) {}
 
+    private ?ContextTextPaint $contextTextPaint = null;
+
     /**
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
@@ -56,7 +58,7 @@ final class GeneratedBlockStyleProjector
         }
         // Carry static contextual text paint into block support before
         // site-plan preset binding. Leave variants in the stylesheet.
-        $attrs = $this->withContextTextPaint($name, $attrs, $sourceElement);
+        $attrs = ($this->contextTextPaint ??= new ContextTextPaint($this->styleResolver))->apply($name, $attrs, $sourceElement);
         $normalized = $this->runtime->normalizeBlockSupportAttributes($name, $attrs);
         $fallback = $normalized['fallbackStyle'];
         $attrs = $normalized['attrs'];
@@ -167,171 +169,6 @@ final class GeneratedBlockStyleProjector
     }
 
     /**
-     * Text paint a descendant or marker selector (`.banner p`) gives a native
-     * text block, carried into the block's colour and typography support.
-     * Class-list observations cannot identify such an element, so without
-     * the handoff its paint stays in the projected rule, where Global Styles
-     * cannot reach it. Only the static winner moves: a property a state,
-     * media condition, `!important` or conditional custom property varies
-     * stays with the stylesheet, as does an element-local class recipe,
-     * which site-plan preset binding already owns.
-     *
-     * @param array<string, mixed> $attrs
-     * @return array<string, mixed>
-     */
-    private function withContextTextPaint(string $name, array $attrs, DOMElement $sourceElement): array
-    {
-        // A group can be the source's own colour boundary when it binds a
-        // theme token: its paragraphs inherit from it, not from a surrounding
-        // block. Put that token's colour on the group rather than duplicating
-        // it on every descendant. Keep its responsive type scale in the
-        // stylesheet.
-        // A RichText mark already owns its paint; do not duplicate it on the
-        // generated paragraph around it.
-        $marker = SourceDom::attr($sourceElement, 'data-blocks-engine-richtext-marker');
-        $group = 'core/group' === $name;
-        $paragraph = 'core/paragraph' === $name;
-        if ( ( ! $paragraph && 'core/heading' !== $name && ! $group )
-            || ( '' !== $marker && str_contains((string) ( $attrs['content'] ?? '' ), '--blocks-engine-richtext-marker:' . $marker) ) ) {
-            return $attrs;
-        }
-        // Keep the existing class-list binding for classed text leaves.
-        // A group can carry a component class without a class recipe for its
-        // colour. In that case the contextual winner belongs to this instance.
-        if ( ! $group && $this->hasAuthorClass($sourceElement) ) {
-            return $attrs;
-        }
-        // A text wrapper is an intermediate paint owner, not a layout group.
-        // Don't pin inherited color on a page section or a mixed-content card.
-        if ( $group && ! $this->wrapsParagraphText($sourceElement) ) {
-            return $attrs;
-        }
-        $presentation = $this->styleResolver->specificityResolvedPresentationStyle($sourceElement);
-        $resting = SourceDeclarations::parse($presentation);
-        // A contextual typography recipe can bind the wrapper's font and
-        // color together. Promote its color and invariant family, leaving
-        // ordinary layout palettes and the recipe's responsive sizes in CSS.
-        if ( ( $group && ( ! str_contains($resting['color'] ?? '', 'var(')
-                || ! str_contains(SourceDeclarations::verbatim($presentation)['font'] ?? '', 'var(') ) )
-            || ( ! isset($resting['color']) && ( ! $paragraph || ! isset($resting['font-family']) ) ) ) {
-            return $attrs;
-        }
-        // Only a context selector's paint: a class recipe is the site plan's.
-        $origins = $this->styleResolver->staticRecipeOrigins($sourceElement);
-        $wanted = array();
-        if ( isset($resting['color']) && '!context' === ( $origins['color'] ?? null ) && ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text'])
-            && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'color') ) {
-            $wanted['color'] = array( 'color' );
-        }
-        if ( $paragraph && isset($resting['font-family']) && '!context' === ( $origins['font-family'] ?? null ) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
-            && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font')
-            && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font-family')
-            && ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font') ) {
-            $wanted['font-family'] = array( 'font', 'font-family' );
-        }
-        // The recipe's family is the wrapper's too when every breakpoint
-        // keeps it: the shorthand's token is then redefined only to scale the
-        // size, which stays in the stylesheet, while the family moves to
-        // native typography support where Global Styles can reach it.
-        if ( $group && '!context' === ( $origins['font'] ?? null ) && ! isset($resting['font-family']) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
-            && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font')
-            && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font-family')
-            && ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font')
-            && ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font-family') ) {
-            $family = $this->styleResolver->conditionalStyle()->viewportInvariantFontFamily($sourceElement, (string) ( SourceDeclarations::verbatim($presentation)['font'] ?? '' ));
-            $mapped = null === $family ? array() : $this->styleResolver->styleAttributeMapper()->map(array( 'font-family' => $family ), static fn (string $value): string => $value);
-            if ( isset($mapped['style']['typography']['fontFamily']) ) {
-                $attrs['style']['typography']['fontFamily'] = $mapped['style']['typography']['fontFamily'];
-            }
-        }
-        if ( array() === $wanted ) {
-            return $attrs;
-        }
-        $declarations = $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($sourceElement, $resting);
-        $relativeValues = array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer', 'currentcolor' );
-        foreach ( $wanted as $property => $spellings ) {
-            $value = (string) ( $declarations[$property] ?? '' );
-            if ( '' === $value || CssValueInspector::isImportant($value)
-                || in_array(strtolower(trim($value)), $relativeValues, true)
-                || ( $group
-                    ? $this->styleResolver->conditionalStyle()->valueReadsDynamicCustomProperty($sourceElement, $value)
-                    : $this->styleResolver->conditionalStyle()->readsConditionalCustomProperty($sourceElement, $spellings) ) ) {
-                continue;
-            }
-            $resolved = $this->styleResolver->customProperties->resolve($value, $sourceElement);
-            // An unresolved variable or an alias for an inherited/reset value
-            // is not an explicit colour boundary.
-            if ( 1 === preg_match('/var\(\s*--(?!wp--preset--)/i', $resolved)
-                || ( $group && in_array(strtolower(trim($resolved)), $relativeValues, true) ) ) {
-                continue;
-            }
-            $mapped = $this->styleResolver->styleAttributeMapper()->map(
-                array( $property => $resolved ),
-                static fn (string $value): string => $value
-            );
-            if ( 'color' === $property && isset($mapped['style']['color']['text']) ) {
-                $attrs['style']['color']['text'] = $mapped['style']['color']['text'];
-            } elseif ( 'font-family' === $property && isset($mapped['style']['typography']['fontFamily']) ) {
-                $attrs['style']['typography']['fontFamily'] = $mapped['style']['typography']['fontFamily'];
-            }
-        }
-        return $attrs;
-    }
-
-    /**
-     * Whether the group directly wraps paragraph content, rather than layout
-     * or controls. A rich-text wrapper whose only flow is a list of
-     * paragraphs (`<div><ul><li><p>…`) wraps paragraph text as much as one
-     * holding a paragraph beside its list.
-     */
-    private function wrapsParagraphText(DOMElement $sourceElement): bool
-    {
-        $tags = SourceDom::directChildTags($sourceElement);
-        if ( array() !== array_diff($tags, array('p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol'))
-            || SourceDom::hasDirectText($sourceElement) ) {
-            return false;
-        }
-        if ( in_array('p', $tags, true) ) {
-            return true;
-        }
-        foreach ( $sourceElement->childNodes as $list ) {
-            if ( $list instanceof DOMElement && in_array(strtolower($list->tagName), array( 'ul', 'ol' ), true) && self::listsParagraphText($list) ) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** Whether every item of a list holds only paragraph text. */
-    private static function listsParagraphText(DOMElement $list): bool
-    {
-        $items = 0;
-        foreach ( $list->childNodes as $item ) {
-            if ( ! $item instanceof DOMElement ) {
-                continue;
-            }
-            $tags = SourceDom::directChildTags($item);
-            if ( 'li' !== strtolower($item->tagName) || SourceDom::hasDirectText($item)
-                || ! in_array('p', $tags, true) || array() !== array_diff($tags, array('p')) ) {
-                return false;
-            }
-            ++$items;
-        }
-        return $items > 0;
-    }
-
-    /** Whether the source element carries a class its author wrote, as opposed to an engine marker. */
-    private function hasAuthorClass(DOMElement $sourceElement): bool
-    {
-        foreach ( preg_split('/\s+/', trim(SourceDom::attr($sourceElement, 'class'))) ?: array() as $class ) {
-            if ( '' !== $class && ! str_starts_with($class, 'blocks-engine-') ) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
      * @param array<string, mixed> $attrs
      * @return array{attrs: array<string, mixed>, text_alignment: string, color_changed: bool}
      */
@@ -361,44 +198,23 @@ final class GeneratedBlockStyleProjector
                 $inheritedColor = $this->styleResolver->customProperties->resolve((string) $declarations['color'], $ancestor);
             }
             if ( '' === $inheritedTextAlignment && $anchorTextAlignmentInherits && isset($declarations['text-align']) ) {
-                $inheritedTextAlignment = strtolower(trim((string) $declarations['text-align']));
+                $inheritedTextAlignment = CssValueInspector::declared($declarations, 'text-align');
             }
             if ( '' !== $inheritedColor && '' !== $inheritedTextAlignment ) {
                 break;
             }
         }
 
-        // The chrome's `buttontext` is the colour the source button shows,
-        // whatever its container passes down. State it as the block's own
-        // colour, as an inherited colour is: the owner's text colour control
-        // then shows and replaces it, and a container colour does not reach
-        // a button the source never let it reach. Clearing it falls back to
-        // the guarded `color:revert`, the same user-agent value. The chrome
-        // guard owns this button's support CSS, so the colour needs no
-        // generated rule of its own.
-        $userAgentColor = $this->savesUserAgentChrome($anchor, $attrs)
-            && '' === trim((string) ($attrs['style']['color']['text'] ?? ''))
-            && '' === trim((string) ($attrs['textColor'] ?? ''))
-            && ! NativeButtonChrome::ownsColor($anchor, $this->styleResolver);
-        if ( $userAgentColor ) {
-            $inheritedColor = 'buttontext';
-        }
-
         if ( '' !== $inheritedColor && ( '' === trim((string) ($attrs['style']['color']['text'] ?? '')) || self::isInheritedCssWideValue((string) $attrs['style']['color']['text']) ) ) {
             $mappedColor = $this->styleResolver->styleAttributeMapper()->map(array( 'color' => $inheritedColor ))['style']['color']['text'] ?? '';
             if ( '' !== trim((string) $mappedColor) ) {
                 $attrs['style']['color']['text'] = $mappedColor;
-                // Saved inline, the colour leads the link's style, which is the
-                // order a transform of that saved markup reads it back in.
-                if ( $userAgentColor ) {
-                    $attrs['style'] = array( 'color' => $attrs['style']['color'] ) + $attrs['style'];
-                }
             }
         }
 
         $textAlignment = $anchorTextAlignmentInherits
             ? $inheritedTextAlignment
-            : strtolower(trim((string) $anchorDeclarations['text-align']));
+            : CssValueInspector::declared($anchorDeclarations, 'text-align');
         if ( '' === $textAlignment || 'initial' === $textAlignment ) {
             $textAlignment = $useInitialTextAlignment ? 'start' : '';
         } elseif ( ! in_array($textAlignment, array( 'start', 'end', 'left', 'center', 'right' ), true) ) {
@@ -408,7 +224,7 @@ final class GeneratedBlockStyleProjector
         return array(
             'attrs' => $attrs,
             'text_alignment' => $textAlignment,
-            'color_changed' => ! $userAgentColor && $existingTextColor !== (string) ($attrs['style']['color']['text'] ?? ''),
+            'color_changed' => $existingTextColor !== (string) ($attrs['style']['color']['text'] ?? ''),
         );
     }
 
@@ -1360,6 +1176,6 @@ final class GeneratedBlockStyleProjector
 
     private static function isInheritedCssWideValue(string $value): bool
     {
-        return in_array(strtolower(trim($value)), array( 'inherit', 'unset' ), true);
+        return in_array(CssValueInspector::comparable($value), array( 'inherit', 'unset' ), true);
     }
 }

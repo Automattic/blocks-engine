@@ -212,15 +212,23 @@ final class InlineContentElementConverter implements ElementConverter
         // before the empty-inline omission path can discard it.
         if ('' === trim($element->textContent ?? '') && 0 === $element->childElementCount && $this->styleResolver->typography()->hasBeforeFontGlyph($element)) {
             $carrier = $element->cloneNode(true);
-            $declarations = $this->richTextMaterializer->inlineVisualDeclarations($element);
-            // Pseudo typography no longer matches the lowered mark. Carry
-            // only glyph typography, not content or a second pseudo box.
-            $declarations = array_merge($declarations, array_intersect_key(
-                $this->styleResolver->beforePseudoDeclarations($element),
-                array_flip(array( 'font-family', 'font-size', 'font-style', 'font-weight', 'font-variant', 'font-stretch', 'line-height', 'letter-spacing', 'word-spacing', 'text-transform' ))
-            ));
-            $declarations['font-family'] = (string) $this->styleResolver->typography()->beforeFontGlyphFamily($element);
-            $carrier->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
+            $semanticMarkers = $this->context->hasAuthorSemanticMarker($element) ? $this->context->semanticMarkers($element) : array();
+            if ( array() !== $semanticMarkers ) {
+                // Author rules reach this element through its semantic marker,
+                // its box and the glyph pseudo-element included, so the mark
+                // carries that marker and answers the projected cascade.
+                $carrier->setAttribute('class', SourceDom::mergeClassNames($carrier->getAttribute('class'), ...$semanticMarkers));
+            } else {
+                $declarations = $this->richTextMaterializer->inlineVisualDeclarations($element);
+                // Pseudo typography no longer matches the lowered mark. Carry
+                // only glyph typography, not content or a second pseudo box.
+                $declarations = array_merge($declarations, array_intersect_key(
+                    $this->styleResolver->beforePseudoDeclarations($element),
+                    array_flip(array( 'font-family', 'font-size', 'font-style', 'font-weight', 'font-variant', 'font-stretch', 'line-height', 'letter-spacing', 'word-spacing', 'text-transform' ))
+                ));
+                $declarations['font-family'] = (string) $this->styleResolver->typography()->beforeFontGlyphFamily($element);
+                $carrier->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
+            }
             $content = SourceDom::outerHtml($carrier);
             if ($this->richTextMaterializer->requiresHtmlFallbackForElement($element, $content)) {
                 $fallbacks[] = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\FallbackDiagnostic::build(array(
@@ -278,7 +286,12 @@ final class InlineContentElementConverter implements ElementConverter
             ? $element
             : null;
         $attrs = array('content' => $content);
-        if (null === $sourceElement) $attrs = array_merge($this->sourceAttributes->syntheticInlineParagraphAttributes($element), $attrs);
+        if (null === $sourceElement) {
+            $attrs = array_merge($this->sourceAttributes->syntheticInlineParagraphAttributes($element), $attrs);
+            if ($this->isBlockifiedInlineItem($element)) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS);
+            }
+        }
         if ($retainAlignment) {
             $presentation = $this->styleResolver->presentationAttributes($element);
             // The glyph sits in its parent's line box, so the alignment it
@@ -293,6 +306,42 @@ final class InlineContentElementConverter implements ElementConverter
         // one element: a finding may bind it by the element's selector.
         if (null === $sourceElement && is_array($paragraph)) $paragraph['_source_anchor_selector'] = SourceDom::elementSelector($element);
         return $paragraph;
+    }
+
+    /**
+     * An inline element (not a link, which has its own marker) that a flex or
+     * grid parent blockifies at every viewport.
+     *
+     * In the source that element is the item, and its own font sets its line
+     * box. Lowered, the carrier paragraph is the item and the element stays
+     * inline inside it, so the carrier's inherited font adds its strut to the
+     * line. A smaller element (`.footer small{font-size:.75rem}`) then sits
+     * lower in a taller line. The carrier marker restores the element's block
+     * box, so its line box is its own again.
+     */
+    private function isBlockifiedInlineItem(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        if ( 'a' === strtolower($element->tagName) || ! $parent instanceof DOMElement ) {
+            return false;
+        }
+
+        return $this->displaysOnlyAtAnyViewport($element, array( '', 'inline' ))
+            && $this->displaysOnlyAtAnyViewport($parent, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ));
+    }
+
+    /** @param list<string> $allowed Display values the element may take, '' standing for undeclared. */
+    private function displaysOnlyAtAnyViewport(DOMElement $element, array $allowed): bool
+    {
+        $displays = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'display' ))['display'] ?? array();
+        $displays[] = (string) ($this->styleResolver->structuralPresentationDeclarations($element)['display'] ?? '');
+        foreach ( $displays as $display ) {
+            if ( ! in_array(CssValueInspector::comparable((string) $display), $allowed, true) ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

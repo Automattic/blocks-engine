@@ -75,6 +75,32 @@ const state = page => page.evaluate(() => {
   await page.close();
 }
 
+// A panel adopted at its authored rest whose source closed rule targets a
+// descendant captured open (#8255). The capture runtime hid a closed panel
+// whenever its trigger was rendered, and left authored CSS in charge only
+// while every trigger was concealed (the desktop nav of #6495).
+{
+  const sourceCss = 'body{margin:0}.menu{position:relative;display:flex;gap:16px}.mega{position:absolute;top:100%;left:0;right:0;display:flex}.mega>.mega-col:not(.e-active){display:none}';
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.setContent(`<style>${fixture.css}${sourceCss}</style>${fixture.restingDescendant}<main><h1>Hero</h1></main><script>${fixture.script}</script>`);
+  const toggle = page.getByRole('button', { name: 'Open Services' });
+  const column = page.getByRole('heading', { name: 'Airco' });
+  check(await toggle.isVisible(), true, 'mega menu: the toggle is rendered at desktop');
+  check(await column.isVisible(), false, 'mega menu: the panel is closed on load while its toggle is rendered');
+  await toggle.click();
+  check([await column.isVisible(), await toggle.getAttribute('aria-expanded')], [true, 'true'], 'mega menu: the toggle opens the panel');
+  await toggle.click();
+  check([await column.isVisible(), await toggle.getAttribute('aria-expanded')], [false, 'false'], 'mega menu: the toggle closes the panel again');
+  await toggle.click();
+  await page.keyboard.press('Escape');
+  check(await column.isVisible(), false, 'mega menu: Escape closes the panel');
+  // Concealing every trigger hands the closed panel back to authored CSS.
+  await page.addStyleTag({ content: '#services-toggle{display:none}' });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  check(await column.isVisible(), true, 'mega menu: with its toggle concealed, the panel keeps its authored resting presentation');
+  await page.close();
+}
+
 for (const [name, markup, placement] of [['in-place', fixture.inPlace, 'static'], ['under-header', fixture.underHeader, 'fixed']]) {
   const page = await load(markup);
   const control = page.locator('dialog[data-blocks-engine-triggers]').evaluateHandle(dialog => document.getElementById(dialog.getAttribute('data-blocks-engine-triggers').split(' ')[0]).querySelector('button'));

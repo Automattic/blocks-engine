@@ -108,18 +108,50 @@ final class CssSelectorMatcher
 		if ( strlen($selector) > self::MAX_SELECTOR_BYTES ) {
 			return self::unsupported('selector-limit');
 		}
-		static $cache = array();
-		if ( array_key_exists($selector, $cache) ) {
-			return $cache[$selector];
+		if ( array_key_exists($selector, self::$parsed) ) {
+			return self::$parsed[$selector];
 		}
 		$parsed = self::withinNestingLimit($selector) ? self::parseUncached($selector) : self::unsupported('selector-limit');
-		// Past the bound, drop the oldest half instead of freezing the cache.
-		if ( count($cache) >= 10000 ) {
-			$cache = array_slice($cache, 5000, null, true);
+		$bytes = strlen(serialize($parsed));
+		if ( $bytes > self::PARSE_CACHE_BYTE_BUDGET ) {
+			return $parsed;
 		}
-		$cache[$selector] = $parsed;
+		// Past either bound, drop the oldest entries instead of freezing the cache.
+		foreach ( self::$parsedBytes as $oldest => $size ) {
+			if ( count(self::$parsed) < self::PARSE_CACHE_ENTRY_BUDGET && self::$parsedTotal + $bytes <= self::PARSE_CACHE_BYTE_BUDGET ) break;
+			unset(self::$parsed[$oldest], self::$parsedBytes[$oldest]);
+			self::$parsedTotal -= $size;
+		}
+		self::$parsed[$selector] = $parsed;
+		self::$parsedBytes[$selector] = $bytes;
+		self::$parsedTotal += $bytes;
 		return $parsed;
 	}
+
+    /**
+     * Parsed selectors shared by every caller in the process, oldest first.
+     *
+     * @var array<string, array<string, mixed>>
+     */
+    private static array $parsed = array();
+    /** @var array<string, int> Serialized size of each cached parse. */
+    private static array $parsedBytes = array();
+    private static int $parsedTotal = 0;
+    private const PARSE_CACHE_ENTRY_BUDGET = 10000;
+    /**
+     * Entries do not bound bytes: a device-gated arm nests its selector in
+     * `:where()` and `:not()` gates, and its parse is many times its text.
+     * 10,000 such parses retained about 150 MB of heap, enough to exhaust
+     * a 512 MB import. The parses' serialized size bounds the cache too;
+     * their heap size is about four times it, so 2 MiB holds about 8 MB.
+     */
+    private const PARSE_CACHE_BYTE_BUDGET = 2097152;
+
+    /** Serialized bytes the parse cache holds; observable for tests. */
+    public static function parseCacheBytes(): int
+    {
+        return self::$parsedTotal;
+    }
 
     private const MAX_SELECTOR_BYTES = 8192;
     private const MAX_MATCH_STEPS = 50000;
@@ -379,7 +411,7 @@ final class CssSelectorMatcher
      * unsupported rather than matching on the alternatives it can read.
      *
      * @param list<string> $alternatives
-     * @return array{alternatives: list<array{compounds: list<array<string, mixed>>, combinators: list<string>}>, specificity: int}|null
+     * @return array{alternatives: list<array{compounds: list<array<string, mixed>>, combinators: list<string>}>, specificity: int, classPositions?: array<string, int>}|null
      */
     private static function parseSelectorListArgument(array $alternatives, bool $zeroSpecificity): ?array
     {
@@ -399,6 +431,15 @@ final class CssSelectorMatcher
             }
         }
 
+        // A list of bare classes needs one match step per alternative. Look
+        // up the first hit by class token instead of calling matchesAt for
+        // every alternative (including all the misses on non-root elements).
+        $positions = array();
+        foreach ($alternatives as $position => $alternative) {
+            if (1 !== preg_match('/^\.([a-zA-Z_][a-zA-Z0-9_-]*)$/D', trim($alternative), $class)) return $group;
+            $positions[$class[1]] ??= $position;
+        }
+        $group['classPositions'] = $positions;
         return $group;
     }
 
@@ -413,7 +454,7 @@ final class CssSelectorMatcher
      * this matcher cannot read keeps the whole selector unsupported rather
      * than matching on the alternatives it can read.
      *
-     * @return array{alternatives: list<array{compounds: list<array<string, mixed>>, combinators: list<string>, anchor: string}>, specificity: int}|null
+     * @return array{alternatives: list<array{compounds: list<array<string, mixed>>, combinators: list<string>, anchor: string}>, specificity: int, subtreeKey: ?string, directChildren: bool}|null
      */
     private static function parseRelativeSelectorListArgument(string $argument): ?array
     {
@@ -421,7 +462,7 @@ final class CssSelectorMatcher
         if ( null === $alternatives ) {
             return null;
         }
-        $group = array( 'alternatives' => array(), 'specificity' => 0 );
+        $group = array( 'alternatives' => array(), 'specificity' => 0, 'subtreeKey' => $argument, 'directChildren' => true );
         foreach ( $alternatives as $alternative ) {
             $alternative = trim($alternative);
             if ( '' === $alternative ) {
@@ -438,6 +479,13 @@ final class CssSelectorMatcher
             $parsed = self::parseUncached($alternative);
             if ( ! ($parsed['supported'] ?? false) || null !== ($parsed['pseudo_state_suffix_span'] ?? null) ) {
                 return null;
+            }
+            // Start strictly inside the anchor, and never read back out of
+            // it through a functional pseudo's complex selector.
+            if ( '+' === $anchor || '~' === $anchor ) $group['subtreeKey'] = null;
+            if ( '>' !== $anchor || count($parsed['compounds']) !== 1 ) $group['directChildren'] = false;
+            foreach ( $parsed['compounds'] as $compound ) {
+                if ( ! self::isSubjectOnlyCompound($compound) ) $group['subtreeKey'] = null;
             }
             $group['alternatives'][] = array( 'compounds' => $parsed['compounds'], 'combinators' => $parsed['combinators'], 'anchor' => $anchor );
             $group['specificity'] = max($group['specificity'], self::specificity($parsed));
@@ -1234,6 +1282,16 @@ final class CssSelectorMatcher
             }
         }
         foreach ( $compound['any'] ?? array() as $group ) {
+            if (null !== $cache && isset($group['classPositions'])) {
+                $limit = $position = count($group['alternatives']);
+                foreach ($classes ??= $cache->classTokens($element) as $class) {
+                    $position = min($position, $group['classPositions'][$class] ?? $limit);
+                    if (0 === $position) break;
+                }
+                $steps -= min($position + 1, $limit);
+                if ($steps < 0 || $position === $limit) return false;
+                continue;
+            }
             $matched = false;
             foreach ( $group['alternatives'] as $alternative ) {
                 $memo = array();
@@ -1307,9 +1365,28 @@ final class CssSelectorMatcher
      * leftward from a rightmost candidate, as negations do, could satisfy
      * `:has(.a .b)` through an `.a` above the element.
      *
-     * @param array{alternatives: list<array{compounds: list<array<string, mixed>>, combinators: list<string>, anchor: string}>, specificity: int} $group
+     * @param array{alternatives: list<array{compounds: list<array<string, mixed>>, combinators: list<string>, anchor: string}>, specificity: int, subtreeKey?: ?string, directChildren?: bool} $group
      */
     private static function matchesHasGroup(DOMElement $element, array $group, ?CssSelectorMatchCache $cache, int &$steps): bool
+    {
+        $key = $group['subtreeKey'] ?? null;
+        $subtree = null === $key ? null : $cache?->subtreeKey($element, $group['directChildren'] ?? false);
+        if (null === $subtree || null === $cache || null === $key) return self::walkHasGroup($element, $group, $cache, $steps);
+        $result = $cache->hasResult($key, $subtree);
+        if (null !== $result) {
+            // Reuse the answer, not its match budget. In particular, a
+            // budget failure must not become a successful negation.
+            $steps -= $result >> 1;
+            return $steps >= 0 && 1 === ($result & 1);
+        }
+        $before = $steps;
+        $matches = self::walkHasGroup($element, $group, $cache, $steps);
+        if ($steps >= 0) $cache->storeHasResult($key, $subtree, (($before - $steps) << 1) | (int) $matches);
+        return $matches;
+    }
+
+    /** @param array{alternatives: list<array{compounds: list<array<string, mixed>>, combinators: list<string>, anchor: string}>} $group */
+    private static function walkHasGroup(DOMElement $element, array $group, ?CssSelectorMatchCache $cache, int &$steps): bool
     {
         foreach ( $group['alternatives'] as $alternative ) {
             $compounds = $alternative['compounds'];
@@ -1351,6 +1428,7 @@ final class CssSelectorMatcher
      */
     private static function matchesRelativeFrom(DOMElement $element, array $compounds, array $combinators, int $index, ?CssSelectorMatchCache $cache, int &$steps): bool
     {
+        if (null !== $cache) ++$cache->relativeChecks;
         if ( --$steps < 0 || ! self::matchesCompound($element, $compounds[ $index ], $cache, $steps) ) {
             return false;
         }
