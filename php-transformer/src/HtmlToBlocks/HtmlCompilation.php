@@ -613,7 +613,11 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $inlineSvgTextGroups->fromElement(...),
             $this->authorLayoutOwnership->ownsPositioningGeometry(...),
             $inlineTextWrappers->positionedInlineCarrierBlock(...),
-            fn (DOMElement $element): bool => $this->session->authorSelectorProjectionState()->hasSemanticMarker($element),
+            // A span marked only through the device-document gate keeps its
+            // RichText marker rather than becoming a group of its own.
+            fn (DOMElement $element): bool => $this->session->authorSelectorProjectionState()->hasSemanticMarker($element)
+                && ! ('' !== $this->authorLayoutOwnership->richTextMarker($element)
+                    && $this->session->authorSelectorProjectionState()->marksOnlyThroughDeviceGate(SourceDom::sourceElementIdentity($element))),
             $this->authorLayoutOwnership->richTextMarker(...),
             $listStructure,
             $this->emptyVisualRetention->shouldPreserveEmptyVisualElement(...),

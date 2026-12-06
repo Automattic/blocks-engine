@@ -14,6 +14,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipatio
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Closure;
 use DOMElement;
@@ -1067,8 +1068,17 @@ final class WrapperDecision
      */
     public static function scriptState(EmptyVisualRetentionPolicy $signals, DOMElement $element, bool $coreCarriesHidden = false): WrapperDisposition
     {
+        // A Core block carries a folded device variant's tag itself, as core
+        // block visibility or a device class (BlockMaterializer), so the tag
+        // alone does not need a layout shell.
+        // A captured document root still does, and so does a variant holding
+        // a page landmark: shared chrome pairs those variants by their shell.
+        $coreCarriesDevice = $coreCarriesHidden && SourceDom::isDeviceVisibilityCarrier($element)
+            && !($element->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && SourceDom::isDocumentVariantRoot($element))
+            && EngineMarker::deviceVisibilityIsClassCarried($element)
+            && !self::holdsGlobalShellLandmark($element);
         $preserve = self::firstMatch(array(
-            array(self::STAGE_IDENTITY, 'capture_device_visibility_carrier', fn (): bool => SourceDom::isCaptureDeviceVisibilityCarrier($element)),
+            array(self::STAGE_IDENTITY, 'capture_device_visibility_carrier', fn (): bool => !$coreCarriesDevice && SourceDom::isCaptureDeviceVisibilityCarrier($element)),
         ), WrapperDisposition::preserve(...));
         if (null !== $preserve) {
             return $preserve;
@@ -1080,7 +1090,7 @@ final class WrapperDecision
             return $fold;
         }
         $coreCarried = $coreCarriesHidden
-            && array() === array_diff(array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes ?? array(), false)), array( 'hidden', 'id', 'class' ));
+            && array() === array_diff(array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes ?? array(), false)), array_merge(array( 'hidden', 'id', 'class' ), $coreCarriesDevice ? array( CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE ) : array()));
         foreach ( $element->attributes ?? array() as $attribute ) {
             $name = strtolower($attribute->nodeName);
             $preserve = self::firstMatch(array(
@@ -1093,6 +1103,15 @@ final class WrapperDecision
         }
 
         return WrapperDisposition::fold('no_script_state', self::STAGE_IDENTITY);
+    }
+
+    private static function holdsGlobalShellLandmark(DOMElement $element): bool
+    {
+        if (ShellLandmarkPolicy::isGlobalShellLandmarkTag($element->tagName)) return true;
+        foreach ($element->getElementsByTagName('*') as $descendant) {
+            if (ShellLandmarkPolicy::isGlobalShellLandmarkTag($descendant->tagName)) return true;
+        }
+        return false;
     }
 
     /**

@@ -19,6 +19,8 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
  * 2. The paragraph does not repeat the anchor's projection classes. The
  *    anchor keeps them in the content; on the paragraph they paint the
  *    button's border and background a second time around it.
+ * 3. The published device gate survives on the output wrapper, so it gives
+ *    the anchor no projection classes the ungated capture would not.
  */
 
 $assert = static function (bool $condition, string $message): void {
@@ -54,15 +56,18 @@ $classes = static fn (string $tag): array => 1 === preg_match('/\sclass="([^"]*)
 $blocks = $compile($page($scoped($css)));
 preg_match_all('/<p\b[^>]*blocks-engine-synthetic-paragraph[^>]*>\s*(<a\b[^>]*>)/', $blocks, $carriers, PREG_SET_ORDER);
 $assert(2 === count($carriers), 'Both link buttons convert to synthetic paragraph carriers. Got: ' . $blocks);
-foreach ($carriers as [$paragraph, $anchor]) {
+preg_match_all('/<p\b[^>]*blocks-engine-synthetic-paragraph[^>]*>\s*(<a\b[^>]*>)/', $compile($page($css)), $ungated, PREG_SET_ORDER);
+foreach ($carriers as $index => [$paragraph, $anchor]) {
     $paragraphClasses = $classes($paragraph);
     $anchorClasses = $classes($anchor);
     $assert(
         in_array('blocks-engine-synthetic-anchor-undecorated', $paragraphClasses, true),
         'The author link reset in a media="all" device sheet still marks the carrier undecorated. Got: ' . $paragraph
     );
+    // The published device gate survives on the output wrapper, so it adds
+    // no projection classes: the anchor matches the ungated capture's.
+    $assert($anchorClasses === $classes($ungated[$index][1] ?? ''), 'The device gate adds no anchor projection classes. Got: ' . $anchor);
     $projection = array_values(array_filter($anchorClasses, static fn (string $class): bool => str_starts_with($class, 'blocks-engine-attribute-')));
-    $assert(array() !== $projection, 'The anchor keeps the projection classes its device-scoped rules select. Got: ' . $anchor);
     $assert(
         array() === array_intersect($projection, $paragraphClasses),
         'The carrier paragraph does not repeat the anchor projection classes. Got: ' . $paragraph

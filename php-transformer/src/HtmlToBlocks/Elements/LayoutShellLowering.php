@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LayoutShellBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
@@ -95,8 +96,15 @@ final class LayoutShellLowering
         // layout-shell's save function reads wrappers only, not className.
         // Source block creation can add projected selector carriers, so retain
         // those on the outer wrapper in both the save attributes and HTML.
+        // The render filter restores the block's runtime attributes on its
+        // root, so the outer wrapper does not save a second copy of one.
         if (isset($elements[0])) {
-            $wrappers[0] = $this->layoutShellWrapper($elements[0], $fieldBox, (string) ($block['attrs']['className'] ?? ''));
+            $runtime = $block['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] ?? array();
+            $restored = $elements[0]->hasAttribute(CaptureEvidence::DEVICE_INLINE) && is_array($runtime)
+                && $elements[0]->getAttribute(CaptureEvidence::DEVICE_INLINE) === ($runtime[CaptureEvidence::DEVICE_INLINE] ?? null)
+                ? array(CaptureEvidence::DEVICE_INLINE)
+                : array();
+            $wrappers[0] = $this->layoutShellWrapper($elements[0], $fieldBox, (string) ($block['attrs']['className'] ?? ''), $restored);
             $block['attrs']['wrappers'][0]['attributes'] = $wrappers[0]['attributes'];
         }
         $opening = implode('', array_column($wrappers, 'opening'));
@@ -116,11 +124,14 @@ final class LayoutShellLowering
      *
      * @return array{tagName: string, attributes: array<string, mixed>, opening: string, closing: string}
      */
-    private function layoutShellWrapper(DOMElement $element, bool $fieldBox = false, string $className = ''): array
+    /**
+     * @param list<string> $omit Attributes the block restores on render.
+     */
+    private function layoutShellWrapper(DOMElement $element, bool $fieldBox = false, string $className = '', array $omit = array()): array
     {
         // The tag restatement is WrapperDecision's (#7471).
         $tagName = WrapperDecision::layoutShellWrapper($element, $fieldBox)['tagName'];
-        $attributes = SourceDom::htmlAttributes($element);
+        $attributes = array_diff_key(SourceDom::htmlAttributes($element), array_flip($omit));
         if ($fieldBox && 'label' === strtolower($element->tagName)) {
             unset($attributes['for']);
         }

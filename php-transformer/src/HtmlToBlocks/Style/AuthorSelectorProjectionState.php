@@ -1183,6 +1183,31 @@ final class AuthorSelectorProjectionState
         return $markers;
     }
 
+    /**
+     * Whether every semantic marker a path carries comes from a selector
+     * whose only data predicate on an ancestor is the device-document gate.
+     * That gate is engine evidence the output document still carries, so
+     * such a marker records no author state. A RichText marker reaches the
+     * subject just as well under the live gate.
+     */
+    public function marksOnlyThroughDeviceGate(string $path): bool
+    {
+        if ( '' === $path || '' !== $this->semanticMarker($path) || isset($this->attributeMarkers[$path])
+            || array() !== $this->attributeStateMarkers($path) || '' !== $this->rootChildMarker($path)
+            || array() === ($this->stableAttributeMarkers[$path] ?? array()) ) {
+            return false;
+        }
+        $deviceGate = '/\[\s*(?:' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . '|' . preg_quote(EngineMarker::DEVICE_SCOPE_ATTRIBUTE, '/') . ')\s*=\s*(?:"[^"\r\n]*"|\'[^\'\r\n]*\')\s*\]/i';
+        foreach ( array_keys($this->stableAttributeMarkers[$path]) as $identity ) {
+            if ( true !== ($this->ancestorContextAttributeIdentities[$path][$identity] ?? false)
+                || ! preg_match($deviceGate, (string) $identity)
+                || preg_match('/\[\s*data-[a-z0-9_-]+(?:\s*[~|^$*]?=|\s*\])/i', (string) preg_replace($deviceGate, '', (string) $identity)) ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public function attributeMarker(string $path, ?string $stableIdentity = null): string
     {
         if ( null !== $stableIdentity ) {

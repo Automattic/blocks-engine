@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformerAnalysisCache;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
 use DOMElement;
 
@@ -334,6 +335,21 @@ final class AuthorSelectorSemanticPreparer
         return false;
     }
 
+    /**
+     * Whether an element sits inside a published device document: the
+     * nearest device-document root also carries the document-scope evidence
+     * that keeps the device gate on the output wrapper.
+     */
+    private static function insidePublishedDeviceDocument(DOMElement $element): bool
+    {
+        for ( $node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( $node->hasAttribute(CaptureEvidence::DEVICE_DOCUMENT) ) {
+                return $node->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE);
+            }
+        }
+        return false;
+    }
+
     /** @param list<array{selector:string,parsed:array<string,mixed>}> $authorSelectors */
     private function discoverAuthorAttributePaths(array $authorSelectors, AuthorStyleAnalysis $authorStyles, AuthorSelectorProjectionState $projections): void
     {
@@ -374,8 +390,16 @@ final class AuthorSelectorSemanticPreparer
 
             $rightmostSpan = $parsed['rightmost_compound_span'] ?? null;
             $ancestry = is_array($rightmostSpan) ? substr($selector, 0, (int) $rightmostSpan['start']) : '';
-            if ( preg_match('/\[\s*data-[a-z0-9_-]+(?:\s*[~|^$*]?=|\s*\])/i', $ancestry) ) {
+            $dataAncestry = '/\[\s*data-[a-z0-9_-]+(?:\s*[~|^$*]?=|\s*\])/i';
+            if ( preg_match($dataAncestry, $ancestry) ) {
+                // A device-document gate is no ancestor state when the
+                // published document scope carries it into the output: the
+                // live gate keeps selecting exactly these subjects.
+                $gateOnly = ! preg_match($dataAncestry, EngineMarker::withoutDeviceDocumentGate($ancestry));
                 foreach ( $this->matchingSourceElements($authorStyles, $selector, $parsed) as $element ) {
+                    if ( $gateOnly && self::insidePublishedDeviceDocument($element) ) {
+                        continue;
+                    }
                     $parent = $element->parentNode;
                     if ( preg_match('/>\s*$/', trim($ancestry)) && $parent instanceof DOMElement ) {
                         $parentPath = $parent->getNodePath() ?? '';
