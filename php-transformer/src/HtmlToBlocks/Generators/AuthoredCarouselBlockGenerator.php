@@ -1011,7 +1011,7 @@ JS;
         $geometryList = $localList instanceof DOMElement ? $localList : $list;
         $geometryDeclarations = $styleResolver->structuralPresentationDeclarations($geometryList);
         [$positionedStage, $viewportHeight, $stageMinHeight, $fullBleed] = $this->stageGeometry($element, $geometryDeclarations, $styleResolver);
-        $positionedStage = $positionedStage || ( 0 === $viewportHeight && $this->stageFillsRoot($element, $geometryDeclarations, $items, $styleResolver) );
+        $positionedStage = $positionedStage || ( 0 === $viewportHeight && $this->stageFillsRoot($element, $geometryList, $geometryDeclarations, $items, $styleResolver) );
 
         $thumbnails = $this->thumbnails($pagerItems, count($slides));
         $thumbnailPosition = array() === $thumbnails
@@ -1667,18 +1667,29 @@ JS;
     }
 
     /**
-     * Whether the source track fills a sized carousel root through a full
-     * percentage height that its items either fill or, out of flow, leave as
-     * its only size, so the inserted stage wrappers must keep that chain
-     * instead of collapsing to the slide's natural ratio or to nothing.
+     * Whether the source track fills a sized carousel root, through a full
+     * percentage height or by growing along the root's flex column, with a
+     * size its items either fill or, out of flow, leave as its only size, so
+     * the inserted stage wrappers must keep that chain instead of collapsing
+     * to the slide's natural ratio or to nothing.
      *
      * @param array<string, mixed> $geometryDeclarations
      * @param array<int, DOMElement> $items
      */
-    private function stageFillsRoot(DOMElement $element, array $geometryDeclarations, array $items, StyleResolver $styleResolver): bool
+    private function stageFillsRoot(DOMElement $element, DOMElement $geometryList, array $geometryDeclarations, array $items, StyleResolver $styleResolver): bool
     {
-        $rootHeight = CssValueInspector::declared($styleResolver->structuralPresentationDeclarations($element), 'height');
-        if ( array() === $items || '' === $this->safeCssDimension($rootHeight) || '100%' !== CssValueInspector::declared($geometryDeclarations, 'height') ) {
+        $rootDeclarations = $styleResolver->structuralPresentationDeclarations($element);
+        if ( array() === $items || '' === $this->safeCssDimension(CssValueInspector::declared($rootDeclarations, 'height')) ) {
+            return false;
+        }
+        // A track that grows in the root's flex column fills the root's free
+        // height, as height:100% would.
+        $flex = CssValueInspector::declared($geometryDeclarations, 'flex');
+        $grow = CssValueInspector::declared($geometryDeclarations, 'flex-grow') ?: (string) (SourceDom::tokens($flex)[0] ?? '');
+        $growsInRootColumn = $element->isSameNode($geometryList->parentNode)
+            && CssValueInspector::isFlexColumn($rootDeclarations)
+            && ( 'auto' === $flex || ( is_numeric($grow) && 0 < (float) $grow ) );
+        if ( ! $growsInRootColumn && '100%' !== CssValueInspector::declared($geometryDeclarations, 'height') ) {
             return false;
         }
         foreach ( $items as $item ) {
