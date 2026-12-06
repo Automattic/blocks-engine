@@ -591,6 +591,50 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         return DeclaredPresentation::fromEntries($entries);
     }
 
+    /**
+     * The screen rules that declare `$property` on `$element`, in cascade
+     * order (the winner last), each with the selector arm that matched. Print
+     * and speech rules never paint a screen and are left out; a caller that
+     * needs one resting value reads `queries` to refuse a viewport variant.
+     *
+     * @return list<array{selector: string, value: string, queries: list<string>, important: bool}>
+     */
+    public function declaringRules(DOMElement $element, string $property): array
+    {
+        $entries = array();
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRulesInCascadeOrder($element, 'static-conditional') as $index => $rule ) {
+            $declared = trim((string) ($rule['declarations'][ $property ] ?? ''));
+            if ( '' === $declared ) {
+                continue;
+            }
+            $conditions = array_map('trim', $rule['conditions'] ?? array());
+            foreach ( $conditions as $condition ) {
+                if ( preg_match('/^@media\s*(.*)$/is', $condition, $media) && ! MediaCondition::targetsScreen($media[1]) ) {
+                    continue 2;
+                }
+            }
+            $selector = (string) ($rule['selector'] ?? '');
+            $entries[] = array(
+                'selector' => $selector,
+                'value' => CssValueInspector::withoutImportant($declared),
+                'queries' => array_values(array_filter($conditions, static fn (string $condition): bool => 1 !== preg_match('/^@layer\b/i', $condition))),
+                'important' => CssValueInspector::isImportant($declared),
+                'layer' => $rule['layerRank'] ?? null,
+                'specificity' => $this->cascade->specificity($selector),
+                'order' => (int) ($rule['cascadeOrder'] ?? $index),
+            );
+        }
+        usort($entries, static fn (array $left, array $right): int => CssCascade::wins($left, $right)
+            ? (CssCascade::wins($right, $left) ? 0 : 1) : -1);
+
+        return array_map(static fn (array $entry): array => array(
+            'selector' => $entry['selector'],
+            'value' => $entry['value'],
+            'queries' => $entry['queries'],
+            'important' => $entry['important'],
+        ), $entries);
+    }
+
     /** @return list<array{value:string,queries:list<string>,layer:string|null,layerRank:int|null,important:bool,order:int,specificity:array<int,int>}> */
     public function declarationSequence(DOMElement $element, string $property): array
     {
