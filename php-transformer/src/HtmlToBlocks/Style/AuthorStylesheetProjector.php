@@ -93,7 +93,7 @@ final class AuthorStylesheetProjector
             }
         );
         $projected .= implode('', array_keys($bridges));
-        $projected .= $this->navigationContainerScope->neutralizingRules($projected, $navigationHosts);
+        $projected .= $this->navigationContainerScope->neutralizingRules($projected, $navigationHosts, $this->sourceElementMatcher($context));
         $projected = $this->buttonLinkWidthRules($projected, $context);
         if ( str_contains($context->emittedMarkup, ImageLowering::BACKGROUND_IMAGE_CLASS) ) {
             // A materialized background is paint, not another author subject.
@@ -138,14 +138,16 @@ final class AuthorStylesheetProjector
      */
     private function navigationContainerHosts(string $prelude, AuthorStylesheetProjectionContext $context, array $roots): array
     {
-        return $this->navigationContainerScope->hostClassSets(
-            $prelude,
-            $roots,
-            function (string $compound) use ($context): array {
-                $parsed = $context->sourceStyles->parsedSelector($compound);
-                return $parsed['supported'] ? $this->selectors->matchingSourceElements($compound, $parsed, $context) : array();
-            }
-        );
+        return $this->navigationContainerScope->hostClassSets($prelude, $roots, $this->sourceElementMatcher($context));
+    }
+
+    /** @return callable(string): list<\DOMElement> Source elements matching a class compound. */
+    private function sourceElementMatcher(AuthorStylesheetProjectionContext $context): callable
+    {
+        return function (string $compound) use ($context): array {
+            $parsed = $context->sourceStyles->parsedSelector($compound);
+            return $parsed['supported'] ? $this->selectors->matchingSourceElements($compound, $parsed, $context) : array();
+        };
     }
 
     /**
