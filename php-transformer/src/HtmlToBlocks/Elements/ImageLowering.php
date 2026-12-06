@@ -860,7 +860,8 @@ final class ImageLowering
             (string) ( $block['attrs']['anchor'] ?? '' ),
             $link instanceof DOMElement,
             $this->imageNeedsSeparateFigureBox($image, $figure)
-                ? $this->session->authorSelectorProjectionState()->imageWrapperMarker($image->getNodePath() ?? '') : ''
+                ? $this->session->authorSelectorProjectionState()->imageWrapperMarker($image->getNodePath() ?? '') : '',
+            (string) ( $block['attrs']['linkClass'] ?? '' )
         );
         if ( '' !== $linkAnchor ) {
             // A native image has only one anchor. Keep an existing figure/image
