@@ -371,9 +371,10 @@ final class CommerceFallbackReporter
     }
 
     /**
-     * A standalone collection needs strong card evidence (schema.org or a
-     * cart control) or enough image-corroborated cards to distinguish it from
-     * a small pricing comparison. A split cover/purchase layout is not a loop.
+     * A standalone collection needs strong card evidence (schema.org, a
+     * cart control or a product of the caller's declared catalog) or enough
+     * image-corroborated cards to distinguish it from a small pricing
+     * comparison. A split cover/purchase layout is not a loop.
      *
      * @param list<array<string,mixed>> $products
      */
@@ -668,7 +669,10 @@ final class CommerceFallbackReporter
                 }
             }
             $role = $this->slotRole($values, $products);
-            $roleTaken = null !== $role && isset($roleCounts[$role]) && 1 < $roleCounts[$role];
+            // Only an exact name is unambiguous when repeated: a card that
+            // draws its title twice (over the media and in its caption) shows
+            // the product's name in each copy.
+            $roleTaken = null !== $role && 'name' !== $role && isset($roleCounts[$role]) && 1 < $roleCounts[$role];
             $role = $roleTaken ? null : $role;
             $varies = count(array_unique(array_column($values, 'markup'))) > 1 || count($values) < count($cards);
             // An opaque, single-block card can contain several product fields
@@ -1655,7 +1659,8 @@ final class CommerceFallbackReporter
                 // Internal marker consumed and stripped by the caller
                 // (`appendProductGridFallbacks()`) before this reaches a
                 // published finding; never part of the diagnostic contract.
-                $product['_catalog_image_only'] = ! $this->recognizer->isSchemaProductCard($child) && null === $this->recognizer->cartControlElement($child);
+                // A product of the caller's declared catalog is strong evidence.
+                $product['_catalog_image_only'] = true !== ($product['catalog_product'] ?? false) && ! $this->recognizer->isSchemaProductCard($child) && null === $this->recognizer->cartControlElement($child);
                 $card = $this->blockForSourceSelector($blocks, SourceDom::elementSelector($child));
                 if ( is_int($card['_source_provenance_id'] ?? null) ) {
                     // Internal marker consumed by fallback-binding

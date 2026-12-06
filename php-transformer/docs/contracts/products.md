@@ -63,6 +63,18 @@ price, plus its own name, image and detail link. Such a row omits
 qualifies a grid on its own. A later price (for example from JSON-LD) wins and
 consumers ignore the label.
 
+A caller catalog is also product evidence for card recognition. A grid card
+that shows a product image and whose name links to a declared product (the
+link's route equals a row's `source_route` or `url` path, case-insensitively
+and ignoring a trailing `/`, `/index.html` or `.html`; a document-relative
+link, or a row without a route, matches the row's slug as its last segment) is
+a product card with or without a price or purchase control. Such a card is
+strong evidence: a one-card grid qualifies, as with schema.org or a cart
+control. Its finding carries `catalog_product: true`, a priceless detected
+row omits `regular_price`, and the merged catalog row supplies it. The item
+template has slots only for what the card shows. Without a caller catalog,
+card recognition is unchanged.
+
 Rows and variant rows may optionally carry `currency`, an uppercase ISO 4217
 code matching `/^[A-Z]{3}$/` (for example `PEN`). JSON-LD product and variant
 `offers.priceCurrency` maps to this field. Missing currency stays absent; no
