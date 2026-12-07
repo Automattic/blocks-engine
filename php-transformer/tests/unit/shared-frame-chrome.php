@@ -1,0 +1,70 @@
+<?php
+declare(strict_types=1);
+
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+
+// Chrome a captured frame repeats around every page (a scroll marker and a
+// back-to-top control after the app shell) is stored once and referenced from
+// each generated template, instead of being inlined into every template.
+$fail = static function (string $message): never { fwrite(STDERR, "FAIL: {$message}\n"); exit(1); };
+$style = '<style>.app{min-height:100vh}.marker{height:0;overflow:hidden}.to-top{display:inline-block;padding:8px 16px;border-radius:24px;background:#fff;color:#116dff}#root>.to-top{margin:12px}</style>';
+$page = static fn(string $title): string => '<html><head><title>' . $title . '</title>' . $style . '</head><body><div id="root">'
+    . '<div class="app"><header><strong>Atelier</strong><nav><a href="/">Home</a><a href="/about/">About</a></nav></header>'
+    . '<main><section><h1>' . $title . '</h1><p>Read about ' . $title . ' and the work we do.</p></section></main>'
+    . '<footer><p>Atelier contact details</p></footer></div>'
+    . '<div id="BOTTOM" class="marker"><span>bottom of page</span></div><a class="to-top" href="#root">Back to top</a>'
+    . '</div></body></html>';
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => $page('Home'),
+    'about/index.html' => $page('About'),
+    'contact/index.html' => $page('Contact'),
+)))->toWordPressSitePlanView()['wordpress_site_plan'];
+
+$templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
+$parts = array_column($plan['template_parts'], 'canonical_block_markup', 'slug');
+$writes = array_column($plan['writes'], 'payload', 'target_path');
+$framed = array_filter($templates, static fn(string $markup): bool => str_contains($markup, 'id="root"'));
+if (count($framed) < 3) $fail('the fixture should render several framed templates');
+
+// No template inlines the repeated chrome; each piece is stored in one part
+// that every framed template references where the frame had it.
+$declared = array_column(json_decode($writes['theme.json']['data'], true)['templateParts'] ?? array(), 'area', 'name');
+$shared = array();
+foreach (array('bottom of page', 'Back to top') as $text) {
+    $holders = array_keys(array_filter($parts, static fn(string $markup): bool => str_contains($markup, $text)));
+    if (1 !== count($holders)) $fail("'{$text}' should be stored in exactly one part, found " . count($holders));
+    $shared[$text] = $holders[0];
+}
+if ($shared['bottom of page'] === $shared['Back to top']) $fail('sibling chrome subtrees are stored as their own parts');
+foreach ($shared as $text => $slug) {
+    $markup = $parts[$slug];
+    if (($writes['parts/' . $slug . '.html']['data'] ?? null) !== $markup) $fail("the {$slug} part must be written to the theme");
+    if ('uncategorized' !== ($declared[$slug] ?? null)) $fail("the {$slug} part must be declared in theme.json");
+    // The header and footer stay template references, not nested in chrome.
+    if (str_contains($markup, 'wp:template-part') || str_contains($markup, 'wp:post-content')) $fail('shared chrome must not carry the shell or the content slot');
+    $reference = '<!-- wp:template-part {"slug":"' . $slug . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';
+    foreach ($framed as $template => $content) {
+        if (str_contains($content, $text)) $fail("{$template} must not inline the repeated frame chrome '{$text}'");
+        if (1 !== substr_count($content, $reference)) $fail("{$template} must reference {$slug} once");
+        if (strpos($content, $reference) <= strpos($content, '"slug":"footer"')) $fail("{$template} must keep {$slug} after the app shell, where the frame had it");
+    }
+}
+if (!str_contains($parts[$shared['bottom of page']], 'id="BOTTOM"')) $fail('the shared marker keeps its anchor');
+$slug = $shared['Back to top'];
+
+// The frontend keeps the frame's DOM: the transport wrapper is removed, so
+// `#root > .to-top` still matches.
+$filters = array();
+function add_filter($hook, $callback, ...$args): void { $GLOBALS['filters'][$hook][] = $callback; }
+function add_action(...$args): void {}
+function remove_action(...$args): void {}
+function remove_filter(...$args): void {}
+eval(preg_replace('/^<\?php\s*/', '', $writes['functions.php']['data']));
+$inner = '<div class="wp-block-buttons"><div class="wp-block-button to-top"><a class="wp-block-button__link" href="#root">Back to top</a></div></div>';
+$wrapped = '<div class="wp-block-template-part blocks-engine-shell-transport">' . $inner . '</div>';
+$rendered = $wrapped;
+foreach ($filters['render_block_core/template-part'] ?? array() as $callback) $rendered = $callback($rendered, array('attrs' => array('slug' => $slug, 'className' => 'blocks-engine-shell-transport', 'tagName' => 'div')));
+if ($inner !== $rendered) $fail('the shared chrome renders without its transport wrapper');
+echo "shared-frame-chrome: passed\n";

@@ -1874,7 +1874,7 @@ final class ShellExtraction
             }
             $blocks = array_map(static fn(array $range): string => substr($frame['opening'], $range['start'], $range['end'] - $range['start']), $ranges);
             // A run of only bare decorative boxes stays in the frame, where
-            // ThemeTemplates::shareFrameDecorations() shares it unwrapped so
+            // ThemeTemplates::shareFrameChrome() shares it unwrapped so
             // child and sibling selectors against the frame keep matching.
             if (array() !== $blocks && array() === array_filter($blocks, static fn(string $block): bool => !ShellCandidateDiscovery::hasEmptyContent($block) || 1 !== preg_match('/^<!--[^>]*blocks-engine-empty-visual-group/', $block))) return $unchanged;
             $run = implode('', $blocks);
