@@ -1,0 +1,55 @@
+<?php
+declare(strict_types=1);
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+
+// RichText kept verbatim, outside paragraph lowering, must give a colour an
+// author rule paints a native owner, as paragraph RichText does: an inline
+// colour mark. Two runs had none. A format tag (`<strong>`) in an inline
+// layout carrier: RichText keeps it by name only, so a style on it would be
+// dropped. An image caption coloured by a rule on the caption itself:
+// core/image has no caption colour support. A colour a breakpoint or a state
+// varies stays with its rule, and a run no rule paints gets no mark. An author
+// custom property is owned as its static value, which needs no stylesheet.
+$html = '<!doctype html><html><head><style>
+body{color:#131310;background:#f8f4ea}:root{--paper:#f8f4ea}
+.kicker{display:flex;gap:9px}.kicker strong{color:#ab2911}
+.plain{display:flex;gap:9px}
+.art{position:relative}.art figcaption{position:absolute;bottom:0;right:0;background:#131310;color:var(--paper)}
+.varied figcaption{color:#534d42}@media(max-width:600px){.varied figcaption{color:#ab2911}}
+.hovered figcaption{color:#534d42}.hovered figcaption:hover{color:#ab2911}
+</style></head><body><main>
+<section><h2>Stories</h2><div class="kicker"><strong>Kicker run</strong><span>Dakar</span></div>
+<div class="plain"><strong>Plain run</strong><span>Lagos</span></div></section>
+<section><figure class="art"><img src="a.jpg" alt="Art" width="100" height="80"><figcaption>Painted caption</figcaption></figure>
+<figure class="varied"><img src="b.jpg" alt="Varied" width="100" height="80"><figcaption>Varied caption</figcaption></figure>
+<figure class="hovered"><img src="c.jpg" alt="Hovered" width="100" height="80"><figcaption>Hovered caption</figcaption></figure>
+<figure><img src="d.jpg" alt="Bare" width="100" height="80"><figcaption>Bare caption</figcaption></figure></section>
+</main></body></html>';
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
+$plan = $result['source_reports']['wordpress_site_plan'];
+$markup = implode("\n", array_column(array_merge($plan['pages'], $plan['template_parts']), 'canonical_block_markup'));
+$palette = array();
+foreach ($plan['writes'] as $write) {
+    if ('theme.json' !== $write['target_path']) continue;
+    $theme = json_decode($write['payload']['data'], true, 512, JSON_THROW_ON_ERROR);
+    $palette = array_column($theme['settings']['color']['palette'] ?? array(), 'color', 'slug');
+}
+// The colour a mark owns, as a literal or as a palette preset class.
+$markColor = static function (string $mark) use ($palette): string {
+    if (preg_match('/style="[^"]*(?<![-\w])color:\s*([^;"]+)/', $mark, $match)) return strtolower(trim($match[1]));
+    preg_match_all('/\bhas-([a-z0-9-]+)-color\b/', $mark, $matches);
+    foreach ($matches[1] as $slug) if (isset($palette[$slug])) return strtolower($palette[$slug]);
+    return '';
+};
+foreach (array('<strong>(<mark\b[^>]*>)Kicker run</mark></strong>' => '#ab2911', '<figcaption\b[^>]*>(<mark\b[^>]*>)Painted caption</mark></figcaption>' => '#f8f4ea') as $pattern => $color) {
+    if (!preg_match('#' . $pattern . '#', $markup, $match)) throw new RuntimeException('A rule-painted run must own its colour with an inline colour mark: ' . $color);
+    if ($color !== $markColor($match[1])) throw new RuntimeException('The colour mark must keep the source colour: ' . $color);
+    if (!str_contains($match[1], 'role="none"')) throw new RuntimeException('The colour mark must not announce itself as highlighted text.');
+}
+if (!str_contains($markup, '<strong>Plain run</strong>')) throw new RuntimeException('A run no rule paints keeps no colour mark.');
+foreach (array('Varied caption', 'Hovered caption', 'Bare caption') as $text) {
+    if (!preg_match('#<figcaption\b[^>]*>' . $text . '</figcaption>#', $markup)) throw new RuntimeException('A caption colour a breakpoint or state varies, or no rule paints, stays with the stylesheet: ' . $text);
+}
+echo "Verbatim RichText run colour ownership passed.\n";
