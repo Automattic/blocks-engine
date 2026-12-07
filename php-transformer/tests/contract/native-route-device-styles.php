@@ -20,6 +20,7 @@ function apply_filters(string $hook, mixed $value): mixed { return $value; }
 function get_theme_file_uri(string $path): string { return $path; }
 function wp_register_style(...$args): void {}
 function wp_add_inline_style(...$args): void {}
+function wp_add_inline_script(...$args): void {}
 function wp_enqueue_style(string $handle, string|false $path = false, array $deps = array(), mixed $version = false, string $media = 'all'): void
 {
     $GLOBALS['styles'][$handle] = array($path, $media);
@@ -37,7 +38,10 @@ $document = static function (string $title) use ($head): string {
         . '<style media="not all" data-blocks-engine-capture-device-style="mobile" data-blocks-engine-capture-source-media="all">.brand{letter-spacing:2px}</style>'
         . '<script data-blocks-engine-capture-device-selection>document.documentElement.dataset.capture = "' . $title . '";</script>'
         . '<script>document.documentElement.dataset.authorScript = "' . $title . '";</script>'
-        . '</head><body><header><p class="brand">Example site</p></header><main><h1>' . $title . '</h1></main>'
+        . '</head><body><header><p class="brand">Example site</p><img src="/logo.png" width="16" height="16" alt="Site logo">'
+        . '<div class="picker"><button type="button" aria-expanded="false" aria-controls="details" data-blocks-engine-capture-dialog-trigger="details">Details</button>'
+        . '<dialog class="data-blocks-engine-capture-dialog data-blocks-engine-capture-dropdown" id="details" data-blocks-engine-capture-dialog-panel="details"><p>Site details</p></dialog></div>'
+        . '</header><main><h1>' . $title . '</h1></main>'
         . '<script data-blocks-engine-capture-device-body>document.body.dataset.capture = "' . $title . '";</script></body></html>';
 };
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
@@ -46,10 +50,23 @@ $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'f
     'about.html' => str_replace(' media="not all" data-blocks-engine-capture-device-style="desktop" data-blocks-engine-capture-source-media="screen"', '', $document('About')),
     'desktop.css' => '.brand{border-top:7px solid}',
     'mobile.css' => '.brand{border-top:2px solid}',
+    'logo.png' => base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', true),
 )))->toWordPressSitePlanView()['wordpress_site_plan'];
 WordPressSitePlan::assertValid($plan);
 
 $bootstrap = array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data'];
+$header = array_column($plan['template_parts'], 'canonical_block_markup', 'slug')['header'] ?? '';
+if (!preg_match('/src="\{\{wordpress-site-plan:asset:(asset-[a-f0-9]+)\}\}"/', $header, $logo) || !str_contains($header, '"blocksEngineDialog"')) {
+    throw new RuntimeException('The fixture must put the image token and native dialog in the shared header.');
+}
+$pageMarkup = implode("\n", array_column($plan['pages'], 'canonical_block_markup'));
+if (str_contains($pageMarkup, $logo[1]) || str_contains($pageMarkup, '"blocksEngineDialog"')) throw new RuntimeException('The fixture must keep the image and dialog out of page content.');
+$missing = array();
+if (!preg_match('/\$blocks_engine_template_asset_tokens = array \((.*?)\);/s', $bootstrap, $map) || !str_contains($map[1], "'" . WordPressSitePlan::TOKEN_PREFIX . $logo[1] . "}}' => ")) $missing[] = 'header image token';
+if (!str_contains($bootstrap, "wp_add_inline_script( 'blocks-engine-dialog',") || !str_contains($bootstrap, "wp_add_inline_style( 'blocks-engine-dialog',")) $missing[] = 'header dialog script and style';
+
+if (array() !== $missing) throw new RuntimeException('Missing shared header output: ' . implode(', ', $missing));
+
 eval(substr($bootstrap, 5));
 $contents = array_column($plan['assets'], 'content', 'target_path');
 ksort($GLOBALS['actions']);
@@ -57,7 +74,7 @@ foreach (array(true, false) as $frontPage) {
     $GLOBALS['front_page'] = $frontPage;
     $GLOBALS['styles'] = $GLOBALS['scripts'] = $GLOBALS['loaded_scripts'] = array();
     foreach ($GLOBALS['actions'] as $callbacks) foreach ($callbacks as $callback) $callback();
-    $scripts = array_values(array_map(static fn(string $path): string => $contents[$path], $GLOBALS['loaded_scripts']));
+    $scripts = array_values(array_map(static fn(string $path): string => $contents[$path], array_filter($GLOBALS['loaded_scripts'], 'is_string')));
     $expected = array('document.documentElement.dataset.capture = "Home";', 'document.body.dataset.capture = "Home";');
     if ($frontPage) array_splice($expected, 1, 0, 'document.documentElement.dataset.authorScript = "Home";');
     $route = $frontPage ? 'Captured front page' : 'Uncaptured route';

@@ -469,8 +469,8 @@ PHP;
             if ('post_template' === $enqueue['scope']['kind']) $postDeviceSources[$enqueue['scope']['template']] = $source;
         }
         if (array() !== $deviceFallbacks) {
-            $documents = array_filter(array_merge($pages, $rootDocuments), static fn(array $document): bool => empty($document['synthetic']));
-            $lines = array_merge($lines, self::deviceFallbackSelection($deviceFallbacks, $postDeviceSources, $templates, $parts, $documents));
+            $capturedDocuments = array_filter(array_merge($pages, $rootDocuments), static fn(array $document): bool => empty($document['synthetic']));
+            $lines = array_merge($lines, self::deviceFallbackSelection($deviceFallbacks, $postDeviceSources, $templates, $parts, $capturedDocuments));
         }
         // A shared sheet names many pages and post designs. Number them once
         // per request, so each sheet's condition lists numbers rather than
