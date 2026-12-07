@@ -215,6 +215,10 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/inline-layout-carrier-box-controls-browser.mjs
 
+      - name: Verify a click on a text-only link carrier reaches its paragraph in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/text-link-layout-carrier-click-browser.mjs
+
       - name: Verify standalone line breaks keep source line spacing
         working-directory: php-transformer
         run: php tests/unit/standalone-break-spacing.php
