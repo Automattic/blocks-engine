@@ -152,6 +152,7 @@ final class ArtifactNormalizer
         if ($expandInlineFiles) {
             $rawFiles = (new HtmlFragmentIncludes())->expand($rawFiles, $entrypoints, $limits, fn(array $file, string $path): array => $this->payload($file, $path), $declaredReports, $diagnostics);
             $rawFiles = CaptureWidthGatedFontVariants::complete($rawFiles, fn(array $file, string $path): string => $this->payload($file, $path)['content']);
+            $rawFiles = CaptureDeviceStyleDefaults::complete($rawFiles, fn(array $file, string $path): string => $this->payload($file, $path)['content']);
             $rawFiles = $this->sourceFilesBeforeGeneratedExpansions(
                 $this->contentAddressInlineFiles($this->withInlineScriptFiles($this->withInlineStyleFiles($rawFiles))),
                 $limits['max_files']

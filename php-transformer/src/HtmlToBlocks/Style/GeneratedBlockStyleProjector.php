@@ -282,7 +282,8 @@ final class GeneratedBlockStyleProjector
      * Whether the group directly wraps paragraph content, rather than layout
      * or controls. A rich-text wrapper whose only flow is a list of
      * paragraphs (`<div><ul><li><p>…`) wraps paragraph text as much as one
-     * holding a paragraph beside its list.
+     * holding a paragraph beside its list. So does one whose only flow is
+     * headings (`<div><h3>…`): a rich-text title is the same text wrapper.
      */
     private function wrapsParagraphText(DOMElement $sourceElement): bool
     {
@@ -292,6 +293,9 @@ final class GeneratedBlockStyleProjector
             return false;
         }
         if ( in_array('p', $tags, true) ) {
+            return true;
+        }
+        if ( array() !== $tags && array() === array_diff($tags, array('h1', 'h2', 'h3', 'h4', 'h5', 'h6')) ) {
             return true;
         }
         foreach ( $sourceElement->childNodes as $list ) {

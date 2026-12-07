@@ -281,6 +281,10 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             // a non-match (for example a different data-id).
             if ( isset($matchingSelectors[$selector])
                 || $this->selectorSubjectProvesNonMatch($selector, $element)
+                // The index can miss a functional selector; the matcher cannot.
+                // A supported selector that does not match the element (a
+                // `.label` inside another component) proves a non-match.
+                || ( ($this->isSupportedCssSelector)($selector) && ! $this->session->sourceStyleResolutionState()->matches($element, $selector) )
                 || ! ($this->unsupportedSelectorReferencesElement)($selector, $element)
             ) {
                 continue;

@@ -9,7 +9,7 @@ body{color:#222;background:#fff;font-family:Arial,sans-serif}
 .banner p{color:#77716a;font-family:Georgia,serif}.gallery .caption .caption-heading{font-family:Georgia,serif;font-weight:700}.serif{font-family:Georgia,serif}.variant p{color:#77716a}
 .banner h2{color:#77716a;font-family:Georgia,serif}.variant p:hover{color:red}.responsive p{color:#77716a}
 @media(max-width:600px){.responsive p{color:red}}
-#content :where(.rich-copy,.list-copy,.dynamic-copy,.state-copy,.mixed-copy){--copy-color:var(--copy-ink);color:var(--copy-color);font:var(--copy-font)}
+#content :where(.rich-copy,.list-copy,.title-copy,.dynamic-copy,.state-copy,.mixed-copy){--copy-color:var(--copy-ink);color:var(--copy-color);font:var(--copy-font)}
 #content{--copy-ink:#694f23;--copy-font:16px Georgia,serif;--swap-font:16px Georgia,serif}
 #content :where(.swap-copy){color:var(--copy-ink);font:var(--swap-font)}
 #content > .literal-copy{color:#694f23;font:var(--copy-font)}
@@ -22,6 +22,7 @@ body{color:#222;background:#fff;font-family:Arial,sans-serif}
 <div class="responsive"><p>Responsive paint</p></div><p class="serif">Serif</p>
 <section id="content"><div class="rich-copy"><p>Inherited copy</p><p>More copy</p></div>
 <div class="list-copy" data-testid="richTextElement"><ul><li><p>Listed copy</p></li><li><p>More listed copy</p></li></ul></div>
+<div class="title-copy"><h3>Title copy</h3></div>
 <div class="dynamic-copy"><p>Dynamic copy</p><p>More dynamic copy</p></div>
 <div class="state-copy"><p>State copy</p><p>More state copy</p></div>
 <div class="literal-copy"><p>Literal copy</p><p>More literal copy</p></div>
@@ -50,7 +51,7 @@ if (!str_contains($match[1], 'has-text-color')) throw new RuntimeException('Clas
 if (str_contains($match[1], 'font-family')) throw new RuntimeException('Context heading font must follow the Global Styles heading element.');
 // The source paint belongs to the intermediate group, not to each of its
 // paragraphs, including a rich-text wrapper whose only flow is a list of
-// paragraphs. Ancestor controls can distinguish that explicit color boundary.
+// paragraphs or a heading. Ancestor controls can distinguish that explicit color boundary.
 $palette = array();
 foreach ($plan['writes'] as $write) {
     if ('theme.json' !== $write['target_path']) continue;
@@ -58,7 +59,7 @@ foreach ($plan['writes'] as $write) {
     $palette = array_column($theme['settings']['color']['palette'] ?? array(), 'color', 'slug');
     $families = array_column($theme['settings']['typography']['fontFamilies'] ?? array(), 'fontFamily', 'slug');
 }
-foreach (array('rich-copy' => true, 'list-copy' => true, 'dynamic-copy' => false, 'state-copy' => false, 'literal-copy' => false, 'color-only-copy' => false, 'mixed-copy' => false) as $class => $ownsColor) {
+foreach (array('rich-copy' => true, 'list-copy' => true, 'title-copy' => true, 'dynamic-copy' => false, 'state-copy' => false, 'literal-copy' => false, 'color-only-copy' => false, 'mixed-copy' => false) as $class => $ownsColor) {
     if (!preg_match('/<!-- wp:group (\{[^<]*\}) --><div\b(?=[^>]*\b' . $class . '\b)([^>]*)>/', $markup, $match)) throw new RuntimeException('Copy group stays native.');
     $attrs = json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
     if ($ownsColor !== (isset($attrs['textColor']) || isset($attrs['style']['color']['text']))) throw new RuntimeException('Only paragraph wrappers with a static contextual typography color own that color: ' . $class);
