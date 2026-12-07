@@ -5,6 +5,9 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentScripts;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RouteStylesheetDeliveries;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 function add_action(string $hook, mixed $callback, int $priority = 10): void
@@ -44,18 +47,26 @@ $document = static function (string $title) use ($head): string {
         . '</header><main><h1>' . $title . '</h1></main>'
         . '<script data-blocks-engine-capture-device-body>document.body.dataset.capture = "' . $title . '";</script></body></html>';
 };
-$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
-    'index.html' => $document('Home'),
+$files = array(
+    'index.html' => str_replace(array('</head>', '<main>'), array('<link rel="stylesheet" href="/entry-content.css"></head>', '<main class="entry-content">'), $document('Home')),
     // The same file can be unconditional on one capture and gated on another.
     'about.html' => str_replace(' media="not all" data-blocks-engine-capture-device-style="desktop" data-blocks-engine-capture-source-media="screen"', '', $document('About')),
+    'catalog.html' => preg_replace('~<link[^>]+/desktop\.css[^>]*>~', '', $document('Catalog')),
     'desktop.css' => '.brand{border-top:7px solid}',
     'mobile.css' => '.brand{border-top:2px solid}',
     'base.css' => '.brand{--brand-spacing:3px}',
+    'entry-content.css' => '.entry-content{--entry-spacing:4px}',
     'logo.png' => base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', true),
-)))->toWordPressSitePlanView()['wordpress_site_plan'];
-WordPressSitePlan::assertValid($plan);
+);
+$compile = static function (array $files): array {
+    $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toWordPressSitePlanView()['wordpress_site_plan'];
+    WordPressSitePlan::assertValid($plan);
+    return $plan;
+};
+$plan = $compile($files);
 
-$bootstrap = array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data'];
+$bootstrapSource = static fn(array $plan): string => array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data'];
+$bootstrap = $bootstrapSource($plan);
 $header = array_column($plan['template_parts'], 'canonical_block_markup', 'slug')['header'] ?? '';
 if (!preg_match('/src="\{\{wordpress-site-plan:asset:(asset-[a-f0-9]+)\}\}"/', $header, $logo) || !str_contains($header, '"blocksEngineDialog"')) {
     throw new RuntimeException('The fixture must put the image token and native dialog in the shared header.');
@@ -73,19 +84,28 @@ foreach (array('device_style_fallbacks', 'device_scripts') as $table) {
         $failures[] = $table . ' must contain only the reachable entry capture.';
     }
 }
-if (!preg_match('/\$blocks_engine_style_sequences = (\[[^\n]*\]);/', $bootstrap, $match) || 2 !== count(eval('return ' . $match[1] . ';'))) {
-    $failures[] = 'Fallback delivery must reuse the two captured stylesheet sequences.';
+if (!preg_match('/\$blocks_engine_style_sequences = (\[[^\n]*\]);/', $bootstrap, $match) || 3 !== count(eval('return ' . $match[1] . ';'))) {
+    $failures[] = 'Fallback delivery must reuse the three captured stylesheet sequences.';
 }
-if (array() !== $failures) throw new RuntimeException(implode("\n", $failures));
 
-eval(substr($bootstrap, 5));
-$contents = array_column($plan['assets'], 'content', 'target_path');
-ksort($GLOBALS['actions']);
-foreach (array(true, false) as $frontPage) {
+$register = static function (string $bootstrap): array {
+    $GLOBALS['actions'] = array();
+    eval(substr($bootstrap, 5));
+    ksort($GLOBALS['actions']);
+    return array($blocks_engine_stylesheet_attributes ?? array(), $blocks_engine_stylesheet_attribute_bodies ?? array());
+};
+$enqueueRoute = static function (bool $frontPage, string $template = ''): void {
     $GLOBALS['front_page'] = $frontPage;
+    $GLOBALS['_wp_current_template_id'] = $template;
     $GLOBALS['styles'] = $GLOBALS['scripts'] = $GLOBALS['loaded_scripts'] = array();
     foreach ($GLOBALS['actions'] as $callbacks) foreach ($callbacks as $callback) $callback();
-    $scripts = array_values(array_map(static fn(string $path): string => $contents[$path], array_filter($GLOBALS['loaded_scripts'], 'is_string')));
+};
+$scriptBodies = static fn(array $contents): array => array_values(array_map(static fn(string $path): string => $contents[$path], array_filter($GLOBALS['loaded_scripts'], 'is_string')));
+[$attributesByHandle, $attributeBodies] = $register($bootstrap);
+$contents = array_column($plan['assets'], 'content', 'target_path');
+foreach (array(true, false) as $frontPage) {
+    $enqueueRoute($frontPage);
+    $scripts = $scriptBodies($contents);
     $expected = array('document.documentElement.dataset.capture = "Home";', 'document.body.dataset.capture = "Home";');
     if ($frontPage) array_splice($expected, 1, 0, 'document.documentElement.dataset.authorScript = "Home";');
     $route = $frontPage ? 'Captured front page' : 'Uncaptured route';
@@ -93,18 +113,73 @@ foreach (array(true, false) as $frontPage) {
 
     $devices = array();
     $visibilitySheets = 0;
+    $order = array();
     foreach ($GLOBALS['styles'] as $handle => [$path, $media]) {
         $css = $contents[$path] ?? '';
-        if (str_contains($css, CaptureEvidence::SELECTED_DOCUMENT)) ++$visibilitySheets;
+        if (str_contains($css, '--brand-spacing:3px')) $order[] = 'base';
+        if (str_contains($css, CaptureEvidence::SELECTED_DOCUMENT)) {
+            ++$visibilitySheets;
+            $order[] = 'visibility';
+        }
         if (!str_contains($css, 'border-top:7px') && !str_contains($css, 'border-top:2px') && !str_contains($css, 'letter-spacing:2px')) continue;
-        $attributes = $blocks_engine_stylesheet_attribute_bodies[$blocks_engine_stylesheet_attributes[$handle] ?? -1] ?? array();
+        $attributes = $attributeBodies[$attributesByHandle[$handle] ?? -1] ?? array();
         $devices[] = array($media, $attributes[CaptureEvidence::DEVICE_STYLE] ?? null, $attributes[CaptureEvidence::SOURCE_MEDIA] ?? null);
+        $order[] = $attributes[CaptureEvidence::DEVICE_STYLE] ?? 'ungated';
     }
     $expectedDevices = array(array('not all', 'desktop', 'screen'), array('not all', 'mobile', 'screen'), array('not all', 'mobile', 'all'));
     sort($expectedDevices);
     sort($devices);
     if ($devices !== $expectedDevices) throw new RuntimeException($route . ' must keep linked and inline device media: ' . json_encode($devices));
     if (1 !== $visibilitySheets) throw new RuntimeException($route . ' must load the stylesheet that hides the unselected device document.');
+    if ($frontPage) $capturedOrder = $order;
+    elseif ($capturedOrder !== $order) $failures[] = 'Fallback styles must keep the captured cascade order: ' . json_encode($order);
+    if ($frontPage !== in_array('assets/entry-content.css', array_column($GLOBALS['styles'], 0), true)) $failures[] = $route . ' must keep entry-only CSS scoped to the entry.';
 }
+
+// A visibility-only capture still needs the device scripts. The marker must
+// also survive when the sheet uses device-hide selectors without device roots.
+foreach (array(true, false) as $withLinkedDeviceSheets) {
+    $variant = $files;
+    foreach (array('index.html', 'about.html', 'catalog.html') as $path) {
+        $html = preg_replace('~(<style data-blocks-engine-capture-device-visibility>).*?(</style>)~', '$1html[data-blocks-engine-capture-selected-document="mobile"] [data-blocks-engine-capture-device-hide~="mobile"]{display:none!important}$2', $document(ucfirst(pathinfo($path, PATHINFO_FILENAME))));
+        $variant[$path] = $withLinkedDeviceSheets ? $html : preg_replace('~<(?:style|link)[^>]+data-blocks-engine-capture-device-style[^>]*>(?:[^<]*</style>)?~', '', $html);
+    }
+    $foldedPlan = $compile($variant);
+    $register($bootstrapSource($foldedPlan));
+    $enqueueRoute(false);
+    $foldedContents = array_column($foldedPlan['assets'], 'content', 'target_path');
+    $label = $withLinkedDeviceSheets ? 'Folded capture' : 'Visibility-only capture';
+    if (2 !== count($scriptBodies($foldedContents))) $failures[] = $label . ' must load its device script pair.';
+    $visibility = array_filter($GLOBALS['styles'], static fn(array $style): bool => str_contains($foldedContents[$style[0]] ?? '', CaptureEvidence::DEVICE_HIDE));
+    if (1 !== count($visibility)) $failures[] = $label . ' must load the marked device-hide stylesheet.';
+}
+
+// Supply a pre-specialized delivery and a template whose frame comes from a
+// capture that never linked the mixed-use desktop resource.
+$assets = $plan['assets'];
+$desktopIndex = array_search('assets/desktop.css', array_column($assets, 'target_path'), true);
+if (false === $desktopIndex) throw new RuntimeException('The fixture must have a shared desktop stylesheet.');
+$desktopCopy = 'assets/desktop.route-example.css';
+$copy = $assets[$desktopIndex];
+unset($copy['stylesheet_instances'], $copy['frame_fallback']);
+$assets[] = array_replace($copy, array('source_path' => 'desktop.route-example.css', 'target_path' => $desktopCopy));
+$assets[$desktopIndex][RouteStylesheetDeliveries::FIELD]['index.html'] = $desktopCopy;
+$assets[$desktopIndex]['frame_fallback'] = true;
+$parts = $plan['template_parts'];
+foreach ($parts as &$part) if ('header' === $part['slug']) $part['placement']['source_path'] = 'catalog.html';
+unset($part);
+$templates = array(array('slug' => 'archive', 'canonical_block_markup' => '<!-- wp:template-part {"slug":"header"} /-->'));
+$scripts = DocumentScripts::loading($plan['pages'], $parts, $assets, $plan['reference_tokens'], $plan['operations'], $plan['runtime_declarations'])['scripts'];
+$register(ThemeBootstrap::functionsPhp($assets, $scripts, $parts, $plan['reference_tokens'], $templates, $plan['pages']));
+$enqueueRoute(true);
+if (!in_array($desktopCopy, array_column($GLOBALS['styles'], 0), true)) throw new RuntimeException('The captured page must load its specialized stylesheet.');
+$enqueueRoute(false);
+$paths = array_column($GLOBALS['styles'], 0);
+if (!in_array('assets/desktop.css', $paths, true) || in_array($desktopCopy, $paths, true)) $failures[] = 'Fallback delivery must load the original shared stylesheet.';
+$enqueueRoute(false, 'example//archive');
+if (!in_array('document.documentElement.dataset.capture = "Catalog";', $scriptBodies($contents), true)) throw new RuntimeException('The archive must select the catalog frame.');
+if (in_array('assets/desktop.css', array_column($GLOBALS['styles'], 0), true)) $failures[] = 'The catalog frame must not load a mixed-use device sheet it never linked.';
+
+if (array() !== $failures) throw new RuntimeException(implode("\n", $failures));
 
 echo "native-route-device-styles contract passed\n";

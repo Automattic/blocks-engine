@@ -742,6 +742,8 @@ final class ArtifactNormalizer
             $styles = array();
             foreach ( StyleTagScanner::scan($content) as $style ) {
                 $attributes = $style['attributes'];
+                $captureAttributes = HtmlTagScanner::attributes($attributes);
+                $deviceVisibility = array_key_exists(CaptureEvidence::DEVICE_VISIBILITY, $captureAttributes);
                 // Each sheet is its own stylesheet: close what its end leaves
                 // open before anything is appended or joined to it.
                 $css = CssSyntaxScanner::closedAtEnd(trim($style['content']));
@@ -753,10 +755,11 @@ final class ArtifactNormalizer
                 // @media its delivery excludes. A device-selected sheet's
                 // `media` is inert capture state, not its delivery, so it keeps
                 // every block.
-                if ( '' === HtmlTagScanner::attribute($attributes, CaptureEvidence::DEVICE_STYLE) && ! array_key_exists(CaptureEvidence::SOURCE_MEDIA, HtmlTagScanner::attributes($attributes)) ) {
+                if ( '' === HtmlTagScanner::attribute($attributes, CaptureEvidence::DEVICE_STYLE) && ! array_key_exists(CaptureEvidence::SOURCE_MEDIA, $captureAttributes) ) {
                     $css = MediaCondition::withoutUnreachableBlocks($css, HtmlTagScanner::attribute($attributes, 'media'));
                 }
-                $styles[] = array( 'content' => $css, 'media' => HtmlTagScanner::attribute($attributes, 'media'), 'source_media' => array_key_exists(CaptureEvidence::SOURCE_MEDIA, \Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner::attributes($attributes)) ? StyleTagScanner::authorMedia($attributes) : null, CaptureEvidence::DEVICE_STYLE => HtmlTagScanner::attribute($attributes, CaptureEvidence::DEVICE_STYLE), 'type' => HtmlTagScanner::attribute($attributes, 'type'), 'link_position' => $linkPosition );
+                $styles[] = array( 'content' => $css, 'media' => HtmlTagScanner::attribute($attributes, 'media'), 'source_media' => array_key_exists(CaptureEvidence::SOURCE_MEDIA, $captureAttributes) ? StyleTagScanner::authorMedia($attributes) : null, CaptureEvidence::DEVICE_STYLE => HtmlTagScanner::attribute($attributes, CaptureEvidence::DEVICE_STYLE), 'type' => HtmlTagScanner::attribute($attributes, 'type'), 'link_position' => $linkPosition )
+                    + ($deviceVisibility ? array(CaptureEvidence::DEVICE_VISIBILITY => true) : array());
             }
             // Spacing and custom properties inline on <body> are data the
             // reader sees, but the document is re-wrapped in a bare <body>
@@ -789,7 +792,8 @@ final class ArtifactNormalizer
                     'media' => $style['media'],
                     'source_media' => $style['source_media'] ?? null,
                     'type' => $style['type'],
-                ) + ('' !== ($style[CaptureEvidence::DEVICE_STYLE] ?? '') ? array(CaptureEvidence::DEVICE_STYLE => $style[CaptureEvidence::DEVICE_STYLE]) : array()));
+                ) + ('' !== ($style[CaptureEvidence::DEVICE_STYLE] ?? '') ? array(CaptureEvidence::DEVICE_STYLE => $style[CaptureEvidence::DEVICE_STYLE]) : array())
+                    + array_intersect_key($style, array(CaptureEvidence::DEVICE_VISIBILITY => true)));
             }
         }
 
@@ -858,7 +862,7 @@ final class ArtifactNormalizer
                 $result[] = $file;
                 continue;
             }
-            $references = $file['inline_references'] ?? array(array_intersect_key($file, array_flip(array('source_path', 'stylesheet_index', 'stylesheet_link_position', 'media', 'source_media', CaptureEvidence::DEVICE_STYLE, 'placement', 'selector', 'defer', 'async', 'superseded_by', 'metadata'))));
+            $references = $file['inline_references'] ?? array(array_intersect_key($file, array_flip(array('source_path', 'stylesheet_index', 'stylesheet_link_position', 'media', 'source_media', CaptureEvidence::DEVICE_STYLE, CaptureEvidence::DEVICE_VISIBILITY, 'placement', 'selector', 'defer', 'async', 'superseded_by', 'metadata'))));
             // Address the same canonical bytes payload() will publish, including
             // inline bodies extracted from base64 HTML or resolved includes.
             $file['content'] = $this->normalizeContent($file['content']);
@@ -866,7 +870,7 @@ final class ArtifactNormalizer
             $path = isset($file['inline_references']) ? $file['path'] : 'inline/' . $digest . '.' . $file['kind'];
             if (!isset($indexes[$path])) {
                 $indexes[$path] = count($result);
-                foreach (array('source_path', 'stylesheet_index', 'stylesheet_link_position', 'media', 'source_media', CaptureEvidence::DEVICE_STYLE, 'placement', 'selector', 'defer', 'async', 'superseded_by', 'metadata') as $field) unset($file[$field]);
+                foreach (array('source_path', 'stylesheet_index', 'stylesheet_link_position', 'media', 'source_media', CaptureEvidence::DEVICE_STYLE, CaptureEvidence::DEVICE_VISIBILITY, 'placement', 'selector', 'defer', 'async', 'superseded_by', 'metadata') as $field) unset($file[$field]);
                 $file['path'] = $path;
                 $file['inline_references'] = array();
                 $result[] = $file;
