@@ -1178,10 +1178,12 @@ final class CommerceFallbackReporter
             $selector = SourceDom::elementSelector($form);
             // On the page its Product declaration owns, a form holding the
             // product's quantity and add-to-cart action is its purchase form
-            // even when that action is a script button with no form `action`.
+            // even when that action is a script button with no form `action`,
+            // and so is a form whose sole action buys one of its priced choices.
             if ( isset($reported[$selector]) || SourceDom::hasNonAuthoredAncestor($form)
                 || ('commerce_add_to_cart' !== FormRuntimeRequirementAnalyzer::formIntent($form)
-                    && ! FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($form)) ) continue;
+                    && ! FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($form)
+                    && ! FormRuntimeRequirementAnalyzer::holdsPricedChoicesAndSoleAction($form)) ) continue;
             $binding = $this->blockBindings->binding(array(), 'commerce_add_to_cart_form', $this->runtimeIslands->runtimeDomSelectorsForElement($form), $form);
             // The provider replaces only the form's controls slot; the title
             // and price the form also holds stay native blocks (#8055).

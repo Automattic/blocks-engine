@@ -205,6 +205,68 @@ final class FormRuntimeRequirementAnalyzer
     }
 
     /**
+     * A script-driven form (no `action`) whose single enabled action buys one
+     * of its radio choices, each labelled only by a price ("$5.00"), with no
+     * quantity: a variable product whose variations are the priced amounts,
+     * such as a donation product's fixed amounts. Only meaningful where the
+     * page declares the product it sells (#8056).
+     */
+    public static function holdsPricedChoicesAndSoleAction(DOMElement $form): bool
+    {
+        if ( '' !== trim(SourceDom::attr($form, 'action')) || count(self::pricedChoices($form)['choices']) < 2 ) return false;
+        $actions = 0;
+        foreach ( $form->getElementsByTagName('*') as $element ) {
+            if ( SourceDom::hasNonAuthoredAncestor($element) ) continue;
+            $tag = strtolower($element->tagName);
+            $type = FormControlClassifier::isControlElement($element) ? FormControlClassifier::controlType($element) : '';
+            if ( ('button' === $tag && 'reset' !== $type) || ('input' === $tag && in_array($type, array( 'submit', 'button', 'image' ), true)) || 'button' === SourceDom::role($element) ) {
+                if ( $element->hasAttribute('disabled') || 'true' === strtolower(trim(SourceDom::attr($element, 'aria-disabled'))) ) return false;
+                ++$actions;
+            }
+        }
+
+        return 1 === $actions;
+    }
+
+    /**
+     * The form's radio choices labelled only by a price, in document order,
+     * and the radios whose label holds an entry control instead (a
+     * visitor-entered custom amount). A label is the choice's associated
+     * label or, when it names no control, the label right after the radio.
+     *
+     * @return array{choices: list<array{label: string, legend: string}>, custom: list<DOMElement>}
+     */
+    public static function pricedChoices(DOMElement $form): array
+    {
+        $priced = array( 'choices' => array(), 'custom' => array() );
+        foreach ( $form->getElementsByTagName('input') as $radio ) {
+            if ( 'radio' !== FormControlClassifier::controlType($radio) || SourceDom::hasNonAuthoredAncestor($radio) ) continue;
+            $label = SourceDom::associatedLabels($radio)[0] ?? null;
+            $next = $radio->nextSibling;
+            while ( null === $label && null !== $next && ! $next instanceof DOMElement && '' === trim($next->textContent) ) $next = $next->nextSibling;
+            if ( null === $label && $next instanceof DOMElement && 'label' === strtolower($next->tagName) && '' === SourceDom::attr($next, 'for') ) $label = $next;
+            if ( ! $label instanceof DOMElement ) continue;
+            if ( array() !== array_filter(FormControlClassifier::controlElements($label), static fn (DOMElement $control): bool => ! $control->isSameNode($radio)) ) {
+                $priced['custom'][] = $radio;
+                continue;
+            }
+            $text = trim(preg_replace('/\s+/u', ' ', $label->textContent) ?? '');
+            if ( 1 !== preg_match('/^(?:\p{Sc}\s?\d[\d,]*(?:\.\d{1,2})?|\d[\d.,]*\s?\p{Sc})$/u', $text) ) continue;
+            $legend = '';
+            for ( $group = $radio->parentNode; $group instanceof DOMElement && $group !== $form; $group = $group->parentNode ) {
+                if ( 'fieldset' !== strtolower($group->tagName) ) continue;
+                foreach ( $group->childNodes as $child ) {
+                    if ( $child instanceof DOMElement && 'legend' === strtolower($child->tagName) ) $legend = trim($child->textContent);
+                }
+                break;
+            }
+            $priced['choices'][] = array( 'label' => $text, 'legend' => $legend );
+        }
+
+        return $priced;
+    }
+
+    /**
      * Classifies source semantics only; classes and vendor attributes are not intent.
      *
      * @param (Closure(DOMElement): bool)|null $soleActionControl Shares the

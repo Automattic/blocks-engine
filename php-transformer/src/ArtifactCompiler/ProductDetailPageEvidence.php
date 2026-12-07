@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMElement;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormRuntimeRequirementAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\GallerySequence;
@@ -102,6 +103,38 @@ final class ProductDetailPageEvidence
         return rtrim(trim(preg_replace('/\s+/u', ' ', $caption) ?? ''), ': ');
     }
 
+    /**
+     * A form's radio choices labelled only by a price are the variations of
+     * a variable product, each at its own price, once however many radio
+     * groups repeat them, when their range is the declared AggregateOffer's.
+     * A visitor-entered custom amount has no variation and is reported as
+     * dropped (#8056).
+     */
+    private static function fillPricedChoiceVariants(array &$row, array $schema, DOMElement $form, string $source, array &$diagnostics, \Closure $record): void
+    {
+        $priced = FormRuntimeRequirementAnalyzer::pricedChoices($form);
+        $variants = array();
+        foreach ($priced['choices'] as $choice) {
+            $price = SchemaProductEvidence::productPrice($choice['label']);
+            $label = '' !== $choice['legend'] ? $choice['legend'] : 'Amount';
+            $key = SchemaProductEvidence::productSlug($label);
+            $value = SchemaProductEvidence::productSlug($choice['label']);
+            if ('' === $price || '' === $key || '' === $value) return;
+            $variants[$price] ??= array('attributes' => array(array('key' => $key, 'label' => $label, 'value' => $value, 'value_label' => $choice['label'])), 'regular_price' => $price, 'stock_status' => $row['stock_status'] ?? 'instock');
+        }
+        $offer = $schema['offers'] ?? array();
+        if (array_is_list($offer)) $offer = $offer[0] ?? array();
+        $prices = array_map('floatval', array_keys($variants));
+        if (count($variants) < 2 || 'AggregateOffer' !== ($offer['@type'] ?? null)
+            || (float) SchemaProductEvidence::productPrice($offer['lowPrice'] ?? null) !== min($prices)
+            || (float) SchemaProductEvidence::productPrice($offer['highPrice'] ?? null) !== max($prices)) return;
+        $row['variants'] = array_values($variants);
+        $record('variants');
+        if (array() !== $priced['custom']) {
+            $diagnostics[] = array('code' => 'product_page_custom_amount_dropped', 'severity' => 'warning', 'source_path' => $source, 'slug' => $row['slug'], 'message' => 'A visitor-entered custom amount has no variable-product equivalent and was dropped; only the fixed amounts import as variations.', 'selector' => SourceDom::elementSelector($priced['custom'][0]));
+        }
+    }
+
     public static function fill(array &$row, array $schema, array $purchase, array $files, array $pageRoutes, string $entryRoot, array &$diagnostics, ?\Closure $sourceStylesheets = null): void
     {
         $source = $purchase['source'] ?? $row['source_path'];
@@ -160,6 +193,7 @@ final class ProductDetailPageEvidence
         }
         $owner = $elements[$purchase['selector'] ?? ''] ?? null;
         if (!$owner instanceof DOMElement) return;
+        if ('form' === strtolower($owner->tagName) && !array_key_exists('hasVariant', $schema) && !isset($row['variants'])) self::fillPricedChoiceVariants($row, $schema, $owner, $source, $diagnostics, $record);
         $recognizer = new CommerceStructureRecognizer();
         for ($scope = $owner; $scope instanceof DOMElement && !in_array($scope->tagName, array('body', 'html'), true); $scope = $scope->parentNode) {
             $facts = array();
