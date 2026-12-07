@@ -278,9 +278,13 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             // Matching candidates already use the shared equal-value decision.
             // Functional selectors may evade the candidate index. Keep their
             // conservative class/id fallback unless the subject itself proves
-            // a non-match (for example a different data-id).
+            // a non-match (for example a different data-id). A supported
+            // selector the candidate index only missed for its `:is()`/
+            // `:where()`/`:has()` settles by matching it whole: another
+            // component's `.menu .button .label` gives this `.label` nothing.
             if ( isset($matchingSelectors[$selector])
                 || $this->selectorSubjectProvesNonMatch($selector, $element)
+                || (($this->isSupportedCssSelector)($selector) && ! $this->session->sourceStyleResolutionState()->matches($element, $selector))
                 || ! ($this->unsupportedSelectorReferencesElement)($selector, $element)
             ) {
                 continue;

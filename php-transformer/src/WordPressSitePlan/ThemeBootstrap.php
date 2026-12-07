@@ -514,7 +514,7 @@ PHP;
                 // The editor matches a post design by its template alone, so
                 // that design's member posts share one scope and one entry.
                 if ('post_template' === ($editorScope['kind'] ?? null)) unset($editorScope['source_path']);
-                $style = array_filter(array('target_path' => $asset['target_path'], 'handle' => $enqueue['handle'], 'content_hash' => $asset['content_hash'], 'scopes' => array($editorScope), 'template_part_slugs' => array_keys($partSlugs), 'media' => $asset['source_media'] ?? self::editorStylesheetMedia($enqueue), 'author_css' => 'engine-support' !== ($asset['source'] ?? ''), 'editor_only' => 'editor' === ($asset['stylesheet_target'] ?? 'both'), 'fallback' => empty($enqueue['fallback']) ? null : true), static fn(mixed $value): bool => null !== $value);
+                $style = array_filter(array('target_path' => $asset['target_path'], 'handle' => $enqueue['handle'], 'content_hash' => $asset['content_hash'], 'scopes' => array($editorScope), 'template_part_slugs' => array_keys($partSlugs), 'media' => $asset['source_media'] ?? self::defaultDeviceStylesheetMedia($enqueue), 'author_css' => 'engine-support' !== ($asset['source'] ?? ''), 'editor_only' => 'editor' === ($asset['stylesheet_target'] ?? 'both'), 'fallback' => empty($enqueue['fallback']) ? null : true), static fn(mixed $value): bool => null !== $value);
                 if (isset($editorStyleKeys[$key = serialize($style)])) continue;
                 $editorStyleKeys[$key] = true;
                 $editorStyles[] = $style;
@@ -938,11 +938,12 @@ PHP;
     private static function encodedAssetUrlPath(string $path): string { return implode('/', array_map('rawurlencode', explode('/', $path))); }
 
     /**
-     * The editor canvas runs no device-selection script, so it activates the
-     * default (desktop) device's sheets at their source media itself; other
-     * devices' sheets keep their inert captured media.
+     * Neither the editor canvas nor the front end runs the capture's
+     * device-selection script, so both activate the default (desktop) device's
+     * sheets at their source media; other devices' sheets keep their inert
+     * captured media.
      */
-    private static function editorStylesheetMedia(array $enqueue): string
+    private static function defaultDeviceStylesheetMedia(array $enqueue): string
     {
         $device = PageStylesheets::deviceAttributes($enqueue);
         if (!isset($device[CaptureEvidence::DEVICE_STYLE], $device[CaptureEvidence::SOURCE_MEDIA]) || !in_array('desktop', preg_split('/\s+/', trim((string) $device[CaptureEvidence::DEVICE_STYLE])) ?: array(), true)) return (string) $enqueue['media'];
@@ -1023,7 +1024,10 @@ PHP;
                 // that route's copy without other routes' gated arms.
                 $delivered = $byTarget[$asset[RouteStylesheetDeliveries::FIELD][$source] ?? ''] ?? null;
                 $instanceAsset = null === $delivered ? $asset : array_replace($asset, array_intersect_key($delivered, array_flip(array('source_path', 'target_path', 'token', 'reconciliation_identity', 'content', 'content_hash', 'size_bytes'))));
-                $instances[$source][] = array('asset' => $instanceAsset, 'scope' => $scope, 'route' => $source, 'condition' => self::bootstrapScopeCondition($scope, true), 'media' => $occurrence['media'], 'handle' => 'blocks-engine-instance-' . substr(hash('sha256', $asset['target_path'] . "\0" . $source . "\0" . $occurrence['order']), 0, 16), 'order' => $occurrence['order'], 'resource_order' => $index) + PageStylesheets::deviceAttributes($occurrence);
+                // The theme ships no device-selection runtime: a view renders
+                // the default (desktop) device document, so that device's
+                // sheets load at their source media like the editor canvas.
+                $instances[$source][] = array('asset' => $instanceAsset, 'scope' => $scope, 'route' => $source, 'condition' => self::bootstrapScopeCondition($scope, true), 'media' => self::defaultDeviceStylesheetMedia($occurrence), 'handle' => 'blocks-engine-instance-' . substr(hash('sha256', $asset['target_path'] . "\0" . $source . "\0" . $occurrence['order']), 0, 16), 'order' => $occurrence['order'], 'resource_order' => $index) + PageStylesheets::deviceAttributes($occurrence);
             }
             // A global resource without document instances already loads on
             // every view, so lending it as a frame fallback would load it twice.

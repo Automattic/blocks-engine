@@ -279,8 +279,8 @@ final class GeneratedBlockStyleProjector
     }
 
     /**
-     * Whether the group directly wraps paragraph content, rather than layout
-     * or controls. A rich-text wrapper whose only flow is a list of
+     * Whether the group directly wraps paragraph or heading text, rather than
+     * layout or controls. A rich-text wrapper whose only flow is a list of
      * paragraphs (`<div><ul><li><p>…`) wraps paragraph text as much as one
      * holding a paragraph beside its list.
      */
@@ -291,7 +291,9 @@ final class GeneratedBlockStyleProjector
             || SourceDom::hasDirectText($sourceElement) ) {
             return false;
         }
-        if ( in_array('p', $tags, true) ) {
+        // A rich-text wrapper around a sole heading paints that heading the
+        // same way: the heading inherits the wrapper's contextual colour.
+        if ( array() !== array_intersect($tags, array('p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6')) ) {
             return true;
         }
         foreach ( $sourceElement->childNodes as $list ) {
