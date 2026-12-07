@@ -259,36 +259,49 @@ PHP;
      */
     private static function routeStylesheetTable(array $routes, array $deviceFallbacks = array()): array
     {
-        $sequences = $indices = $matches = array();
-        foreach ($routes as $route) {
+        $sequences = $indices = $matches = $fallbacks = array();
+        foreach ($routes as $source => $route) {
             $key = serialize($route['styles']);
             if (!isset($indices[$key])) { $indices[$key] = count($sequences); $sequences[] = $route['styles']; }
             // Handles belong to occurrences, not resources: never intern them
             // into a sequence shared by different source documents.
-            $matches[] = '    if ( ' . $route['condition'] . ' ) $blocks_engine_style_routes[] = [' . $indices[$key] . ',' . BootstrapData::literal($route['handles']) . '];';
+            $delivery = '[' . $indices[$key] . ',' . BootstrapData::literal($route['handles']) . ']';
+            if (isset($deviceFallbacks[$source]['positions'])) {
+                $fallbacks[$source] = array($indices[$key], $route['handles'], $deviceFallbacks[$source]['positions']);
+                $delivery = '$blocks_engine_device_style_fallbacks[' . var_export($source, true) . ']';
+            }
+            $matches[] = '    if ( ' . $route['condition'] . ' ) $blocks_engine_style_routes[] = ' . $delivery . ';';
         }
-        $fallbacks = array();
-        foreach ($deviceFallbacks as $source => $route) {
-            if (empty($route['styles'])) continue;
-            $key = serialize($route['styles']);
-            if (!isset($indices[$key])) { $indices[$key] = count($sequences); $sequences[] = $route['styles']; }
-            $fallbacks[$source] = array($indices[$key], $route['handles']);
-        }
+        $tables = array(
+            '    $blocks_engine_style_sequences = ' . BootstrapData::literal($sequences) . ';',
+            '    $blocks_engine_style_routes = [];',
+        );
         $selection = array('    $blocks_engine_route_styles = array() !== $blocks_engine_style_routes;');
+        $enqueue = array(
+            '    foreach ( $blocks_engine_style_routes as [$sequence, $handles] ) {',
+            '        foreach ( $blocks_engine_style_sequences[$sequence] as $position => $style ) wp_enqueue_style( $handles[$position], get_theme_file_uri( $style[0] ), array(), null, \'\' !== $style[1] ? $style[1] : \'all\' );',
+            '    }',
+        );
         if (array() !== $fallbacks) {
-            $selection[] = '    $blocks_engine_device_style_fallbacks = ' . BootstrapData::literal($fallbacks) . ';';
-            $selection[] = '    if ( ! $blocks_engine_route_styles && isset( $blocks_engine_device_style_fallbacks[ $blocks_engine_device_source ] ) ) $blocks_engine_style_routes[] = $blocks_engine_device_style_fallbacks[ $blocks_engine_device_source ];';
+            // Keep the route's handles and sequence, and enqueue only the
+            // device-related occurrences when it serves as a fallback.
+            $tables[] = '    $blocks_engine_device_style_fallbacks = ' . BootstrapData::literal($fallbacks) . ';';
+            $selection[] = '    if ( ! $blocks_engine_route_styles && isset( $blocks_engine_device_style_fallbacks[ $blocks_engine_device_source ] ) ) {';
+            $selection[] = '        [$sequence, $handles, $positions] = $blocks_engine_device_style_fallbacks[ $blocks_engine_device_source ];';
+            $selection[] = '        $blocks_engine_style_routes[] = [$sequence, array_intersect_key( $handles, array_fill_keys( $positions, true ) )];';
+            $selection[] = '    }';
+            $enqueue = array(
+                '    foreach ( $blocks_engine_style_routes as [$sequence, $handles] ) {',
+                '        foreach ( $handles as $position => $handle ) {',
+                '            $style = $blocks_engine_style_sequences[$sequence][$position];',
+                '            wp_enqueue_style( $handle, get_theme_file_uri( $style[0] ), array(), null, \'\' !== $style[1] ? $style[1] : \'all\' );',
+                '        }',
+                '    }',
+            );
         }
         return array(
-            'selection' => array_merge(array(
-                '    $blocks_engine_style_sequences = ' . BootstrapData::literal($sequences) . ';',
-                '    $blocks_engine_style_routes = [];',
-            ), $matches, $selection),
-            'enqueue' => array(
-                '    foreach ( $blocks_engine_style_routes as [$sequence, $handles] ) {',
-                '        foreach ( $blocks_engine_style_sequences[$sequence] as $position => $style ) wp_enqueue_style( $handles[$position], get_theme_file_uri( $style[0] ), array(), null, \'\' !== $style[1] ? $style[1] : \'all\' );',
-                '    }',
-            ),
+            'selection' => array_merge($tables, $matches, $selection),
+            'enqueue' => $enqueue,
         );
     }
 
@@ -301,13 +314,13 @@ PHP;
      * @param array<string,string> $postSources
      * @param list<array<string,mixed>> $templates
      * @param list<array<string,mixed>> $parts
-     * @param array<int,array<string,mixed>> $documents
-     * @return list<string>
+     * @param array<int,array<string,mixed>> $capturedDocuments
+     * @return array{lines:list<string>,sources:array<string,true>}
      */
-    private static function deviceFallbackSelection(array $fallbacks, array $postSources, array $templates, array $parts, array $documents): array
+    private static function deviceFallbackSelection(array $fallbacks, array $postSources, array $templates, array $parts, array $capturedDocuments): array
     {
         $default = array_key_first($fallbacks);
-        foreach ($documents as $document) if (!empty($document['entrypoint']) && isset($fallbacks[$document['source_path']])) {
+        foreach ($capturedDocuments as $document) if (!empty($document['entrypoint']) && isset($fallbacks[$document['source_path']])) {
             $default = $document['source_path'];
             break;
         }
@@ -327,7 +340,7 @@ PHP;
                 }
             }
         }
-        $captured = self::compactStylesheetCondition(array_map(PageStylesheets::documentScope(...), $documents));
+        $captured = self::compactStylesheetCondition(array_map(PageStylesheets::documentScope(...), $capturedDocuments));
         $lines = array(
             '    $blocks_engine_device_source = \'\';',
             '    if ( ! ( ' . ($captured ?: 'false') . ' ) ) {',
@@ -339,7 +352,7 @@ PHP;
             $lines[] = '        if ( ' . $condition . ' ) $blocks_engine_device_source = ' . var_export($source, true) . ';';
         }
         $lines[] = '    }';
-        return $lines;
+        return array('lines' => $lines, 'sources' => array_fill_keys(array_merge(array($default), array_values($templateSources), array_values($postSources)), true));
     }
 
     /** @param array<int,array<string,mixed>> $assets */
@@ -464,13 +477,15 @@ PHP;
         $deviceFallbacks = $postDeviceSources = array();
         foreach ($stylesheetEnqueues as $enqueue) {
             if (!isset($enqueue['route'], $deviceRuntimes[$enqueue['route']], $enqueue[CaptureEvidence::DEVICE_STYLE]) || 'editor' === ($enqueue['asset']['stylesheet_target'] ?? 'both') || isset($importLoaded[$enqueue['asset']['target_path']])) continue;
-            $source = $enqueue['route'];
-            $deviceFallbacks[$source] = array('scripts' => $deviceRuntimes[$source]);
-            if ('post_template' === $enqueue['scope']['kind']) $postDeviceSources[$enqueue['scope']['template']] = $source;
+            $routeSource = $enqueue['route'];
+            $deviceFallbacks[$routeSource] = array('scripts' => $deviceRuntimes[$routeSource]);
+            if ('post_template' === $enqueue['scope']['kind']) $postDeviceSources[$enqueue['scope']['template']] = $routeSource;
         }
         if (array() !== $deviceFallbacks) {
             $capturedDocuments = array_filter(array_merge($pages, $rootDocuments), static fn(array $document): bool => empty($document['synthetic']));
-            $lines = array_merge($lines, self::deviceFallbackSelection($deviceFallbacks, $postDeviceSources, $templates, $parts, $capturedDocuments));
+            $selection = self::deviceFallbackSelection($deviceFallbacks, $postDeviceSources, $templates, $parts, $capturedDocuments);
+            $deviceFallbacks = array_intersect_key($deviceFallbacks, $selection['sources']);
+            $lines = array_merge($lines, $selection['lines']);
         }
         // A shared sheet names many pages and post designs. Number them once
         // per request, so each sheet's condition lists numbers rather than
@@ -481,7 +496,7 @@ PHP;
         // Each source document's ordered stylesheet instances form one route
         // block; a repeated resource gets one handle per instance, same URI.
         if (array_filter($stylesheetEnqueues, static fn(array $enqueue): bool => isset($enqueue['route']))) $lines[] = '    $blocks_engine_route_styles = false;';
-        $routeRows = $routeKeys = array();
+        $routeRows = array();
         // The route table sits where the first route instance falls in the
         // stylesheet order, so sheets ordered ahead of the author CSS (the
         // engine reset sheets that also declare the cascade layer order) keep
@@ -504,15 +519,12 @@ PHP;
             $call = "wp_enqueue_style( " . var_export($enqueue['handle'], true) . ", get_theme_file_uri( " . var_export(self::encodedAssetUrlPath($asset['target_path']), true) . " ), array(), null{$media} );";
             if (isset($enqueue['route'])) {
                 if (null === $routePosition) $routePosition = count($lines);
-                $key = $routeKeys[$enqueue['route']] ?? $enqueue['route'];
+                $key = $enqueue['route'];
                 $routeRows[$key]['condition'] = $enqueue['condition'];
                 $style = array(self::encodedAssetUrlPath($asset['target_path']), $enqueue['media'], $stylesheetAttributes[$enqueue['handle']] ?? array());
                 $routeRows[$key]['styles'][] = $style;
                 $routeRows[$key]['handles'][] = $enqueue['handle'];
-                if (isset($deviceFallbacks[$enqueue['route']]) && !empty($enqueue['device_replay'])) {
-                    $deviceFallbacks[$enqueue['route']]['styles'][] = $style;
-                    $deviceFallbacks[$enqueue['route']]['handles'][] = $enqueue['handle'];
-                }
+                if (isset($deviceFallbacks[$key]) && !empty($enqueue['device_replay'])) $deviceFallbacks[$key]['positions'][] = array_key_last($routeRows[$key]['styles']);
                 continue;
             }
             // A fallback reads the flag the route table sets: the table goes first.

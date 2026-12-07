@@ -28,7 +28,7 @@ function wp_enqueue_style(string $handle, string|false $path = false, array $dep
 function wp_register_script(string $handle, string|false $path): void { $GLOBALS['scripts'][$handle] = $path; }
 function wp_enqueue_script(string $handle): void { $GLOBALS['loaded_scripts'][$handle] = $GLOBALS['scripts'][$handle]; }
 
-$head = '';
+$head = '<link rel="stylesheet" href="/base.css">';
 foreach (array('desktop', 'mobile') as $device) {
     $head .= '<link rel="stylesheet" href="/' . $device . '.css" media="not all" data-blocks-engine-capture-device-style="' . $device . '" data-blocks-engine-capture-source-media="screen">';
 }
@@ -50,6 +50,7 @@ $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'f
     'about.html' => str_replace(' media="not all" data-blocks-engine-capture-device-style="desktop" data-blocks-engine-capture-source-media="screen"', '', $document('About')),
     'desktop.css' => '.brand{border-top:7px solid}',
     'mobile.css' => '.brand{border-top:2px solid}',
+    'base.css' => '.brand{--brand-spacing:3px}',
     'logo.png' => base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', true),
 )))->toWordPressSitePlanView()['wordpress_site_plan'];
 WordPressSitePlan::assertValid($plan);
@@ -65,7 +66,17 @@ $missing = array();
 if (!preg_match('/\$blocks_engine_template_asset_tokens = array \((.*?)\);/s', $bootstrap, $map) || !str_contains($map[1], "'" . WordPressSitePlan::TOKEN_PREFIX . $logo[1] . "}}' => ")) $missing[] = 'header image token';
 if (!str_contains($bootstrap, "wp_add_inline_script( 'blocks-engine-dialog',") || !str_contains($bootstrap, "wp_add_inline_style( 'blocks-engine-dialog',")) $missing[] = 'header dialog script and style';
 
-if (array() !== $missing) throw new RuntimeException('Missing shared header output: ' . implode(', ', $missing));
+$failures = array();
+if (array() !== $missing) $failures[] = 'Missing shared header output: ' . implode(', ', $missing);
+foreach (array('device_style_fallbacks', 'device_scripts') as $table) {
+    if (!preg_match('/\$blocks_engine_' . $table . ' = (\[[^\n]*\]);/', $bootstrap, $match) || array('index.html') !== array_keys(eval('return ' . $match[1] . ';'))) {
+        $failures[] = $table . ' must contain only the reachable entry capture.';
+    }
+}
+if (!preg_match('/\$blocks_engine_style_sequences = (\[[^\n]*\]);/', $bootstrap, $match) || 2 !== count(eval('return ' . $match[1] . ';'))) {
+    $failures[] = 'Fallback delivery must reuse the two captured stylesheet sequences.';
+}
+if (array() !== $failures) throw new RuntimeException(implode("\n", $failures));
 
 eval(substr($bootstrap, 5));
 $contents = array_column($plan['assets'], 'content', 'target_path');
