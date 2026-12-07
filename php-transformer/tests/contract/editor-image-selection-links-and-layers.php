@@ -29,7 +29,7 @@ $definition = (new LayoutShellBlockGenerator())->definition('neutral/layout-shel
 $dir = sys_get_temp_dir() . '/editor-image-selection-' . bin2hex(random_bytes(4));
 mkdir($dir);
 file_put_contents($dir . '/index.js', (string) $definition['assets']['index.js']);
-file_put_contents($dir . '/run.cjs', <<<'JS'
+file_put_contents($dir . '/run.js', <<<'JS'
 const fs = require('fs'); let settings;
 const createElement = (type, props, ...children) => ({ type, props: props || {}, children });
 global.window = { wp: {
@@ -56,7 +56,7 @@ for (const [name, wrappers] of Object.entries({
 }
 console.log(JSON.stringify(out));
 JS);
-$raw = shell_exec('node ' . escapeshellarg($dir . '/run.cjs') . ' ' . escapeshellarg($dir . '/index.js') . ' 2>&1');
+$raw = shell_exec('node ' . escapeshellarg($dir . '/run.js') . ' ' . escapeshellarg($dir . '/index.js') . ' 2>&1');
 array_map('unlink', glob($dir . '/*') ?: array());
 rmdir($dir);
 $clicks = json_decode((string) $raw, true);
