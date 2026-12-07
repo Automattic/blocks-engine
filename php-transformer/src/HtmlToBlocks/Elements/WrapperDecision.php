@@ -935,16 +935,20 @@ final class WrapperDecision
                 }
                 return false;
             }),
-            // An unreferenced wrapper id is dropped. A referenced one moves
-            // onto the child, replacing the child's own id only when nothing
-            // references that one.
-            array(self::STAGE_IDENTITY, 'child_has_own_id', static function () use (&$sourceChild, &$movedId, &$detail, $wrapperId, $childBlock, $identity, $wrapper): bool {
+            // A referenced wrapper id moves onto the child, replacing the
+            // child's own id only when nothing references that one. An
+            // unreferenced one still moves onto a child with no id of its own
+            // that takes an anchor: an author rule whose ancestry the
+            // stylesheet projection cannot keep is bound to its subject's id,
+            // and the folded block is that subject now. Otherwise it is dropped.
+            array(self::STAGE_IDENTITY, 'child_has_own_id', static function () use (&$sourceChild, &$movedId, &$detail, $wrapperId, $childBlock, $identity, $wrapper, $blockName): bool {
                 if ('' === $wrapperId) return false;
+                $childIds = array_unique(array_filter(array(trim(SourceDom::attr($sourceChild, 'id')), trim((string) ($childBlock['attrs']['anchor'] ?? '')))));
                 if (null === $identity->idReference($wrapper, $wrapperId)) {
-                    $movedId = '';
+                    if (array() !== $childIds || ! $identity->childBlockTakesIdentity($blockName, true)) $movedId = '';
                     return false;
                 }
-                foreach (array_unique(array_filter(array(trim(SourceDom::attr($sourceChild, 'id')), trim((string) ($childBlock['attrs']['anchor'] ?? ''))))) as $childId) {
+                foreach ($childIds as $childId) {
                     $reference = $identity->idReference($sourceChild, $childId);
                     if (null === $reference) continue;
                     $detail = $childId . ':' . $reference;

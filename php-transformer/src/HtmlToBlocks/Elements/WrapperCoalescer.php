@@ -19,6 +19,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ContextTextPaint;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
@@ -648,6 +649,7 @@ final class WrapperCoalescer
             $childAttrs['style'] = array_replace_recursive($decision['attrs']['style'], $childAttrs['style'] ?? array());
         }
         $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass)));
+        $childAttrs = $this->withFoldedWrapperTextPaint($element, $sourceChild, $childAttrs);
         if ('' !== $decision['moved_id']) $childAttrs['anchor'] = $decision['moved_id'];
         // An id that did not survive the fold (the wrapper's, dropped; or the
         // child's, replaced) takes its editor-anchor class with it.
@@ -676,6 +678,37 @@ final class WrapperCoalescer
     }
 
     private ?RestatedWrapperIdentity $restatedIdentity = null;
+
+    private ?ContextTextPaint $contextTextPaint = null;
+
+    /**
+     * The contextual text paint the wrapper's own group would have carried
+     * into colour and typography support ({@see ContextTextPaint}), now on
+     * the child that takes its place, so Global Styles still owns it. A
+     * property the child already sets, or whose value its own rules declare
+     * or vary by state, stays where it is: the wrapper's value reached the
+     * child only by inheritance.
+     *
+     * @param array<string, mixed> $childAttrs
+     * @return array<string, mixed>
+     */
+    private function withFoldedWrapperTextPaint(DOMElement $wrapper, DOMElement $child, array $childAttrs): array
+    {
+        $paint = ($this->contextTextPaint ??= new ContextTextPaint($this->styleResolver))->apply('core/group', array(), $wrapper);
+        $own = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($child));
+        $text = $paint['style']['color']['text'] ?? null;
+        if (is_string($text) && ! isset($childAttrs['textColor']) && ! isset($childAttrs['style']['color']['text'])
+            && ! isset($own['color']) && ! $this->styleResolver->hasStateStyleFamily($child, 'color')) {
+            $childAttrs['style']['color']['text'] = $text;
+        }
+        $family = $paint['style']['typography']['fontFamily'] ?? null;
+        if (is_string($family) && ! isset($childAttrs['fontFamily']) && ! isset($childAttrs['style']['typography']['fontFamily'])
+            && ! isset($own['font']) && ! isset($own['font-family'])
+            && ! $this->styleResolver->hasStateStyleFamily($child, 'font') && ! $this->styleResolver->hasStateStyleFamily($child, 'font-family')) {
+            $childAttrs['style']['typography']['fontFamily'] = $family;
+        }
+        return $childAttrs;
+    }
 
     private ?BlockFactory $blockFactory = null;
 

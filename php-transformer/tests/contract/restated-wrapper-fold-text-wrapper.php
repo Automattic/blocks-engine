@@ -1,0 +1,140 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * A text-component wrapper (`<div class="rt"><h2>…</h2></div>`, repeated
+ * across a page) folds into its sole heading or paragraph when the box tree
+ * proves every rule it restates leaves the child as rendered:
+ *
+ * - A `.rt > *` rule lost by the child gains a type-qualified arm
+ *   (`.rt:where(p)`), which unfolded peer wrappers do not match.
+ * - A rule a descendant gains under the fold declares only inherited
+ *   keywords the descendant already uses; one that changes it refuses.
+ * - `box-sizing` restates onto a child without padding or border.
+ * - A declaration reading custom properties restates as the wrapper's used
+ *   value unless the child declares one it reads.
+ * - An inherited declaration the child declares with the same value, or
+ *   whose used value already agrees between wrapper and child, restates.
+ * - A wrapper margin outranking the child's zero margin moves onto it.
+ * - A line height agrees only where every descendant shares the child's
+ *   font size.
+ * - The wrapper's contextual text paint lands on the child.
+ * - The wrapper id moves onto a child without one, so rules the stylesheet
+ *   binds to that id still reach the folded block.
+ */
+
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+require __DIR__ . '/box-tree-evidence-fixture.php';
+
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+
+function rwftw_assert(bool $condition, string $message): void
+{
+    if (! $condition) {
+        fwrite(STDERR, "restated-wrapper-fold-text-wrapper: {$message}\n");
+        exit(1);
+    }
+}
+
+$headingBox = array(108, 120, 800, 40);
+$paragraphBox = array(108, 400, 800, 120);
+$html = '<html><head><link rel="stylesheet" href="s.css"></head><body><header><p>Head</p></header><main id="m"><p>Intro</p>'
+    . '<div class="rt c1" data-blocks-engine-node-id="w1"><h2 data-blocks-engine-node-id="h">Title <span data-blocks-engine-node-id="s">x</span></h2></div>'
+    . '<div class="rt c2" data-blocks-engine-node-id="w2"><p data-blocks-engine-node-id="p">Body</p></div>'
+    . '<p>Outro</p></main></body></html>';
+$text = array('pointer-events' => 'auto', 'line-height' => '24px', 'font-size' => '16px', 'margin-left' => '100px');
+$nodes = array(
+    'w1' => array('box' => $headingBox, 'styles' => $text + array('box-sizing' => 'border-box')),
+    'h' => array('box' => $headingBox, 'styles' => array('margin-left' => '0px') + $text),
+    's' => array('styles' => $text),
+    'w2' => array('box' => $paragraphBox, 'styles' => $text + array('box-sizing' => 'border-box')),
+    'p' => array('box' => $paragraphBox, 'styles' => array('margin-left' => '0px') + $text),
+);
+// The shape a site builder emits for its rich-text component.
+$css = '.rt{pointer-events:none;box-sizing:border-box;mix-blend-mode:var(--blend,normal);display:var(--d,block);letter-spacing:.05em}'
+    . '.rt>*{pointer-events:auto}'
+    . '.rt p,.rt h2{margin:0;line-height:normal;font-size:16px}'
+    . '#m .c1,#m .c2{margin-left:100px;font:16px/1.5 serif;pointer-events:auto}';
+$compile = static function (string $css, array $nodes) use ($html): array {
+    $files = array(
+        array('path' => 'index.html', 'kind' => 'html', 'content' => $html),
+        array('path' => 's.css', 'kind' => 'css', 'content' => $css),
+        box_tree_fixture_sidecar('index.html', $html, $nodes),
+    );
+    $result = (new ArtifactCompiler())->compile(array('files' => $files))->toArray();
+    $styles = '';
+    array_walk_recursive($result, static function (mixed $value) use (&$styles): void {
+        if (is_string($value) && str_contains($value, '.rt') && str_contains($value, '{')) $styles .= "\n" . $value;
+    });
+    return array('markup' => (string) $result['serialized_blocks'], 'styles' => $styles);
+};
+$headingFolded = static fn (string $markup): bool => 1 === preg_match('/<h2[^>]* class="[^"]*\brt\b[^"]*\bc1\b[^"]*"/', $markup) && ! str_contains($markup, 'wp-block-group rt c1');
+$paragraphFolded = static fn (string $markup): bool => 1 === preg_match('/<p class="[^"]*\brt\b[^"]*\bc2\b[^"]*"[^>]*>Body/', $markup) && ! str_contains($markup, 'wp-block-group rt c2');
+
+// 1. Both wrappers fold; the lost `.rt > *` rule gains type-qualified arms.
+$folded = $compile($css, $nodes);
+rwftw_assert($headingFolded($folded['markup']), 'the heading wrapper should fold: ' . $folded['markup']);
+rwftw_assert($paragraphFolded($folded['markup']), 'the paragraph wrapper should fold: ' . $folded['markup']);
+rwftw_assert(1 === preg_match('/\.rt>\*,[^{]*\.rt:where\(h2\)[^{]*\{pointer-events:auto\}/', $folded['styles']), 'the child rule should gain a type-qualified arm: ' . $folded['styles']);
+rwftw_assert(1 !== preg_match('/(?:^|[,}])\s*\.rt\s*[,{][^}]*pointer-events:auto/', $folded['styles']), 'no arm may reach the unfolded peer wrappers: ' . $folded['styles']);
+
+// 2. A rule the descendant gains must restate what it already uses.
+$changed = $nodes;
+$changed['s']['styles']['pointer-events'] = 'none';
+$changedRun = $compile($css, $changed);
+rwftw_assert(! $headingFolded($changedRun['markup']), 'a gained rule that changes a descendant should keep the wrapper: ' . $changedRun['markup']);
+rwftw_assert($paragraphFolded($changedRun['markup']), 'the other wrapper should still fold: ' . $changedRun['markup']);
+
+// 3. box-sizing moves only onto a child without padding or border.
+$padded = $nodes;
+$padded['p']['styles']['padding-top'] = '4px';
+rwftw_assert(! $paragraphFolded($compile($css . '.rt p{padding-top:4px}', $padded)['markup']), 'box-sizing should not move onto a padded content-box child');
+
+// 4. A custom property the child declares itself contests the resolved value.
+rwftw_assert(! $paragraphFolded($compile($css . '.rt p{--d:flex}', $nodes)['markup']), 'a custom property the child redeclares should keep the wrapper');
+
+// 5. An inherited longhand the wrapper sets differently from the child's own keeps it.
+$lineHeight = $nodes;
+$lineHeight['p']['styles']['line-height'] = 'normal';
+rwftw_assert(! $paragraphFolded($compile($css, $lineHeight)['markup']), 'an inherited value that would change the child should keep the wrapper');
+
+// 6. A child margin that outranks the wrapper margin contests it.
+rwftw_assert(! $paragraphFolded($compile($css . '#m .rt p{margin:0}', $nodes)['markup']), 'an outranking child margin should keep the wrapper');
+
+// 7. A line height that agrees on the child may not on a descendant with its own font size.
+$smallSpan = $nodes;
+$smallSpan['s']['styles']['font-size'] = '12px';
+rwftw_assert(! $headingFolded($compile($css . '.rt span{font-size:12px}', $smallSpan)['markup']), 'a descendant sized apart should keep the wrapper whose line height it inherits');
+
+// 8. The contextual paint the wrapper group would have carried into colour
+// and typography support lands on the folded child, unless the child varies
+// it by state.
+$paintCss = ':root{--ink:#123456;--type:16px/1.5 serif}' . str_replace('font:16px/1.5 serif;', 'font:var(--type);color:var(--ink);', $css);
+$painted = $nodes;
+foreach ($painted as $id => $node) $painted[$id]['styles'] += array('color' => 'rgb(18, 52, 86)', 'font-family' => 'serif');
+$paintRun = $compile($paintCss, $painted)['markup'];
+rwftw_assert($headingFolded($paintRun), 'the painted heading wrapper should fold: ' . $paintRun);
+rwftw_assert(1 === preg_match('/<!-- wp:heading \{[^}]*"className":"rt c1","style":\{"color":\{"text":"#123456"\},"typography":\{"fontFamily":"serif"\}\}/', $paintRun), 'the folded heading should carry the wrapper paint: ' . $paintRun);
+$hoverPaint = $compile($paintCss . '.rt h2:hover{color:#654321}', $painted)['markup'];
+rwftw_assert($headingFolded($hoverPaint), 'a heading with a hover colour should still fold: ' . $hoverPaint);
+rwftw_assert(1 === preg_match('/<!-- wp:heading \{[^}]*"className":"rt c1","style":\{"typography":\{"fontFamily":"serif"\}\}/', $hoverPaint), 'a colour the heading varies by state should stay in the stylesheet: ' . $hoverPaint);
+
+// 9. A wrapper id no author selector names still moves onto a child with no
+// id of its own: the stylesheet binds a rule whose attribute ancestry it
+// cannot keep to its subject's id, and the folded heading is that subject.
+$idHtml = str_replace(array('<main id="m">', '<div class="rt c1" '), array('<main id="m" data-k="v">', '<div id="w-one" class="rt c1" '), $html);
+$idResult = (new ArtifactCompiler())->compile(array('files' => array(
+    array('path' => 'index.html', 'kind' => 'html', 'content' => $idHtml),
+    array('path' => 's.css', 'kind' => 'css', 'content' => $css . '[data-k] .c1{text-transform:uppercase}'),
+    box_tree_fixture_sidecar('index.html', $idHtml, $nodes),
+)))->toArray();
+$idMarkup = (string) $idResult['serialized_blocks'];
+$idStyles = '';
+array_walk_recursive($idResult, static function (mixed $value) use (&$idStyles): void {
+    if (is_string($value) && str_contains($value, 'uppercase')) $idStyles .= "\n" . $value;
+});
+rwftw_assert($headingFolded($idMarkup), 'the identified heading wrapper should fold: ' . $idMarkup);
+rwftw_assert(str_contains($idStyles, ':where(#w-one)'), 'the attribute-ancestry rule should bind to the wrapper id: ' . $idStyles);
+rwftw_assert(1 === preg_match('/<h2 id="w-one" class="[^"]*\brt c1\b/', $idMarkup), 'the folded heading should carry the id that rule targets: ' . $idMarkup);
+
+echo "restated-wrapper-fold-text-wrapper: ok\n";
