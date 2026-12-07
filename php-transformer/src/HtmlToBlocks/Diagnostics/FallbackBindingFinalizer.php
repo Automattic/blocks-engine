@@ -31,6 +31,15 @@ final class FallbackBindingFinalizer
     /** Group only qualified purchase control runs, without changing source qualification. */
     public function anchorPurchaseControlRuns(array &$blocks, array &$fallbacks): void
     {
+        foreach ( $fallbacks as &$slotFallback ) {
+            $paths = $slotFallback['binding']['_binding_control_slot_paths'] ?? null;
+            unset($slotFallback['binding']['_binding_control_slot_paths']);
+            $form = $slotFallback['binding']['_binding_anchor_selector'] ?? null;
+            if ( is_array($paths) && is_string($form) && $this->anchorControlSlot($blocks, $form, $paths) ) {
+                $slotFallback['binding']['_binding_anchor_selector'] = 'purchase-control-slot:' . $form;
+            }
+        }
+        unset($slotFallback);
         $provenanceIndexes = array();
         $index = 0;
         $this->bindingProvenanceIndexes($blocks, $provenanceIndexes, $index);
@@ -83,6 +92,145 @@ final class FallbackBindingFinalizer
             }
         };
         $walk($blocks);
+    }
+
+    /**
+     * Group the blocks converted from a form's controls slot under one anchor
+     * inside the form's block. A wrapper holding both slot and other content
+     * (a section with the title, price and quantity) splits into one copy per
+     * side, so the slot's blocks become one contiguous run. Leaves the blocks
+     * unchanged, and the binding on the whole form, when the slot is not one
+     * contiguous run.
+     *
+     * @param array<int,array<string,mixed>> $blocks
+     * @param list<string> $paths Source node paths of the slot's elements.
+     */
+    private function anchorControlSlot(array &$blocks, string $formSelector, array $paths): bool
+    {
+        foreach ( $blocks as &$block ) {
+            if ( ! is_array($block) ) continue;
+            $id = $this->sourceId($block);
+            if ( null !== $id && $formSelector === ($this->session->transformationProvenanceState()->source($id)['selector'] ?? null) ) {
+                $pieces = $this->slotPieces(ArrayField::array($block, 'innerBlocks'), $paths);
+                $in = array_keys(array_filter($pieces ?? array(), static fn (array $piece): bool => $piece['in']));
+                if ( null === $pieces || array() === $in || count($in) === count($pieces) || count($in) !== end($in) - $in[0] + 1 ) return false;
+                $group = $this->blocks->createBlock('core/group', array('layout' => array('type' => 'default')), array_column(array_slice($pieces, $in[0], count($in)), 'block'));
+                $group['_source_anchor_selector'] = 'purchase-control-slot:' . $formSelector;
+                $slot = array('slot' => $pieces[$in[0]]['slot'], 'end' => $pieces[end($in)]['end'], 'in' => true, 'block' => $group);
+                $block = $this->withPieces($block, array_merge(array_slice($pieces, 0, $in[0]), array($slot), array_slice($pieces, end($in) + 1)));
+                return true;
+            }
+            if ( is_array($block['innerBlocks'] ?? null) && $this->anchorControlSlot($block['innerBlocks'], $formSelector, $paths) ) return true;
+        }
+        unset($block);
+        return false;
+    }
+
+    /**
+     * Children as pieces wholly inside or outside the slot, each with its
+     * original child slot. Null when a child's side cannot be told.
+     *
+     * @param array<int,mixed> $children
+     * @param list<string> $paths
+     * @return list<array{slot:int,end:int,in:bool,block:array<string,mixed>}>|null
+     */
+    private function slotPieces(array $children, array $paths): ?array
+    {
+        $pieces = array();
+        foreach ( array_values($children) as $slot => $child ) {
+            if ( ! is_array($child) ) return null;
+            $side = $this->slotSide($child, $paths);
+            if ( null === $side ) return null;
+            if ( 'mixed' !== $side ) {
+                $pieces[] = array('slot' => $slot, 'end' => $slot, 'in' => 'in' === $side, 'block' => $child);
+                continue;
+            }
+            // A copied anchor would duplicate its HTML id.
+            $inner = isset($child['attrs']['anchor']) ? null : $this->slotPieces(ArrayField::array($child, 'innerBlocks'), $paths);
+            if ( null === $inner ) return null;
+            $runs = array();
+            foreach ( $inner as $piece ) {
+                $last = array_key_last($runs);
+                if ( null !== $last && $runs[$last][0]['in'] === $piece['in'] ) $runs[$last][] = $piece;
+                else $runs[] = array($piece);
+            }
+            foreach ( $runs as $run ) {
+                $pieces[] = array('slot' => $slot, 'end' => $slot, 'in' => $run[0]['in'], 'block' => $this->withPieces($child, $run));
+            }
+        }
+        return $pieces;
+    }
+
+    /** @param array<string,mixed> $block @param list<string> $paths */
+    private function slotSide(array $block, array $paths): ?string
+    {
+        $element = $this->sourceElement($block);
+        if ( null === $element ) {
+            $sides = array();
+            foreach ( ArrayField::array($block, 'innerBlocks') as $child ) {
+                $sides[] = is_array($child) ? $this->slotSide($child, $paths) : null;
+            }
+            $sides = array_values(array_unique($sides, SORT_REGULAR));
+            if ( array() === $sides || in_array(null, $sides, true) ) return null;
+            return 1 === count($sides) ? $sides[0] : 'mixed';
+        }
+        $path = $element->getNodePath();
+        foreach ( $paths as $slotPath ) {
+            if ( $path === $slotPath || str_starts_with($path, $slotPath . '/') ) return 'in';
+        }
+        foreach ( $paths as $slotPath ) {
+            if ( str_starts_with($slotPath, $path . '/') ) return 'mixed';
+        }
+        return 'out';
+    }
+
+    /** @param array<string,mixed> $block */
+    private function sourceElement(array $block): ?\DOMElement
+    {
+        $id = $this->sourceId($block);
+        return null !== $id ? $this->session->transformationProvenanceState()->sourceElement($id) : null;
+    }
+
+    /** @param array<string,mixed> $block */
+    private function sourceId(array $block): ?int
+    {
+        $ids = is_array($block['_source_provenance_ids'] ?? null) ? $block['_source_provenance_ids'] : array($block['_source_provenance_id'] ?? null);
+        return is_int($ids[0] ?? null) ? $ids[0] : null;
+    }
+
+    /**
+     * The block holding only `$pieces`, keeping its own opening and closing
+     * markup and the literal markup between the original children it keeps.
+     *
+     * @param array<string,mixed> $block
+     * @param list<array{slot:int,end:int,in:bool,block:array<string,mixed>}> $pieces
+     * @return array<string,mixed>
+     */
+    private function withPieces(array $block, array $pieces): array
+    {
+        $gaps = array();
+        $count = 0;
+        foreach ( ArrayField::array($block, 'innerContent') as $part ) {
+            if ( null === $part ) {
+                ++$count;
+                continue;
+            }
+            $gaps[$count] = ($gaps[$count] ?? '') . $part;
+        }
+        $content = array();
+        if ( '' !== ($gaps[0] ?? '') ) $content[] = $gaps[0];
+        $previous = null;
+        foreach ( $pieces as $piece ) {
+            for ( $slot = null === $previous ? $piece['slot'] + 1 : $previous + 1; $slot <= $piece['slot']; ++$slot ) {
+                if ( '' !== ($gaps[$slot] ?? '') ) $content[] = $gaps[$slot];
+            }
+            $content[] = null;
+            $previous = $piece['end'];
+        }
+        if ( $count > 0 && '' !== ($gaps[$count] ?? '') ) $content[] = $gaps[$count];
+        $block['innerBlocks'] = array_column($pieces, 'block');
+        $block['innerContent'] = $content;
+        return $block;
     }
 
     /** @param array<int,array<string,mixed>> $fallbacks @param array<int,array<string,mixed>> $blocks */
@@ -152,7 +300,7 @@ final class FallbackBindingFinalizer
                 }
                 $binding = array();
             }
-            unset($binding['_binding_provenance_id'], $binding['_binding_anchor_selector'], $binding['_binding_control_run_selectors']);
+            unset($binding['_binding_provenance_id'], $binding['_binding_anchor_selector'], $binding['_binding_control_run_selectors'], $binding['_binding_control_slot_paths']);
         };
         foreach ( $fallbacks as &$fallback ) {
             if (is_array($fallback['binding'] ?? null)) $finalize($fallback['binding']);
