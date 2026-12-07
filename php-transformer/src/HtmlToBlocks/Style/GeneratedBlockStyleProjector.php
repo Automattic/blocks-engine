@@ -286,13 +286,23 @@ final class GeneratedBlockStyleProjector
      * paragraphs (`<div><ul><li><p>…`) wraps paragraph text as much as one
      * holding a paragraph beside its list. So does one whose only flow is
      * headings (`<div><h3>…`): a rich-text title is the same text wrapper.
+     * So does one whose flow is quotations of text (`<div><blockquote>…`),
+     * which import as quotes of paragraphs.
      */
     private function wrapsParagraphText(DOMElement $sourceElement): bool
     {
         $tags = SourceDom::directChildTags($sourceElement);
-        if ( array() !== array_diff($tags, array('p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol'))
+        if ( array() !== array_diff($tags, array('p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'blockquote'))
             || SourceDom::hasDirectText($sourceElement) ) {
             return false;
+        }
+        if ( in_array('blockquote', $tags, true) ) {
+            foreach ( $sourceElement->childNodes as $quote ) {
+                if ( $quote instanceof DOMElement && 'blockquote' === strtolower($quote->tagName) && ! self::quotesParagraphText($quote) ) {
+                    return false;
+                }
+            }
+            return true;
         }
         if ( in_array('p', $tags, true) ) {
             return true;
@@ -306,6 +316,14 @@ final class GeneratedBlockStyleProjector
             }
         }
         return false;
+    }
+
+    /** Whether a quotation holds only text: inline content or paragraphs, no nested layout. */
+    private static function quotesParagraphText(DOMElement $quote): bool
+    {
+        $tags = SourceDom::directChildTags($quote);
+        $inline = array( 'p', 'a', 'abbr', 'b', 'bdi', 'bdo', 'br', 'cite', 'code', 'del', 'em', 'i', 'ins', 'kbd', 'mark', 'q', 's', 'small', 'span', 'strong', 'sub', 'sup', 'time', 'u', 'wbr' );
+        return ( array() !== $tags || SourceDom::hasDirectText($quote) ) && array() === array_diff($tags, $inline);
     }
 
     /** Whether every item of a list holds only paragraph text. */
