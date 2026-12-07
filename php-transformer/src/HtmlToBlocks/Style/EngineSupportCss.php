@@ -369,6 +369,15 @@ final class EngineSupportCss
         }
         if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS) ) {
             $parts[] = self::inlineLayoutCarrierBoxCss(AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS);
+            if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . ' ' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS) ) {
+                // A text-only link's carrier keeps an inline box, which a flex
+                // or grid parent blockifies into the same item, and which,
+                // unlike display:contents, can take focus: the editor's links
+                // are click-through, so a boxless carrier left a click on the
+                // text to select the group around it (ElementConversionPrelude).
+                // A carrier the block's own controls styled keeps its box.
+                $parts[] = ':where(p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . '.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . ':not([style*=margin],[style*=padding],[style*=border])){display:inline}';
+            }
             // An anchor inside the carrier exists only because a content-wrapping
             // link was pushed down onto it. It has no presentation of its own,
             // but as a block box it establishes a line box from the inherited

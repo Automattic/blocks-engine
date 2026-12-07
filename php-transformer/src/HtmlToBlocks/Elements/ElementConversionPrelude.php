@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMateria
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\TransformationProvenanceState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStylesheetProjector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -435,6 +436,14 @@ final class ElementConversionPrelude implements ElementConverter
         if (null !== $identity) {
             $className .= ' blocks-engine-addressable-inline-' . ('inline-block' === $identity['display'] ? 'block' : 'text');
             $className .= ' ' . $identity['class_name'];
+        } elseif ($this->isMetricNeutralTextLink($element)) {
+            // The pushed-down link is boxless too, so its text already lays
+            // out as an anonymous item of the parent. With nothing on the link
+            // changing that text's metrics, an inline box blockifies into the
+            // same item and lines up the same, and unlike display:contents it
+            // can take focus: a click on the text selects the paragraph
+            // instead of the group around it.
+            $className .= ' ' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS;
         }
         $attrs = array(
             'className' => trim($className),
@@ -443,6 +452,28 @@ final class ElementConversionPrelude implements ElementConverter
         );
         if (null !== $identity) $attrs['anchor'] = $identity['id'];
         return $this->createBlock->createBlock('core/paragraph', $attrs);
+    }
+
+    /**
+     * Whether $element is a link holding only text whose author rules, at any
+     * viewport, leave that text's metrics and the link's display to the
+     * paragraph around it. The carrier keeps the link display:contents, so
+     * its box properties apply to no box either way; only a font or line
+     * height of its own would size the text differently from the paragraph's
+     * line box.
+     */
+    private function isMetricNeutralTextLink(DOMElement $element): bool
+    {
+        if ('a' !== strtolower($element->tagName) || 0 !== SourceDom::childElementCount($element) || '' === trim($element->textContent)) return false;
+        $metrics = array('display', 'font', 'font-family', 'font-size', 'line-height');
+        foreach ($this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, $metrics) as $property => $values) {
+            foreach ($values as $value) {
+                $value = CssValueInspector::comparable((string) $value);
+                if (!in_array($value, array('', 'inherit'), true) && !('display' === $property && 'inline' === $value)) return false;
+            }
+        }
+
+        return true;
     }
 
     private function containsCapturedProviderForm(DOMElement $element): bool
