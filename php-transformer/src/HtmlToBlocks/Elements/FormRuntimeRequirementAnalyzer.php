@@ -169,7 +169,9 @@ final class FormRuntimeRequirementAnalyzer
      * action named "add to cart" by its text or accessible name, whatever its
      * button type. Only meaningful where the page declares the product it
      * sells: such a purchase form has no submit target to classify (#8035). A
-     * form that posts somewhere keeps the intent of its declared target.
+     * form that posts somewhere keeps the intent of its declared target. An
+     * out-of-stock product's purchase action is the same action, disabled and
+     * named "out of stock" or "sold out" (#8056).
      */
     public static function holdsQuantityAndAddToCartAction(DOMElement $form): bool
     {
@@ -177,15 +179,13 @@ final class FormRuntimeRequirementAnalyzer
         $quantity = false;
         $addToCart = false;
         foreach ( $form->getElementsByTagName('*') as $element ) {
-            if ( $element->hasAttribute('disabled') || 'true' === strtolower(trim(SourceDom::attr($element, 'aria-disabled')))
-                || SourceDom::hasNonAuthoredAncestor($element) ) {
-                continue;
-            }
+            if ( SourceDom::hasNonAuthoredAncestor($element) ) continue;
+            $disabled = $element->hasAttribute('disabled') || 'true' === strtolower(trim(SourceDom::attr($element, 'aria-disabled')));
             $tag = strtolower($element->tagName);
             $role = SourceDom::role($element);
             $type = FormControlClassifier::isControlElement($element) ? FormControlClassifier::controlType($element) : '';
-            if ( 'spinbutton' === $role
-                || ('input' === $tag && ('number' === $type || in_array(strtolower(SourceDom::attr($element, 'name')), array( 'quantity', 'qty' ), true))) ) {
+            if ( ! $disabled && ('spinbutton' === $role
+                || ('input' === $tag && ('number' === $type || in_array(strtolower(SourceDom::attr($element, 'name')), array( 'quantity', 'qty' ), true)))) ) {
                 $quantity = true;
             }
             if ( ('button' === $tag && 'reset' !== $type) || ('input' === $tag && in_array($type, array( 'submit', 'button', 'image' ), true)) || 'button' === $role ) {
@@ -196,7 +196,8 @@ final class FormRuntimeRequirementAnalyzer
                     SourceDom::attr($element, 'aria-label'),
                     SourceDom::attr($element, 'title'),
                 )));
-                $addToCart = $addToCart || 1 === preg_match('/(?:^|[^a-z0-9])add[ _-]*(?:to[ _-]*)?cart(?:[^a-z0-9]|$)/', $name);
+                $action = $disabled ? 'out[ _-]*of[ _-]*stock|sold[ _-]*out' : 'add[ _-]*(?:to[ _-]*)?cart';
+                $addToCart = $addToCart || 1 === preg_match('/(?:^|[^a-z0-9])(?:' . $action . ')(?:[^a-z0-9]|$)/', $name);
             }
         }
 
