@@ -2019,6 +2019,10 @@
         "class": "integrity",
         "count": 1
       },
+      "invalidDeclaration('script declaration','script',$index,$sourcePath,$documentKind,'invalid_capture_device_runtime',$row)": {
+        "class": "integrity",
+        "count": 1
+      },
       "invalidDeclaration('script declaration','script',$index,$sourcePath,$documentKind,'invalid_loading_semantics',$row)": {
         "class": "integrity",
         "count": 1

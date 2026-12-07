@@ -1,0 +1,81 @@
+<?php
+declare(strict_types=1);
+
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
+
+function add_action(string $hook, mixed $callback, int $priority = 10): void
+{
+    if ('wp_enqueue_scripts' === $hook) $GLOBALS['actions'][$priority][] = $callback;
+}
+
+function add_filter(...$args): void {}
+function remove_action(...$args): void {}
+function is_singular(): bool { return false; }
+function is_front_page(): bool { return $GLOBALS['front_page']; }
+function apply_filters(string $hook, mixed $value): mixed { return $value; }
+function get_theme_file_uri(string $path): string { return $path; }
+function wp_register_style(...$args): void {}
+function wp_add_inline_style(...$args): void {}
+function wp_enqueue_style(string $handle, string|false $path = false, array $deps = array(), mixed $version = false, string $media = 'all'): void
+{
+    $GLOBALS['styles'][$handle] = array($path, $media);
+}
+function wp_register_script(string $handle, string|false $path): void { $GLOBALS['scripts'][$handle] = $path; }
+function wp_enqueue_script(string $handle): void { $GLOBALS['loaded_scripts'][$handle] = $GLOBALS['scripts'][$handle]; }
+
+$head = '';
+foreach (array('desktop', 'mobile') as $device) {
+    $head .= '<link rel="stylesheet" href="/' . $device . '.css" media="not all" data-blocks-engine-capture-device-style="' . $device . '" data-blocks-engine-capture-source-media="screen">';
+}
+$document = static function (string $title) use ($head): string {
+    return '<!doctype html><html><head><title>' . $title . '</title>'
+        . '<style data-blocks-engine-capture-device-visibility>[data-blocks-engine-capture-device-document]{display:none!important}html[data-blocks-engine-capture-selected-document="desktop"] [data-blocks-engine-capture-device-document="desktop"]{display:contents!important}</style>' . $head
+        . '<style media="not all" data-blocks-engine-capture-device-style="mobile" data-blocks-engine-capture-source-media="all">.brand{letter-spacing:2px}</style>'
+        . '<script data-blocks-engine-capture-device-selection>document.documentElement.dataset.capture = "' . $title . '";</script>'
+        . '<script>document.documentElement.dataset.authorScript = "' . $title . '";</script>'
+        . '</head><body><header><p class="brand">Example site</p></header><main><h1>' . $title . '</h1></main>'
+        . '<script data-blocks-engine-capture-device-body>document.body.dataset.capture = "' . $title . '";</script></body></html>';
+};
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => $document('Home'),
+    'about.html' => $document('About'),
+    'desktop.css' => '.brand{border-top:7px solid}',
+    'mobile.css' => '.brand{border-top:2px solid}',
+)))->toWordPressSitePlanView()['wordpress_site_plan'];
+WordPressSitePlan::assertValid($plan);
+
+$bootstrap = array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data'];
+eval(substr($bootstrap, 5));
+$contents = array_column($plan['assets'], 'content', 'target_path');
+ksort($GLOBALS['actions']);
+foreach (array(true, false) as $frontPage) {
+    $GLOBALS['front_page'] = $frontPage;
+    $GLOBALS['styles'] = $GLOBALS['scripts'] = $GLOBALS['loaded_scripts'] = array();
+    foreach ($GLOBALS['actions'] as $callbacks) foreach ($callbacks as $callback) $callback();
+    $scripts = array_values(array_map(static fn(string $path): string => $contents[$path], $GLOBALS['loaded_scripts']));
+    $expected = array('document.documentElement.dataset.capture = "Home";', 'document.body.dataset.capture = "Home";');
+    if ($frontPage) array_splice($expected, 1, 0, 'document.documentElement.dataset.authorScript = "Home";');
+    $route = $frontPage ? 'Captured front page' : 'Uncaptured route';
+    if ($scripts !== $expected) throw new RuntimeException($route . ' must load its capture device scripts once: ' . json_encode($scripts));
+
+    $devices = array();
+    $visibilitySheets = 0;
+    foreach ($GLOBALS['styles'] as $handle => [$path, $media]) {
+        $css = $contents[$path] ?? '';
+        if (str_contains($css, CaptureEvidence::SELECTED_DOCUMENT)) ++$visibilitySheets;
+        if (!str_contains($css, 'border-top:7px') && !str_contains($css, 'border-top:2px') && !str_contains($css, 'letter-spacing:2px')) continue;
+        $attributes = $blocks_engine_stylesheet_attribute_bodies[$blocks_engine_stylesheet_attributes[$handle] ?? -1] ?? array();
+        $devices[] = array($media, $attributes[CaptureEvidence::DEVICE_STYLE] ?? null, $attributes[CaptureEvidence::SOURCE_MEDIA] ?? null);
+    }
+    $expectedDevices = array(array('not all', 'desktop', 'screen'), array('not all', 'mobile', 'screen'), array('not all', 'mobile', 'all'));
+    sort($expectedDevices);
+    sort($devices);
+    if ($devices !== $expectedDevices) throw new RuntimeException($route . ' must keep linked and inline device media: ' . json_encode($devices));
+    if (1 !== $visibilitySheets) throw new RuntimeException($route . ' must load the stylesheet that hides the unselected device document.');
+}
+
+echo "native-route-device-styles contract passed\n";
