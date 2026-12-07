@@ -142,6 +142,13 @@ final class EngineSupportCss
                 // Leave hidden links to the UA stylesheet, including when script
                 // toggles the attribute after compilation.
                 . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS . ')>a:not([hidden]){display:block}'
+                // When that link paints and sizes no box of its own, the
+                // carrier takes the item's block box so the editor can focus
+                // it; the link then fills it, and takes no margin a second time.
+                // A hidden link leaves the carrier boxless, so it adds no item.
+                . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS . '.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . '){display:contents}'
+                . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS . '.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . ':has(>a:not([hidden]))){display:block}'
+                . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS . '.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . ')>a{margin:0}'
                 // Likewise any other inline element a flex/grid parent
                 // blockified: as a block its own font sets the line box, and
                 // the carrier's strut no longer adds height around it

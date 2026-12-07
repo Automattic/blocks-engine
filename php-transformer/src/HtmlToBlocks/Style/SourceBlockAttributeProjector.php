@@ -439,6 +439,16 @@ final class SourceBlockAttributeProjector
             }
             if ( 'a' === $sourceTagName && $this->sourceAnchorResolvesToBlockDisplay($sourceElement) ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS);
+                if ( ! in_array(self::SOURCE_BOX_PARAGRAPH_CLASS, SourceDom::tokens((string) ($attrs['className'] ?? '')), true)
+                    && $this->anchorStatesOnlyTextPresentation($sourceElement) ) {
+                    // The flex/grid parent makes the blockified link its
+                    // item. A link that paints and sizes no box of its own
+                    // lays out the same with the carrier as that item, and,
+                    // unlike display:contents, the carrier can take focus:
+                    // the editor's links are click-through, so a boxless
+                    // carrier left a click on the text to the group around it.
+                    $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::INLINE_ANCHOR_CARRIER_CLASS);
+                }
             }
             if ( 'a' === $sourceTagName ) {
                 $presentation = $this->styleResolver->structuralPresentationDeclarations($sourceElement);
@@ -1380,6 +1390,34 @@ final class SourceBlockAttributeProjector
         $ownDisplay = CssValueInspector::comparable((string) ($this->styleResolver->structuralPresentationDeclarations($anchor)['display'] ?? ''));
 
         return '' === $ownDisplay && $this->isDirectChildOfAuthorOwnedLayout($anchor);
+    }
+
+    /**
+     * Whether the author stylesheet, at any viewport, states only text
+     * presentation on $anchor: properties that style its glyphs and nothing
+     * that sizes, places or paints its box (margins, padding, borders,
+     * backgrounds, outlines, dimensions, flex or grid placement). A reset
+     * that zeroes margin, padding or border (`*{margin:0}`) leaves no box
+     * either, and box-sizing has nothing to size without them.
+     */
+    private function anchorStatesOnlyTextPresentation(DOMElement $anchor): bool
+    {
+        foreach ( $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($anchor, null) as $property => $values ) {
+            if ( in_array($property, array( 'box-sizing', 'color', 'cursor', 'hyphens', 'letter-spacing', 'line-height', 'overflow-wrap', 'white-space', 'word-break', 'word-spacing' ), true)
+                || 1 === preg_match('/^(?:font|text-(?:decoration|underline|transform|shadow|rendering)|transition)(?:-|$)/', $property) ) {
+                continue;
+            }
+            if ( 1 !== preg_match('/^(?:margin|padding|border)(?:-|$)/', $property) ) {
+                return false;
+            }
+            foreach ( $values as $value ) {
+                if ( CssValueInspector::isNonZero(CssValueInspector::withoutImportant($value)) ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     private function anchorPrecedesBlock(DOMElement $anchor): bool
