@@ -385,13 +385,40 @@ final class AuthorSelectorProjectionState
         return preg_replace_callback('/\[\s*(data-[a-z0-9_-]+)[^\]]*\]/i', fn(array $match): string => isset($this->currentNavigationAttributes[strtolower($match[1])]) && $this->selectsCurrentNavigationState($match[0]) ? '' : $match[0], $selector) ?? $selector;
     }
 
+    /** CSS attribute selector semantics for one recorded attribute value. */
+    private static function attributePredicateMatches(string $operator, string $expected, ?string $value, bool $insensitive): bool
+    {
+        if (null === $value) return false;
+        if ('' === $operator) return true;
+        if ($insensitive) {
+            $expected = strtolower($expected);
+            $value = strtolower($value);
+        }
+        return match ($operator) {
+            '=' => $value === $expected,
+            '~=' => '' !== $expected && in_array($expected, preg_split('/[ \t\n\f\r]+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: array(), true),
+            '|=' => $value === $expected || str_starts_with($value, $expected . '-'),
+            '^=' => '' !== $expected && str_starts_with($value, $expected),
+            '$=' => '' !== $expected && str_ends_with($value, $expected),
+            '*=' => '' !== $expected && str_contains($value, $expected),
+            default => false,
+        };
+    }
+
     /** Whether a selector addresses the served route's current-item state. */
     public function selectsCurrentNavigationState(string $selector, ?DOMElement $element = null): bool
     {
         foreach ($this->currentNavigationAttributes as $name => $state) {
-            preg_match_all('/\[\s*' . preg_quote($name, '/') . '\s*(?:=\s*["\']?([^"\'\]\\s]+)["\']?\s*)?\]/i', $selector, $attributes, PREG_SET_ORDER);
+            preg_match_all('/\[\s*' . preg_quote($name, '/') . '\s*(?:([~|^$*]?=)\s*(?:"([^"]*)"|\'([^\']*)\'|([^\]\s"\']+))\s*([iIsS])?\s*)?\]/', $selector, $attributes, PREG_SET_ORDER);
             foreach ($attributes as $attribute) {
-                if (isset($attribute[1]) ? $attribute[1] === $state['current'] : null === $state['rest']) return true;
+                // A predicate names current state only when the current value
+                // matches it and the resting value does not: `[data-state~=selected]`
+                // against `menu selected link` / `menu false link`.
+                $operator = $attribute[1] ?? '';
+                $expected = ($attribute[2] ?? '') . ($attribute[3] ?? '') . ($attribute[4] ?? '');
+                $insensitive = 'i' === strtolower($attribute[5] ?? '');
+                if (self::attributePredicateMatches($operator, $expected, $state['current'], $insensitive)
+                    && !self::attributePredicateMatches($operator, $expected, $state['rest'], $insensitive)) return true;
             }
         }
         if (1 === preg_match('/\[\s*(?:aria-current\b|data-status\s*=\s*["\']?active\b)/i', $selector)) return true;
