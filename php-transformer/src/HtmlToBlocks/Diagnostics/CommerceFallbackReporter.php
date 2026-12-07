@@ -1210,8 +1210,9 @@ final class CommerceFallbackReporter
      * holds every control of a purchase form, when the form also holds other
      * content (a product title, a price). As in a composed form's controls
      * slot, an element is controls-only when each of its element children
-     * holds a control and it has no text of its own. Null when the form holds
-     * only controls or interleaves content between them.
+     * holds a control and it has no text of its own. An empty box between
+     * controls (a styled spacer) joins the run. Null when the form holds only
+     * controls or interleaves content between them.
      *
      * @return list<DOMElement>|null
      */
@@ -1243,8 +1244,9 @@ final class CommerceFallbackReporter
                     continue;
                 }
                 if ( ! $holds($child) ) {
-                    // Hidden inputs and empty boxes are not content.
-                    if ( '' !== trim($child->textContent) || 'img' === strtolower($child->tagName) || $child->getElementsByTagName('img')->length > 0 ) $units[] = null;
+                    // Hidden inputs and empty boxes are not content; an empty
+                    // box joins the run when it lies between controls.
+                    $units[] = '' !== trim($child->textContent) || 'img' === strtolower($child->tagName) || $child->getElementsByTagName('img')->length > 0 ? null : array($child);
                     continue;
                 }
                 $pure = in_array($child, $controls, true);
@@ -1265,12 +1267,12 @@ final class CommerceFallbackReporter
             }
         };
         $walk($form);
-        $slot = array_filter($units);
-        if ( array() === $slot || count($slot) === count($units) ) return null;
+        $slot = array_filter($units, static fn ($unit): bool => $unit instanceof DOMElement);
+        if ( array() === $slot || count($slot) === count(array_filter($units, static fn ($unit): bool => ! is_array($unit))) ) return null;
         $first = array_key_first($slot);
         $run = array_slice($units, $first, (int) array_key_last($slot) - $first + 1);
 
-        return in_array(null, $run, true) ? null : $run;
+        return in_array(null, $run, true) ? null : array_map(static fn ($unit): DOMElement => is_array($unit) ? $unit[0] : $unit, $run);
     }
 
     /** A form owns its purchase controls; a control-less form (an empty option group) does not. */
