@@ -53,12 +53,14 @@ final class ImageLowering
      * their resolved text colour inline, as paragraph RichText does, so the
      * caption's text colour is owned by the content instead of a retained
      * author class that silently overrides the block's colour control.
+     * core/image has no caption colour support, so a colour a rule paints on
+     * the caption itself moves to a mark around its content the same way.
      */
     private function captionContent(DOMElement $caption): string
     {
         return null === $this->ownedTextColorMarkup
             ? SourceDom::innerHtml($caption)
-            : (string) ($this->ownedTextColorMarkup)($caption, false);
+            : (string) ($this->ownedTextColorMarkup)($caption, false, true);
     }
 
     /** @return array<string, mixed>|null */
