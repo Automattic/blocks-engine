@@ -17,13 +17,13 @@ $index = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Acme
 <footer><p>© Acme</p></footer></body></html>';
 $schema = '<script type="application/ld+json">{"@context":"http://schema.org/","@type":"WebPage","mainEntity":{"@type":"Product","@id":"https://acme.example/product/draw-from-concealment/14#product","name":"Draw From Concealment","image":["/media/a.png"],"description":"An advanced course.","offers":{"@type":"Offer","priceCurrency":"USD","price":200,"availability":"http://schema.org/InStock"}}}</script>';
 $cartAction = '<button type="button" class="cart-button"><span>Add to Cart</span> <span>$200.00</span></button>';
-$detail = static fn (string $head, string $action = '', string $choices = '', string $price = '$200.00'): string => '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Draw From Concealment | Acme</title>
+$detail = static fn (string $head, string $action = '', string $choices = '', string $price = '$200.00'): string => '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Draw From Concealment | Acme</title><style>.options{min-height:24px}</style>
 ' . $head . '</head><body>
 <header><a href="/">Acme</a></header>
 <main><div class="product"><img src="/media/a.png" alt="Draw From Concealment">
 <form class="product-meta"><section><h1>Draw From Concealment</h1><h3><span>' . $price . '</span></h3>
 ' . $choices . '<div name="quantity" aria-label="Quantity"><div role="group"><button type="button" disabled aria-label="Decrement">-</button><span tabindex="0" role="spinbutton" aria-valuemin="1" aria-valuenow="1">1</span><button type="button" aria-label="Increment">+</button></div></div></section>
-<section>' . ('' === $action ? $cartAction : $action) . '</section></form>
+<section class="options"><!----> <!----></section> <section>' . ('' === $action ? $cartAction : $action) . '</section></form>
 <p>An advanced course.</p></div></main>
 <footer><p>© Acme</p></footer></body></html>';
 $detailPath = 'product/draw-from-concealment/14/index.html';
@@ -76,7 +76,7 @@ $ssiArtifact = static function () use ($index, $schema, $detail, $detailPath, $r
 $duplicate = $schema . str_replace('/14#product', '/14?cs=true&cst=custom#product', $schema);
 // #8056: an out-of-stock product keeps its disabled purchase action, and a
 // variant product's form also holds a radio fieldset of amounts.
-$outOfStock = '<button type="button" disabled aria-disabled="true"><span>Out of stock</span> <span>$250.00</span></button>';
+$outOfStock = '<button type="button" class="cart-button" disabled aria-disabled="true"><span>Out of stock</span> <span>$250.00</span></button>';
 $amounts = '<fieldset><input type="radio" name="g" value="A"><label>$5.00</label> <input type="radio" name="g" value="B"><label>$25.00</label> <input type="radio" name="g" value="C"><label>$50.00</label> <input type="radio" name="g" value="D"><label>$100.00</label></fieldset>';
 $cases = array(
     'single declaration'          => $compile($schema),
@@ -92,6 +92,21 @@ foreach ($cases as $name => $result) {
     $assert(1 === count($owners) && 1 === count($routed), "$name: exactly one product owns the detail page.");
     $roles = array_map(static fn (array $binding): ?string => $binding['source_path'] === $detailPath ? ($binding['role'] ?? null) : null, $owners[0]['bindings'] ?? array());
     $assert(in_array('commerce_add_to_cart_form', $roles, true), "$name: the spinbutton purchase form binds to the product as its add-to-cart form.");
+    // #8055: the binding replaces only the quantity and Add to Cart controls;
+    // the title and price the Square form also holds stay native blocks.
+    $search = '';
+    foreach ($owners[0]['bindings'] ?? array() as $binding) {
+        if ('commerce_add_to_cart_form' === ($binding['role'] ?? null) && $detailPath === ($binding['source_path'] ?? null)) $search = (string) ($binding['search_block_markup'] ?? '');
+    }
+    $markup = '';
+    foreach ($result['source_reports']['wordpress_site_plan']['pages'] ?? array() as $page) {
+        if ($detailPath === ($page['source_path'] ?? null)) $markup = (string) ($page['canonical_block_markup'] ?? '');
+    }
+    $assert('' !== $search && str_contains($markup, $search), "$name: the purchase binding anchors in the detail page markup.");
+    $outside = str_replace($search, '', $markup);
+    // A variant form's controls slot can't anchor yet (#8069).
+    if ('variant amounts' !== $name) foreach (array('Draw From Concealment</h1>', '$200.00') as $kept) $assert(str_contains($outside, $kept), "$name: the detail page keeps " . json_encode($kept) . ' outside the purchase binding.');
+    foreach (array('role="spinbutton"', 'cart-button') as $control) $assert(str_contains($search, $control), "$name: the purchase binding covers " . json_encode($control) . '.');
     $assert('blocks-engine/whole-page-candidate/v1' === ($owners[0]['whole_page_candidate'] ?? null), "$name: the product claims its detail page.");
     $assert(1 === count($pageCandidates($result, $detailPath)), "$name: the detail page has exactly one whole-page candidate.");
     $assert(('out of stock' === $name ? 'outofstock' : 'instock') === ($owners[0]['stock_status'] ?? null), "$name: the product keeps its declared stock state.");

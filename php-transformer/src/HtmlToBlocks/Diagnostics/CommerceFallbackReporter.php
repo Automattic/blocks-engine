@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\CustomElementRuntimeDependency;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormControlMetadataBuilder;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormRuntimeRequirementAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormFallbackFindingContext;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormPresentationGraphBuilder;
@@ -1181,6 +1182,13 @@ final class CommerceFallbackReporter
             if ( isset($reported[$selector]) || SourceDom::hasNonAuthoredAncestor($form)
                 || ('commerce_add_to_cart' !== FormRuntimeRequirementAnalyzer::formIntent($form)
                     && ! FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($form)) ) continue;
+            $binding = $this->blockBindings->binding(array(), 'commerce_add_to_cart_form', $this->runtimeIslands->runtimeDomSelectorsForElement($form), $form);
+            // The provider replaces only the form's controls slot; the title
+            // and price the form also holds stay native blocks (#8055).
+            $slot = $this->purchaseControlSlot($form);
+            if ( null !== $slot ) {
+                $binding['_binding_control_slot_paths'] = array_map(static fn (DOMElement $element): string => $element->getNodePath(), $slot);
+            }
             $fallbacks[] = FallbackDiagnostic::build(array(
                 'type' => 'html',
                 'reason' => 'commerce_controls_require_runtime',
@@ -1191,10 +1199,80 @@ final class CommerceFallbackReporter
                 'tag' => 'form',
                 'selector' => $selector,
                 'form_intent' => 'commerce_add_to_cart',
-                'binding' => $this->blockBindings->binding(array(), 'commerce_add_to_cart_form', $this->runtimeIslands->runtimeDomSelectorsForElement($form), $form),
+                'binding' => $binding,
                 'controls' => $this->metadataBuilder->controls($form),
             ), $this->provenance->fallback());
         }
+    }
+
+    /**
+     * The contiguous, document-ordered run of controls-only elements that
+     * holds every control of a purchase form, when the form also holds other
+     * content (a product title, a price). As in a composed form's controls
+     * slot, an element is controls-only when each of its element children
+     * holds a control and it has no text of its own. An empty box between
+     * controls (a styled spacer) joins the run. Null when the form holds only
+     * controls or interleaves content between them.
+     *
+     * @return list<DOMElement>|null
+     */
+    private function purchaseControlSlot(DOMElement $form): ?array
+    {
+        $controls = array_values(array_filter(
+            FormControlClassifier::controlElements($form),
+            static fn (DOMElement $control): bool => 'hidden' !== FormControlClassifier::controlType($control)
+        ));
+        foreach ( $form->getElementsByTagName('*') as $element ) {
+            if ( 'spinbutton' === SourceDom::role($element) ) $controls[] = $element;
+        }
+        if ( array() === $controls ) return null;
+        $holds = static function (DOMElement $element) use ($controls): bool {
+            foreach ( $controls as $control ) {
+                for ( $node = $control; $node instanceof DOMElement; $node = $node->parentNode ) {
+                    if ( $node->isSameNode($element) ) return true;
+                }
+            }
+            return false;
+        };
+        $isText = static fn (\DOMNode $node): bool => XML_TEXT_NODE === $node->nodeType && '' !== trim($node->textContent);
+        // Each unit is a controls-only element, or null for other content.
+        $units = array();
+        $walk = static function (DOMElement $parent) use (&$walk, &$units, $controls, $holds, $isText): void {
+            foreach ( $parent->childNodes as $child ) {
+                if ( ! $child instanceof DOMElement ) {
+                    if ( $isText($child) ) $units[] = null;
+                    continue;
+                }
+                if ( ! $holds($child) ) {
+                    // Hidden inputs and empty boxes are not content; an empty
+                    // box joins the run when it lies between controls.
+                    $units[] = '' !== trim($child->textContent) || 'img' === strtolower($child->tagName) || $child->getElementsByTagName('img')->length > 0 ? null : array($child);
+                    continue;
+                }
+                $pure = in_array($child, $controls, true);
+                if ( ! $pure ) {
+                    $pure = true;
+                    foreach ( $child->childNodes as $grandchild ) {
+                        if ( $grandchild instanceof DOMElement ? ! $holds($grandchild) : $isText($grandchild) ) {
+                            $pure = false;
+                            break;
+                        }
+                    }
+                }
+                if ( $pure ) {
+                    $units[] = $child;
+                } else {
+                    $walk($child);
+                }
+            }
+        };
+        $walk($form);
+        $slot = array_filter($units, static fn ($unit): bool => $unit instanceof DOMElement);
+        if ( array() === $slot || count($slot) === count(array_filter($units, static fn ($unit): bool => ! is_array($unit))) ) return null;
+        $first = array_key_first($slot);
+        $run = array_slice($units, $first, (int) array_key_last($slot) - $first + 1);
+
+        return in_array(null, $run, true) ? null : array_map(static fn ($unit): DOMElement => is_array($unit) ? $unit[0] : $unit, $run);
     }
 
     /** A form owns its purchase controls; a control-less form (an empty option group) does not. */
