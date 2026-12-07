@@ -195,12 +195,14 @@ final class GeneratedBlockStyleProjector
             || ( '' !== $marker && str_contains((string) ( $attrs['content'] ?? '' ), '--blocks-engine-richtext-marker:' . $marker) ) ) {
             return $attrs;
         }
-        // Keep the existing class-list binding for classed text leaves.
-        // A group can carry a component class without a class recipe for its
-        // colour. In that case the contextual winner belongs to this instance.
-        if ( ! $group && $this->hasAuthorClass($sourceElement) ) {
-            return $attrs;
-        }
+        // A classed text leaf keeps its class-list binding for paint its
+        // class recipe gives it, and for its font. Its colour moves only when
+        // a context rule (`.story-header .intro`) paints it: class-list
+        // observations see the class recipe alone, so no other path gives
+        // that colour a native owner. A group can carry a component class
+        // without a class recipe for its colour. In that case the contextual
+        // winner belongs to this instance.
+        $classed = ! $group && $this->hasAuthorClass($sourceElement);
         // A text wrapper is an intermediate paint owner, not a layout group.
         // Don't pin inherited color on a page section or a mixed-content card.
         if ( $group && ! $this->wrapsParagraphText($sourceElement) ) {
@@ -213,7 +215,7 @@ final class GeneratedBlockStyleProjector
         // ordinary layout palettes and the recipe's responsive sizes in CSS.
         if ( ( $group && ( ! str_contains($resting['color'] ?? '', 'var(')
                 || ! str_contains(SourceDeclarations::verbatim($presentation)['font'] ?? '', 'var(') ) )
-            || ( ! isset($resting['color']) && ( ! $paragraph || ! isset($resting['font-family']) ) ) ) {
+            || ( ! isset($resting['color']) && ( $classed || ! $paragraph || ! isset($resting['font-family']) ) ) ) {
             return $attrs;
         }
         // Only a context selector's paint: a class recipe is the site plan's.
@@ -223,7 +225,7 @@ final class GeneratedBlockStyleProjector
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'color') ) {
             $wanted['color'] = array( 'color' );
         }
-        if ( $paragraph && isset($resting['font-family']) && '!context' === ( $origins['font-family'] ?? null ) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
+        if ( $paragraph && ! $classed && isset($resting['font-family']) && '!context' === ( $origins['font-family'] ?? null ) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font')
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font-family')
             && ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font') ) {
