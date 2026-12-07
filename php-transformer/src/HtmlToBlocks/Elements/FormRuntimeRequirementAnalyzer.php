@@ -164,14 +164,16 @@ final class FormRuntimeRequirementAnalyzer
     }
 
     /**
-     * A form holding a quantity control (a `quantity`/`qty` field, a number
-     * input or an ARIA spinbutton) and an action named "add to cart" by its
-     * text or accessible name, whatever its button type. Only meaningful where
-     * the page declares the product it sells: a script-driven purchase form may
-     * have no `action` and no submit control (#8035).
+     * A script-driven form (no `action`) holding a quantity control (a
+     * `quantity`/`qty` field, a number input or an ARIA spinbutton) and an
+     * action named "add to cart" by its text or accessible name, whatever its
+     * button type. Only meaningful where the page declares the product it
+     * sells: such a purchase form has no submit target to classify (#8035). A
+     * form that posts somewhere keeps the intent of its declared target.
      */
     public static function holdsQuantityAndAddToCartAction(DOMElement $form): bool
     {
+        if ( '' !== trim(SourceDom::attr($form, 'action')) ) return false;
         $quantity = false;
         $addToCart = false;
         foreach ( $form->getElementsByTagName('*') as $element ) {
