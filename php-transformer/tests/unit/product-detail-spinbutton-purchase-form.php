@@ -78,7 +78,20 @@ $duplicate = $schema . str_replace('/14#product', '/14?cs=true&cst=custom#produc
 // variant product's form also holds a radio fieldset of amounts.
 $outOfStock = '<button type="button" class="cart-button" disabled aria-disabled="true"><span>Out of stock</span> <span>$250.00</span></button>';
 $amounts = '<fieldset><input type="radio" name="g" value="A"><label>$5.00</label> <input type="radio" name="g" value="B"><label>$25.00</label> <input type="radio" name="g" value="C"><label>$50.00</label> <input type="radio" name="g" value="D"><label>$100.00</label></fieldset>';
+// #8056: a donation product's form offers fixed amounts (twice, under two
+// radio names) and a custom amount, with no quantity and a "Donate" action.
+$amount = static fn (string $group): string => '<fieldset>' . implode('', array_map(static fn (string $value, string $price): string => '<input name="' . $group . '" type="radio" value="' . $value . '"><label>' . $price . '</label>', array('A', 'B', 'C', 'D', 'E'), array('$5.00', '$10.00', '$20.00', '$50.00', '$100.00'))) . '<input name="' . $group . '" type="radio" value="F"><label><input name="' . $group . '" placeholder="0.00" type="number"><span>$0.00</span></label></fieldset>';
+$donation = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Draw From Concealment | Acme</title>
+' . str_replace('"@type":"Offer","priceCurrency":"USD","price":200', '"@type":"AggregateOffer","priceCurrency":"USD","lowPrice":5,"highPrice":100', $schema) . '</head><body>
+<header><a href="/">Acme</a></header>
+<main><div class="product"><img src="/media/a.png" alt="Draw From Concealment">
+<form><section><h1>Draw From Concealment</h1><h3><span>$5.00 - $100.00</span></h3></section>
+<section>' . $amount('g1') . $amount('g2') . '</section>
+<section><button type="button"><span>Donate</span> <span>$5.00</span></button></section></form>
+<p>An advanced course.</p></div></main>
+<footer><p>© Acme</p></footer></body></html>';
 $cases = array(
+    'donation amounts'            => (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $index, $detailPath => $donation)))->toArray(),
     'single declaration'          => $compile($schema),
     'out of stock'                => $compile(str_replace('InStock', 'OutOfStock', $schema), $outOfStock),
     'variant amounts'             => $compile(str_replace('"@type":"Offer","priceCurrency":"USD","price":200', '"@type":"AggregateOffer","priceCurrency":"USD","lowPrice":5,"highPrice":100', $schema), '', $amounts, '$5.00 - $100.00'),
@@ -105,11 +118,23 @@ foreach ($cases as $name => $result) {
     $assert('' !== $search && str_contains($markup, $search), "$name: the purchase binding anchors in the detail page markup.");
     $outside = str_replace($search, '', $markup);
     // A variant form's controls slot can't anchor yet (#8069).
-    if ('variant amounts' !== $name) foreach (array('Draw From Concealment</h1>', '$200.00') as $kept) $assert(str_contains($outside, $kept), "$name: the detail page keeps " . json_encode($kept) . ' outside the purchase binding.');
-    foreach (array('role="spinbutton"', 'cart-button') as $control) $assert(str_contains($search, $control), "$name: the purchase binding covers " . json_encode($control) . '.');
+    $variant = in_array($name, array('variant amounts', 'donation amounts'), true);
+    if (!$variant) foreach (array('Draw From Concealment</h1>', '$200.00') as $kept) $assert(str_contains($outside, $kept), "$name: the detail page keeps " . json_encode($kept) . ' outside the purchase binding.');
+    foreach ('donation amounts' === $name ? array('Donate') : array('role="spinbutton"', 'cart-button') as $control) $assert(str_contains($search, $control), "$name: the purchase binding covers " . json_encode($control) . '.');
     $assert('blocks-engine/whole-page-candidate/v1' === ($owners[0]['whole_page_candidate'] ?? null), "$name: the product claims its detail page.");
     $assert(1 === count($pageCandidates($result, $detailPath)), "$name: the detail page has exactly one whole-page candidate.");
     $assert(('out of stock' === $name ? 'outofstock' : 'instock') === ($owners[0]['stock_status'] ?? null), "$name: the product keeps its declared stock state.");
+    // A variant form's fixed amounts become the variable product's variations,
+    // each at its own price, once however many radio groups repeat them.
+    if ($variant) {
+        $variations = array_map(static fn (array $row): array => array(array_column($row['attributes'] ?? array(), 'value_label'), $row['regular_price'] ?? null), $owners[0]['variants'] ?? array());
+        $expected = 'donation amounts' === $name
+            ? array(array(array('$5.00'), '5.00'), array(array('$10.00'), '10.00'), array(array('$20.00'), '20.00'), array(array('$50.00'), '50.00'), array(array('$100.00'), '100.00'))
+            : array(array(array('$5.00'), '5.00'), array(array('$25.00'), '25.00'), array(array('$50.00'), '50.00'), array(array('$100.00'), '100.00'));
+        $assert($expected === $variations, "$name: the fixed amounts are the product's variations: " . json_encode($variations));
+    }
+    $dropped = array_filter($result['diagnostics'] ?? array(), static fn (array $diagnostic): bool => 'product_page_custom_amount_dropped' === ($diagnostic['code'] ?? null) && $detailPath === ($diagnostic['source_path'] ?? null));
+    $assert(('donation amounts' === $name ? 1 : 0) === count($dropped), "$name: a custom amount the product cannot sell is reported as dropped.");
     // Every grid card names a product the collection declares, however the
     // catalog merge renamed it.
     $slugs = array_column($products, 'slug');
