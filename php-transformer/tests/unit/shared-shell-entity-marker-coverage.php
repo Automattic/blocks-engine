@@ -43,7 +43,19 @@ $relabelled = $kept;
 $relabelled['controls'][0]['label'] = 'Email me';
 $assert(!EntityEquivalence::coveredBy($route, $relabelled, 'forms'), 'A different control is a real difference.');
 
+// A type selector such as `:not(input)` in one route's CSS gives that route's
+// controls a source tag marker, both as a class and as the control's
+// `source_tag_marker` field. The other routes' copies carry neither.
+$tagMarker = 'blocks-engine-source-input-75257d678a67-0';
+$tagged = $entity('check ' . $shared . ' ' . $tagMarker, array('check', $shared, $tagMarker), 'index.html');
+$tagged['controls'][0]['source_tag_marker'] = $tagMarker;
+$assert(EntityEquivalence::coveredBy($route, $tagged, 'forms'), 'The copy with an extra source tag marker covers the other route.');
+$assert(!EntityEquivalence::coveredBy($tagged, $route, 'forms'), 'A copy lacking the source tag marker the route carries does not cover it.');
+$retagged = $tagged;
+$retagged['controls'][0]['type'] = 'radio';
+$assert(!EntityEquivalence::coveredBy($route, $retagged, 'forms'), 'A source tag marker does not hide a different control.');
+
 $seeded = $entity('check blocks-engine-control-aaaaaaaaaaaa-0', array('check'), 'index.html');
-$assert(!EntityEquivalence::coveredBy($entity('check', array('check')), $seeded, 'forms'), 'Only attribute markers can be dropped from the kept copy.');
+$assert(!EntityEquivalence::coveredBy($entity('check', array('check')), $seeded, 'forms'), 'Only selector-named attribute and source tag markers can be dropped from the kept copy.');
 
 echo "Shared shell entity marker coverage: passed\n";
