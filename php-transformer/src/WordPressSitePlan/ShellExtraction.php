@@ -927,6 +927,20 @@ final class ShellExtraction
             [$templateWrappers, $withoutShells] = $this->templateChromeWrappers($pages, $applicable, $cluster['indexes'], $candidates, $area, $inlineShell, $withoutShells);
             [$shellBindings, $retainedForRuntimeBinding] = $this->shellBindings($runtimeDeclarations, $pages, $cluster['indexes'], $candidates, $area);
             $bindingHoist = array() === $shellBindings || $retainedForRuntimeBinding ? null : $this->bindings->sharedShellBindingHoist($runtimeDeclarations, $pages, $cluster['indexes'], $shellBindings, $first, $area);
+            // Routes whose bound entities the canonical copy does not stand for
+            // (a route stylesheet restyles the form) keep their shell
+            // page-owned, as an unremovable shell does; the rest of the
+            // cluster still shares the part.
+            $canonical = ShellRuntimeBindings::canonicalRoute($pages, $cluster['indexes'], $first);
+            $uncovered = array() === $shellBindings || $retainedForRuntimeBinding || null !== $bindingHoist || null === $canonical ? array() : $this->bindings->uncoveredShellBindingRoutes($runtimeDeclarations, $cluster['indexes'], $shellBindings, $canonical);
+            if (array() !== $uncovered && count($cluster['indexes']) - count($uncovered) >= 2) {
+                foreach ($uncovered as $index) {
+                    $diagnostics[] = array('code' => 'wordpress_site_plan_shell_retained_runtime_binding', 'severity' => 'info', 'message' => "{$area} shell remains page-owned on {$pages[$index]['source_path']} because its runtime entity binding differs from the shared part's.", 'area' => $area, 'source_path' => $pages[$index]['source_path'], 'provenance' => self::shellProvenance($area, 'retained', 'runtime_binding'));
+                    $unremovable[$area][$index] = true;
+                }
+                array_unshift($areas, $area);
+                continue;
+            }
             if ($retainedForRuntimeBinding || (array() !== $shellBindings && null === $bindingHoist)) {
                 $retainedSource = array() !== $shellBindings ? $pages[array_key_first($shellBindings)]['source_path'] : $pages[$cluster['indexes'][0]]['source_path'];
                 $diagnostics[] = array('code' => 'wordpress_site_plan_shell_retained_runtime_binding', 'severity' => 'info', 'message' => "{$area} shell remains page-owned because it contains a runtime entity binding anchor that cannot move into a shared part.", 'area' => $area, 'source_path' => $retainedSource, 'provenance' => self::shellProvenance($area, 'retained', 'runtime_binding', $candidates));
