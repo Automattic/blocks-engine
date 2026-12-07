@@ -69,7 +69,8 @@ final class ThemeTemplates
      * The markup WordPress renders for each lifecycle a plan's templates
      * serve, keyed by template slug and resolved through the template
      * hierarchy. The entry route is the static front page, so front-page
-     * falls back to page.
+     * falls back to page. Frame chrome a template references from a shared
+     * part renders in place without its transport element, so it is inlined.
      *
      * @param array<string,mixed> $plan
      * @return array<string,string>
@@ -77,6 +78,12 @@ final class ThemeTemplates
     public static function rendered(array $plan): array
     {
         $templates = array_column(ArrayField::array($plan, 'templates'), 'canonical_block_markup', 'slug');
+        $inlined = array();
+        foreach (ArrayField::array($plan, 'template_parts') as $part) {
+            if (!is_array($part) || empty($part['placement']['unwrap_frontend']) || !is_string($part['slug'] ?? null) || !is_string($part['canonical_block_markup'] ?? null)) continue;
+            $inlined['<!-- wp:template-part {"slug":"' . $part['slug'] . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->'] = $part['canonical_block_markup'];
+        }
+        if (array() !== $inlined) $templates = array_map(static fn($markup): string => strtr((string) $markup, $inlined), $templates);
         $archives = array('author', 'category', 'date', 'tag', 'taxonomy');
         $rendered = array();
         foreach (array_unique(array_merge(WordPressSitePlan::NATIVE_TEMPLATE_SLUGS, $archives, array('home'), array_map('strval', array_keys($templates)))) as $slug) {
@@ -443,18 +450,25 @@ final class ThemeTemplates
     }
 
     /**
-     * Store byte-identical decorative frame boxes once, without consolidating
-     * the surrounding templates. A box can paint or reserve space even though
-     * it has no inner blocks, so leave it in place via a template part.
+     * Store chrome that captured frames repeat byte for byte once, without
+     * consolidating the surrounding templates: a decorative box, a scroll
+     * marker or a skip control the frame places around the shell is stored
+     * in a template part and each template references it in place. The
+     * largest repeated subtree wins, so a run nested in shared chrome is not
+     * stored twice. A subtree holding the shell's own parts or the content
+     * slot stays in the template, which keeps every template's header and
+     * footer references and its content landmark where they are.
      *
      * @param list<array<string,mixed>> $templates
      * @param list<array<string,mixed>> $parts
      * @param array<string,array{opening:string,closing:string,shells:list<string>}> $frames
      * @param array<string,mixed> $theme
      * @param array<string,true> $droppedClasses
+     * @param list<array<string,mixed>> $pages
      */
-    public static function shareFrameDecorations(array &$templates, array &$parts, array $frames, array &$theme, array $droppedClasses): void
+    public static function shareFrameChrome(array &$templates, array &$parts, array $frames, array &$theme, array $droppedClasses, array $pages = array()): void
     {
+        $content = implode("\n", array_map(static fn(array $page): string => (string) ($page['canonical_block_markup'] ?? ''), $pages));
         $occurrences = array();
         foreach ($templates as $index => $template) {
             if ('generated_native_lifecycle' !== ($template['source_relation'] ?? null) || isset($template['source_path']) || empty($template['shell_frame'])) continue;
@@ -462,40 +476,51 @@ final class ThemeTemplates
             $frame = $frames[self::AUTHORED_PAGE === $slug ? 'page' : $slug] ?? null;
             if (null === $frame) continue;
             $markup = $template['canonical_block_markup'];
-            // Only consider decorations from the captured frame, not layout
-            // or content added independently by the lifecycle template.
-            $frameMarkup = $frame['opening'] . '<!-- wp:post-content /-->' . $frame['closing'];
-            if (!str_contains($frameMarkup, 'blocks-engine-empty-visual-group')) continue;
-            $frameMarkup = UnreferencedEngineClasses::without($frameMarkup, $droppedClasses);
+            // Only consider chrome from the captured frame, not layout or
+            // content added independently by the lifecycle template.
+            $frameMarkup = UnreferencedEngineClasses::without($frame['opening'] . '<!-- wp:post-content /-->' . $frame['closing'], $droppedClasses);
             foreach (ShellCandidateDiscovery::blockNodes(new BlockMarkupIndex($markup)) as $node) {
-                if ('group' !== $node['name'] || array() !== $node['children'] || !str_contains($node['attributes'], 'blocks-engine-empty-visual-group')) continue;
-                $attrs = json_decode($node['attributes'], true);
-                if (!is_array($attrs) || isset($attrs['anchor']) || !is_string($attrs['className'] ?? null)) continue;
-                if (!in_array('blocks-engine-empty-visual-group', preg_split('/\s+/', $attrs['className']) ?: array(), true)) continue;
                 $box = substr($markup, $node['offset'], $node['end'] - $node['offset']);
-                if (!preg_match('~--><div\b[^<>]*></div><!-- /wp:group -->$~D', $box)) continue;
-                if (str_contains($box, '{{') || !str_contains($frameMarkup, $box)) continue;
-                $occurrences[$box][$index][] = $node['offset'];
+                if (str_contains($box, '{{') || str_contains($box, '<!-- wp:template-part') || ShellCandidateDiscovery::containsMainLandmark($box)) continue;
+                // Header, footer and navigation landmarks belong to shell
+                // extraction, and an inert holder (no content, no paint) is
+                // owned by its page; neither is chrome to share here.
+                if (1 === preg_match('~"tagName":"(?:header|footer|nav)"|<(?:header|footer|nav)[\s>]|<!-- wp:navigation[\s/]~', $box)) continue;
+                if (ShellCandidateDiscovery::hasEmptyContent($box) && !str_contains($box, 'blocks-engine-empty-visual-group')) continue;
+                if (!str_contains($frameMarkup, $box)) continue;
+                $occurrences[$box][$index][] = array($node['offset'], $node['end']);
             }
         }
+        uksort($occurrences, static fn(string $a, string $b): int => strlen($b) <=> strlen($a) ?: strcmp($a, $b));
         $used = array_fill_keys(array_column($parts, 'slug'), true);
+        $claimed = array();
         $edits = array();
         foreach ($occurrences as $markup => $owners) {
-            // Each template may reference a shared part only once.
-            $owners = array_filter($owners, static fn(array $offsets): bool => 1 === count($offsets));
-            if (count($owners) < 2) continue;
-            $slug = 'frame-decoration';
-            for ($suffix = 2; isset($used[$slug]); ++$suffix) $slug = 'frame-decoration-' . $suffix;
-            $used[$slug] = true;
+            // Each template may reference a shared part only once, and never
+            // from inside chrome it already references.
+            $owners = array_filter($owners, static fn(array $ranges): bool => 1 === count($ranges));
+            $owners = array_filter($owners, static function (array $ranges, int $index) use ($claimed): bool {
+                foreach ($claimed[$index] ?? array() as [$start, $end]) if ($ranges[0][0] >= $start && $ranges[0][1] <= $end) return false;
+                return true;
+            }, ARRAY_FILTER_USE_BOTH);
+            // Markup a page also carries is that page's content, not frame chrome.
+            if (count($owners) < 2 || ('' !== $content && str_contains($content, $markup))) continue;
+            $decoration = 1 === preg_match('~^<!-- wp:group \{[^>]*blocks-engine-empty-visual-group[^>]*--><div\b[^<>]*></div><!-- /wp:group -->$~D', $markup);
+            $base = $decoration ? 'frame-decoration' : 'frame-chrome';
+            $title = $decoration ? 'Frame decoration' : 'Frame chrome';
+            $slug = $base;
+            for ($suffix = 2; isset($used[$slug]); ++$suffix) $slug = $base . '-' . $suffix;
             $reference = '<!-- wp:template-part {"slug":"' . $slug . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';
             if (strlen($reference) >= strlen($markup)) continue;
+            $used[$slug] = true;
             $ownerSlugs = array();
-            foreach ($owners as $index => [$offset]) {
-                $edits[$index][$offset] = array($reference, strlen($markup));
+            foreach ($owners as $index => [$range]) {
+                $claimed[$index][] = $range;
                 $ownerSlugs[] = $templates[$index]['slug'];
             }
-            $parts[] = self::sharedContentPart($slug, 'Frame decoration', $markup, $ownerSlugs, true);
-            $theme['templateParts'][] = array('name' => $slug, 'title' => 'Frame decoration', 'area' => 'uncategorized');
+            $parts[] = self::sharedContentPart($slug, $title, $markup, $ownerSlugs, true);
+            $theme['templateParts'][] = array('name' => $slug, 'title' => $title, 'area' => 'uncategorized');
+            foreach (array_keys($owners) as $index) $edits[$index][$owners[$index][0][0]] = array($reference, strlen($markup));
         }
         foreach ($edits as $index => $replacements) {
             krsort($replacements);
