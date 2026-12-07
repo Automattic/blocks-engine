@@ -16,17 +16,18 @@ $index = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Acme
 <main><h1>Featured</h1><form method="get"><label for="sort">Sort by</label><select id="sort" name="sort_by"><option value="featured">Featured</option><option value="price-ascending">Price: low to high</option></select></form><div class="grid" style="display:grid"><article><a href="/product/draw-from-concealment/14"><img src="/media/a.png" alt="Draw From Concealment"></a><h2><a href="/product/draw-from-concealment/14">Draw From Concealment</a></h2><p>$200.00</p></article><article><a href="/product/nra-basic-pistol/9"><img src="/media/b.png" alt="NRA Basic Pistol"></a><h2><a href="/product/nra-basic-pistol/9">NRA Basic Pistol</a></h2><p>$250.00</p></article></div></main>
 <footer><p>© Acme</p></footer></body></html>';
 $schema = '<script type="application/ld+json">{"@context":"http://schema.org/","@type":"WebPage","mainEntity":{"@type":"Product","@id":"https://acme.example/product/draw-from-concealment/14#product","name":"Draw From Concealment","image":["/media/a.png"],"description":"An advanced course.","offers":{"@type":"Offer","priceCurrency":"USD","price":200,"availability":"http://schema.org/InStock"}}}</script>';
-$detail = static fn (string $head): string => '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Draw From Concealment | Acme</title>
+$cartAction = '<button type="button" class="cart-button"><span>Add to Cart</span> <span>$200.00</span></button>';
+$detail = static fn (string $head, string $action = '', string $choices = '', string $price = '$200.00'): string => '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Draw From Concealment | Acme</title>
 ' . $head . '</head><body>
 <header><a href="/">Acme</a></header>
 <main><div class="product"><img src="/media/a.png" alt="Draw From Concealment">
-<form class="product-meta"><section><h1>Draw From Concealment</h1><h3><span>$200.00</span></h3>
-<div name="quantity" aria-label="Quantity"><div role="group"><button type="button" disabled aria-label="Decrement">-</button><span tabindex="0" role="spinbutton" aria-valuemin="1" aria-valuenow="1">1</span><button type="button" aria-label="Increment">+</button></div></div></section>
-<section><button type="button" class="cart-button"><span>Add to Cart</span> <span>$200.00</span></button></section></form>
+<form class="product-meta"><section><h1>Draw From Concealment</h1><h3><span>' . $price . '</span></h3>
+' . $choices . '<div name="quantity" aria-label="Quantity"><div role="group"><button type="button" disabled aria-label="Decrement">-</button><span tabindex="0" role="spinbutton" aria-valuemin="1" aria-valuenow="1">1</span><button type="button" aria-label="Increment">+</button></div></div></section>
+<section>' . ('' === $action ? $cartAction : $action) . '</section></form>
 <p>An advanced course.</p></div></main>
 <footer><p>© Acme</p></footer></body></html>';
 $detailPath = 'product/draw-from-concealment/14/index.html';
-$compile = static fn (string $head): array => (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $index, $detailPath => $detail($head))))->toArray();
+$compile = static fn (string $head, string $action = '', string $choices = '', string $price = '$200.00'): array => (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $index, $detailPath => $detail($head, $action, $choices, $price))))->toArray();
 $entities = static function (array $result, string $type): array {
     $found = array();
     foreach ($result['source_reports']['compiled_site']['runtime_declarations'] ?? array() as $declaration) {
@@ -73,8 +74,14 @@ $ssiArtifact = static function () use ($index, $schema, $detail, $detailPath, $r
     );
 };
 $duplicate = $schema . str_replace('/14#product', '/14?cs=true&cst=custom#product', $schema);
+// #8056: an out-of-stock product keeps its disabled purchase action, and a
+// variant product's form also holds a radio fieldset of amounts.
+$outOfStock = '<button type="button" disabled aria-disabled="true"><span>Out of stock</span> <span>$250.00</span></button>';
+$amounts = '<fieldset><input type="radio" name="g" value="A"><label>$5.00</label> <input type="radio" name="g" value="B"><label>$25.00</label> <input type="radio" name="g" value="C"><label>$50.00</label> <input type="radio" name="g" value="D"><label>$100.00</label></fieldset>';
 $cases = array(
     'single declaration'          => $compile($schema),
+    'out of stock'                => $compile(str_replace('InStock', 'OutOfStock', $schema), $outOfStock),
+    'variant amounts'             => $compile(str_replace('"@type":"Offer","priceCurrency":"USD","price":200', '"@type":"AggregateOffer","priceCurrency":"USD","lowPrice":5,"highPrice":100', $schema), '', $amounts, '$5.00 - $100.00'),
     'duplicate declarations'      => $compile($duplicate),
     'staged SSI with catalog row' => $staged($ssiArtifact()),
 );
@@ -87,6 +94,7 @@ foreach ($cases as $name => $result) {
     $assert(in_array('commerce_add_to_cart_form', $roles, true), "$name: the spinbutton purchase form binds to the product as its add-to-cart form.");
     $assert('blocks-engine/whole-page-candidate/v1' === ($owners[0]['whole_page_candidate'] ?? null), "$name: the product claims its detail page.");
     $assert(1 === count($pageCandidates($result, $detailPath)), "$name: the detail page has exactly one whole-page candidate.");
+    $assert(('out of stock' === $name ? 'outofstock' : 'instock') === ($owners[0]['stock_status'] ?? null), "$name: the product keeps its declared stock state.");
     // Every grid card names a product the collection declares, however the
     // catalog merge renamed it.
     $slugs = array_column($products, 'slug');
