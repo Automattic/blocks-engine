@@ -141,7 +141,12 @@ final class EngineSupportCss
                 // SourceBlockAttributeProjector::sourceAnchorResolvesToBlockDisplay()).
                 // Leave hidden links to the UA stylesheet, including when script
                 // toggles the attribute after compilation.
-                . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS . ')>a:not([hidden]){display:block}';
+                . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS . ')>a:not([hidden]){display:block}'
+                // Likewise any other inline element a flex/grid parent
+                // blockified: as a block its own font sets the line box, and
+                // the carrier's strut no longer adds height around it
+                // (InlineContentElementConverter::isBlockifiedInlineItem()).
+                . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS . ')>:not([hidden]){display:block}';
         }
         if (str_contains($serializedBlocks, SourceBlockAttributeProjector::RETAINED_ITEM_CARRIER_CLASS)) {
             // The carrier and the item it keeps share the source classes, so
