@@ -487,8 +487,7 @@ final class ThemeTemplates
                 // owned by its page; neither is chrome to share here.
                 if (1 === preg_match('~"tagName":"(?:header|footer|nav)"|<(?:header|footer|nav)[\s>]|<!-- wp:navigation[\s/]~', $box)) continue;
                 if (ShellCandidateDiscovery::hasEmptyContent($box) && !str_contains($box, 'blocks-engine-empty-visual-group')) continue;
-                // Markup a page also carries is that page's content, not frame chrome.
-                if (!str_contains($frameMarkup, $box) || ('' !== $content && str_contains($content, $box))) continue;
+                if (!str_contains($frameMarkup, $box)) continue;
                 $occurrences[$box][$index][] = array($node['offset'], $node['end']);
             }
         }
@@ -504,7 +503,8 @@ final class ThemeTemplates
                 foreach ($claimed[$index] ?? array() as [$start, $end]) if ($ranges[0][0] >= $start && $ranges[0][1] <= $end) return false;
                 return true;
             }, ARRAY_FILTER_USE_BOTH);
-            if (count($owners) < 2) continue;
+            // Markup a page also carries is that page's content, not frame chrome.
+            if (count($owners) < 2 || ('' !== $content && str_contains($content, $markup))) continue;
             $decoration = 1 === preg_match('~^<!-- wp:group \{[^>]*blocks-engine-empty-visual-group[^>]*--><div\b[^<>]*></div><!-- /wp:group -->$~D', $markup);
             $base = $decoration ? 'frame-decoration' : 'frame-chrome';
             $title = $decoration ? 'Frame decoration' : 'Frame chrome';
