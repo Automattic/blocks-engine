@@ -1760,7 +1760,11 @@ final class AuthorSelectorProjector
                 || null !== $context->selectorProjections->imageFigure($path)) $plainSubjects = false;
         }
         $subject = CssSelectorCompoundInspector::rightmost($parsed['compounds']);
-        $resetSubject = array() === array_merge($subject['classes'] ?? array(), $subject['ids'] ?? array(), $subject['attributes'] ?? array());
+        // A data predicate nested in the subject's :is()/:where()/:not() is
+        // still a source attribute that lowering drops, so the live selector
+        // would stop matching; bind that subject to its marker like any other.
+        $resetSubject = array() === array_merge($subject['classes'] ?? array(), $subject['ids'] ?? array(), $subject['attributes'] ?? array())
+            && ! CssSelectorCompoundInspector::containsDataAttribute($subject);
         foreach ($parsed['compounds'] as $compound) {
             if (array() !== ($compound['ids'] ?? array())) $resetSubject = false;
         }
