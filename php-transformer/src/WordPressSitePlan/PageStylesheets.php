@@ -125,6 +125,7 @@ final class PageStylesheets
                 $assets[$entry[1]]['stylesheet_instances'][] = array('source_path' => $page['source_path'], 'order' => $order, 'media' => $entry[2], 'type' => $entry[3]) + ($entry[5] ?? array());
             }
         }
+        $assets = self::withDeviceIndependentInstances($assets);
         // This is only the resource inventory's display order. Runtime order is
         // per-document instances; no global graph can represent A,B,A or A/B
         // on one route and B/A on another.
@@ -409,6 +410,50 @@ final class PageStylesheets
             $merged[] = $asset;
         }
         return $merged;
+    }
+
+    /**
+     * A device stylesheet is captured inert (`media="not all"`) and waits for
+     * the capture's selection script to activate it for the selected profile.
+     * An occurrence whose profiles name every profile the site's device
+     * stylesheets name applies whichever document is selected, so it needs no
+     * selection at all: it loads at its authored media. Otherwise the page
+     * renders unstyled wherever that script does not run (an importer that
+     * withholds capture scripts, a host without JavaScript). Profile-specific
+     * occurrences keep their inert media and markers for the selection.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     * @return array<int,array<string,mixed>>
+     */
+    private static function withDeviceIndependentInstances(array $assets): array
+    {
+        $profilesOf = static fn(array $instance): array => array_values(array_unique(preg_split('/\s+/', trim((string) ($instance[CaptureEvidence::DEVICE_STYLE] ?? ''))) ?: array()));
+        $universe = array();
+        foreach ($assets as $asset) foreach ($asset['stylesheet_instances'] ?? array() as $instance) {
+            if (isset($instance[CaptureEvidence::DEVICE_STYLE])) foreach ($profilesOf($instance) as $profile) if ('' !== $profile) $universe[$profile] = true;
+        }
+        if (array() === $universe) return $assets;
+        foreach ($assets as &$asset) {
+            if (!isset($asset['stylesheet_instances'])) continue;
+            $activated = array();
+            $inert = false;
+            foreach ($asset['stylesheet_instances'] as &$instance) {
+                if (!isset($instance[CaptureEvidence::DEVICE_STYLE]) || !is_string($instance[CaptureEvidence::SOURCE_MEDIA] ?? null) || array() !== array_diff_key($universe, array_flip($profilesOf($instance)))) {
+                    $inert = $inert || isset($instance[CaptureEvidence::DEVICE_STYLE]);
+                    continue;
+                }
+                $instance['media'] = $instance[CaptureEvidence::SOURCE_MEDIA];
+                $activated[$instance['media']] = true;
+                unset($instance[CaptureEvidence::DEVICE_STYLE], $instance[CaptureEvidence::SOURCE_MEDIA]);
+            }
+            unset($instance);
+            // The resource's own media serves views no document owns (the
+            // global fallback): it activates with its occurrences when they
+            // all agree on one authored media.
+            if (!$inert && 1 === count($activated) && 'not all' === ($asset['media'] ?? null)) $asset['media'] = (string) array_key_first($activated);
+        }
+        unset($asset);
+        return $assets;
     }
 
     /** Inline occurrences store the author's media separately from captured media. @return array<string,mixed> */
