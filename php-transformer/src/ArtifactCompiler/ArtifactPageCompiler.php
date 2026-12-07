@@ -264,7 +264,10 @@ final class ArtifactPageCompiler
      * projector re-serializes the document ({@see BoxTree::INTAKE_HASH_FIELD});
      * the bytes compiled here may differ, but node ids are attributes and
      * survive, and an element a projector creates has no id and stays
-     * load-bearing. v2 and v3 sidecars read through {@see BoxTree::read()}.
+     * load-bearing. A sidecar whose `scriptless_source_hash` matches the
+     * intake bytes' {@see BoxTree::scriptlessHash()} binds too: a host's
+     * client-script policy removed only markup that has no box. v2 and v3
+     * sidecars read through {@see BoxTree::read()}.
      * Missing, stale, ambiguous or malformed evidence yields none, and the
      * route converts as without it.
      *
@@ -273,20 +276,29 @@ final class ArtifactPageCompiler
      */
     private static function boxTreeForSource(array $files, string $sourcePath): array
     {
-        $intakeHash = null;
+        $digests = array(BoxTree::INTAKE_HASH_FIELD => 'source_hash', BoxTree::INTAKE_SCRIPTLESS_HASH_FIELD => BoxTree::SCRIPTLESS_HASH_KEY);
+        $intake = array();
         foreach ($files as $file) {
-            if ($sourcePath === ($file['path'] ?? null) && 'html' === ($file['kind'] ?? null)) $intakeHash = $file[BoxTree::INTAKE_HASH_FIELD] ?? null;
+            if ($sourcePath !== ($file['path'] ?? null) || 'html' !== ($file['kind'] ?? null)) continue;
+            foreach ($digests as $field => $key) {
+                if (is_string($file[$field] ?? null) && '' !== $file[$field]) $intake[$key] = $file[$field];
+            }
         }
-        if (!is_string($intakeHash) || '' === $intakeHash) return array();
+        if (array() === $intake) return array();
         $found = array();
         foreach ($files as $file) {
             if (!BoxTree::isSidecarPath((string) ($file['path'] ?? '')) || !is_string($file['content'] ?? null)) continue;
             if (strlen($file['content']) > BoxTree::MAX_BYTES) continue;
             // Read the binding before decoding the whole tree.
-            if (!str_contains($file['content'], $intakeHash) && !str_contains($file['content'], strtoupper($intakeHash))) continue;
+            $named = array_filter($intake, static fn (string $hash): bool => str_contains($file['content'], $hash) || str_contains($file['content'], strtoupper($hash)));
+            if (array() === $named) continue;
             $tree = BoxTree::read(json_decode($file['content'], true));
             if (null === $tree || $sourcePath !== ($tree['source_path'] ?? null)) continue;
-            if (!is_string($tree['source_hash'] ?? null) || !hash_equals($intakeHash, strtolower($tree['source_hash']))) continue;
+            $bound = false;
+            foreach ($named as $key => $hash) {
+                if (is_string($tree[$key] ?? null) && hash_equals($hash, strtolower($tree[$key]))) $bound = true;
+            }
+            if (!$bound) continue;
             $found[] = $tree;
         }
         return 1 === count($found) ? $found[0] : array();

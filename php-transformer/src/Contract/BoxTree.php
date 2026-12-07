@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\Contract;
 
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use DOMElement;
 
 /** Shared producer contract. Evidence is observational, never a conversion directive. */
@@ -26,6 +27,17 @@ final class BoxTree
      * sidecars.
      */
     public const INTAKE_HASH_FIELD = 'box_tree_source_hash';
+
+    /**
+     * The sidecar field a producer writes beside `source_hash`: the
+     * {@see self::scriptlessHash()} of the document it observed. A host's
+     * client-script policy may strip scripts from a document before intake;
+     * the evidence stays bound when this digest matches the intake bytes'.
+     */
+    public const SCRIPTLESS_HASH_KEY = 'scriptless_source_hash';
+
+    /** The normalized-file field that carries {@see self::scriptlessHash()} of a document's intake bytes. */
+    public const INTAKE_SCRIPTLESS_HASH_FIELD = 'box_tree_scriptless_source_hash';
 
     /** Every schema {@see self::read()} accepts. */
     public const SCHEMAS = array(self::SCHEMA, self::SCHEMA_V3);
@@ -90,6 +102,41 @@ final class BoxTree
     public static function isSidecarPath(string $path): bool
     {
         return 1 === preg_match('~(?:^|/)box-tree/.+\.json$~D', $path);
+    }
+
+    /**
+     * SHA-256 of a document without the markup a client-script policy
+     * strips: comments, `script` elements (start tag through end tag), and
+     * `link` tags that preload script (`rel` lists `modulepreload`, or
+     * `preload` with `as="script"`). None of them has a box, so removing
+     * them leaves every observation of the document true. Every other byte is
+     * hashed as is. Tags are found as {@see HtmlTagScanner::scan()} finds
+     * them, so raw text (a script body, a style sheet) hides tag examples.
+     * Producers that write {@see self::SCRIPTLESS_HASH_KEY} must remove
+     * exactly these ranges.
+     */
+    public static function scriptlessHash(string $html): string
+    {
+        $ranges = array();
+        foreach (array('#comment', 'script') as $name) {
+            foreach (HtmlTagScanner::scan($html, $name) as $tag) $ranges[$tag['offset']] = $tag['end_offset'];
+        }
+        foreach (HtmlTagScanner::scan($html, 'link') as $tag) {
+            $attributes = HtmlTagScanner::attributes($tag['tag']);
+            $relations = preg_split('/\s+/', strtolower(trim($attributes['rel'] ?? ''))) ?: array();
+            if (in_array('modulepreload', $relations, true) || (in_array('preload', $relations, true) && 'script' === strtolower(trim($attributes['as'] ?? '')))) {
+                $ranges[$tag['offset']] = $tag['end_offset'];
+            }
+        }
+        ksort($ranges);
+        $kept = '';
+        $cursor = 0;
+        foreach ($ranges as $offset => $end) {
+            if ($offset < $cursor) continue;
+            $kept .= substr($html, $cursor, $offset - $cursor);
+            $cursor = $end;
+        }
+        return hash('sha256', $kept . substr($html, $cursor));
     }
 
     public static function isSupportedSchema(mixed $schema): bool

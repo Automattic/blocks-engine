@@ -146,7 +146,8 @@ final class ArtifactNormalizer
         $rawFiles = $this->rawFiles($artifact);
         // Box-tree sidecars bind the bytes the capture saw: hash each document
         // now, before include expansion or any projector rewrites it.
-        $intakeHashes = $expandInlineFiles ? $this->boxTreeIntakeHashes($rawFiles) : array();
+        $intakeScriptlessHashes = array();
+        $intakeHashes = $expandInlineFiles ? $this->boxTreeIntakeHashes($rawFiles, $intakeScriptlessHashes) : array();
         // Partition envelopes already contain the canonical expansion. Reuse
         // it rather than rescanning every source document for inline payloads.
         if ($expandInlineFiles) {
@@ -321,6 +322,12 @@ final class ArtifactNormalizer
                 if ( is_string($intakeHash) && 1 === preg_match('/^[a-f0-9]{64}$/D', $intakeHash) ) {
                     $normalized[BoxTree::INTAKE_HASH_FIELD] = $intakeHash;
                 }
+                $scriptlessHash = $expandInlineFiles
+                    ? ( $intakeScriptlessHashes[$intakePath] ?? null )
+                    : ( $file[BoxTree::INTAKE_SCRIPTLESS_HASH_FIELD] ?? null );
+                if ( is_string($scriptlessHash) && 1 === preg_match('/^[a-f0-9]{64}$/D', $scriptlessHash) ) {
+                    $normalized[BoxTree::INTAKE_SCRIPTLESS_HASH_FIELD] = $scriptlessHash;
+                }
             }
             if ( is_array($file['metadata'] ?? null) ) {
                 $metadata = array();
@@ -468,12 +475,15 @@ final class ArtifactNormalizer
 
     /**
      * SHA-256 of each source document's original bytes, by safe path, when
-     * the artifact carries box-tree sidecars; otherwise none.
+     * the artifact carries box-tree sidecars; otherwise none. Each inline
+     * document's {@see BoxTree::scriptlessHash()} goes to $scriptless.
      *
      * @param array<int,array<string,mixed>> $files
+     * @param array<string,string> $scriptless
+     * @param-out array<string,string> $scriptless
      * @return array<string,string>
      */
-    private function boxTreeIntakeHashes(array $files): array
+    private function boxTreeIntakeHashes(array $files, array &$scriptless = array()): array
     {
         $hasSidecar = false;
         foreach ($files as $file) {
@@ -488,7 +498,10 @@ final class ArtifactNormalizer
             if (! $payload['accepted']) continue;
             // A payload reference names its bytes by their digest.
             if (is_string($payload['payload_reference']['sha256'] ?? null)) $hashes[$path] = strtolower($payload['payload_reference']['sha256']);
-            elseif (! $payload['binary']) $hashes[$path] = hash('sha256', $payload['content']);
+            elseif (! $payload['binary']) {
+                $hashes[$path] = hash('sha256', $payload['content']);
+                $scriptless[$path] = BoxTree::scriptlessHash($payload['content']);
+            }
         }
         return $hashes;
     }
