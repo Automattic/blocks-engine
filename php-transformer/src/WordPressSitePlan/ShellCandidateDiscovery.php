@@ -139,8 +139,8 @@ final class ShellCandidateDiscovery
         $replacements = array();
         // Read the original copy, not its normalized identity, with its document
         // ancestors intact. Boundary comments add no selector-visible wrapper.
-        $document = HtmlSerialization::parseDocument('<html><body>' . $documentMarkup . '</body></html>');
-        $elements = (new \DOMXPath($document))->query('//*[preceding::comment()[.="engine-chrome-start"] and following::comment()[.="engine-chrome-end"]]');
+        // Parsed only when an arm has to be matched against the copy.
+        $elements = null;
         // Whether an arm applies depends on the arm and this copy's elements,
         // not on which of its marker classes is being compared. Compacted
         // marker groups name hundreds of markers in one arm.
@@ -159,10 +159,13 @@ final class ShellCandidateDiscovery
                     if (!isset($applies[$arm])) {
                         $parsed = CssSelectorMatcher::parse($arm);
                         $applies[$arm] = !$parsed['supported'] || null !== $parsed['pseudo_state_suffix_span'];
-                        foreach ($elements ?: array() as $element) {
-                            if ($applies[$arm]) break;
-                            $match = CssSelectorMatcher::matches($element, $parsed);
-                            $applies[$arm] = !$match['supported'] || $match['matches'];
+                        if (!$applies[$arm]) {
+                            $elements ??= self::chromeBoundaryElements(HtmlSerialization::parseDocument('<html><body>' . $documentMarkup . '</body></html>'));
+                            foreach ($elements as $element) {
+                                $match = CssSelectorMatcher::matches($element, $parsed);
+                                $applies[$arm] = !$match['supported'] || $match['matches'];
+                                if ($applies[$arm]) break;
+                            }
                         }
                     }
                     if ($applies[$arm]) $rules[] = array($ancestors, str_replace($class, $kind, trim($arm)), trim($body));
@@ -171,6 +174,45 @@ final class ShellCandidateDiscovery
             if (array() !== $rules) $replacements[$class] = $kind . '-' . RuntimeDeclarations::hash($rules);
         }
         return strtr($markup, $replacements);
+    }
+
+    /**
+     * Elements between the `engine-chrome-start` and `engine-chrome-end`
+     * boundary comments, in document order: those with a start comment before
+     * them and an end comment after their subtree (XPath `preceding::` and
+     * `following::`). One walk numbers every node in document order, so each
+     * element is decided by its own position and the end of its subtree; the
+     * equivalent XPath scans the document on both axes for every element,
+     * quadratic in the page.
+     *
+     * @return list<\DOMElement>
+     */
+    public static function chromeBoundaryElements(\DOMDocument $document): array
+    {
+        $position = 0;
+        $firstStart = null;
+        $lastEnd = null;
+        $spans = array();
+        $visit = static function (\DOMNode $node) use (&$visit, &$position, &$firstStart, &$lastEnd, &$spans): void {
+            foreach ($node->childNodes as $child) {
+                $start = ++$position;
+                if ($child instanceof \DOMComment) {
+                    if ('engine-chrome-start' === $child->data) $firstStart ??= $start;
+                    elseif ('engine-chrome-end' === $child->data) $lastEnd = $start;
+                } elseif ($child instanceof \DOMElement) {
+                    $visit($child);
+                    $spans[$start] = array($child, $position);
+                }
+            }
+        };
+        $visit($document);
+        if (null === $firstStart || null === $lastEnd) return array();
+        ksort($spans);
+        $elements = array();
+        foreach ($spans as $start => [$element, $end]) {
+            if ($start > $firstStart && $lastEnd > $end) $elements[] = $element;
+        }
+        return $elements;
     }
 
     /**
