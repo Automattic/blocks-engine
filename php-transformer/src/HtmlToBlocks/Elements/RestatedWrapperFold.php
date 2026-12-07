@@ -628,8 +628,15 @@ final class RestatedWrapperFold
         }
         // A font-relative length resolves against the font size, which must agree too.
         $relative = 1 === preg_match('/\d(?:em|ex|ch|lh|cap|ic|%)\b|\d%/i', $value);
-        return self::usedValuesAgree($longhand, $wrapper, $child, $evidence)
-            && (! $relative || self::usedValuesAgree('font-size', $wrapper, $child, $evidence));
+        if (! self::usedValuesAgree($longhand, $wrapper, $child, $evidence) || ($relative && ! self::usedValuesAgree('font-size', $wrapper, $child, $evidence))) return false;
+        // A line height can inherit as a factor of each descendant's own
+        // font size: only descendants sized as the child see the same value.
+        if ('line-height' === $longhand) {
+            foreach (SourceDom::descendantElements($child) as $descendant) {
+                if (! self::usedValuesAgree('font-size', $child, $descendant, $evidence)) return false;
+            }
+        }
+        return true;
     }
 
     /** Whether wrapper and child both have the same captured used value of `$property` at every viewport. */

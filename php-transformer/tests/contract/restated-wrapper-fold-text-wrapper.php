@@ -16,6 +16,8 @@ declare(strict_types=1);
  * - An inherited declaration the child declares with the same value, or
  *   whose used value already agrees between wrapper and child, restates.
  * - A wrapper margin outranking the child's zero margin moves onto it.
+ * - A line height agrees only where every descendant shares the child's
+ *   font size.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -95,5 +97,10 @@ rwftw_assert(! $paragraphFolded($compile($css, $lineHeight)['markup']), 'an inhe
 
 // 6. A child margin that outranks the wrapper margin contests it.
 rwftw_assert(! $paragraphFolded($compile($css . '#m .rt p{margin:0}', $nodes)['markup']), 'an outranking child margin should keep the wrapper');
+
+// 7. A line height that agrees on the child may not on a descendant with its own font size.
+$smallSpan = $nodes;
+$smallSpan['s']['styles']['font-size'] = '12px';
+rwftw_assert(! $headingFolded($compile($css . '.rt span{font-size:12px}', $smallSpan)['markup']), 'a descendant sized apart should keep the wrapper whose line height it inherits');
 
 echo "restated-wrapper-fold-text-wrapper: ok\n";
