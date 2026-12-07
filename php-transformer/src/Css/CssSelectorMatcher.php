@@ -108,18 +108,50 @@ final class CssSelectorMatcher
 		if ( strlen($selector) > self::MAX_SELECTOR_BYTES ) {
 			return self::unsupported('selector-limit');
 		}
-		static $cache = array();
-		if ( array_key_exists($selector, $cache) ) {
-			return $cache[$selector];
+		if ( array_key_exists($selector, self::$parsed) ) {
+			return self::$parsed[$selector];
 		}
 		$parsed = self::withinNestingLimit($selector) ? self::parseUncached($selector) : self::unsupported('selector-limit');
-		// Past the bound, drop the oldest half instead of freezing the cache.
-		if ( count($cache) >= 10000 ) {
-			$cache = array_slice($cache, 5000, null, true);
+		$bytes = strlen(serialize($parsed));
+		if ( $bytes > self::PARSE_CACHE_BYTE_BUDGET ) {
+			return $parsed;
 		}
-		$cache[$selector] = $parsed;
+		// Past either bound, drop the oldest entries instead of freezing the cache.
+		foreach ( self::$parsedBytes as $oldest => $size ) {
+			if ( count(self::$parsed) < self::PARSE_CACHE_ENTRY_BUDGET && self::$parsedTotal + $bytes <= self::PARSE_CACHE_BYTE_BUDGET ) break;
+			unset(self::$parsed[$oldest], self::$parsedBytes[$oldest]);
+			self::$parsedTotal -= $size;
+		}
+		self::$parsed[$selector] = $parsed;
+		self::$parsedBytes[$selector] = $bytes;
+		self::$parsedTotal += $bytes;
 		return $parsed;
 	}
+
+    /**
+     * Parsed selectors shared by every caller in the process, oldest first.
+     *
+     * @var array<string, array<string, mixed>>
+     */
+    private static array $parsed = array();
+    /** @var array<string, int> Serialized size of each cached parse. */
+    private static array $parsedBytes = array();
+    private static int $parsedTotal = 0;
+    private const PARSE_CACHE_ENTRY_BUDGET = 10000;
+    /**
+     * Entries do not bound bytes: a device-gated arm nests its selector in
+     * `:where()` and `:not()` gates, and its parse is many times its text.
+     * 10,000 such parses retained about 150 MB of heap, enough to exhaust
+     * a 512 MB import. The parses' serialized size bounds the cache too;
+     * their heap size is about four times it, so 2 MiB holds about 8 MB.
+     */
+    private const PARSE_CACHE_BYTE_BUDGET = 2097152;
+
+    /** Serialized bytes the parse cache holds; observable for tests. */
+    public static function parseCacheBytes(): int
+    {
+        return self::$parsedTotal;
+    }
 
     private const MAX_SELECTOR_BYTES = 8192;
     private const MAX_MATCH_STEPS = 50000;
