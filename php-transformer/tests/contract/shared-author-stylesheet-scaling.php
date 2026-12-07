@@ -14,6 +14,7 @@ require_once __DIR__ . '/../../vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactFileIndex;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactStylesheets;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\ButtonElementStyles;
 use Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticCssCascade;
 use Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticStyleParityRunner;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
@@ -566,7 +567,8 @@ $assert(!str_contains($markerText, 'blocks-engine-control-') && str_contains($ma
 $assert($markerSizes[10] < 1.2 * $markerSizes[2] && $markerSizes[10] - $markerSizes[6] < 1.2 * ($markerSizes[6] - $markerSizes[2]) + 512, 'site-wide sheet bytes stay roughly constant in the page count', json_encode($markerSizes));
 $markerProbe = static function (array $plan, array $row): array {
     $assets = array_column($plan['assets'], null, 'target_path');
-    $css = '';
+    // The shared button look may be the theme's button element.
+    $css = ButtonElementStyles::css($plan);
     foreach (ThemeBootstrap::documentStylesheets($plan, $row['source_path']) as $sheet) $css .= "\n" . ($assets[$sheet['target_path']]['content'] ?? '');
     $dom = new DOMDocument();
     @$dom->loadHTML('<html><body>' . StaticStyleParityRunner::candidateHtmlFromSerializedBlocks($row['canonical_block_markup']) . '</body></html>');
