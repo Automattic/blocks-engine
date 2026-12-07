@@ -68,6 +68,9 @@ final class NavigationToggleSuppressor
     /** Recognizer executions behind {@see self::convertsToCoreNavigation()}. */
     public int $coreNavigationRecognitionExecutions = 0;
 
+    /** Containment checks behind {@see self::isUniqueNavigationInScope()}. */
+    public int $navigationScopeContainmentChecks = 0;
+
     public function __construct(
         private readonly \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession $session,
         private readonly NavigationToggleSuppressionContext $context,
@@ -1544,35 +1547,37 @@ final class NavigationToggleSuppressor
 
     private function isUniqueNavigationInScope(DOMElement $scope, DOMElement $navigation): bool
     {
-        $candidates = array();
+        // The scope is walked in document order, so an element nested in an
+        // earlier menu is nested in the last outermost menu found: one
+        // containment check per element finds the outermost menus, and a
+        // second outermost menu already means the navigation is not unique.
+        $outermost = null;
         foreach ( $scope->getElementsByTagName('*') as $candidate ) {
             // A list item is one entry of a menu, never a second menu, even
             // when its class reads as navigation on its own (a drawer's
             // `li.nav-item` rows repeating the links).
-            if ( ! $candidate instanceof DOMElement || 'li' === strtolower($candidate->tagName) || ! $this->ownsCoreNavigation($candidate) ) {
+            if ( ! $candidate instanceof DOMElement || 'li' === strtolower($candidate->tagName) ) {
                 continue;
             }
-
-            $candidates[$candidate->getNodePath()] = $candidate;
-        }
-
-        foreach ( $candidates as $path => $candidate ) {
-            foreach ( $candidates as $otherPath => $other ) {
-                if ( $path !== $otherPath && SourceDom::elementContains($other, $candidate) ) {
-                    unset($candidates[$path]);
-                    break;
+            if ( null !== $outermost ) {
+                ++$this->navigationScopeContainmentChecks;
+                if ( SourceDom::elementContains($outermost, $candidate) ) {
+                    continue;
                 }
             }
+            if ( ! $this->ownsCoreNavigation($candidate) ) {
+                continue;
+            }
+            if ( null !== $outermost ) {
+                return false;
+            }
+            $outermost = $candidate;
         }
 
-        if ( 1 !== count($candidates) ) {
-            return false;
-        }
-
-        $candidate = array_values($candidates)[0];
-        return $candidate->isSameNode($navigation)
-            || SourceDom::elementContains($candidate, $navigation)
-            || SourceDom::elementContains($navigation, $candidate);
+        return null !== $outermost
+            && ( $outermost->isSameNode($navigation)
+                || SourceDom::elementContains($outermost, $navigation)
+                || SourceDom::elementContains($navigation, $outermost) );
     }
 
     public function hasEquivalentSourceNavigationVariant(DOMElement $navigation): bool
