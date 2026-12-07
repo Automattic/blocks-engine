@@ -18,6 +18,9 @@ declare(strict_types=1);
  * - A wrapper margin outranking the child's zero margin moves onto it.
  * - A line height agrees only where every descendant shares the child's
  *   font size.
+ * - The wrapper's contextual text paint lands on the child.
+ * - The wrapper id moves onto a child without one, so rules the stylesheet
+ *   binds to that id still reach the folded block.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -65,7 +68,7 @@ $compile = static function (string $css, array $nodes) use ($html): array {
     });
     return array('markup' => (string) $result['serialized_blocks'], 'styles' => $styles);
 };
-$headingFolded = static fn (string $markup): bool => 1 === preg_match('/<h2 class="[^"]*\brt\b[^"]*\bc1\b[^"]*"/', $markup) && ! str_contains($markup, 'wp-block-group rt c1');
+$headingFolded = static fn (string $markup): bool => 1 === preg_match('/<h2[^>]* class="[^"]*\brt\b[^"]*\bc1\b[^"]*"/', $markup) && ! str_contains($markup, 'wp-block-group rt c1');
 $paragraphFolded = static fn (string $markup): bool => 1 === preg_match('/<p class="[^"]*\brt\b[^"]*\bc2\b[^"]*"[^>]*>Body/', $markup) && ! str_contains($markup, 'wp-block-group rt c2');
 
 // 1. Both wrappers fold; the lost `.rt > *` rule gains type-qualified arms.
@@ -115,5 +118,23 @@ rwftw_assert(1 === preg_match('/<!-- wp:heading \{[^}]*"className":"rt c1","styl
 $hoverPaint = $compile($paintCss . '.rt h2:hover{color:#654321}', $painted)['markup'];
 rwftw_assert($headingFolded($hoverPaint), 'a heading with a hover colour should still fold: ' . $hoverPaint);
 rwftw_assert(1 === preg_match('/<!-- wp:heading \{[^}]*"className":"rt c1","style":\{"typography":\{"fontFamily":"serif"\}\}/', $hoverPaint), 'a colour the heading varies by state should stay in the stylesheet: ' . $hoverPaint);
+
+// 9. A wrapper id no author selector names still moves onto a child with no
+// id of its own: the stylesheet binds a rule whose attribute ancestry it
+// cannot keep to its subject's id, and the folded heading is that subject.
+$idHtml = str_replace(array('<main id="m">', '<div class="rt c1" '), array('<main id="m" data-k="v">', '<div id="w-one" class="rt c1" '), $html);
+$idResult = (new ArtifactCompiler())->compile(array('files' => array(
+    array('path' => 'index.html', 'kind' => 'html', 'content' => $idHtml),
+    array('path' => 's.css', 'kind' => 'css', 'content' => $css . '[data-k] .c1{text-transform:uppercase}'),
+    box_tree_fixture_sidecar('index.html', $idHtml, $nodes),
+)))->toArray();
+$idMarkup = (string) $idResult['serialized_blocks'];
+$idStyles = '';
+array_walk_recursive($idResult, static function (mixed $value) use (&$idStyles): void {
+    if (is_string($value) && str_contains($value, 'uppercase')) $idStyles .= "\n" . $value;
+});
+rwftw_assert($headingFolded($idMarkup), 'the identified heading wrapper should fold: ' . $idMarkup);
+rwftw_assert(str_contains($idStyles, ':where(#w-one)'), 'the attribute-ancestry rule should bind to the wrapper id: ' . $idStyles);
+rwftw_assert(1 === preg_match('/<h2 id="w-one" class="[^"]*\brt c1\b/', $idMarkup), 'the folded heading should carry the id that rule targets: ' . $idMarkup);
 
 echo "restated-wrapper-fold-text-wrapper: ok\n";

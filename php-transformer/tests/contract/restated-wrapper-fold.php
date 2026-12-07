@@ -16,9 +16,9 @@ declare(strict_types=1);
  *   each refusal names its condition.
  * - The node-id carrier never reaches an emitted artifact, and a route
  *   whose wrappers do not fold emits what it emits without evidence.
- * - A non-group child takes the class; an inert data attribute and an
- *   unreferenced id are dropped; a full-width float is neutral; only two
- *   referenced ids keep the wrapper.
+ * - A non-group child takes the class; an inert data attribute, and an
+ *   unreferenced id the child cannot take, are dropped; a full-width float
+ *   is neutral; only two referenced ids keep the wrapper.
  * - A data attribute only author CSS reads projects to an engine-owned
  *   class on the child, and each rule reading it gains the arm naming it.
  * - A child block converted from a deeper element folds when the elements
@@ -121,7 +121,7 @@ $read = $compile($page(' data-tone="dark"', ''), $css . '[data-tone] .inner{colo
 rwf_assert($folded($read['markup']) && ! str_contains($read['markup'], 'data-tone'), 'a data attribute only CSS reads should be projected, not keep the wrapper: ' . $read['markup']);
 rwf_assert(1 === preg_match('/class="[^"]*\binner\b[^"]*\b(blocks-engine-attribute-[a-f0-9]+-\d+)\b/', $read['markup'], $projected) && 1 === preg_match('/\.' . preg_quote($projected[1], '/') . '\.inner\b/', $read['styles']), 'the projected class should carry the descendant rule: ' . $read['markup'] . $read['styles']);
 
-// 9. An unreferenced wrapper id is dropped, even when the child has its own id.
+// 9. An unreferenced wrapper id is dropped when the child has its own id.
 $unreferenced = $compile($page(' id="a"', ' id="b"'), $css, $neutral);
 rwf_assert($folded($unreferenced['markup']) && ! str_contains($unreferenced['markup'], '"anchor":"a"'), 'an unreferenced wrapper id should be dropped: ' . $unreferenced['markup']);
 // A referenced wrapper id replaces an unreferenced child id; two referenced ids keep the wrapper.
