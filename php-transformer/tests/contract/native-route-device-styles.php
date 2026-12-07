@@ -42,7 +42,8 @@ $document = static function (string $title) use ($head): string {
 };
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
     'index.html' => $document('Home'),
-    'about.html' => $document('About'),
+    // The same file can be unconditional on one capture and gated on another.
+    'about.html' => str_replace(' media="not all" data-blocks-engine-capture-device-style="desktop" data-blocks-engine-capture-source-media="screen"', '', $document('About')),
     'desktop.css' => '.brand{border-top:7px solid}',
     'mobile.css' => '.brand{border-top:2px solid}',
 )))->toWordPressSitePlanView()['wordpress_site_plan'];

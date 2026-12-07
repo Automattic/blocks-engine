@@ -509,7 +509,7 @@ PHP;
                 $style = array(self::encodedAssetUrlPath($asset['target_path']), $enqueue['media'], $stylesheetAttributes[$enqueue['handle']] ?? array());
                 $routeRows[$key]['styles'][] = $style;
                 $routeRows[$key]['handles'][] = $enqueue['handle'];
-                if (isset($deviceFallbacks[$enqueue['route']]) && (isset($deviceAttributes[CaptureEvidence::DEVICE_STYLE]) || !empty($enqueue['device_visibility']))) {
+                if (isset($deviceFallbacks[$enqueue['route']]) && !empty($enqueue['device_replay'])) {
                     $deviceFallbacks[$enqueue['route']]['styles'][] = $style;
                     $deviceFallbacks[$enqueue['route']]['handles'][] = $enqueue['handle'];
                 }
@@ -519,7 +519,11 @@ PHP;
             if (!empty($enqueue['fallback']) && null === $routePosition && array() !== $routeRows) $routePosition = count($lines);
             if (!empty($enqueue['fallback']) && null === $fallbackPosition) $fallbackPosition = count($lines);
             $condition = empty($enqueue['fallback']) ? (count($enqueue['scopes'] ?? array()) > 1 ? self::indexedStylesheetCondition($enqueue['scopes'], $lookup) : $enqueue['condition']) : '! $blocks_engine_route_styles';
-            if (array() !== $deviceFallbacks && !empty($enqueue['device_fallback'])) $condition .= " && '' === \$blocks_engine_device_source";
+            if (array() !== $deviceFallbacks && !empty($enqueue['device_fallback'])) {
+                $condition .= true === $enqueue['device_fallback']
+                    ? " && '' === \$blocks_engine_device_source"
+                    : ' && ! in_array( $blocks_engine_device_source, ' . BootstrapData::literal($enqueue['device_fallback']) . ', true )';
+            }
             $lines[] = "    if ( {$condition} ) {$call}";
         }
         if (null === $routePosition && array() !== $routeRows) $routePosition = count($lines);
@@ -1102,6 +1106,16 @@ PHP;
             $deviceVisibility = 'inline-style' === ($asset['source'] ?? null)
                 && str_contains((string) ($asset['content'] ?? ''), '[' . CaptureEvidence::SELECTED_DOCUMENT)
                 && str_contains((string) ($asset['content'] ?? ''), '[' . CaptureEvidence::DEVICE_DOCUMENT);
+            $gatedOccurrences = array_filter($occurrences, static fn(array $occurrence): bool => isset($occurrence[CaptureEvidence::DEVICE_STYLE]));
+            $deviceReplay = $deviceVisibility || array() !== $gatedOccurrences;
+            // Mixed-use sheets keep their original media on each occurrence.
+            // Skip the flat copy only where the selected source replays it.
+            $deviceFallback = false;
+            if ($deviceReplay && array() !== $occurrences) {
+                $deviceFallback = $deviceVisibility || count($gatedOccurrences) === count($occurrences)
+                    ? true
+                    : array_values(array_unique(array_column($occurrences, 'source_path')));
+            }
             foreach ($occurrences as $occurrence) {
                 $source = $occurrence['source_path'];
                 if (!isset($documentsBySource[$source])) continue;
@@ -1111,12 +1125,11 @@ PHP;
                 // that route's copy without other routes' gated arms.
                 $delivered = $byTarget[$asset[RouteStylesheetDeliveries::FIELD][$source] ?? ''] ?? null;
                 $instanceAsset = null === $delivered ? $asset : array_replace($asset, array_intersect_key($delivered, array_flip(array('source_path', 'target_path', 'token', 'reconciliation_identity', 'content', 'content_hash', 'size_bytes'))));
-                $instances[$source][] = array('asset' => $instanceAsset, 'scope' => $scope, 'route' => $source, 'condition' => self::bootstrapScopeCondition($scope, true), 'media' => $occurrence['media'], 'handle' => 'blocks-engine-instance-' . substr(hash('sha256', $asset['target_path'] . "\0" . $source . "\0" . $occurrence['order']), 0, 16), 'order' => $occurrence['order'], 'resource_order' => $index, 'device_visibility' => $deviceVisibility) + PageStylesheets::deviceAttributes($occurrence);
+                $instances[$source][] = array('asset' => $instanceAsset, 'scope' => $scope, 'route' => $source, 'condition' => self::bootstrapScopeCondition($scope, true), 'media' => $occurrence['media'], 'handle' => 'blocks-engine-instance-' . substr(hash('sha256', $asset['target_path'] . "\0" . $source . "\0" . $occurrence['order']), 0, 16), 'order' => $occurrence['order'], 'resource_order' => $index, 'device_replay' => $deviceReplay) + PageStylesheets::deviceAttributes($occurrence);
             }
             // A global resource without document instances already loads on
             // every view, so lending it as a frame fallback would load it twice.
             $everywhere = array() === $occurrences && array() !== array_filter($asset['scopes'], static fn(array $scope): bool => 'global' === $scope['kind']);
-            $deviceFallback = array() !== $occurrences && ($deviceVisibility || !array_filter($occurrences, static fn(array $occurrence): bool => !isset($occurrence[CaptureEvidence::DEVICE_STYLE])));
             if (!empty($asset['frame_fallback']) && !$everywhere) {
                 $row = array('asset' => $asset, 'scope' => array('kind' => 'global'), 'condition' => 'true', 'media' => (string) ($asset['media'] ?? ''), 'handle' => 'blocks-engine-frame-fallback-' . substr(hash('sha256', $asset['target_path']), 0, 12), 'fallback' => true, 'device_fallback' => $deviceFallback);
                 if ('before-author' === ($asset['stylesheet_placement'] ?? '')) $before[] = $row; else $after[] = $row;
