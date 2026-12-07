@@ -77,6 +77,12 @@ final class ThemeTemplates
     public static function rendered(array $plan): array
     {
         $templates = array_column(ArrayField::array($plan, 'templates'), 'canonical_block_markup', 'slug');
+        // Shared frame chrome renders in place, without its part wrapper.
+        foreach (ArrayField::array($plan, 'template_parts') as $part) {
+            if (!is_array($part) || empty($part['placement']['unwrap_frontend'])) continue;
+            $reference = '<!-- wp:template-part {"slug":"' . $part['slug'] . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';
+            $templates = array_map(static fn($markup): string => str_replace($reference, (string) $part['canonical_block_markup'], (string) $markup), $templates);
+        }
         $archives = array('author', 'category', 'date', 'tag', 'taxonomy');
         $rendered = array();
         foreach (array_unique(array_merge(WordPressSitePlan::NATIVE_TEMPLATE_SLUGS, $archives, array('home'), array_map('strval', array_keys($templates)))) as $slug) {
@@ -443,9 +449,13 @@ final class ThemeTemplates
     }
 
     /**
-     * Store byte-identical decorative frame boxes once, without consolidating
-     * the surrounding templates. A box can paint or reserve space even though
-     * it has no inner blocks, so leave it in place via a template part.
+     * Store byte-identical frame subtrees once, without consolidating the
+     * surrounding templates. The captured frame repeats its chrome (painted
+     * boxes, skip links, scroll markers) around every lifecycle's content;
+     * each repeated subtree that holds no content slot or part reference stays
+     * in place through a template part the frontend renders unwrapped. The
+     * largest shared subtrees are taken first, so a shared part never nests
+     * inside another.
      *
      * @param list<array<string,mixed>> $templates
      * @param list<array<string,mixed>> $parts
@@ -464,31 +474,32 @@ final class ThemeTemplates
             $markup = $template['canonical_block_markup'];
             // Only consider decorations from the captured frame, not layout
             // or content added independently by the lifecycle template.
-            $frameMarkup = $frame['opening'] . '<!-- wp:post-content /-->' . $frame['closing'];
-            if (!str_contains($frameMarkup, 'blocks-engine-empty-visual-group')) continue;
-            $frameMarkup = UnreferencedEngineClasses::without($frameMarkup, $droppedClasses);
+            $frameMarkup = UnreferencedEngineClasses::without($frame['opening'] . '<!-- wp:post-content /-->' . $frame['closing'], $droppedClasses);
             foreach (ShellCandidateDiscovery::blockNodes(new BlockMarkupIndex($markup)) as $node) {
-                if ('group' !== $node['name'] || array() !== $node['children'] || !str_contains($node['attributes'], 'blocks-engine-empty-visual-group')) continue;
-                $attrs = json_decode($node['attributes'], true);
-                if (!is_array($attrs) || isset($attrs['anchor']) || !is_string($attrs['className'] ?? null)) continue;
-                if (!in_array('blocks-engine-empty-visual-group', preg_split('/\s+/', $attrs['className']) ?: array(), true)) continue;
+                if (!is_string($node['name']) || in_array($node['name'], array('template-part', 'post-content'), true)) continue;
                 $box = substr($markup, $node['offset'], $node['end'] - $node['offset']);
-                if (!preg_match('~--><div\b[^<>]*></div><!-- /wp:group -->$~D', $box)) continue;
-                if (str_contains($box, '{{') || !str_contains($frameMarkup, $box)) continue;
+                // The content slot, part references, navigation and landmarks
+                // stay in the template.
+                if (str_contains($box, '<!-- wp:template-part') || str_contains($box, '<!-- wp:post-content') || str_contains($box, '<!-- wp:navigation') || str_contains($box, '{{') || 1 === preg_match('~<(?:header|footer|main|nav|aside)\b~i', $box) || !str_contains($frameMarkup, $box)) continue;
                 $occurrences[$box][$index][] = $node['offset'];
             }
         }
+        // Largest subtrees first; a subtree inside one already shared stays put.
+        uksort($occurrences, static fn(string $a, string $b): int => strlen($b) <=> strlen($a) ?: strcmp($a, $b));
         $used = array_fill_keys(array_column($parts, 'slug'), true);
         $edits = array();
         foreach ($occurrences as $markup => $owners) {
             // Each template may reference a shared part only once.
             $owners = array_filter($owners, static fn(array $offsets): bool => 1 === count($offsets));
+            foreach ($owners as $index => [$offset]) {
+                foreach ($edits[$index] ?? array() as $start => [, $length]) if ($offset < $start + $length && $start < $offset + strlen($markup)) { unset($owners[$index]); break; }
+            }
             if (count($owners) < 2) continue;
             $slug = 'frame-decoration';
             for ($suffix = 2; isset($used[$slug]); ++$suffix) $slug = 'frame-decoration-' . $suffix;
-            $used[$slug] = true;
             $reference = '<!-- wp:template-part {"slug":"' . $slug . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';
             if (strlen($reference) >= strlen($markup)) continue;
+            $used[$slug] = true;
             $ownerSlugs = array();
             foreach ($owners as $index => [$offset]) {
                 $edits[$index][$offset] = array($reference, strlen($markup));

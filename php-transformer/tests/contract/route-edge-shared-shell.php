@@ -250,7 +250,7 @@ $assert(isset($embedParts['footer']), 'The footer remains extracted: ' . $embedE
 $assert(array() === $navbarSources, 'No route keeps the navbar in content: ' . $embedEvidence);
 foreach ($embedPages as $source => $row) {
     $markup = (string) $row['canonical_block_markup'];
-    $assert(str_contains($markup . implode('', array_column($embedPlan['templates'], 'canonical_block_markup')), 'global-style') && str_contains($markup, 'body copy.') && !str_contains($markup, '<!-- wp:navigation '), "{$source} retains its embed holder in the page frame and its content, not navigation.");
+    $assert(str_contains($markup . implode('', \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeTemplates::rendered($embedPlan)), 'global-style') && str_contains($markup, 'body copy.') && !str_contains($markup, '<!-- wp:navigation '), "{$source} retains its embed holder in the page frame and its content, not navigation.");
 }
 
 // #5420: every route labels its header, but only some append route content.
