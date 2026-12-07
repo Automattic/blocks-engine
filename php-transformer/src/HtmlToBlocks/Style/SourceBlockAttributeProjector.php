@@ -1461,7 +1461,15 @@ final class SourceBlockAttributeProjector
         $declarations = array();
         if ( 'inherit' === strtolower(trim((string) ($direct['color'] ?? ''))) ) {
             $inheritedColor = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, 'color');
-            if ( '' !== $inheritedColor ) {
+            $ownedColor = '' === $inheritedColor ? '' : $this->nativeCarrierTextColor($attrs, $inheritedColor);
+            if ( '' !== $ownedColor ) {
+                // The paragraph stands in for the anchor's parent, so it owns
+                // the colour the anchor inherits as its native text colour and
+                // the anchor keeps inheriting: an editor's colour on the
+                // paragraph, or on a group around it, then reaches the text.
+                $attrs['style']['color']['text'] = $ownedColor;
+                $declarations['color'] = 'inherit';
+            } elseif ( '' !== $inheritedColor ) {
                 $declarations['color'] = $inheritedColor;
             }
         }
@@ -1490,6 +1498,29 @@ final class SourceBlockAttributeProjector
         $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $className);
         $generatedStyles->registerSyntheticHeaderAnchor($className, 'p.' . $className . '>a{' . $css . '}');
         return $attrs;
+    }
+
+    /**
+     * The block colour value a synthetic anchor paragraph can own for the
+     * colour its anchor inherits; '' when the paragraph already has a colour
+     * or the value is no explicit colour (an unresolved variable or a
+     * CSS-wide keyword).
+     *
+     * @param array<string, mixed> $attrs
+     */
+    private function nativeCarrierTextColor(array $attrs, string $inheritedColor): string
+    {
+        if ( isset($attrs['textColor']) || '' !== trim((string) ($attrs['style']['color']['text'] ?? '')) ) {
+            return '';
+        }
+        $resolved = trim($this->styleResolver->customProperties->resolve($inheritedColor));
+        if ( '' === $resolved || CssValueInspector::isImportant($resolved)
+            || 1 === preg_match('/var\(\s*--(?!wp--preset--)/i', $resolved)
+            || in_array(strtolower($resolved), array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer', 'currentcolor', 'transparent' ), true) ) {
+            return '';
+        }
+
+        return trim((string) ($this->styleResolver->styleAttributeMapper()->map(array( 'color' => $resolved ))['style']['color']['text'] ?? ''));
     }
 
     /**
