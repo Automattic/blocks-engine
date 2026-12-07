@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
 
 /**
@@ -855,7 +856,18 @@ final class ShellExtraction
             // the entry page alone can establish the shared shell. Use the
             // normal placement below so fallbacks get it and bare routes don't.
             $entryOnly = is_array($cluster) && 1 === count($cluster['indexes']) && 1 < count($applicable) && !empty($pages[$cluster['indexes'][0]]['entrypoint']) && array() === array_diff_key($candidates, array($cluster['indexes'][0] => true)) && 1 === count($clusters);
-            if (!is_array($cluster) || (!$entryOnly && count($cluster['indexes']) < count($applicable) && (count($cluster['indexes']) < 2 || (is_array($runnerUp) && count($cluster['indexes']) === count($runnerUp['indexes']))))) {
+            // Two routes that each carry a different shell always tie 1:1, so
+            // no cluster can dominate. When both shells are page-level
+            // landmarks (a body <header> is the banner, a body <footer> the
+            // contentinfo), they are site chrome by declaration rather than by
+            // repetition: the entry page establishes the shared shell, and the
+            // other route keeps its own, as a route variant part when it proves
+            // to be route chrome {@see RouteShellVariants::withRouteLocalShellVariants()}.
+            $entryTie = false;
+            if (2 === count($applicable) && 2 === count($clusters) && array() === array_filter($candidates, static fn(array $rows): bool => !self::isPageLandmark($rows[0], $area))) {
+                foreach ($clusters as $tied) if (!empty($pages[$tied['indexes'][0]]['entrypoint'])) { $cluster = $tied; $entryTie = true; }
+            }
+            if (!is_array($cluster) || (!$entryOnly && !$entryTie && count($cluster['indexes']) < count($applicable) && (count($cluster['indexes']) < 2 || (is_array($runnerUp) && count($cluster['indexes']) === count($runnerUp['indexes']))))) {
                 $partitioned = $this->viewportPartitionWithoutCandidate($pages, array_keys($applicable), $area, $runtimeDeclarations, $partSlug);
                 if (null === $partitioned) {
                     $reason = array() === $clusters ? 'incomplete' : 'non_equivalent';
@@ -1462,6 +1474,15 @@ final class ShellExtraction
         $sourcePath = (string) $pages[$donor['index']]['source_path'];
         $markup = self::detachedPartMarkup($candidate, array_map(static fn(int $index): mixed => $candidates[$index][0] ?? null, $donor['indexes']));
         return array('source_path' => 'wordpress-site-plan/shared/' . $partSlug . '#' . $area, 'slug' => $partSlug, 'title' => ucfirst($area), 'post_type' => 'wp_template_part', 'parent_source_path' => '', 'entrypoint' => false, 'area' => $area, 'tag_name' => 'div', 'placement' => array('kind' => 'shared_shell', 'source_path' => $sourcePath, 'template_slugs' => $templateSlugs), 'canonical_block_markup' => $markup, 'metadata' => array(), 'document_metadata' => array('source_context' => array('source_path' => 'wordpress-site-plan/shared/' . $partSlug . '#' . $area, 'kind' => 'template_part'), 'title' => ucfirst($area), 'title_declaration' => array('order' => 0, 'placement' => 'head'), 'meta' => array(), 'links' => array(), 'scripts' => array()), 'provenance' => self::shellProvenance($area, 'extracted', 'native_template_fallback', array_intersect_key($candidates, array_flip($donor['indexes'])), $donor['identity']), 'reconciliation_identity' => WordPressSitePlan::identity('template-part', 'wordpress-site-plan/shared/' . $partSlug . '#' . $area, 'parts/' . $partSlug . '.html'), 'content_hash' => WordPressSitePlan::contentHash($markup)) + (is_array($candidate['ancestor_context'] ?? null) ? array('ancestor_context' => $candidate['ancestor_context']) : array());
+    }
+
+    /** Whether a shell candidate is a header or footer landmark at the top level of its page. @param array<string,mixed> $candidate */
+    private static function isPageLandmark(array $candidate, string $area): bool
+    {
+        if (!empty($candidate['nested_shell'])) return false;
+        $tokens = (new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex((string) ($candidate['markup'] ?? '')))->tokens();
+        $attrs = json_decode($tokens[0]['attributes'] ?? '', true);
+        return $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? ''));
     }
 
     /** Shell identity markup without the route state of its internal links. */
