@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
@@ -163,7 +164,7 @@ final class PresetThemeStyles
             }
             $value = PresetValues::declared(PresetValues::declarationPairs($body), 'font-family');
             if (str_contains($body, '{')) return $prelude;
-            if (null === $value && (array() === $this->bodyColorDefaults || !preg_match('/(?:^|,)\s*(?:body|(?::root\s+)?body\.editor-styles-wrapper)\s*(?:,|$)/', $prelude)) && !$this->hasLinkArm($prelude)) return $prelude;
+            if (null === $value && (array() === $this->bodyColorDefaults && null === PresetValues::declared(PresetValues::declarationPairs($body), 'font') || !preg_match('/(?:^|,)\s*(?:body|(?::root\s+)?body\.editor-styles-wrapper)\s*(?:,|$)/', $prelude)) && !$this->hasLinkArm($prelude)) return $prelude;
             $rawValue = $value ?? '';
             $rules = array();
             foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
@@ -208,7 +209,7 @@ final class PresetThemeStyles
                 }
                 // A raised document's own canvas font differs from the default.
                 if (isset($this->fontDefaults[$tag]) && !('body' === $tag && array() === $ancestors && isset($raised['body']['font-family']))) {
-                    $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($kept), static fn(array $pair): bool => 'font-family' !== $pair[0])));
+                    $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($this->expandDefaultFontShorthand($tag, $kept)), static fn(array $pair): bool => 'font-family' !== $pair[0])));
                 } elseif (1 === preg_match('/^h[1-6]$/i', $subjectTag = PresetCascade::subjectCompound($selector)) && $this->rendersDefaultFont(strtolower($subjectTag), $rawValue) && !$this->hasCompetingFont(strtolower($subjectTag))) {
                     // A descendant heading rule (`.hero h1`) restating the
                     // heading element font yields it to Global Styles, as
@@ -252,6 +253,27 @@ final class PresetThemeStyles
             }
             return $rules;
         });
+    }
+
+    /**
+     * A `font` shorthand whose family renders the element's Global Styles
+     * font states that default as a `font-family` longhand does. Expand it in
+     * place into its longhands so the family can yield like the longhand
+     * while size, weight, style and line height keep rendering as authored.
+     */
+    private function expandDefaultFontShorthand(string $tag, string $body): string
+    {
+        $declarations = PresetValues::declarationPairs($body);
+        $expanded = array();
+        foreach ($declarations as $pair) {
+            $longhands = 'font' === $pair[0] ? CssFontShorthand::expand($pair[1], true) : array();
+            if (!isset($longhands['font-family']) || !$this->rendersDefaultFont($tag, trim((string) preg_replace('/\s*!important\s*$/i', '', $longhands['font-family'])))) {
+                $expanded[] = $pair;
+                continue;
+            }
+            foreach ($longhands as $property => $value) $expanded[] = array($property, $value);
+        }
+        return $expanded === $declarations ? $body : PresetValues::declarationText($expanded);
     }
 
     /** Whether a selector list has an arm isLinkArm() accepts. */
