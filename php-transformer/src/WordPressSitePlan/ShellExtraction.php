@@ -763,10 +763,10 @@ final class ShellExtraction
      * @param array<int,array<string,mixed>> $subset @param array<string,true> $reservedSlugs @param array<int,array<string,mixed>> $runtimeDeclarations
      * @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,runtime_declarations:array<int,array<string,mixed>>,diagnostics:array<int,array<string,mixed>>}
      */
-    private function populationSharedShells(array $subset, array $reservedSlugs, array $runtimeDeclarations, array $runtimeEntityRecords, bool $partitionTypes, bool $partitionHeaders, array $assets): array
+    private function populationSharedShells(array $subset, array $reservedSlugs, array $runtimeDeclarations, array $runtimeEntityRecords, bool $partitionTypes, bool $partitionHeaders, array $assets, array $areas = array('footer', 'header')): array
     {
         $origins = $this->reanchoredOrigins;
-        $resolved = $this->sharedShells($subset, $reservedSlugs, $runtimeDeclarations, $runtimeEntityRecords, $partitionTypes, $partitionHeaders, $assets);
+        $resolved = $this->sharedShells($subset, $reservedSlugs, $runtimeDeclarations, $runtimeEntityRecords, $partitionTypes, $partitionHeaders, $assets, $areas);
         $this->reanchoredOrigins = $origins;
         return $resolved;
     }
@@ -787,7 +787,7 @@ final class ShellExtraction
     }
 
     /** @param array<int,array<string,mixed>> $pages @param array<string,true> $reservedSlugs @param array<int,array<string,mixed>> $runtimeDeclarations @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,runtime_declarations:array<int,array<string,mixed>>,diagnostics:array<int,array<string,mixed>>} */
-    public function sharedShells(array $pages, array $reservedSlugs = array(), array $runtimeDeclarations = array(), array $runtimeEntityRecords = array(), bool $partitionTypes = true, bool $partitionHeaders = true, array $assets = array()): array
+    public function sharedShells(array $pages, array $reservedSlugs = array(), array $runtimeDeclarations = array(), array $runtimeEntityRecords = array(), bool $partitionTypes = true, bool $partitionHeaders = true, array $assets = array(), array $areas = array('footer', 'header')): array
     {
         $this->bindings->resolveManifestEntities($runtimeDeclarations, $runtimeEntityRecords);
         $this->reanchoredOrigins = array();
@@ -796,8 +796,8 @@ final class ShellExtraction
         // applying stylesheet names, so the shared-chrome scoping inventory of
         // stylesheet selectors is computed for the candidate pages up front.
         $stylesheetIds = RouteShellVariants::stylesheetReferencedShellIds($assets, RouteShellVariants::pageSourcePaths(array_filter($pages, static fn(array $page): bool => empty($page['synthetic']))));
-        $parts = array(); $diagnostics = array(); $unremovable = array();
-        $areas = array('footer', 'header');
+        $parts = array(); $diagnostics = array(); $unremovable = array(); $uncoveredRoutes = array();
+        $areas = array_values(array_intersect(array('footer', 'header'), $areas));
         while (null !== ($area = array_shift($areas))) {
             // A multilingual capture has independent shell populations. A
             // dominant language must not leave every other language's header
@@ -846,6 +846,7 @@ final class ShellExtraction
             $responsive = (bool) array_filter($applicable, fn(array $page): bool => $this->discovery->retainsResponsiveVariantLandmark($page['canonical_block_markup'], $area));
             if ($partitionTypes && count($types) > 1 && $disjointType && !$responsive) {
                 $population = $this->typePopulations($pages, $types, $cluster, $area, $reservedSlugs, $runtimeDeclarations, $runtimeEntityRecords, $assets);
+                $diagnostics = self::withoutAdoptedBindingRetentions($diagnostics, $area, array_filter(array_intersect_key($population['pages'], $uncoveredRoutes[$area] ?? array()), static fn(array $page, int $index): bool => $page['canonical_block_markup'] !== $pages[$index]['canonical_block_markup'], ARRAY_FILTER_USE_BOTH));
                 $pages = $population['pages'];
                 $runtimeDeclarations = $population['runtime_declarations'];
                 array_push($parts, ...$population['parts']);
@@ -937,6 +938,7 @@ final class ShellExtraction
                 foreach ($uncovered as $index) {
                     $diagnostics[] = array('code' => 'wordpress_site_plan_shell_retained_runtime_binding', 'severity' => 'info', 'message' => "{$area} shell remains page-owned on {$pages[$index]['source_path']} because its runtime entity binding differs from the shared part's.", 'area' => $area, 'source_path' => $pages[$index]['source_path'], 'provenance' => self::shellProvenance($area, 'retained', 'runtime_binding'));
                     $unremovable[$area][$index] = true;
+                    $uncoveredRoutes[$area][$index] = true;
                 }
                 array_unshift($areas, $area);
                 continue;
@@ -998,6 +1000,19 @@ final class ShellExtraction
             // that repeats one design of it, so those routes keep their own
             // wrappers in content instead of forking route templates around them.
             // Type and language populations rebind their parts afterwards.
+            // Routes left out only because their bound entities differ from
+            // the shared part's can still share one copy among themselves.
+            if ('shared_shell' === $placement && count($uncoveredRoutes[$area] ?? array()) >= 2) {
+                $dominantPart = (int) array_key_last($parts);
+                $population = $this->uncoveredBindingPopulation($pages, array_keys($uncoveredRoutes[$area]), $applicable, $area, $dominantPart, $parts, $reservedSlugs, $runtimeDeclarations, $runtimeEntityRecords, $assets);
+                $pages = $population['pages'];
+                $parts = $population['parts'];
+                $runtimeDeclarations = $population['runtime_declarations'];
+                $diagnostics = self::withoutAdoptedBindingRetentions($diagnostics, $area, array_intersect_key($pages, $population['indexes']));
+                array_push($diagnostics, ...$population['diagnostics']);
+                $excluded = array_diff_key($excluded, $population['indexes']);
+                $excludedTemplateSlugs = $parts[$dominantPart]['placement']['excluded_template_slugs'] ?? array();
+            }
             if ('shared_shell' === $placement && $partitionTypes && $partitionHeaders) {
                 $population = $this->templateBoundShellPopulations($pages, $clusters, $identity, $candidates, $area, $excludedTemplateSlugs, $reservedSlugs + array($partSlug => true) + array_fill_keys(array_column($parts, 'slug'), true), $runtimeDeclarations);
                 $pages = $population['pages'];
@@ -1012,6 +1027,104 @@ final class ShellExtraction
         $runtimeDeclarations = $this->withSourceAnchoredPageBindings($runtimeDeclarations);
         foreach ($pages as &$page) unset($page['shell_candidates'], $page['_source_shared_variant_identities']); unset($page);
         return array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $runtimeDeclarations, 'diagnostics' => $diagnostics);
+    }
+
+    /**
+     * Diagnostics without the runtime-binding retentions of routes whose
+     * shell a later population moved into a part after all.
+     *
+     * @param array<int,array<string,mixed>> $diagnostics @param array<int,array<string,mixed>> $adopted
+     * @return array<int,array<string,mixed>>
+     */
+    private static function withoutAdoptedBindingRetentions(array $diagnostics, string $area, array $adopted): array
+    {
+        $sources = array_fill_keys(array_map(static fn(array $page): string => (string) $page['source_path'], $adopted), true);
+        return array_values(array_filter($diagnostics, static fn(array $diagnostic): bool => 'wordpress_site_plan_shell_retained_runtime_binding' !== ($diagnostic['code'] ?? null) || $area !== ($diagnostic['area'] ?? null) || !isset($sources[$diagnostic['source_path'] ?? ''])));
+    }
+
+    /**
+     * Share one part among the routes a shared part left out only because
+     * their bound entities differ from its own (a route stylesheet restyles
+     * the footer form). Their shells are still equivalent to each other, so
+     * they resolve as their own population, as a post-type population does
+     * {@see typePopulations()}, and that part carries their own binding.
+     * Equivalence is not loosened: routes the population's own canonical copy
+     * does not cover keep their shell page-owned.
+     *
+     * When the population is every route its generic template serves (all
+     * the posts), that template binds the part instead of the dominant one,
+     * so a route authored later renders the same shell and the routes need no
+     * override templates. Otherwise the routes' override templates bind it.
+     *
+     * @param array<int,array<string,mixed>> $pages @param list<int> $indexes @param array<int,array<string,mixed>> $applicable @param array<int,array<string,mixed>> $parts @param array<string,true> $reservedSlugs @param array<int,array<string,mixed>> $runtimeDeclarations @param array<int,array<string,mixed>> $runtimeEntityRecords @param array<int,array<string,mixed>> $assets
+     * @return array{pages:array<int,array<string,mixed>>,parts:array<int,array<string,mixed>>,runtime_declarations:array<int,array<string,mixed>>,diagnostics:list<array<string,mixed>>,indexes:array<int,true>}
+     */
+    private function uncoveredBindingPopulation(array $pages, array $indexes, array $applicable, string $area, int $dominant, array $parts, array $reservedSlugs, array $runtimeDeclarations, array $runtimeEntityRecords, array $assets): array
+    {
+        $unchanged = array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $runtimeDeclarations, 'diagnostics' => array(), 'indexes' => array());
+        $subset = array();
+        foreach ($indexes as $index) {
+            $subset[$index] = $pages[$index];
+            $subset[$index]['shell_candidates'] = array_values(array_filter($pages[$index]['shell_candidates'] ?? array(), static fn(array $candidate): bool => $area === ($candidate['area'] ?? null)));
+        }
+        // The population resolves under a free slug, so moving its entities
+        // to the final slug cannot touch the entities the dominant part anchors.
+        $reserved = $reservedSlugs + array_fill_keys(array_column($parts, 'slug'), true);
+        $resolved = $this->populationSharedShells($subset, $reserved, $runtimeDeclarations, $runtimeEntityRecords, false, true, $assets, array($area));
+        $members = array();
+        foreach ($resolved['pages'] as $index => $page) if ($page['canonical_block_markup'] !== $subset[$index]['canonical_block_markup']) $members[$index] = true;
+        $part = $resolved['parts'][0] ?? null;
+        if (1 !== count($resolved['parts']) || 'shared_shell' !== ($part['placement']['kind'] ?? null) || $area !== ($part['area'] ?? null) || count($members) < 2) return $unchanged;
+        $types = array_values(array_unique(array_map(static fn(int $index): string => (string) $pages[$index]['post_type'], array_keys($members))));
+        $overrides = array_values(array_unique(array_map(static fn(int $index): string => TemplateSlugs::forPage($pages[$index]), array_keys($members))));
+        // The generic template can bind the part only when every route it
+        // serves is a member: no other route would render this shell.
+        $generic = 1 === count($types) ? ('page' === $types[0] ? 'page' : 'single') : null;
+        foreach ($applicable as $index => $page) {
+            if (null === $generic) break;
+            $member = isset($members[$index]);
+            if (!empty($page['entrypoint']) ? $member : !$member && $generic === ('page' === $page['post_type'] ? 'page' : 'single')) $generic = null;
+        }
+        $templateSlugs = null === $generic ? $overrides : array($generic);
+        $dominantExcluded = $parts[$dominant]['placement']['excluded_template_slugs'] ?? array();
+        if (null !== $generic) {
+            $parts[$dominant]['placement']['template_slugs'] = array_values(array_diff($parts[$dominant]['placement']['template_slugs'] ?? array(), array($generic)));
+            $parts[$dominant]['placement']['excluded_template_slugs'] = array_values(array_diff($dominantExcluded, $overrides));
+            if (array() === $parts[$dominant]['placement']['excluded_template_slugs']) unset($parts[$dominant]['placement']['excluded_template_slugs']);
+        }
+        $slug = $base = $area . '-' . (1 === count($types) ? $types[0] : substr(hash('sha256', implode("\0", array_column(array_intersect_key($pages, $members), 'source_path'))), 0, 12));
+        for ($suffix = 2; isset($reserved[$slug]); ++$suffix) $slug = $base . '-' . $suffix;
+        $oldSlug = $part['slug'];
+        $oldSource = $part['source_path'];
+        $sourcePath = 'wordpress-site-plan/shared/' . $slug;
+        $title = ucfirst($area) . ' (' . (1 === count($types) ? ucfirst(str_replace('_', ' ', $types[0])) : 'Variant ' . (count($parts) + 1)) . ')';
+        $part['slug'] = $slug;
+        $part['title'] = $part['document_metadata']['title'] = $title;
+        $part['source_path'] = $part['document_metadata']['source_context']['source_path'] = $sourcePath . '#' . $area;
+        $part['placement']['source_path'] = $sourcePath;
+        $part['placement']['template_slugs'] = $templateSlugs;
+        $otherOverrides = null === $generic ? array_values(array_diff($dominantExcluded, $overrides)) : array();
+        if (array() !== $otherOverrides) $part['placement']['excluded_template_slugs'] = $otherOverrides; else unset($part['placement']['excluded_template_slugs']);
+        if (isset($part['placement']['template_wrappers'])) {
+            $wrappers = array();
+            foreach ($part['placement']['template_wrappers'] as $templateSlug => $wrapper) if (in_array($templateSlug, $templateSlugs, true) || in_array($templateSlug, $overrides, true)) $wrappers[$templateSlug] = $wrapper;
+            if (array() !== $wrappers) $part['placement']['template_wrappers'] = $wrappers; else unset($part['placement']['template_wrappers']);
+        }
+        $part['reconciliation_identity'] = WordPressSitePlan::identity('template-part', $part['source_path'], 'parts/' . $slug . '.html');
+        $parts[] = $part;
+        $runtimeDeclarations = self::withMovedEntitySource($resolved['runtime_declarations'], $oldSource, $part['source_path']);
+        foreach (array_keys($members) as $index) {
+            $page = $resolved['pages'][$index];
+            $page['shell_candidates'] = array_values(array_filter($pages[$index]['shell_candidates'] ?? array(), static fn(array $candidate): bool => $area !== ($candidate['area'] ?? null)));
+            $page['canonical_block_markup'] = str_replace('"slug":"' . $oldSlug . '"', '"slug":"' . $slug . '"', $page['canonical_block_markup']);
+            $page['content_hash'] = WordPressSitePlan::contentHash($page['canonical_block_markup']);
+            $pages[$index] = $page;
+        }
+        $runtimeDeclarations = RuntimeDeclarations::normalizeForComposition($this->withPopulationAnchoredBindings($runtimeDeclarations, array_intersect_key($subset, $members), $pages));
+        $sources = array_values(array_map(static fn(int $index): string => (string) $pages[$index]['source_path'], array_keys($members)));
+        $diagnostics = $resolved['diagnostics'];
+        $diagnostics[] = array('code' => 'wordpress_site_plan_shell_binding_population_extracted', 'severity' => 'info', 'message' => "Extracted the {$area} that routes with their own runtime entity binding share as one template part bound to their templates.", 'area' => $area, 'slug' => $slug, 'page_count' => count($sources), 'source_paths' => $sources, 'template_slugs' => $templateSlugs);
+        return array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $runtimeDeclarations, 'diagnostics' => $diagnostics, 'indexes' => $members);
     }
 
     /**
@@ -1160,14 +1273,19 @@ final class ShellExtraction
      * shell binding hoists, so only the moved part's owner changes; the
      * touched declarations drop their derived identity and hashes.
      *
-     * @param array<int,array<string,mixed>> $declarations
+     * Entities another population had already anchored on the old source
+     * ({@see anchoredEntities()}) stay where they are: populations resolve
+     * under one part slug before each is renamed.
+     *
+     * @param array<int,array<string,mixed>> $declarations @param array<string,true> $settled
      * @return array<int,array<string,mixed>>
      */
-    private static function withMovedEntitySource(array $declarations, string $oldSource, string $newSource): array
+    private static function withMovedEntitySource(array $declarations, string $oldSource, string $newSource, array $settled = array()): array
     {
         foreach ($declarations as &$declaration) {
             if (!isset($declaration['payload']['entities'])) continue;
             foreach ($declaration['payload']['entities'] as &$entity) {
+                if (isset($settled[self::anchoredEntityKey($entity)])) continue;
                 if (($entity['source_path'] ?? null) === $oldSource) $entity['source_path'] = $newSource;
                 foreach ($entity['bindings'] ?? array() as $key => $binding) {
                     if (($binding['source_path'] ?? null) === $oldSource) $entity['bindings'][$key]['source_path'] = $newSource;
@@ -1177,6 +1295,26 @@ final class ShellExtraction
         }
         unset($declaration);
         return $declarations;
+    }
+
+    /**
+     * The entities each runtime declaration anchors, keyed by owner and
+     * identity.
+     *
+     * @param array<int,array<string,mixed>> $declarations
+     * @return array<string,true>
+     */
+    private static function anchoredEntities(array $declarations): array
+    {
+        $keys = array();
+        foreach ($declarations as $declaration) foreach ($declaration['payload']['entities'] ?? array() as $entity) if (is_array($entity)) $keys[self::anchoredEntityKey($entity)] = true;
+        return $keys;
+    }
+
+    /** @param array<string,mixed> $entity */
+    private static function anchoredEntityKey(array $entity): string
+    {
+        return (string) ($entity['source_path'] ?? '') . "\0" . (string) ($entity['fallback_identity'] ?? hash('sha256', (string) json_encode($entity['bindings'] ?? array())));
     }
 
     /**
@@ -1313,6 +1451,7 @@ final class ShellExtraction
                 $subset[$index] = $pages[$index];
                 $subset[$index]['shell_candidates'] = array_values(array_filter($pages[$index]['shell_candidates'] ?? array(), static fn(array $candidate): bool => $area === $candidate['area']));
             }
+            $settled = self::anchoredEntities($runtimeDeclarations);
             $resolved = $this->populationSharedShells($subset, $reservedSlugs, $runtimeDeclarations, $runtimeEntityRecords, false, true, $assets);
             $renames = array();
             $runtimeDeclarations = $resolved['runtime_declarations'];
@@ -1341,7 +1480,7 @@ final class ShellExtraction
                     unset($part['placement']['post_type']);
                     $part['placement']['post_types'] = $populationTypes;
                 }
-                $runtimeDeclarations = self::withMovedEntitySource($runtimeDeclarations, $oldSource, $part['source_path']);
+                $runtimeDeclarations = self::withMovedEntitySource($runtimeDeclarations, $oldSource, $part['source_path'], $settled);
             }
             unset($part);
             foreach ($resolved['pages'] as $index => $page) {
