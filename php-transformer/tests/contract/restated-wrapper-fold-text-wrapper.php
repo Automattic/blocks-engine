@@ -23,6 +23,11 @@ declare(strict_types=1);
  *   binds to that id still reach the folded block.
  * - A paragraph that opens with a link keeps its text and link when its
  *   padded wrapper folds onto it.
+ * - A rule reaching through a universal compound (`.rt > * > :first-child`)
+ *   gains a type-qualified arm (`.rt:where(h2) > :first-child`) rather than
+ *   one every unfolded peer wrapper's child matches.
+ * - A `font` shorthand the child declares differently restates when the
+ *   captured font longhands agree between wrapper and child.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -156,5 +161,24 @@ $linkMarkup = (string) (new ArtifactCompiler())->compile(array('files' => array(
 )))->toArray()['serialized_blocks'];
 rwftw_assert(! str_contains($linkMarkup, 'wp-block-group answer'), 'the padded wrapper should fold onto its paragraph: ' . $linkMarkup);
 rwftw_assert(1 === preg_match('#<p class="[^"]*\banswer\b[^"]*"><a href="/form">Open the form</a> and tell us what you need\.</p>#', $linkMarkup), 'the folded paragraph should keep its leading link and text: ' . $linkMarkup);
+
+// 11. A rule reaching a descendant through a universal compound keeps
+// reaching it through the folded child's type, not through the wrapper's
+// bare compound that every peer wrapper's own first child also matches.
+$deep = $compile($css . '.rt>*>:first-child{vertical-align:top}', $nodes);
+rwftw_assert($headingFolded($deep['markup']), 'the heading wrapper should fold under a universal-compound rule: ' . $deep['markup']);
+rwftw_assert($paragraphFolded($deep['markup']), 'the paragraph wrapper should still fold: ' . $deep['markup']);
+rwftw_assert(1 === preg_match('/\.rt>\*>:first-child,[^{]*\.rt:where\(h2\)\s*>\s*:first-child[^{]*\{vertical-align:top\}/', $deep['styles']), 'the descendant rule should gain a type-qualified arm: ' . $deep['styles']);
+rwftw_assert(1 !== preg_match('/(?:^|[,}])\s*\.rt\s*>\s*:first-child\s*[,{]/', $deep['styles']), 'no arm may reach the unfolded peer wrappers\' children: ' . $deep['styles']);
+
+// 12. Wrapper and child both declare the `font` shorthand through custom
+// properties, so it has no longhands to compare: the captured longhands
+// decide whether the outcome agrees.
+$fontCss = ':root{--wrapper-font:16px/24px serif;--child-font:16px/24px serif}' . str_replace('font:16px/1.5 serif', 'font:var(--wrapper-font)', $css) . '.rt p{font:var(--child-font)}';
+$fontNodes = $nodes;
+foreach (array('w2', 'p') as $id) $fontNodes[$id]['styles'] += array('font-family' => 'serif', 'font-weight' => '400', 'font-style' => 'normal');
+rwftw_assert($paragraphFolded($compile($fontCss, $fontNodes)['markup']), 'a font shorthand whose captured longhands agree should fold');
+$fontNodes['p']['styles']['font-weight'] = '700';
+rwftw_assert(! $paragraphFolded($compile($fontCss, $fontNodes)['markup']), 'a font shorthand whose captured longhands differ should keep the wrapper');
 
 echo "restated-wrapper-fold-text-wrapper: ok\n";

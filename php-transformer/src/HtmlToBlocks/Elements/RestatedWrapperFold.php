@@ -78,6 +78,9 @@ final class RestatedWrapperFold
     );
 
     /** Sizing the child resolves to the wrapper's box when it sizes its border box or has no padding or border. */
+    /** The `font` longhands a box tree captures. */
+    private const FONT_LONGHANDS = array('font-family', 'font-size', 'font-weight', 'font-style', 'line-height');
+
     private const SIZE_PROPERTIES = array('width', 'height', 'min-width', 'max-width', 'min-height', 'max-height', 'aspect-ratio');
 
     /** The wrapper's own placement in its parent's layout, which the child takes over. */
@@ -356,8 +359,8 @@ final class RestatedWrapperFold
             $entriesByKey = array();
             foreach ($lost as [$node, $entry]) {
                 $arm = null;
-                if (isset($variants[$entry['key']])) $arm = $this->restoringArm($variants[$entry['key']][0], $armTokens, $node, $after);
-                $arm ??= $this->restoringArm((string) $entry['selector'], $tokens, $node, $after);
+                if (isset($variants[$entry['key']])) $arm = $this->restoringArm($variants[$entry['key']][0], $armTokens, $node, $child, $after);
+                $arm ??= $this->restoringArm((string) $entry['selector'], $tokens, $node, $child, $after);
                 if (null === $arm) return self::failure(self::SELECTOR_MATCH_CHANGED, 'lost:' . $entry['selector']);
                 $arms[$entry['key']][$arm] = true;
                 $entriesByKey[$entry['key']] = $entry;
@@ -635,10 +638,16 @@ final class RestatedWrapperFold
         }
         // A font-relative length resolves against the font size, which must agree too.
         $relative = 1 === preg_match('/\d(?:em|ex|ch|lh|cap|ic|%)\b|\d%/i', $value);
-        if (! self::usedValuesAgree($longhand, $wrapper, $child, $evidence) || ($relative && ! self::usedValuesAgree('font-size', $wrapper, $child, $evidence))) return false;
+        // The `font` shorthand has no used value of its own: its captured
+        // longhands must agree instead.
+        $longhands = 'font' === $longhand ? self::FONT_LONGHANDS : array($longhand);
+        foreach ($longhands as $captured) {
+            if (! self::usedValuesAgree($captured, $wrapper, $child, $evidence)) return false;
+        }
+        if ($relative && ! self::usedValuesAgree('font-size', $wrapper, $child, $evidence)) return false;
         // A line height can inherit as a factor of each descendant's own
         // font size: only descendants sized as the child see the same value.
-        if ('line-height' === $longhand) {
+        if (in_array('line-height', $longhands, true)) {
             foreach (SourceDom::descendantElements($child) as $descendant) {
                 if (! self::usedValuesAgree('font-size', $child, $descendant, $evidence)) return false;
             }
@@ -744,7 +753,7 @@ final class RestatedWrapperFold
      *
      * @param array<string, true> $tokens
      */
-    private function restoringArm(string $selector, array $tokens, DOMElement $node, CssSelectorMatchCache $after): ?string
+    private function restoringArm(string $selector, array $tokens, DOMElement $node, DOMElement $child, CssSelectorMatchCache $after): ?string
     {
         // A trailing pseudo-element (`.tok *::selection`) stays on the arm
         // (`.tok::selection`); its originating element is what must match.
@@ -756,11 +765,12 @@ final class RestatedWrapperFold
         for ($index = 0; $index < count($combinators); ++$index) {
             if (! in_array(trim($combinators[$index]), array('', '>'), true) || ! self::namesToken($compounds[$index], $tokens)) continue;
             $right = $compounds[$index + 1];
-            // A universal subject (`.rich > *`) merges to the wrapper's own
-            // compound, which every unfolded peer wrapper still matches. The
-            // element's type, under `:where()` to keep the specificity, names
-            // the folded child instead.
-            if ($index + 1 === count($combinators) && in_array(trim($right), array('*', ''), true)) $right = ':where(' . strtolower($node->localName) . ')';
+            // A universal compound (`.rich > *`, `.rich > * > :first-child`)
+            // merges to the wrapper's own compound, which every unfolded peer
+            // wrapper still matches. The merged compound now names the folded
+            // child, which carries the moved token: its type, under `:where()`
+            // to keep the specificity, names it instead.
+            if (in_array(trim($right), array('*', ''), true)) $right = ':where(' . strtolower($child->localName) . ')';
             $merged = self::mergedCompound($compounds[$index], $right);
             if (null === $merged) continue;
             $parts = array_merge(array_slice($compounds, 0, $index), array($merged), array_slice($compounds, $index + 2));

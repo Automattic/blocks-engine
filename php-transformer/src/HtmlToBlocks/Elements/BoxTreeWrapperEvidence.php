@@ -38,6 +38,17 @@ final class BoxTreeWrapperEvidence
     public const NEUTRAL = 'neutral';
     public const LOAD_BEARING = 'load_bearing';
 
+    /**
+     * The captured text styles a block's inline content takes from it: the
+     * inherited text properties and the decoration its parent propagates.
+     */
+    private const PARENT_TEXT_PROPERTIES = array(
+        'color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height',
+        'letter-spacing', 'word-spacing', 'text-align', 'text-transform', 'text-indent', 'text-shadow',
+        'white-space', 'word-break', 'overflow-wrap', 'visibility',
+        'text-decoration-line', 'text-decoration-color', 'text-decoration-style',
+    );
+
     /** Border boxes within this many CSS pixels are equal. */
     private const BOX_TOLERANCE = 0.5;
 
@@ -332,6 +343,39 @@ final class BoxTreeWrapperEvidence
             $values[$viewport] = self::style($observation['used_styles'], $property);
         }
         return $values;
+    }
+
+    /**
+     * Whether `$element` renders as its parent's own text at every captured
+     * viewport: a visible, static, non-floating block that paints and clips
+     * nothing, has no margin, padding or border, fills its parent's content
+     * box, and uses its parent's text styles (including the decoration its
+     * parent propagates). Its inline content then lays out exactly as it
+     * would directly in the parent.
+     */
+    public function rendersAsParentText(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        $node = $this->node($element);
+        $parentNode = $parent instanceof DOMElement ? $this->node($parent) : null;
+        if (null === $node || null === $parentNode) return false;
+        foreach ($this->viewports as $viewport) {
+            $observation = self::observation($node, $viewport);
+            $parentObservation = self::observation($parentNode, $viewport);
+            if (null === $observation || null === $parentObservation) return false;
+            $styles = $observation['used_styles'];
+            $box = $observation['border_box'];
+            if ('block' !== self::style($styles, 'display') || 'static' !== self::style($styles, 'position') || 'none' !== self::style($styles, 'float') || $box['width'] <= 0.0) return false;
+            if (null !== self::paintReason($styles) || 'auto' !== self::style($styles, 'z-index')) return false;
+            foreach (array('top', 'right', 'bottom', 'left') as $side) {
+                if (! self::zeroLength(self::style($styles, 'margin-' . $side)) || ! self::zeroLength(self::style($styles, 'padding-' . $side)) || ! self::noBorder(self::style($styles, 'border-' . $side))) return false;
+            }
+            if (! $this->fillsParentContentBox($element, $box, $viewport)) return false;
+            foreach (self::PARENT_TEXT_PROPERTIES as $property) {
+                if (! array_key_exists($property, $styles) || self::style($styles, $property) !== self::style($parentObservation['used_styles'], $property)) return false;
+            }
+        }
+        return true;
     }
 
     /**
