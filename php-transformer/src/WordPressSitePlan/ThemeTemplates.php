@@ -78,11 +78,7 @@ final class ThemeTemplates
     public static function rendered(array $plan): array
     {
         $templates = array_column(ArrayField::array($plan, 'templates'), 'canonical_block_markup', 'slug');
-        $inlined = array();
-        foreach (ArrayField::array($plan, 'template_parts') as $part) {
-            if (!is_array($part) || empty($part['placement']['unwrap_frontend']) || !is_string($part['slug'] ?? null) || !is_string($part['canonical_block_markup'] ?? null)) continue;
-            $inlined['<!-- wp:template-part {"slug":"' . $part['slug'] . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->'] = $part['canonical_block_markup'];
-        }
+        $inlined = self::unwrappedParts($plan);
         if (array() !== $inlined) $templates = array_map(static fn($markup): string => strtr((string) $markup, $inlined), $templates);
         $archives = array('author', 'category', 'date', 'tag', 'taxonomy');
         $rendered = array();
@@ -96,6 +92,23 @@ final class ThemeTemplates
             foreach ($chain as $candidate) if (isset($templates[$candidate])) { $rendered[$slug] = (string) $templates[$candidate]; break; }
         }
         return $rendered;
+    }
+
+    /**
+     * References to parts the frontend renders without their wrapper, each
+     * mapped to the part's markup.
+     *
+     * @param array<string,mixed> $plan
+     * @return array<string,string>
+     */
+    private static function unwrappedParts(array $plan): array
+    {
+        $inlined = array();
+        foreach (ArrayField::array($plan, 'template_parts') as $part) {
+            if (!is_array($part) || empty($part['placement']['unwrap_frontend']) || !is_string($part['slug'] ?? null) || !is_string($part['canonical_block_markup'] ?? null)) continue;
+            $inlined['<!-- wp:template-part {"slug":"' . $part['slug'] . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->'] = $part['canonical_block_markup'];
+        }
+        return $inlined;
     }
 
     /**
@@ -455,9 +468,12 @@ final class ThemeTemplates
      * marker or a skip control the frame places around the shell is stored
      * in a template part and each template references it in place. The
      * largest repeated subtree wins, so a run nested in shared chrome is not
-     * stored twice. A subtree holding the shell's own parts or the content
-     * slot stays in the template, which keeps every template's header and
-     * footer references and its content landmark where they are.
+     * stored twice. A subtree holding the content slot stays in the template,
+     * which keeps every template's content landmark where it is. A frame
+     * layer that wraps a shell part reference (a pinned layer around the
+     * header) is chrome like any other: the shared part keeps the reference,
+     * which WordPress renders where the template referenced the layer. Any
+     * other template part reference stays in the template.
      *
      * @param list<array<string,mixed>> $templates
      * @param list<array<string,mixed>> $parts
@@ -469,6 +485,8 @@ final class ThemeTemplates
     public static function shareFrameChrome(array &$templates, array &$parts, array $frames, array &$theme, array $droppedClasses, array $pages = array()): void
     {
         $content = implode("\n", array_map(static fn(array $page): string => (string) ($page['canonical_block_markup'] ?? ''), $pages));
+        $shells = array();
+        foreach ($parts as $part) if (in_array($part['placement']['kind'] ?? null, array('entry_shell', 'shared_shell', 'inline_shared_shell'), true)) $shells[(string) $part['slug']] = true;
         $occurrences = array();
         foreach ($templates as $index => $template) {
             if ('generated_native_lifecycle' !== ($template['source_relation'] ?? null) || isset($template['source_path']) || empty($template['shell_frame'])) continue;
@@ -481,12 +499,16 @@ final class ThemeTemplates
             $frameMarkup = UnreferencedEngineClasses::without($frame['opening'] . '<!-- wp:post-content /-->' . $frame['closing'], $droppedClasses);
             foreach (ShellCandidateDiscovery::blockNodes(new BlockMarkupIndex($markup)) as $node) {
                 $box = substr($markup, $node['offset'], $node['end'] - $node['offset']);
-                if (str_contains($box, '{{') || str_contains($box, '<!-- wp:template-part') || ShellCandidateDiscovery::containsMainLandmark($box)) continue;
+                if (str_contains($box, '{{') || ShellCandidateDiscovery::containsMainLandmark($box)) continue;
+                // A layer may carry shell part references, never another part,
+                // and a bare reference stays the template's own.
+                preg_match_all('/<!--\s*wp:template-part\s+\{[^}]*"slug":"([^"]+)"/', $box, $references);
+                if (str_starts_with($box, '<!-- wp:template-part') || array() !== array_diff($references[1], array_keys($shells)) || substr_count($box, 'wp:template-part') !== count($references[1])) continue;
                 // Header, footer and navigation landmarks belong to shell
                 // extraction, and an inert holder (no content, no paint) is
                 // owned by its page; neither is chrome to share here.
                 if (1 === preg_match('~"tagName":"(?:header|footer|nav)"|<(?:header|footer|nav)[\s>]|<!-- wp:navigation[\s/]~', $box)) continue;
-                if (ShellCandidateDiscovery::hasEmptyContent($box) && !str_contains($box, 'blocks-engine-empty-visual-group')) continue;
+                if (array() === $references[1] && ShellCandidateDiscovery::hasEmptyContent($box) && !str_contains($box, 'blocks-engine-empty-visual-group')) continue;
                 if (!str_contains($frameMarkup, $box)) continue;
                 $occurrences[$box][$index][] = array($node['offset'], $node['end']);
             }
@@ -608,8 +630,11 @@ final class ThemeTemplates
         if ('inline_shared_shell' === ($part['placement']['kind'] ?? null)) foreach (array_merge($plan['taxonomy_entities'], $plan['author_entities']) as $entity) if (isset($entity['archive']) && in_array($entity['archive']['source_path'], $part['placement']['source_paths'] ?? array(), true)) foreach ($plan['templates'] as $template) if ((TemplateSlugs::forArchive($entity) === ($template['slug'] ?? null) || ('author' === $entity['kind'] && 'author' === ($template['slug'] ?? null) && $template['source_path'] === $entity['archive']['source_path'])) && str_contains($template['canonical_block_markup'], '"slug":"' . $part['slug'] . '"')) $boundTemplates[] = $template['slug'];
         // The new-page template renders the page lifecycle's chrome.
         if (in_array('page', $boundTemplates, true)) $boundTemplates[] = self::AUTHORED_PAGE;
+        // A shell reference held by shared frame chrome renders where the
+        // template references that chrome, so it binds the template there.
+        $inlined = empty($part['placement']['unwrap_frontend']) ? self::unwrappedParts($plan) : array();
         foreach ( $plan['templates'] as $template ) {
-            $references = substr_count($template['canonical_block_markup'], '"slug":"' . $part['slug'] . '"');
+            $references = substr_count(strtr($template['canonical_block_markup'], $inlined), '"slug":"' . $part['slug'] . '"');
             // An inline shell is bound where it sits, so a template that
             // keeps every captured document copy binds it once per copy.
             // Shared footer content is also referenced once per footer its
