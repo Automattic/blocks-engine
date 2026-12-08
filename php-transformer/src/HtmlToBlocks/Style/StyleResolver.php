@@ -498,6 +498,16 @@ final class StyleResolver implements ElementPresentationResolver
     }
 
     /**
+     * Whether this element's block is emitted with a native `layout.type: grid`
+     * attribute, so core layout support owns its tracks, its gap and its
+     * items' placement.
+     */
+    public function emitsCoreGridLayout(DOMElement $element): bool
+    {
+        return $this->parentEmitsCoreGridLayout($element);
+    }
+
+    /**
      * Whether the block hosting this element's parent is emitted with a
      * native `layout.type: grid` attribute, mirroring the layout attribute
      * and CSS-ownership demotion the emitters apply.
