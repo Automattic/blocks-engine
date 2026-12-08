@@ -1648,7 +1648,10 @@ final class SourceDom
             return true;
         }
 
-        return (self::isImageLoadingUrlAttribute($tag, $attribute, $insidePicture) || ('' === $tag && 'src' === $attribute)) && (bool) preg_match('#^data:image/(?:avif|gif|jpeg|png|webp);base64,[a-z0-9+/=]+$#i', $normalized);
+        // An SVG <image>/<feImage> only paints its reference as an image.
+        $svgImageHref = in_array(strtolower($tag), array( 'image', 'feimage' ), true) && in_array($attribute, array( 'href', 'xlink:href' ), true);
+
+        return (self::isImageLoadingUrlAttribute($tag, $attribute, $insidePicture) || ('' === $tag && 'src' === $attribute) || $svgImageHref) && (bool) preg_match('#^data:image/(?:avif|gif|jpeg|png|webp);base64,[a-z0-9+/=]+$#i', $normalized);
     }
 
     /**

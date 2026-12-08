@@ -164,6 +164,109 @@ final class FormRuntimeRequirementAnalyzer
     }
 
     /**
+     * A script-driven form (no `action`) holding a quantity control (a
+     * `quantity`/`qty` field, a number input or an ARIA spinbutton) and an
+     * action named "add to cart" by its text or accessible name, whatever its
+     * button type. Only meaningful where the page declares the product it
+     * sells: such a purchase form has no submit target to classify (#8035). A
+     * form that posts somewhere keeps the intent of its declared target. An
+     * out-of-stock product's purchase action is the same action, disabled and
+     * named "out of stock" or "sold out" (#8056).
+     */
+    public static function holdsQuantityAndAddToCartAction(DOMElement $form): bool
+    {
+        if ( '' !== trim(SourceDom::attr($form, 'action')) ) return false;
+        $quantity = false;
+        $addToCart = false;
+        foreach ( $form->getElementsByTagName('*') as $element ) {
+            if ( SourceDom::hasNonAuthoredAncestor($element) ) continue;
+            $disabled = $element->hasAttribute('disabled') || 'true' === strtolower(trim(SourceDom::attr($element, 'aria-disabled')));
+            $tag = strtolower($element->tagName);
+            $role = SourceDom::role($element);
+            $type = FormControlClassifier::isControlElement($element) ? FormControlClassifier::controlType($element) : '';
+            if ( ! $disabled && ('spinbutton' === $role
+                || ('input' === $tag && ('number' === $type || in_array(strtolower(SourceDom::attr($element, 'name')), array( 'quantity', 'qty' ), true)))) ) {
+                $quantity = true;
+            }
+            if ( ('button' === $tag && 'reset' !== $type) || ('input' === $tag && in_array($type, array( 'submit', 'button', 'image' ), true)) || 'button' === $role ) {
+                $name = strtolower(implode(' ', array(
+                    $element->textContent ?? '',
+                    SourceDom::attr($element, 'value'),
+                    SourceDom::attr($element, 'alt'),
+                    SourceDom::attr($element, 'aria-label'),
+                    SourceDom::attr($element, 'title'),
+                )));
+                $action = $disabled ? 'out[ _-]*of[ _-]*stock|sold[ _-]*out' : 'add[ _-]*(?:to[ _-]*)?cart';
+                $addToCart = $addToCart || 1 === preg_match('/(?:^|[^a-z0-9])(?:' . $action . ')(?:[^a-z0-9]|$)/', $name);
+            }
+        }
+
+        return $quantity && $addToCart;
+    }
+
+    /**
+     * A script-driven form (no `action`) whose single enabled action buys one
+     * of its radio choices, each labelled only by a price ("$5.00"), with no
+     * quantity: a variable product whose variations are the priced amounts,
+     * such as a donation product's fixed amounts. Only meaningful where the
+     * page declares the product it sells (#8056).
+     */
+    public static function holdsPricedChoicesAndSoleAction(DOMElement $form): bool
+    {
+        if ( '' !== trim(SourceDom::attr($form, 'action')) || count(self::pricedChoices($form)['choices']) < 2 ) return false;
+        $actions = 0;
+        foreach ( $form->getElementsByTagName('*') as $element ) {
+            if ( SourceDom::hasNonAuthoredAncestor($element) ) continue;
+            $tag = strtolower($element->tagName);
+            $type = FormControlClassifier::isControlElement($element) ? FormControlClassifier::controlType($element) : '';
+            if ( ('button' === $tag && 'reset' !== $type) || ('input' === $tag && in_array($type, array( 'submit', 'button', 'image' ), true)) || 'button' === SourceDom::role($element) ) {
+                if ( $element->hasAttribute('disabled') || 'true' === strtolower(trim(SourceDom::attr($element, 'aria-disabled'))) ) return false;
+                ++$actions;
+            }
+        }
+
+        return 1 === $actions;
+    }
+
+    /**
+     * The form's radio choices labelled only by a price, in document order,
+     * and the radios whose label holds an entry control instead (a
+     * visitor-entered custom amount). A label is the choice's associated
+     * label or, when it names no control, the label right after the radio.
+     *
+     * @return array{choices: list<array{label: string, legend: string}>, custom: list<DOMElement>}
+     */
+    public static function pricedChoices(DOMElement $form): array
+    {
+        $priced = array( 'choices' => array(), 'custom' => array() );
+        foreach ( $form->getElementsByTagName('input') as $radio ) {
+            if ( 'radio' !== FormControlClassifier::controlType($radio) || SourceDom::hasNonAuthoredAncestor($radio) ) continue;
+            $label = SourceDom::associatedLabels($radio)[0] ?? null;
+            $next = $radio->nextSibling;
+            while ( null === $label && null !== $next && ! $next instanceof DOMElement && '' === trim($next->textContent) ) $next = $next->nextSibling;
+            if ( null === $label && $next instanceof DOMElement && 'label' === strtolower($next->tagName) && '' === SourceDom::attr($next, 'for') ) $label = $next;
+            if ( ! $label instanceof DOMElement ) continue;
+            if ( array() !== array_filter(FormControlClassifier::controlElements($label), static fn (DOMElement $control): bool => ! $control->isSameNode($radio)) ) {
+                $priced['custom'][] = $radio;
+                continue;
+            }
+            $text = trim(preg_replace('/\s+/u', ' ', $label->textContent) ?? '');
+            if ( 1 !== preg_match('/^(?:\p{Sc}\s?\d[\d,]*(?:\.\d{1,2})?|\d[\d.,]*\s?\p{Sc})$/u', $text) ) continue;
+            $legend = '';
+            for ( $group = $radio->parentNode; $group instanceof DOMElement && $group !== $form; $group = $group->parentNode ) {
+                if ( 'fieldset' !== strtolower($group->tagName) ) continue;
+                foreach ( $group->childNodes as $child ) {
+                    if ( $child instanceof DOMElement && 'legend' === strtolower($child->tagName) ) $legend = trim($child->textContent);
+                }
+                break;
+            }
+            $priced['choices'][] = array( 'label' => $text, 'legend' => $legend );
+        }
+
+        return $priced;
+    }
+
+    /**
      * Classifies source semantics only; classes and vendor attributes are not intent.
      *
      * @param (Closure(DOMElement): bool)|null $soleActionControl Shares the

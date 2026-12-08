@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LayoutShellBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use DOMElement;
 
 /**
@@ -23,6 +26,53 @@ final class LayoutShellLowering
         private readonly StyleResolver $styleResolver,
         private readonly RuntimeIslandAnalyzer $runtimeIslands
     ) {
+    }
+
+    /**
+     * One wrapper kept for the script-observed state it holds.
+     *
+     * A captured listbox trigger or panel is addressed by the capture's
+     * listbox runtime through its capture key, and the runtime flips only the
+     * panel's `hidden` and the trigger's `aria-expanded`. A core/group whose
+     * control box publishes the source element on the front end keeps that
+     * exact contract, so the surface stays core instead of a layout shell.
+     * Any other script-state wrapper keeps its layout shell.
+     *
+     * @param list<array<string, mixed>> $innerBlocks
+     * @return array<string, mixed>
+     */
+    public function scriptStateBlock(DOMElement $element, array $innerBlocks): array
+    {
+        return $this->capturedListboxSurfaceBlock($element, $innerBlocks)
+            ?? $this->blockForElements(array( $element ), $innerBlocks, $element);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $innerBlocks
+     * @return array<string, mixed>|null
+     */
+    private function capturedListboxSurfaceBlock(DOMElement $element, array $innerBlocks): ?array
+    {
+        $tagName = strtolower($element->tagName);
+        if ( ! in_array($tagName, RenderMetadataVocabulary::GROUP_TAGS, true) || in_array($tagName, array( 'form', 'fieldset' ), true)
+            || ( '' === trim($element->getAttribute(CaptureEvidence::LISTBOX_TRIGGER)) && '' === trim($element->getAttribute(CaptureEvidence::LISTBOX_PANEL)) )
+        ) {
+            return null;
+        }
+        $box = array();
+        foreach ( SourceDom::htmlAttributes($element) as $name => $value ) {
+            $name = strtolower((string) $name);
+            $safe = SourceDom::safeSourceAttribute($element, $name, (string) $value);
+            if ( null !== $safe && 1 === preg_match('/^[a-z_:][a-z0-9_.:-]*$/', $name) ) {
+                $box[$name] = $safe;
+            }
+        }
+
+        return $this->blocks->createBlock('core/group', array_filter(array(
+            'tagName' => 'div' === $tagName ? '' : $tagName,
+            'className' => SourceDom::attr($element, 'class'),
+            'metadata' => array( 'blocksEngineControlBox' => $box ),
+        ), static fn (mixed $value): bool => '' !== $value), $innerBlocks, $element);
     }
 
     /**
@@ -46,8 +96,15 @@ final class LayoutShellLowering
         // layout-shell's save function reads wrappers only, not className.
         // Source block creation can add projected selector carriers, so retain
         // those on the outer wrapper in both the save attributes and HTML.
+        // The render filter restores the block's runtime attributes on its
+        // root, so the outer wrapper does not save a second copy of one.
         if (isset($elements[0])) {
-            $wrappers[0] = $this->layoutShellWrapper($elements[0], $fieldBox, (string) ($block['attrs']['className'] ?? ''));
+            $runtime = $block['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] ?? array();
+            $restored = $elements[0]->hasAttribute(CaptureEvidence::DEVICE_INLINE) && is_array($runtime)
+                && $elements[0]->getAttribute(CaptureEvidence::DEVICE_INLINE) === ($runtime[CaptureEvidence::DEVICE_INLINE] ?? null)
+                ? array(CaptureEvidence::DEVICE_INLINE)
+                : array();
+            $wrappers[0] = $this->layoutShellWrapper($elements[0], $fieldBox, (string) ($block['attrs']['className'] ?? ''), $restored);
             $block['attrs']['wrappers'][0]['attributes'] = $wrappers[0]['attributes'];
         }
         $opening = implode('', array_column($wrappers, 'opening'));
@@ -67,11 +124,14 @@ final class LayoutShellLowering
      *
      * @return array{tagName: string, attributes: array<string, mixed>, opening: string, closing: string}
      */
-    private function layoutShellWrapper(DOMElement $element, bool $fieldBox = false, string $className = ''): array
+    /**
+     * @param list<string> $omit Attributes the block restores on render.
+     */
+    private function layoutShellWrapper(DOMElement $element, bool $fieldBox = false, string $className = '', array $omit = array()): array
     {
         // The tag restatement is WrapperDecision's (#7471).
         $tagName = WrapperDecision::layoutShellWrapper($element, $fieldBox)['tagName'];
-        $attributes = SourceDom::htmlAttributes($element);
+        $attributes = array_diff_key(SourceDom::htmlAttributes($element), array_flip($omit));
         if ($fieldBox && 'label' === strtolower($element->tagName)) {
             unset($attributes['for']);
         }

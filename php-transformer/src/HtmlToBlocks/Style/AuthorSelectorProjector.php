@@ -119,7 +119,9 @@ final class AuthorSelectorProjector
      * The same arm reaches a figure built from the image's container, whose
      * image renders as a separate leaf. That figure is the container's box,
      * not the image's: the type-only arm leaves it out and the rule stays on
-     * its leaf.
+     * its leaf. It is named by its leaf marker and by the container's authored
+     * classes, which a shared template part lowered from another page keeps
+     * where the page's own marker is gone.
      * A positioned `svg` materialized as a standalone core/image is the same
      * case: left static, its figure falls into flow and the image renders at
      * the viewBox's intrinsic ratio instead of the author's stretched box.
@@ -134,8 +136,8 @@ final class AuthorSelectorProjector
             && in_array(CssValueInspector::comparable((string) ($this->styleResolver->structuralPresentationDeclarations($element)['position'] ?? '')), array( 'absolute', 'fixed' ), true);
     }
 
-    /** @param list<string> $leafFigureMarkers */
-    private function projectImageFigureSubjectSelector(string $selector, array $parsed, DOMElement $element, AuthorStylesheetProjectionContext $context, bool $namesOnlyPositionedImages, array $leafFigureMarkers): ?string
+    /** @param list<string> $leafFigureClasses */
+    private function projectImageFigureSubjectSelector(string $selector, array $parsed, DOMElement $element, AuthorStylesheetProjectionContext $context, bool $namesOnlyPositionedImages, array $leafFigureClasses): ?string
     {
         $tagName = strtolower($element->tagName);
         if ( 'img' !== $tagName && 'svg' !== $tagName ) {
@@ -154,7 +156,12 @@ final class AuthorSelectorProjector
         // an img nested in :where() must remain a leaf selector.
         $positionedTypeSubject = $namesOnlyPositionedImages
             && 1 === preg_match('/^' . preg_quote($tagName, '/') . '\b/i', substr($selector, (int) ($parsed['rightmost_compound_span']['start'] ?? 0)));
-        if ( $tagName !== strtolower((string) ($subject['type'] ?? ''))
+        $linkSpan = $this->imageParentLinkSpan($selector, $parsed, $element, $context);
+        // A typeless subject (`.brand .logo`) already reaches the figure that
+        // kept the image's classes, unless it reached the image through the
+        // link the figure now wraps.
+        $typelessThroughLink = null !== $linkSpan && null === ($subject['type'] ?? null) && ! ($subject['universal'] ?? false);
+        if ( ( $tagName !== strtolower((string) ($subject['type'] ?? '')) && ! $typelessThroughLink )
             || ( array() === ($subject['classes'] ?? array()) && array() === ($subject['ids'] ?? array())
                 && ! $positionedTypeSubject )
             || array() !== ($subject['attributes'] ?? array())
@@ -165,7 +172,9 @@ final class AuthorSelectorProjector
         $figure = $context->selectorProjections->imageFigure($path);
         // An image whose link carried an id already follows its own semantic
         // marker onto the figure; that route also drops the link ancestry.
-        if ( null === $figure || '' !== $context->selectorProjections->imageWrapperMarker($path) ) {
+        if ( null === $figure || '' !== $context->selectorProjections->imageWrapperMarker($path)
+            || ( $typelessThroughLink && ! $figure['linked'] )
+        ) {
             return null;
         }
         foreach ( $subject['classes'] as $class ) {
@@ -180,45 +189,33 @@ final class AuthorSelectorProjector
         }
         $projected = $this->projectImageSelector($selector, $parsed, $context, true);
 
-        // The link that wrapped the image now sits inside the figure. A bare
-        // `a` compound right above the subject named that link; it becomes a
-        // `:has(> a)` condition on the figure so the rule stays bound to
-        // linked images only.
-        $link = count($compounds) >= 2 ? $compounds[count($compounds) - 2] : null;
+        // The link that wrapped the image now sits inside the figure. The
+        // compound right above the subject that named that link becomes a
+        // `:has(> link)` condition on the figure, so the rule keeps its
+        // source weight and stays bound to images inside that link.
         $rightmost = $parsed['rightmost_compound_span'] ?? null;
-        if ( $figure['linked']
-            && is_array($link)
-            && is_array($rightmost)
-            && 'a' === strtolower((string) ($link['type'] ?? ''))
-            && array() === $link['classes'] && array() === $link['ids'] && array() === $link['attributes']
-            && array() === ($link['not'] ?? array()) && array() === ($link['any'] ?? array()) && array() === ($link['has'] ?? array())
-        ) {
-            foreach ( $parsed['type_spans'] as $typeSpan ) {
-                if ( (int) $typeSpan['compound'] !== count($compounds) - 2 ) {
-                    continue;
-                }
-                // Spans index the untrimmed selector text, so keep its
-                // surrounding whitespace where it was.
-                $suffix = null === $parsed['pseudo_state_suffix_span'] ? '' : rtrim(substr($selector, $parsed['pseudo_state_suffix_span']['start']));
-                $end = strlen(rtrim($projected));
-                $trailing = substr($projected, $end);
-                $head = substr($projected, 0, (int) $typeSpan['start']);
-                $core = substr($projected, (int) $rightmost['start'], $end - (int) $rightmost['start']);
-                if ( '' !== $suffix && str_ends_with($core, $suffix) ) {
-                    $core = substr($core, 0, -strlen($suffix));
-                } else {
-                    $suffix = '';
-                }
-                $projected = $head . $core . ':has(> a)' . $suffix . $trailing;
-                break;
+        if ( $figure['linked'] && null !== $linkSpan && is_array($rightmost) ) {
+            // Spans index the untrimmed selector text, so keep its
+            // surrounding whitespace where it was.
+            $suffix = null === $parsed['pseudo_state_suffix_span'] ? '' : rtrim(substr($selector, $parsed['pseudo_state_suffix_span']['start']));
+            $end = strlen(rtrim($projected));
+            $trailing = substr($projected, $end);
+            $head = substr($projected, 0, $linkSpan['start']);
+            $core = substr($projected, (int) $rightmost['start'], $end - (int) $rightmost['start']);
+            if ( '' !== $suffix && str_ends_with($core, $suffix) ) {
+                $core = substr($core, 0, -strlen($suffix));
+            } else {
+                $suffix = '';
             }
+            $link = substr($selector, $linkSpan['start'], $linkSpan['end'] - $linkSpan['start']);
+            $projected = $head . $core . ':has(> ' . $link . ')' . $suffix . $trailing;
         }
 
-        if ( $positionedTypeSubject && array() === $subject['classes'] && array() === $subject['ids'] && array() !== $leafFigureMarkers ) {
+        if ( $positionedTypeSubject && array() === $subject['classes'] && array() === $subject['ids'] && array() !== $leafFigureClasses ) {
             if ( 1 === preg_match('/::|:(?:before|after|first-line|first-letter)\b/i', $projected) ) {
                 return null;
             }
-            $projected .= ':not(:where(.' . implode(',.', $leafFigureMarkers) . '))';
+            $projected .= ':not(:where(' . implode(',', array_map(static fn (string $class): string => '.' . CssIdent::escape($class), $leafFigureClasses)) . '))';
         }
 
         if ( ! (new CoreSelectorScoping())->selectorIsScoped($projected) ) {
@@ -227,6 +224,53 @@ final class AuthorSelectorProjector
         }
 
         return $projected;
+    }
+
+    /**
+     * The span of the compound that names a source image's parent link,
+     * when that compound sits right above the image subject (`.brand .logo`,
+     * `a > img`). core/image moves the link inside the image's figure, so
+     * ancestry through that compound no longer reaches the saved image.
+     * A typeless compound must name the link by class.
+     *
+     * @param array<string, mixed> $parsed
+     * @return array{start: int, end: int}|null
+     */
+    private function imageParentLinkSpan(string $selector, array $parsed, DOMElement $image, AuthorStylesheetProjectionContext $context): ?array
+    {
+        $index = count($parsed['compounds']) - 2;
+        $link = $parsed['compounds'][$index] ?? null;
+        $parent = $image->parentNode;
+        if ( ! is_array($link) || ! $parent instanceof DOMElement || 'a' !== strtolower($parent->tagName)
+            || ! in_array($parsed['combinators'][$index] ?? '', array( ' ', '>' ), true)
+            || ! in_array(strtolower((string) ($link['type'] ?? 'a')), array( 'a', '' ), true)
+            || ( null === ($link['type'] ?? null) && array() === $link['classes'] )
+        ) {
+            return null;
+        }
+        // Classes name the link only where its saved inner link kept them: a
+        // link lowered to a group carries them on that group instead.
+        if ( array() !== $link['classes'] ) {
+            $figure = $context->selectorProjections->imageFigure($image->getNodePath() ?? '');
+            if ( null === $figure || ! $figure['linked'] || array() !== array_diff($link['classes'], $figure['linkClasses']) ) {
+                return null;
+            }
+        }
+        $span = CssSelectorTokenizer::tokenize($selector)['compound_spans'][$index] ?? null;
+        if ( ! is_array($span) ) {
+            return null;
+        }
+        // The compound (with its own ancestry) must name this link, not an
+        // outer element the descendant combinator also reaches.
+        $prefix = array(
+            'supported' => true,
+            'compounds' => array_slice($parsed['compounds'], 0, $index + 1),
+            'combinators' => array_slice($parsed['combinators'], 0, $index),
+        );
+        if ( ! CssSelectorMatcher::matches($parent, $prefix)['matches'] ) {
+            return null;
+        }
+        return array( 'start' => (int) $span['start'], 'end' => (int) $span['end'] );
     }
 
     /** Keep ancestor states intact when only the image link's identity moved. */
@@ -1005,16 +1049,22 @@ final class AuthorSelectorProjector
         $figureSubjects = array();
         $otherMatches = array();
         $namesOnlyPositionedImages = array() === array_filter($matches, fn (DOMElement $element): bool => ! $this->isPositionedImage($element));
-        $leafFigureMarkers = array();
+        $leafFigureClasses = array();
         foreach ( $matches as $element ) {
-            $leafMarker = $context->selectorProjections->imageFigure($element->getNodePath() ?? '')['leafMarker'] ?? '';
-            if ( '' !== $leafMarker ) {
-                $leafFigureMarkers[] = $leafMarker;
+            $figure = $context->selectorProjections->imageFigure($element->getNodePath() ?? '');
+            if ( '' === ($figure['leafMarker'] ?? '') ) {
+                continue;
             }
+            $leafFigureClasses[] = $figure['leafMarker'];
+            $authored = array();
+            for ( $ancestor = $element->parentNode; $ancestor instanceof DOMElement && 'body' !== strtolower($ancestor->tagName); $ancestor = $ancestor->parentNode ) {
+                $authored = array_merge($authored, SourceDom::tokens(SourceDom::attr($ancestor, 'class')));
+            }
+            array_push($leafFigureClasses, ...array_intersect($figure['classes'], $authored));
         }
-        $leafFigureMarkers = array_values(array_unique($leafFigureMarkers));
+        $leafFigureClasses = array_values(array_unique($leafFigureClasses));
         foreach ( $matches as $element ) {
-            $figureSubject = $this->projectImageFigureSubjectSelector($selector, $parsed, $element, $context, $namesOnlyPositionedImages, $leafFigureMarkers);
+            $figureSubject = $this->projectImageFigureSubjectSelector($selector, $parsed, $element, $context, $namesOnlyPositionedImages, $leafFigureClasses);
             if ( null === $figureSubject ) {
                 $otherMatches[] = $element;
             } else {
@@ -1710,7 +1760,11 @@ final class AuthorSelectorProjector
                 || null !== $context->selectorProjections->imageFigure($path)) $plainSubjects = false;
         }
         $subject = CssSelectorCompoundInspector::rightmost($parsed['compounds']);
-        $resetSubject = array() === array_merge($subject['classes'] ?? array(), $subject['ids'] ?? array(), $subject['attributes'] ?? array());
+        // A data predicate nested in the subject's :is()/:where()/:not() is
+        // still a source attribute that lowering drops, so the live selector
+        // would stop matching; bind that subject to its marker like any other.
+        $resetSubject = array() === array_merge($subject['classes'] ?? array(), $subject['ids'] ?? array(), $subject['attributes'] ?? array())
+            && ! CssSelectorCompoundInspector::containsDataAttribute($subject);
         foreach ($parsed['compounds'] as $compound) {
             if (array() !== ($compound['ids'] ?? array())) $resetSubject = false;
         }
@@ -1773,7 +1827,14 @@ final class AuthorSelectorProjector
                 $projected[] = $scope . ':where(.' . $parentMarker . ')>:where(#' . $id . ')' . $this->selectorSpecificityShims($parsed, $context);
                 continue;
             }
-            if ( preg_match('/^[a-z_][a-z0-9_-]*$/i', $id) ) {
+            $hasId = 1 === preg_match('/^[a-z_][a-z0-9_-]*$/i', $id);
+            $controlMarker = $hasId ? $context->selectorProjections->controlMarker($element->getNodePath() ?? '') : '';
+            if ( '' !== $controlMarker ) {
+                // core/button keeps the source id as its anchor on the inner
+                // .wp-block-button only. The control marker is carried by both
+                // generated wrappers, so every arm below can reach its box.
+                $target = '.' . $controlMarker;
+            } elseif ( $hasId ) {
                 $target = '#' . $id;
             } else {
                 $marker = $context->selectorProjections->attributeMarker($element->getNodePath() ?? '', $selector);
@@ -1954,6 +2015,18 @@ final class AuthorSelectorProjector
                 $replacements[$typeSpan['start']] = array(
                     'end' => $typeSpan['end'],
                     'value' => substr($selector, $typeSpan['start'], $typeSpan['end'] - $typeSpan['start']) . $this->sourceImageTypeGuard($context),
+                );
+            } elseif ( 1 === preg_match('/^h[1-6]$/i', (string) $typeSpan['name'])
+                && str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS)
+            ) {
+                // Core saves a heading element for a lowered control that was
+                // not one (a summary turned accordion heading). The author's
+                // rules for that tag never matched the control and must not
+                // start now; real source headings keep them, at the same weight.
+                $replacements[$typeSpan['start']] = array(
+                    'end' => $typeSpan['end'],
+                    'value' => substr($selector, $typeSpan['start'], $typeSpan['end'] - $typeSpan['start'])
+                        . ':not(:where(.' . SourceBlockAttributeProjector::SYNTHETIC_HEADING_CLASS . '))',
                 );
             } elseif ( 'span' === strtolower((string) $typeSpan['name']) ) {
                 // Core's label span has no source identity. Even a dormant
@@ -2544,15 +2617,11 @@ final class AuthorSelectorProjector
         // Replacing the source type with a figure must not discard its source
         // provenance guard. A generated SVG image is not a source img subject.
         $imageGuard = 'img' === $rightmostType ? $this->sourceImageTypeGuard($context, $wrapperOnly) : '';
-        $tokens = CssSelectorTokenizer::tokenize($selector);
-        $parentIndex = count($parsed['compounds']) - 2;
         $linkSpan = null;
-        if ( ! $wrapperOnly && 'a' === strtolower((string) ($parsed['compounds'][$parentIndex]['type'] ?? ''))
-            && in_array($parsed['combinators'][$parentIndex] ?? '', array( ' ', '>' ), true)
-        ) {
+        if ( ! $wrapperOnly ) {
             foreach ( $this->matchingSourceElements($selector, $parsed, $context) as $image ) {
-                if ( $image->parentNode instanceof DOMElement && 'a' === strtolower($image->parentNode->tagName) ) {
-                    $linkSpan = $tokens['compound_spans'][$parentIndex] ?? null;
+                $linkSpan = $this->imageParentLinkSpan($selector, $parsed, $image, $context);
+                if ( null !== $linkSpan ) {
                     break;
                 }
             }

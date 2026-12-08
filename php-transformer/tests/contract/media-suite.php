@@ -322,7 +322,7 @@ $viewportBoundSvg = ( new HtmlTransformer() )->transform(
 $viewportBoundSvgMarkup = (string) ($viewportBoundSvg['serialized_blocks'] ?? '');
 $viewportBoundSvgCss = implode("\n", array_map(static fn (array $asset): string => 'css' === ($asset['kind'] ?? '') ? (string) ($asset['content'] ?? '') : '', $viewportBoundSvg['assets'] ?? array()));
 $assert(! str_contains($viewportBoundSvgMarkup, 'style="width:200px;height:200px"') && ! str_contains($viewportBoundSvgMarkup, '"width":"200px"'), 'CSS-owned viewport-bound SVGs do not serialize their intrinsic canvas dimensions over authored layout');
-$assert(str_contains($viewportBoundSvgCss, '>img{display:inline;vertical-align:baseline;width:var(--svg-calculated-width,100%);height:var(--svg-calculated-height,100%)}'), 'CSS-owned viewport-bound SVGs retain their responsive media-box rule on the native image');
+$assert(str_contains($viewportBoundSvgCss, '>img{display:block;width:var(--svg-calculated-width,100%);height:var(--svg-calculated-height,100%)}'), 'CSS-owned viewport-bound SVGs retain their responsive media-box rule on the native image');
 $assert(str_contains((string) ($viewportBoundSvg['assets'][0]['content'] ?? ''), 'preserveAspectRatio="none"') && str_contains((string) ($viewportBoundSvg['assets'][0]['content'] ?? ''), 'viewBox="29.524 20 140.952 159.999"'), 'viewport-bound SVG assets retain their source viewport behavior and viewBox');
 
 $retainedViewportArtifact = ( new ArtifactCompiler() )->compile(array(
@@ -438,11 +438,11 @@ $assert(str_contains($unlinkedWrappedImageMarkup, '<!-- wp:image') && str_contai
 
 $imageCarrierButton = ( new HtmlTransformer() )->transform('<main><button class="gallery-trigger" type="button"><div class="gallery-frame"><media-image class="source-image"><img src="product.jpg" alt="Product"></media-image></div><svg aria-hidden="true"><path d="M0 0h1v1z"/></svg></button></main>')->toArray();
 $imageCarrierButtonMarkup = (string) ($imageCarrierButton['serialized_blocks'] ?? '');
-$assert(str_contains($imageCarrierButtonMarkup, '<!-- wp:custom/responsive-media') && str_contains($imageCarrierButtonMarkup, 'product.jpg'), 'an unlabeled image carrier control retains its inline custom image host');
+$assert(str_contains($imageCarrierButtonMarkup, '<!-- wp:image') && str_contains($imageCarrierButtonMarkup, 'src="product.jpg"') && str_contains($imageCarrierButtonMarkup, 'wp-block-group source-image') && ! str_contains($imageCarrierButtonMarkup, '/responsive-media'), 'an unlabeled image carrier control keeps its custom image host box around native media');
 $assert(! str_contains($imageCarrierButtonMarkup, '<!-- wp:button'), 'an unlabeled image carrier control does not route media through core/button RichText');
 $multiImageCarrierButton = ( new HtmlTransformer() )->transform('<main><button class="gallery-trigger" type="button"><media-image><img src="one.jpg" alt="Product"></media-image><media-image><img src="two.jpg" alt="Product"></media-image></button></main>')->toArray();
 $multiImageCarrierButtonMarkup = (string) ($multiImageCarrierButton['serialized_blocks'] ?? '');
-$assert(2 === substr_count($multiImageCarrierButtonMarkup, '<!-- wp:custom/responsive-media') && str_contains($multiImageCarrierButtonMarkup, 'one.jpg') && str_contains($multiImageCarrierButtonMarkup, 'two.jpg'), 'an unlabeled multi-image gallery control retains every custom image host');
+$assert(2 === substr_count($multiImageCarrierButtonMarkup, '<!-- wp:image') && str_contains($multiImageCarrierButtonMarkup, 'src="one.jpg"') && str_contains($multiImageCarrierButtonMarkup, 'src="two.jpg"') && ! str_contains($multiImageCarrierButtonMarkup, '/responsive-media'), 'an unlabeled multi-image gallery control exposes every hosted image as native media');
 $assert(! str_contains($multiImageCarrierButtonMarkup, '<!-- wp:button'), 'an unlabeled multi-image gallery control does not flatten image alternatives into button RichText');
 
 $paragraphSvgResult = ( new HtmlTransformer() )->transform(

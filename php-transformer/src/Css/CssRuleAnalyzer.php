@@ -81,9 +81,11 @@ final class CssRuleAnalyzer
      * Entries do not bound bytes: a projected stylesheet's selectors can be
      * long marker lists whose parsed form is many times their text, and one
      * stream per route copy of a shared sheet then retained hundreds of
-     * megabytes. The streams' serialized size bounds the cache too.
+     * megabytes. The streams' serialized size bounds the cache too. Their
+     * nested entries take about twice that size in heap: a 32 MiB budget
+     * held about 66 MB of a device-selected capture's 512 MB import (#8039).
      */
-    private const STREAM_CACHE_BYTE_BUDGET = 33554432;
+    private const STREAM_CACHE_BYTE_BUDGET = 8388608;
     private static int $streamEntries = 0;
     private static int $streamBytes = 0;
     /** @var array<string, int> */

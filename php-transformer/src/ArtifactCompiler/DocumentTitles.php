@@ -3,6 +3,11 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceCascade;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceStyleResolutionState;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
@@ -18,6 +23,9 @@ use DOMXPath;
 final class DocumentTitles
 {
     private const DOCUMENT_TITLE_SEPARATOR = '/\s+[|\x{2013}\x{2014}\x{00B7}\x{2022}:-]\s+/u';
+
+    /** Display values that put an inline element on a line of its own. */
+    private const BLOCK_LINE_DISPLAY = '/^(?:block|flex|grid|list-item|table)\b/i';
 
     /**
      * The site-name run a multi-page site repeats in every document title
@@ -238,8 +246,10 @@ final class DocumentTitles
      * @param string       $entryDocumentTitle The front page's original head title.
      * @param array<string, int> $titleCounts Route counts for each document title.
      * @param array<int, array<string, mixed>> $files Site files for inbound labels.
+     * @param list<array<string, mixed>> $stylesheets The document's authored stylesheet assets, read for
+     *                                                heading lines they display as blocks.
      */
-    public function titleFromHtml(string $html, string $path, string $entryPath = '', string $entryTitle = '', array $siteNameSegments = array(), string $siteNameEdge = '', string $navigationLabel = '', string $entryDocumentTitle = '', array $titleCounts = array(), array $files = array(), ?string $declaredTitle = null): string
+    public function titleFromHtml(string $html, string $path, string $entryPath = '', string $entryTitle = '', array $siteNameSegments = array(), string $siteNameEdge = '', string $navigationLabel = '', string $entryDocumentTitle = '', array $titleCounts = array(), array $files = array(), ?string $declaredTitle = null, array $stylesheets = array()): string
     {
         if (null !== $declaredTitle) return $declaredTitle;
 
@@ -275,7 +285,7 @@ final class DocumentTitles
         $titleKey = null !== $titleDeclaration ? trim(html_entity_decode(strip_tags($titleDeclaration['content']), ENT_QUOTES | ENT_HTML5, 'UTF-8')) : '';
         // Content shown only on demand (a closed dialog, a hidden panel) never
         // names the page a visitor lands on.
-        $visibleHtml = self::withoutTitleHeadingChrome(self::withoutHiddenSubtrees($html));
+        $visibleHtml = self::withStylesheetHeadingLineBreaks(self::withoutTitleHeadingChrome(self::withoutHiddenSubtrees($html)), $stylesheets);
         if ( $path !== $entryPath && ($titleCounts[$titleKey] ?? 0) > 1 ) {
             // A title served verbatim by multiple routes cannot identify one.
             // The entry page owns its title; the routes that copy it do not.
@@ -440,6 +450,49 @@ final class DocumentTitles
         }
 
         return ArtifactPath::title($path);
+    }
+
+    /**
+     * Heading lines an author stylesheet stacks by displaying inline elements
+     * as blocks (`.hero>span{display:block}`) carry no whitespace in the
+     * markup. Put a space at each edge of those elements so the flattened
+     * heading keeps the word break the visitor sees. The display is the
+     * element's cascaded value at the desktop reference viewport, so a later
+     * or more specific inline rule keeps an intentional split joined.
+     *
+     * @param list<array<string, mixed>> $stylesheets
+     */
+    private static function withStylesheetHeadingLineBreaks(string $html, array $stylesheets): string
+    {
+        if ( array() === $stylesheets || ! preg_match('/<h[1-6]\b/i', $html) ) {
+            return $html;
+        }
+        $rules = AuthorStyleRules::declaring($stylesheets, array('display'));
+        $stacks = array_filter($rules, static fn (array $rule): bool => 1 === preg_match(self::BLOCK_LINE_DISPLAY, trim($rule['declarations']['display'])));
+        if ( array() === $stacks ) {
+            return $html;
+        }
+        // Only rules whose subject an element could match are matched against it.
+        $index = CssSubjectIndex::buildForSelectorLists($rules, static fn (array $rule): array => array_map(CssSelectorMatcher::parse(...), $rule['selectors']));
+        $dom = HtmlSerialization::parseDocument($html);
+        $inline = 'self::span or self::a or self::em or self::strong or self::b or self::i or self::small or self::mark or self::label';
+        $elements = (new DOMXPath($dom))->query('//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6]//*[' . $inline . ']');
+        $cascade = new SourceCascade(new SourceStyleResolutionState());
+        $padded = false;
+        foreach ( $elements ?: array() as $element ) {
+            if ( ! $element instanceof DOMElement || null === $element->parentNode ) {
+                continue;
+            }
+            $candidates = array_column(CssSubjectIndex::entries($element, $index), 'rule');
+            $display = AuthorStyleRules::resolve($cascade, $element, array('display'), $candidates, StyleResolver::DESKTOP_REFERENCE_WIDTH)['display'] ?? '';
+            if ( 1 === preg_match(self::BLOCK_LINE_DISPLAY, trim($display)) ) {
+                $element->parentNode->insertBefore($dom->createTextNode(' '), $element);
+                $element->parentNode->insertBefore($dom->createTextNode(' '), $element->nextSibling);
+                $padded = true;
+            }
+        }
+        $root = $dom->documentElement;
+        return $padded && $root instanceof DOMElement ? ($dom->saveHTML($root) ?: $html) : $html;
     }
 
     /** Remove heading candidates in comments/complementary/page-footer regions, forms, or after the entry body. */

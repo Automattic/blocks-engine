@@ -707,11 +707,11 @@ final class HiddenStateResolver
         return $hasFocusRule && ! self::visuallyHidden($focused);
     }
 
-    /** Whether the source paints nothing for this element at rest: not displayed, transparent, off-screen, or clipped away. */
+    /** Whether the source paints nothing for this element at rest: not displayed, transparent, off-screen, translated out of its own box, or clipped away. */
     public function isVisuallyHiddenAtRest(DOMElement $element): bool
     {
         return self::visuallyHidden(array_map(static fn (array $values): string => (string) end($values), ($this->conditionalStyle)()->authorDeclaredValuesAtAnyViewport(
-            $element, array('position', 'left', 'right', 'top', 'bottom', 'display', 'visibility', 'opacity', 'clip', 'clip-path')
+            $element, array('position', 'left', 'right', 'top', 'bottom', 'display', 'visibility', 'opacity', 'clip', 'clip-path', 'transform')
         )));
     }
 
@@ -724,6 +724,7 @@ final class HiddenStateResolver
             foreach ( array('left', 'top', 'right', 'bottom') as $edge ) {
                 if ( 1 === preg_match('/^(-[0-9.]+)px$/', $value($edge), $match) && (float) $match[1] <= -40 ) return true;
             }
+            if ( self::isOutOfViewTransform($value('transform')) ) return true;
         }
         return 1 === preg_match('/^rect\\(\\s*0(?:px)?[ ,]+0(?:px)?[ ,]+0(?:px)?[ ,]+0(?:px)?\\s*\\)$/', $value('clip'))
             || in_array($value('clip-path'), array('inset(50%)', 'inset(100%)'), true);

@@ -63,6 +63,18 @@ final class EngineMarker
         );
     }
 
+    /**
+     * A selector with its zero-specificity device-document gates removed:
+     * `:where([data-blocks-engine-capture-device-document="desktop"]) .a`
+     * and its compact `data-be-d` form both become `.a`. The output document
+     * still carries that gate, so it is no author scope.
+     */
+    public static function withoutDeviceDocumentGate(string $selector): string
+    {
+        $predicate = '\[\s*(?:' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . '|' . preg_quote(self::DEVICE_SCOPE_ATTRIBUTE, '/') . ')\s*=\s*(?:"[^"\r\n]*"|\'[^\'\r\n]*\')\s*\]';
+        return trim((string) preg_replace('/:where\(\s*' . $predicate . '(?:\s*,\s*' . $predicate . ')*\s*\)\s*/i', '', $selector));
+    }
+
     /** Class for a device-only marker controlled by document selection rather than core viewports. */
     public const DEVICE_ONLY_CLASS_PREFIX = 'blocks-engine-device-only-';
     /** Class for a device-hide marker controlled by document selection rather than core viewports. */
@@ -99,6 +111,19 @@ final class EngineMarker
             if (self::isDeviceClassProfile($hidden, $selectedDocument)) $classes[] = self::DEVICE_HIDE_CLASS_PREFIX . $hidden;
         }
         return $classes;
+    }
+
+    /**
+     * Whether every device profile the element is tagged for can travel on a
+     * native block: as core block visibility or as a device class.
+     */
+    public static function deviceVisibilityIsClassCarried(DOMElement $element): bool
+    {
+        $only = trim($element->getAttribute(CaptureEvidence::DEVICE_ONLY));
+        foreach (array_merge('' === $only ? array() : array($only), self::deviceHideProfiles($element)) as $profile) {
+            if (!self::isDeviceClassProfile($profile, true)) return false;
+        }
+        return true;
     }
 
     /** @return list<string> */

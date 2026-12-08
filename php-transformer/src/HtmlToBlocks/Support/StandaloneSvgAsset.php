@@ -4,12 +4,63 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMDocument;
 use DOMElement;
 
 /** Context-free handoff of self-contained SVG artwork to native media consumers. */
 final class StandaloneSvgAsset
 {
+    /**
+     * Root SVG markup without the presentation that placed the inline SVG's
+     * box in its host page.
+     *
+     * Rendered as an image (a file or a data URI), the root `<svg>` is the
+     * image document's own root: its `position` and offsets move the drawing
+     * inside its own viewport, its margins inset it, and its opacity,
+     * transform and animation apply a second time on top of the image box
+     * that now carries them in the page. Only presentation that paints inside
+     * the viewport (fill, stroke, color, fonts, custom properties, the
+     * viewport size) stays on the root. Engine classes name rules of the
+     * compiled page, which the image document cannot see.
+     */
+    public static function withoutHostBoxPresentation(string $html): string
+    {
+        if ( 1 !== preg_match('/<svg\b[^>]*>/i', $html, $root, PREG_OFFSET_CAPTURE) ) {
+            return $html;
+        }
+        $tag = $root[0][0];
+        $stripped = preg_replace_callback('/\s(style|class)\s*=\s*("([^"]*)"|\'([^\']*)\')/i', static function (array $match): string {
+            $value = html_entity_decode((string) ( $match[3] ?? '' ) . (string) ( $match[4] ?? '' ), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            if ( 'style' === strtolower($match[1]) ) {
+                $kept = array();
+                foreach ( CssRuleAnalyzer::declarationList($value) as [ 'name' => $name, 'value' => $declared ] ) {
+                    if ( ! self::isHostBoxProperty($name) ) {
+                        $kept[] = $name . ':' . $declared;
+                    }
+                }
+                $value = implode(';', $kept);
+            } else {
+                $value = implode(' ', array_filter(
+                    SourceDom::tokens($value),
+                    static fn (string $class): bool => 1 !== preg_match('/^(?:blocks-engine-|be-)/', $class)
+                ));
+            }
+
+            return HtmlSerialization::attributes(array( strtolower($match[1]) => trim($value) ));
+        }, $tag) ?? $tag;
+
+        return $stripped === $tag ? $html : substr_replace($html, $stripped, $root[0][1], strlen($tag));
+    }
+
+    /** Whether a root declaration places the SVG's box in its host page rather than painting inside it. */
+    private static function isHostBoxProperty(string $property): bool
+    {
+        return in_array($property, array( 'position', 'top', 'right', 'bottom', 'left', 'z-index', 'opacity', 'transform', 'transform-origin', 'transform-box', 'translate', 'rotate', 'scale' ), true)
+            || 1 === preg_match('/^(?:inset|margin|offset|animation|transition)(?:-|$)/', $property);
+    }
+
     /** @return array{status:string,width?:int,height?:int} */
     public static function inspect(string $bytes): array
     {

@@ -122,6 +122,47 @@ $assert(
     $ctaMarkup
 );
 
+// Sibling share controls of one source shape lower to one core structure,
+// however deep their icon sits: an <img> icon must not drop the button to a
+// plain group, and an inline SVG two wrappers deep must not keep a generated
+// layout-shell (#7952). Both become the native-control core/group the photo
+// button path publishes as a <button>, around their editable icon and label.
+$shareItems = ( new HtmlTransformer() )->transform(
+    '<ul>'
+    . '<li><button class="w-full py-2.5 px-4"><div class="flex flex-col items-center gap-1"><img src="whatsapp.svg" width="34" height="34" alt=""><p>WhatsApp</p></div></button></li>'
+    . '<li><button class="w-full py-2.5 px-4"><div class="flex flex-col items-center gap-1"><div class="rounded-full border-1.5 p-1"><div class="r-icon flex"><svg viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg></div></div><p>Copiar enlace</p></div></button></li>'
+    . '</ul>'
+)->toArray();
+$shareMarkup = (string) ( $shareItems['serialized_blocks'] ?? '' );
+$controlShapes = array();
+$collectControls = static function (array $blocks) use (&$collectControls, &$controlShapes, $blockNames): void {
+    foreach ( $blocks as $block ) {
+        if ( 'core/group' === ( $block['blockName'] ?? '' ) && 'button' === ( $block['attrs']['metadata']['blocksEngineControlTagName'] ?? null ) ) {
+            $controlShapes[] = array(
+                'class' => (string) ( $block['attrs']['metadata']['blocksEngineControlBox']['class'] ?? '' ),
+                'names' => $blockNames($block['innerBlocks'] ?? array()),
+            );
+            continue;
+        }
+        $collectControls($block['innerBlocks'] ?? array());
+    }
+};
+$collectControls($shareItems['blocks'] ?? array());
+$assert(! str_contains($shareMarkup, '/layout-shell'), 'a block-content share button does not keep a generated layout-shell', $shareMarkup);
+$assert(2 === count($controlShapes), 'both share buttons keep their button semantics as a native-control core/group', $shareMarkup);
+$assert(
+    2 === count($controlShapes) && $controlShapes[0] === $controlShapes[1],
+    'sibling share buttons lower to the same core structure and source box',
+    json_encode($controlShapes) . ' ' . $shareMarkup
+);
+$assert(
+    2 === count($controlShapes) && 'w-full py-2.5 px-4' === $controlShapes[0]['class'] && in_array('core/image', $controlShapes[0]['names'], true) && in_array('core/paragraph', $controlShapes[0]['names'], true),
+    'each share button keeps its source classes around an editable icon and label',
+    json_encode($controlShapes)
+);
+$assert(2 === substr_count($shareMarkup, '"tagName":"li"'), 'each share button stays inside its own list item', $shareMarkup);
+$assert('pass' === ( $shareItems['source_reports']['wp_block_validity']['status'] ?? null ), 'the share buttons keep canonical block validity', $shareMarkup);
+
 if ( $failures > 0 ) {
     fwrite(STDERR, "block-content-button-not-richtext tests: {$failures} failed, {$passes} passed\n");
     exit(1);

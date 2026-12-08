@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontFamily;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
+use Automattic\BlocksEngine\PhpTransformer\Support\CarriedAsset;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\UrlSafety;
@@ -323,7 +324,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             $html = preg_replace_callback('/<svg\b[^>]*>/i', static fn (array $match): string => preg_replace('/\s(?:viewBox|width|height)\s*=\s*(["\']).*?\1/i', '', $match[0]) ?? $match[0], $html, 1) ?? $html;
             $html = preg_replace('/<svg\b/i', '<svg viewBox="' . $overflow['viewBox'] . '" width="' . $overflow['width'] . '" height="' . $overflow['height'] . '"', $html, 1) ?? $html;
         }
-        $assetHtml = SvgSanitizer::markup($html, true);
+        $assetHtml = SvgSanitizer::markup(StandaloneSvgAsset::withoutHostBoxPresentation($html), true);
         if ( '' === $assetHtml ) {
             return null;
         }
@@ -380,6 +381,13 @@ final class SvgMaterializer implements SvgElementMaterializer
         $dimensions = $this->cssOwnsMediaBox($element) ? array() : $this->svgImageDimensions($element, $html);
         $presentation = $this->styleResolver->presentationDeclarations($element);
         $sourceDisplay = CssValueInspector::declared($presentation, 'display');
+        // An absolutely positioned SVG is blockified and sits on no line, so
+        // its image must not keep an inline line box: its strut would grow
+        // the figure below the image and move a bottom-anchored image up.
+        if ( ! $richTextImage && in_array($sourceDisplay, array( '', 'inline', 'inline-block' ), true)
+            && in_array(CssValueInspector::declared($presentation, 'position'), array( 'absolute', 'fixed' ), true) ) {
+            $sourceDisplay = 'block';
+        }
         $parent = $element->parentNode;
         $parentPresentation = $parent instanceof DOMElement ? $this->styleResolver->structuralPresentationDeclarations($parent) : array();
         // display:contents is not a percentage containing block. The effective
@@ -529,7 +537,16 @@ final class SvgMaterializer implements SvgElementMaterializer
                 || null !== $this->svgPercentageWidth(trim((string) ($presentation['width'] ?? '')))
             );
             $figureWidthRule = $figureFillsContainer ? '{width:100%}' : '';
+            // A block-display flex or grid item image (`svg{display:block}`)
+            // loses the support rule's resting `max-width:none` the same way
+            // a standalone one does. The SVG's own max-width is read only from
+            // rules matching the source <svg>; the restatement follows the
+            // image rule so it outranks it, and its conditioned values follow.
+            $maxWidthImageRules = $isFlexOrGridItem && ! $richTextImage && ! $fillsContainingBlockWidth
+                ? $this->conditionedMaxWidthImageRules($element, $presentation)
+                : array();
             $geometryClass = $this->session->layoutGeometryState()->allocateCarrier($this->styleResolver->geometryStructuralPath($element) . "\n" . $rule . $figureWidthRule . implode("\n", $conditionedBox) . implode("\n", $conditionedItemDisplay)
+                . (array() === $maxWidthImageRules ? '' : "\nmax-width:" . implode("\n", $maxWidthImageRules))
                 . (array() === $conditionedFills ? '' : "\nfill:" . implode("\n", array_map(static fn (array $conditions): string => implode('{', $conditions), $conditionedFills))));
             // The image rule must outrank the generic author image bridge
             // (`:where(figure):not(<type>).wp-block-image > img{display:block}`),
@@ -541,7 +558,7 @@ final class SvgMaterializer implements SvgElementMaterializer
                 . ($richTextImage
                     ? '.' . $geometryClass . $rule
                     : '.wp-block-image.' . $geometryClass . '>img,.wp-block-image.' . $geometryClass . '>a' . $rule);
-            foreach ( array_merge($conditionedItemDisplay, $conditionedBox) as $conditionedRule ) {
+            foreach ( array_merge($conditionedItemDisplay, $conditionedBox, $maxWidthImageRules) as $conditionedRule ) {
                 $geometryCss .= str_replace('.{carrier}', '.' . $geometryClass, $conditionedRule);
             }
             foreach ( $conditionedFills as $conditions ) {
@@ -558,8 +575,12 @@ final class SvgMaterializer implements SvgElementMaterializer
             // Core/image rejects typography.lineHeight. A standalone SVG still
             // needs its source line box removed when it becomes a figure.
             $rule = '{line-height:0}';
-            $geometryClass = $this->session->layoutGeometryState()->allocateCarrier($this->styleResolver->geometryStructuralPath($element) . "\n" . $rule);
-            $this->session->layoutGeometryState()->registerRule($geometryClass, '.' . $geometryClass . $rule);
+            $imageRules = $isFlexOrGridItem ? $this->conditionedMaxWidthImageRules($element, $presentation) : array();
+            $geometryClass = $this->session->layoutGeometryState()->allocateCarrier($this->styleResolver->geometryStructuralPath($element) . "\n" . $rule . implode("\n", $imageRules));
+            $this->session->layoutGeometryState()->registerRule(
+                $geometryClass,
+                '.' . $geometryClass . $rule . str_replace('.{carrier}', '.' . $geometryClass, implode('', $imageRules))
+            );
         }
         $attrs = array_filter(array_merge(array(
             'url'          => $url,
@@ -1281,6 +1302,51 @@ final class SvgMaterializer implements SvgElementMaterializer
     }
 
     /**
+     * The image of a flex or grid item SVG whose max-width is set only under
+     * a media condition. A source max-width opts its transparent figure out
+     * of the support rule that restates `max-width:none` (that rule could
+     * outrank the projected source rule), so core's `max-width:100%` would
+     * apply where the condition does not: a percentage max-width makes the
+     * image compressible, dropping its min-content contribution to the flex
+     * line or grid track. Restate the SVG's resting `none` on the carrier and
+     * follow it with the conditioned values at the same specificity, so each
+     * still wins under its condition.
+     *
+     * @param array<string, string> $presentation
+     * @return list<string> Rules with a `.{carrier}` placeholder.
+     */
+    private function conditionedMaxWidthImageRules(DOMElement $element, array $presentation): array
+    {
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'image-shape') as $rule ) {
+            if ( 'max-width' !== ($rule['property'] ?? '') ) {
+                continue;
+            }
+            $conditions = array_filter(
+                (array) ($rule['conditions'] ?? array()),
+                static fn ($condition): bool => ! preg_match('/^@layer\b/i', trim((string) $condition))
+            );
+            // A resting source max-width owns the resting value, and a
+            // container query is context the carrier cannot restate.
+            if ( array() === $conditions || array() !== preg_grep('/^@container\b/i', $conditions) ) {
+                return array();
+            }
+        }
+        if ( isset($presentation['max-width']) && '' !== trim((string) $presentation['max-width']) ) {
+            return array();
+        }
+        $selector = '.wp-block-image.{carrier}>img,.wp-block-image.{carrier}>a>img';
+        $conditioned = array_map(
+            static fn (string $rule): string => str_replace('.{carrier}>img{', $selector . '{', $rule),
+            $this->mediaConditionedBoxRules($element, '>img', array( 'max-width' ))
+        );
+        if ( array() === $conditioned ) {
+            return array();
+        }
+
+        return array_merge(array( $selector . '{max-width:none}' ), $conditioned);
+    }
+
+    /**
      * Restate media-scoped author sizing on the materialized image carrier.
      *
      * Source rules that size an inline SVG from a wrapper (`.icon svg{width:24px}`)
@@ -1292,14 +1358,13 @@ final class SvgMaterializer implements SvgElementMaterializer
      *
      * Returns rule strings with a `.{carrier}` placeholder for the class.
      *
+     * @param list<string> $properties
      * @return list<string>
      */
-    private function mediaConditionedBoxRules(DOMElement $element, string $selectorSuffix): array
+    private function mediaConditionedBoxRules(DOMElement $element, string $selectorSuffix, array $properties = array( 'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height', 'aspect-ratio' )): array
     {
         // Both resting sizes and unsized-axis defaults belong to this
         // carrier. Project their conditioned replacements at the same tier.
-        $properties = array( 'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height', 'aspect-ratio' );
-
         $rules = array();
         $current = null;
         foreach ( $this->styleResolver->conditionalStyle()->mediaConditionedBoxDeclarations($element, $properties) as $entry ) {
@@ -1853,9 +1918,16 @@ final class SvgMaterializer implements SvgElementMaterializer
         }
         // Only anchor destinations are exempt; external use/image references
         // must continue to fail the ordinary image compatibility checks.
+        // A raster embedded as base64 data is part of the image document.
         $referenceMarkup = $inPageDocument ? (preg_replace('/<a\b[^>]*>/i', '', $html) ?? $html) : $html;
-        if ( preg_match('/\s(?:href|xlink:href)\s*=\s*(["\'])(?!#)[^"\']+\1/i', $referenceMarkup) ) {
-            return false;
+        preg_match_all('/<([a-z][\w:-]*)\b([^>]*)>/i', $referenceMarkup, $tags, PREG_SET_ORDER);
+        foreach ( $tags as $tag ) {
+            preg_match_all('/\s(?:href|xlink:href)\s*=\s*(["\'])((?!#)[^"\']+)\1/i', $tag[2], $references);
+            foreach ( $references[2] as $reference ) {
+                if ( ! CarriedAsset::embeddedSvgRaster(html_entity_decode($reference, ENT_QUOTES | ENT_HTML5), $tag[1]) ) {
+                    return false;
+                }
+            }
         }
         if ( ! $inPageDocument && $this->usesAuthorFontFace($html) ) {
             return false;

@@ -71,9 +71,11 @@ final class CustomImageHostLowering implements ElementConverter
         // Retain inline hosts and metadata-backed captured media boxes.
         // Ordinary block hosts keep the conservative clipping/crop policy;
         // interactive hosts must keep their original inline control topology.
+        // An enclosing button is not such a host: a button whose children
+        // reach block conversion carries them as native blocks, as it does a
+        // bare image.
         if (!$this->runtimeIslands->isSafeTransparentCustomElement($host)
             || ($this->hasBlockFigureDisplay($host) && !$host->hasAttribute('data-image-info'))
-            || SourceDom::ancestorElement($host, 'button') instanceof DOMElement
             || $this->runtimeIslands->isRuntimeDomTarget($host)
             || array() !== $this->sourceElementDescription->interactiveAttributes($host)
             || $this->hasHostSemanticMarker($host)) {

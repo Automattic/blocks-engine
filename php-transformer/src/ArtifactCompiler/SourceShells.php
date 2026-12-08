@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Support\RenderEquivalentMarkup;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 
 /**
@@ -142,6 +143,10 @@ final class SourceShells
             foreach ($dom->getElementsByTagName('*') as $node) {
                 foreach (iterator_to_array($node->attributes) as $attribute) {
                     if (!str_starts_with($attribute->name, 'data-')) continue;
+                    if (CaptureEvidence::DEVICE_INLINE === $attribute->name) {
+                        $node->setAttribute($attribute->name, RenderEquivalentMarkup::canonicalDeviceStyles($attribute->value, true));
+                        continue;
+                    }
                     $value = json_decode($attribute->value, true);
                     if (is_array($value)) $node->setAttribute($attribute->name, (string) json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
                 }

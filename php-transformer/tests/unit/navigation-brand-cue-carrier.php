@@ -554,10 +554,10 @@ $majorityDefaultCarrier = 'blocks-engine-navigation-link-color-' . hash('sha256'
 $majorityCurrentCarrier = 'blocks-engine-navigation-current-color-' . hash('sha256', '#dde6ef' . "\0" . '0');
 $majorityCtaCarrier = 'blocks-engine-navigation-link-color-' . hash('sha256', '#071018' . "\0" . '0');
 $assert(
-    ! isset($majorityNavigation['attrs']['customTextColor'])
+    '#5c7c99' === ($majorityNavigation['attrs']['customTextColor'] ?? null)
         && ! isset($majorityNavigation['attrs']['style']['color']['text'])
         && str_contains($majorityCss, '.' . $majorityDefaultCarrier . '>.wp-block-navigation-item__content{color:#5c7c99}'),
-    'a strict-majority link colour remains in the exact per-link carrier when navigation metadata rejects it',
+    'a strict-majority link colour is owned by the navigation and kept in the exact per-link carrier',
     json_encode($majorityNavigation['attrs'] ?? array())
 );
 $assert(
@@ -598,9 +598,9 @@ $alphaColour = $transform(
 );
 $alphaNavigation = $findBlocks($alphaColour['blocks'] ?? array(), 'core/navigation')[0] ?? array();
 $assert(
-    ! isset($alphaNavigation['attrs']['customTextColor'])
+    'rgba(255,255,255,0.82)' === ($alphaNavigation['attrs']['customTextColor'] ?? null)
         && ! isset($alphaNavigation['attrs']['style']['color']['text']),
-    'strict-majority promotion keeps authored alpha bytes out of rejected navigation metadata',
+    'strict-majority promotion keeps the authored alpha bytes on the navigation',
     json_encode($alphaNavigation['attrs'] ?? array())
 );
 

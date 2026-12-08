@@ -88,7 +88,9 @@ final class ShellRuntimeBindings
      * the part; the other pages' copies are dropped, and the kept entity lists
      * every source fallback its one replacement stands for in
      * `replaced_fallback_identities`. An entity is compared
-     * without its binding, source, identities and document marker seeds.
+     * without its binding, source, identities and document marker seeds; the
+     * kept entity may also carry selector attribute markers another page's
+     * copy lacks (EntityEquivalence::coveredBy()).
      *
      * @param array<int,array<string,mixed>> $declarations
      * @param array<int,array<string,mixed>> $pages
@@ -99,23 +101,12 @@ final class ShellRuntimeBindings
      */
     public function sharedShellBindingHoist(array $declarations, array $pages, array $indexes, array $shellBindings, array $first, string $area): ?array
     {
-        $canonical = null;
-        foreach ($indexes as $index) if (($pages[$index]['source_path'] ?? null) === ($first['source_path'] ?? null)) $canonical = $index;
+        $canonical = self::canonicalRoute($pages, $indexes, $first);
         // A complete device bundle retains every disjoint variant in the part;
         // its positioned descendant bindings can move together with that bundle.
         if (null === $canonical || !isset($shellBindings[$canonical]) || !empty($first['nested_shell']) && empty($first['device_document_bundle']) && array() !== ($first['additional_ranges'] ?? array())) return null;
         $partMarkup = (string) ($first['template_part_markup'] ?? '');
-        $keys = null;
-        foreach ($indexes as $index) {
-            $pageKeys = array();
-            foreach ($shellBindings[$index] ?? array() as $ref) {
-                $key = EntityEquivalence::key($declarations[$ref['declaration']]['payload']['entities'][$ref['entity']], (string) ($declarations[$ref['declaration']]['type'] ?? ''));
-                if (null === $key) return null;
-                $pageKeys[] = $key;
-            }
-            if (null !== $keys && $keys !== $pageKeys) return null;
-            $keys = $pageKeys;
-        }
+        if (array() !== $this->uncoveredShellBindingRoutes($declarations, $indexes, $shellBindings, $canonical)) return null;
         $keep = array();
         $partRanges = (new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($partMarkup))->ranges();
         $pageMarkup = $pages[$canonical]['canonical_block_markup'];
@@ -140,6 +131,48 @@ final class ShellRuntimeBindings
         }
         foreach ($keep as $position => $ref) { $identities = array_values(array_unique($ref['replaced_fallback_identities'])); sort($identities, SORT_STRING); $keep[$position]['replaced_fallback_identities'] = $identities; }
         return array('keep' => $keep, 'drop' => $drop);
+    }
+
+    /**
+     * Cluster routes whose shell bindings the canonical route's copy does not
+     * stand for: the canonical page's entities are the ones kept, so each other
+     * page must bind as many entities, each equivalent to, or covered by, the
+     * canonical one at the same position (EntityEquivalence::coveredBy()).
+     * The canonical route is never listed.
+     *
+     * @param array<int,array<string,mixed>> $declarations
+     * @param array<int,int> $indexes
+     * @param array<int,list<array<string,mixed>>> $shellBindings
+     * @return list<int>
+     */
+    public function uncoveredShellBindingRoutes(array $declarations, array $indexes, array $shellBindings, int $canonical): array
+    {
+        $entityAt = static fn (array $ref): array => $declarations[$ref['declaration']]['payload']['entities'][$ref['entity']];
+        $typeAt = static fn (array $ref): string => (string) ($declarations[$ref['declaration']]['type'] ?? '');
+        $canonicalRefs = array_values($shellBindings[$canonical] ?? array());
+        $uncovered = array();
+        foreach ($indexes as $index) {
+            $refs = array_values($shellBindings[$index] ?? array());
+            if (count($refs) !== count($canonicalRefs)) { $uncovered[] = $index; continue; }
+            foreach ($refs as $position => $ref) {
+                $kept = $canonicalRefs[$position];
+                $key = EntityEquivalence::key($entityAt($ref), $typeAt($ref));
+                if (null === $key || $typeAt($ref) !== $typeAt($kept) || ($key !== EntityEquivalence::key($entityAt($kept), $typeAt($kept)) && !EntityEquivalence::coveredBy($entityAt($ref), $entityAt($kept), $typeAt($ref)))) { $uncovered[] = $index; continue 2; }
+            }
+        }
+        return $uncovered;
+    }
+
+    /**
+     * The cluster route whose markup becomes the shared part.
+     *
+     * @param array<int,array<string,mixed>> $pages @param array<int,int> $indexes @param array<string,mixed> $first
+     */
+    public static function canonicalRoute(array $pages, array $indexes, array $first): ?int
+    {
+        $canonical = null;
+        foreach ($indexes as $index) if (($pages[$index]['source_path'] ?? null) === ($first['source_path'] ?? null)) $canonical = $index;
+        return $canonical;
     }
 
     /**
@@ -170,5 +203,45 @@ final class ShellRuntimeBindings
         }
         foreach (array_keys($touched) as $declarationIndex) $declarations[$declarationIndex]['payload']['entities'] = array_values($declarations[$declarationIndex]['payload']['entities']);
         return $declarations;
+    }
+
+    /**
+     * A route joining a part whose bindings already anchor on it: drop the
+     * route's own entities and let the part's equivalent entities replace
+     * their fallbacks. Device copies of one binding share an equivalence
+     * key, so entities pair up by key in order. Null when the route's
+     * bindings are not the part's.
+     *
+     * @param array<int,array<string,mixed>> $declarations
+     * @param list<array{declaration:int|string,entity:int|string}> $refs
+     * @return array<int,array<string,mixed>>|null
+     */
+    public static function joinSharedShellBindings(array $declarations, array $refs, string $partSourcePath): ?array
+    {
+        $anchored = array();
+        foreach ($declarations as $declarationIndex => $declaration) foreach ($declaration['payload']['entities'] ?? array() as $entityIndex => $entity) {
+            if (!is_array($entity) || $partSourcePath !== ($entity['source_path'] ?? null)) continue;
+            $key = EntityEquivalence::key($entity, (string) ($declaration['type'] ?? ''));
+            if (null === $key) return null;
+            $anchored[$key][] = array($declarationIndex, $entityIndex);
+        }
+        $pairs = array();
+        foreach ($refs as $ref) {
+            $key = EntityEquivalence::key($declarations[$ref['declaration']]['payload']['entities'][$ref['entity']], (string) ($declarations[$ref['declaration']]['type'] ?? ''));
+            if (null === $key || array() === ($anchored[$key] ?? array())) return null;
+            $pairs[] = array(array_shift($anchored[$key]), $ref);
+        }
+        if (array() !== array_merge(...array_values($anchored))) return null;
+        $drop = array();
+        foreach ($pairs as [[$declarationIndex, $entityIndex], $ref]) {
+            $kept = &$declarations[$declarationIndex]['payload']['entities'][$entityIndex];
+            $dropped = $declarations[$ref['declaration']]['payload']['entities'][$ref['entity']];
+            $identities = array_values(array_unique(array_filter(array_merge(array($kept['fallback_identity'] ?? null), $kept['replaced_fallback_identities'] ?? array(), array($dropped['fallback_identity'] ?? null), $dropped['replaced_fallback_identities'] ?? array()), static fn($identity): bool => is_string($identity) && '' !== $identity)));
+            sort($identities, SORT_STRING);
+            if (1 < count($identities)) $kept['replaced_fallback_identities'] = $identities;
+            unset($kept);
+            $drop[] = array('declaration' => $ref['declaration'], 'entity' => $ref['entity']);
+        }
+        return self::applySharedShellBindingHoist($declarations, array('keep' => array(), 'drop' => $drop), $partSourcePath);
     }
 }

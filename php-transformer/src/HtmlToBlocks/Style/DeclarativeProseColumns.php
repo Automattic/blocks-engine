@@ -5,10 +5,12 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use DOMElement;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFluidLength;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 
 /**
  * Resolve only normal block flow, stretched single-column flex flow and
- * explicit fractional grids; unknown layouts fail closed.
+ * explicit fractional grids (`<n>fr` or `minmax(0, <n>fr)` tracks, items
+ * auto-placed or placed by their start line); unknown layouts fail closed.
  */
 final class DeclarativeProseColumns
 {
@@ -21,8 +23,8 @@ final class DeclarativeProseColumns
         $rem = $resolver->typography()->documentRootFontSize($body);
         foreach (array(390, 1440) as $viewport) {
             $best = null;
-            $visit = function (DOMElement $element, float $left, float $available, bool $inGrid = false, bool $flexItem = false) use (&$visit, &$best, $resolver, $viewport, $bare, $rem): void {
-                $properties = array('display', 'position', 'visibility', 'width', 'max-width', 'padding', 'padding-left', 'padding-right', 'margin', 'margin-left', 'margin-right', 'margin-inline', 'grid-template-columns', 'gap', 'column-gap', 'flex-direction', 'flex-flow', 'align-items', 'align-self');
+            $visit = function (DOMElement $element, float $left, float $available, bool $inGrid = false, bool $flexItem = false, bool $gridItem = false) use (&$visit, &$best, $resolver, $viewport, $bare, $rem): void {
+                $properties = array('display', 'position', 'visibility', 'width', 'max-width', 'padding', 'padding-left', 'padding-right', 'margin', 'margin-left', 'margin-right', 'margin-inline', 'grid-template-columns', 'gap', 'column-gap', 'flex-direction', 'flex-flow', 'align-items', 'align-self', 'justify-self', 'grid-column-start', 'grid-column', 'grid-area');
                 $s = $resolver->authorViewport->atViewport($element, $properties, $viewport);
                 $tag = strtolower($element->tagName);
                 if (in_array($tag, array('header', 'footer', 'nav', 'aside', 'form'), true) || $element->hasAttribute('hidden') || in_array($s['display'] ?? '', array('none', 'inline-flex'), true) || in_array($s['position'] ?? '', array('absolute', 'fixed'), true) || 'hidden' === ($s['visibility'] ?? '')) return;
@@ -31,6 +33,15 @@ final class DeclarativeProseColumns
                 $flex = 'flex' === ($s['display'] ?? '');
                 if ($flex && !self::stretchedColumn($s)) return;
                 if ($flexItem && !in_array(strtolower(trim($s['align-self'] ?? '')), array('', 'auto', 'normal', 'stretch'), true)) return;
+                // A grid item starts at its track's start edge unless aligned
+                // elsewhere in it.
+                if ($gridItem && !in_array(strtolower(trim($s['justify-self'] ?? '')), array('', 'auto', 'normal', 'stretch', 'start', 'self-start', 'flex-start', 'left'), true)) return;
+                // A contents box generates no box: its children lay out in
+                // the containing block it was given.
+                if ('contents' === ($s['display'] ?? '')) {
+                    foreach ($element->childNodes as $child) if ($child instanceof DOMElement) $visit($child, $left, $available, $inGrid, $flexItem, $gridItem);
+                    return;
+                }
                 $length = static fn(string $value): ?float => CssFluidLength::evaluate($value, $viewport, 900, $available, null, $rem);
                 $margin = preg_split('/\s+/', trim($s['margin'] ?? '0'));
                 $inline = preg_split('/\s+/', trim($s['margin-inline'] ?? ''), -1, PREG_SPLIT_NO_EMPTY);
@@ -55,19 +66,28 @@ final class DeclarativeProseColumns
                 if ('p' === $tag && '' !== trim($element->textContent) && $width > ($best['width'] ?? 0) && $left >= 0 && $left + $width <= $viewport + 1) $best = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'grid' => $inGrid);
                 $tracks = null;
                 if ('grid' === ($s['display'] ?? '')) {
-                    $tracks = preg_split('/\s+/', trim($s['grid-template-columns'] ?? ''));
-                    foreach ($tracks as $track) if (!preg_match('/^\d*\.?\d+fr$/', $track)) return;
+                    $tracks = array();
+                    foreach (CssValueSplitter::splitTopLevelWhitespace(trim($s['grid-template-columns'] ?? '')) as $track) {
+                        if (null === ($fraction = self::fraction($track))) return;
+                        $tracks[] = $fraction;
+                    }
+                    if (array() === $tracks) return;
                 }
                 $children = array_values(iterator_to_array($element->childNodes));
                 $children = array_values(array_filter($children, static fn($child): bool => $child instanceof DOMElement));
                 $gap = $length($s['column-gap'] ?? $s['gap'] ?? '0') ?? 0;
-                $total = null === $tracks ? 0 : array_sum(array_map('floatval', $tracks));
-                foreach ($children as $index => $child) {
-                    if (null === $tracks) $visit($child, $left, $width, $inGrid, $flex);
-                    elseif ($index < count($tracks) && $total > 0) {
+                $total = null === $tracks ? 0 : array_sum($tracks);
+                $auto = 0;
+                foreach ($children as $child) {
+                    if (null === $tracks) { $visit($child, $left, $width, $inGrid, $flex); continue; }
+                    // Auto-placed items fill the tracks in order, row by row;
+                    // an item may name its start line.
+                    $column = self::startLine($resolver->authorViewport->atViewport($child, array('grid-column-start', 'grid-column', 'grid-area'), $viewport));
+                    $column ??= $auto++ % count($tracks);
+                    if ($column < count($tracks) && $total > 0) {
                         $space = $width - $gap * (count($tracks) - 1);
-                        $offset = array_sum(array_map('floatval', array_slice($tracks, 0, $index))) / $total * $space + $index * $gap;
-                        $visit($child, $left + $offset, $space * (float) $tracks[$index] / $total, true);
+                        $offset = array_sum(array_slice($tracks, 0, $column)) / $total * $space + $column * $gap;
+                        $visit($child, $left + $offset, $space * $tracks[$column] / $total, true, false, true);
                     }
                 }
             };
@@ -81,6 +101,32 @@ final class DeclarativeProseColumns
         $positioned = array_filter($columns, static fn(array $column): bool => $column['grid'] || abs($column['left'] - ($column['viewport'] - $column['left'] - $column['width'])) > 1);
         if (array() === $positioned) return array();
         return array_map(static function (array $column): array { unset($column['grid']); return $column; }, $columns);
+    }
+
+    /**
+     * A flexible track's fraction: `<n>fr`, or `minmax(<min>, <n>fr)` with a
+     * zero or automatic minimum, which shares free space the same way.
+     */
+    private static function fraction(string $track): ?float
+    {
+        $track = strtolower(trim($track));
+        if (1 === preg_match('/^(\d*\.?\d+)fr$/', $track, $match)) return (float) $match[1];
+        if (1 === preg_match('/^minmax\(\s*(?:0|0px|auto)\s*,\s*(\d*\.?\d+)fr\s*\)$/', $track, $match)) return (float) $match[1];
+        return null;
+    }
+
+    /**
+     * The zero-based column track a grid item names as its start line, or
+     * null when it is auto-placed.
+     *
+     * @param array<string,string> $s
+     */
+    private static function startLine(array $s): ?int
+    {
+        $start = $s['grid-column-start'] ?? null;
+        if (null === $start && isset($s['grid-column'])) $start = explode('/', $s['grid-column'])[0];
+        if (null === $start && isset($s['grid-area'])) $start = explode('/', $s['grid-area'])[1] ?? null;
+        return null !== $start && 1 === preg_match('/^\s*([1-9]\d*)\s*$/', $start, $match) ? (int) $match[1] - 1 : null;
     }
 
     /** @param array<string,string> $s */

@@ -224,7 +224,9 @@ final class RuntimeEntityCollector
             // price is a price-on-request product: its row omits the price.
             $priceLabel = '' === $regularPrice && is_string($product['price_label'] ?? null) ? trim($product['price_label']) : '';
             $priceOnRequest = '' !== $priceLabel;
-            if ( '' === $name || '' === $productSlug || ('' === $regularPrice && ! $priceOnRequest) ) continue;
+            // A product of the caller's catalog takes its price from the catalog.
+            $declaredProduct = true === ($product['catalog_product'] ?? false);
+            if ( '' === $name || '' === $productSlug || ('' === $regularPrice && ! $priceOnRequest && ! $declaredProduct) ) continue;
             // Count card claims before product identity merging: two cards
             // pointing at one page are not unique page ownership evidence.
             if (is_string($product['url'] ?? null)) {
@@ -236,7 +238,7 @@ final class RuntimeEntityCollector
                     }
                 }
             }
-            $row = array('name' => $name, 'slug' => $productSlug) + ($priceOnRequest ? array('price_label' => $priceLabel) : array('regular_price' => $regularPrice));
+            $row = array('name' => $name, 'slug' => $productSlug) + ($priceOnRequest ? array('price_label' => $priceLabel) : ('' === $regularPrice ? array() : array('regular_price' => $regularPrice)));
             if (isset($product['price_presentation'])) $row['price_presentation'] = $product['price_presentation'];
             if (is_string($product['url'] ?? null)) $row['url'] = $product['url'];
             $salePrice = ($this->price)($product['sale_price'] ?? null); if ( '' !== $salePrice ) $row['sale_price'] = $salePrice;
@@ -284,7 +286,12 @@ final class RuntimeEntityCollector
         $selector = ArrayField::string($fallback, 'selector');
         $binding = $fallback['binding'] ?? null;
         if ( '' === $selector || ! is_array($binding) || 'generic/block-binding/v1' !== ($binding['schema'] ?? null) || ! is_string($binding['search_block_markup'] ?? null) || '' === trim($binding['search_block_markup']) ) return null;
-        return array('source_path' => $sourcePath, 'selector' => $selector, 'bindings' => array(array_merge($binding, array('source_path' => $sourcePath))));
+        $view = array('source_path' => $sourcePath, 'selector' => $selector, 'bindings' => array(array_merge($binding, array('source_path' => $sourcePath))));
+        // A drawer's `site_chrome` placement tells a provider to lower it to
+        // its drawer surface, whichever document the drawer is compiled into.
+        $placement = ArrayField::string($fallback, 'placement');
+        if ( '' !== $placement ) $view['placement'] = $placement;
+        return $view;
     }
 
     /** @param array<string,mixed> $fallback */

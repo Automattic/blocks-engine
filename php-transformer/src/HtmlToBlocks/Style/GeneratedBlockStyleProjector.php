@@ -21,6 +21,8 @@ final class GeneratedBlockStyleProjector
         private readonly HtmlTransformerSession $session
     ) {}
 
+    private ?ContextTextPaint $contextTextPaint = null;
+
     /**
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
@@ -56,7 +58,7 @@ final class GeneratedBlockStyleProjector
         }
         // Carry static contextual text paint into block support before
         // site-plan preset binding. Leave variants in the stylesheet.
-        $attrs = $this->withContextTextPaint($name, $attrs, $sourceElement);
+        $attrs = ($this->contextTextPaint ??= new ContextTextPaint($this->styleResolver))->apply($name, $attrs, $sourceElement);
         $normalized = $this->runtime->normalizeBlockSupportAttributes($name, $attrs);
         $fallback = $normalized['fallbackStyle'];
         $attrs = $normalized['attrs'];
@@ -167,122 +169,6 @@ final class GeneratedBlockStyleProjector
     }
 
     /**
-     * Text paint a descendant or marker selector (`.banner p`) gives a native
-     * text block, carried into the block's colour and typography support.
-     * Class-list observations cannot identify such an element, so without
-     * the handoff its paint stays in the projected rule, where Global Styles
-     * cannot reach it. Only the static winner moves: a property a state,
-     * media condition, `!important` or conditional custom property varies
-     * stays with the stylesheet, as does an element-local class recipe,
-     * which site-plan preset binding already owns.
-     *
-     * @param array<string, mixed> $attrs
-     * @return array<string, mixed>
-     */
-    private function withContextTextPaint(string $name, array $attrs, DOMElement $sourceElement): array
-    {
-        // A group can be the source's own colour boundary when it binds a
-        // theme token: its paragraphs inherit from it, not from a surrounding
-        // block. Put that token's colour on the group rather than duplicating
-        // it on every descendant. Keep group typography in the stylesheet.
-        // A RichText mark already owns its paint; do not duplicate it on the
-        // generated paragraph around it.
-        $marker = SourceDom::attr($sourceElement, 'data-blocks-engine-richtext-marker');
-        $group = 'core/group' === $name;
-        $paragraph = 'core/paragraph' === $name;
-        if ( ( ! $paragraph && 'core/heading' !== $name && ! $group )
-            || ( '' !== $marker && str_contains((string) ( $attrs['content'] ?? '' ), '--blocks-engine-richtext-marker:' . $marker) ) ) {
-            return $attrs;
-        }
-        // Keep the existing class-list binding for classed text leaves.
-        // A group can carry a component class without a class recipe for its
-        // colour. In that case the contextual winner belongs to this instance.
-        if ( ! $group && $this->hasAuthorClass($sourceElement) ) {
-            return $attrs;
-        }
-        // A text wrapper is an intermediate paint owner, not a layout group.
-        // Don't pin inherited color on a page section or a mixed-content card.
-        if ( $group && ! $this->wrapsParagraphText($sourceElement) ) {
-            return $attrs;
-        }
-        $presentation = $this->styleResolver->specificityResolvedPresentationStyle($sourceElement);
-        $resting = SourceDeclarations::parse($presentation);
-        // A contextual typography recipe can bind the wrapper's font and
-        // color together. Promote only its color, leaving both ordinary
-        // layout palettes and the recipe's responsive typography in CSS.
-        if ( ( $group && ( ! str_contains($resting['color'] ?? '', 'var(')
-                || ! str_contains(SourceDeclarations::verbatim($presentation)['font'] ?? '', 'var(') ) )
-            || ( ! isset($resting['color']) && ( ! $paragraph || ! isset($resting['font-family']) ) ) ) {
-            return $attrs;
-        }
-        // Only a context selector's paint: a class recipe is the site plan's.
-        $origins = $this->styleResolver->staticRecipeOrigins($sourceElement);
-        $wanted = array();
-        if ( isset($resting['color']) && '!context' === ( $origins['color'] ?? null ) && ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text'])
-            && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'color') ) {
-            $wanted['color'] = array( 'color' );
-        }
-        if ( $paragraph && isset($resting['font-family']) && '!context' === ( $origins['font-family'] ?? null ) && ! isset($attrs['fontFamily']) && ! isset($attrs['style']['typography']['fontFamily'])
-            && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font')
-            && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'font-family')
-            && ! $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($sourceElement, 'font') ) {
-            $wanted['font-family'] = array( 'font', 'font-family' );
-        }
-        if ( array() === $wanted ) {
-            return $attrs;
-        }
-        $declarations = $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($sourceElement, $resting);
-        $relativeValues = array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer', 'currentcolor' );
-        foreach ( $wanted as $property => $spellings ) {
-            $value = (string) ( $declarations[$property] ?? '' );
-            if ( '' === $value || CssValueInspector::isImportant($value)
-                || in_array(strtolower(trim($value)), $relativeValues, true)
-                || ( $group
-                    ? $this->styleResolver->conditionalStyle()->valueReadsDynamicCustomProperty($sourceElement, $value)
-                    : $this->styleResolver->conditionalStyle()->readsConditionalCustomProperty($sourceElement, $spellings) ) ) {
-                continue;
-            }
-            $resolved = $this->styleResolver->customProperties->resolve($value, $sourceElement);
-            // An unresolved variable or an alias for an inherited/reset value
-            // is not an explicit colour boundary.
-            if ( 1 === preg_match('/var\(\s*--(?!wp--preset--)/i', $resolved)
-                || ( $group && in_array(strtolower(trim($resolved)), $relativeValues, true) ) ) {
-                continue;
-            }
-            $mapped = $this->styleResolver->styleAttributeMapper()->map(
-                array( $property => $resolved ),
-                static fn (string $value): string => $value
-            );
-            if ( 'color' === $property && isset($mapped['style']['color']['text']) ) {
-                $attrs['style']['color']['text'] = $mapped['style']['color']['text'];
-            } elseif ( 'font-family' === $property && isset($mapped['style']['typography']['fontFamily']) ) {
-                $attrs['style']['typography']['fontFamily'] = $mapped['style']['typography']['fontFamily'];
-            }
-        }
-        return $attrs;
-    }
-
-    /** Whether the group directly wraps paragraph content, rather than layout or controls. */
-    private function wrapsParagraphText(DOMElement $sourceElement): bool
-    {
-        $tags = SourceDom::directChildTags($sourceElement);
-        return in_array('p', $tags, true)
-            && array() === array_diff($tags, array('p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol'))
-            && ! SourceDom::hasDirectText($sourceElement);
-    }
-
-    /** Whether the source element carries a class its author wrote, as opposed to an engine marker. */
-    private function hasAuthorClass(DOMElement $sourceElement): bool
-    {
-        foreach ( preg_split('/\s+/', trim(SourceDom::attr($sourceElement, 'class'))) ?: array() as $class ) {
-            if ( '' !== $class && ! str_starts_with($class, 'blocks-engine-') ) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
      * @param array<string, mixed> $attrs
      * @return array{attrs: array<string, mixed>, text_alignment: string, color_changed: bool}
      */
@@ -290,7 +176,9 @@ final class GeneratedBlockStyleProjector
     {
         $existingTextColor = (string) ($attrs['style']['color']['text'] ?? '');
         $anchorDeclarations = $this->styleResolver->presentationDeclarations($anchor);
-        $anchorColorInherits = ! isset($anchorDeclarations['color']) || self::isInheritedCssWideValue((string) $anchorDeclarations['color']);
+        // The user-agent chrome paints `buttontext`, not the parent's colour.
+        $anchorColorInherits = ( ! isset($anchorDeclarations['color']) && ! $this->savesUserAgentChrome($anchor, $attrs) )
+            || self::isInheritedCssWideValue((string) ($anchorDeclarations['color'] ?? ''));
         $anchorTextAlignmentInherits = ! isset($anchorDeclarations['text-align']) || self::isInheritedCssWideValue((string) $anchorDeclarations['text-align']);
         $inheritedColor = '';
         $inheritedTextAlignment = '';
@@ -477,7 +365,9 @@ final class GeneratedBlockStyleProjector
                 $declarations[] = 'width:fit-content';
                 $declarations = array_merge($declarations, $fitCap);
             }
-            if ( ! $this->sourceControlHasVisibleBorder($sourceControl, $sourceDeclarations) ) {
+            // User-agent chrome keeps its native frame through the default guard.
+            if ( ! $this->savesUserAgentChrome($sourceControl, $attrs)
+                && ! $this->sourceControlHasVisibleBorder($sourceControl, $sourceDeclarations) ) {
                 if ( '' === trim((string) ($style['border']['style'] ?? '')) ) {
                     $guardedDeclarations[':not([style*="border-style"]):not([style*="border-top-style"])'][] = 'border-style:none!important';
                 }
@@ -658,8 +548,13 @@ final class GeneratedBlockStyleProjector
         $generatedStyles->appendNativeButton($marker, '.' . $marker . '.' . $marker . '>.wp-block-button__link{' . implode(';', $rule) . '}');
     }
 
-    public function registerNativeButtonDefaultBackgroundGuard(string $marker, DOMElement $sourceControl, GeneratedSupportStylesheetState $generatedStyles, bool $blockHasInlineBackground = false): bool
+    /** @param array<string, mixed> $attrs core/button attributes; chrome applies only to a saved `<button>`. */
+    public function registerNativeButtonDefaultBackgroundGuard(string $marker, DOMElement $sourceControl, GeneratedSupportStylesheetState $generatedStyles, bool $blockHasInlineBackground = false, array $attrs = array()): bool
     {
+        if ( $this->savesUserAgentChrome($sourceControl, $attrs) ) {
+            $this->registerNativeButtonUserAgentChrome($marker, $sourceControl, $generatedStyles, $blockHasInlineBackground);
+            return true;
+        }
         if ( $blockHasInlineBackground ) return false;
         $sourceDeclarations = SourceDeclarations::parse(
             $this->styleResolver->specificityResolvedPresentationStyle($sourceControl)
@@ -678,6 +573,46 @@ final class GeneratedBlockStyleProjector
         if ( '' !== $media ) $rule = '@media ' . $media . '{' . $rule . '}';
         $generatedStyles->appendNativeButton($marker, $rule);
         return true;
+    }
+
+    /**
+     * Whether the core/button saves a `<button>` for a source button painting
+     * the user-agent chrome. Reverting on a saved anchor would restore the
+     * link colours instead of the control chrome.
+     *
+     * @param array<string, mixed> $attrs
+     */
+    public function savesUserAgentChrome(DOMElement $sourceControl, array $attrs): bool
+    {
+        return 'button' === strtolower((string) ($attrs['tagName'] ?? ''))
+            && NativeButtonChrome::userAgentPainted($sourceControl, $this->styleResolver);
+    }
+
+    /**
+     * Revert the theme's button paint to the user-agent chrome the source
+     * `<button>` rendered with. Each family yields to an inline block style,
+     * so the owner's own button controls still win in the editor.
+     */
+    private function registerNativeButtonUserAgentChrome(string $marker, DOMElement $sourceControl, GeneratedSupportStylesheetState $generatedStyles, bool $blockHasInlineBackground): void
+    {
+        $link = '.' . $marker . '.' . $marker . '>.wp-block-button__link';
+        $rules = '';
+        if ( ! $blockHasInlineBackground ) {
+            $background = $link . ':not([style*="background"]):not(.has-background)';
+            // Authored interaction fills stay with their projected selectors.
+            foreach ( $this->styleResolver->sourceBackgroundInteractionStates($sourceControl) as $state ) {
+                $background .= ':not(:' . $state . ')';
+            }
+            $rules .= $background . '{background-color:revert!important}';
+        }
+        $rules .= $link . ':not([style*="border-style"]):not([style*="border-top-style"]){border-style:revert!important}'
+            . $link . ':not([style*="border-width"]):not([style*="border-top-width"]){border-width:revert!important}'
+            . $link . ':not([style*="border-color"]):not([style*="border-top-color"]):not(.has-border-color){border-color:revert!important}'
+            . $link . ':not([style*="radius"]){border-radius:revert!important}';
+        if ( ! NativeButtonChrome::ownsColor($sourceControl, $this->styleResolver) ) {
+            $rules .= $link . ':not(.has-text-color){color:revert!important}';
+        }
+        $generatedStyles->appendNativeButton($marker, $rules);
     }
 
     /** @param array<string, string> $sourceDeclarations */
@@ -787,15 +722,7 @@ final class GeneratedBlockStyleProjector
     public function registerDirectFlexButton(string $marker, DOMElement $control, GeneratedSupportStylesheetState $generatedStyles): void
     {
         $parent = $control->parentNode;
-        // Which axis the parent lays out on is a classification question, and it
-        // has to be answered at the reference viewport the rest of the geometry
-        // is resolved for. The resting view sees only the mobile-first value, so
-        // a `flex-col md:flex-row` container reads as a column, its children read
-        // as cross-axis stretched, and a content-sized control gets pinned to
-        // `width:100%` for a column it is not in at the width being rendered.
-        $parentStyle = $parent instanceof DOMElement
-            ? SourceDeclarations::parse($this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($parent))
-            : array();
+        $parentStyle = $this->parentControlSurfaceStyle($control);
         $isColumn = str_starts_with(CssValueInspector::declared($parentStyle, 'flex-direction'), 'column');
         $stretchesCrossAxis = $isColumn && $this->columnFlexChildStretches($parentStyle, $control);
         $wrapper = ':where(.' . $marker . '.wp-block-buttons)';
@@ -876,6 +803,44 @@ final class GeneratedBlockStyleProjector
                 . ($isFlex ? $button . '{' . (! $isColumn || $stretchesCrossAxis ? 'width:100%!important;' : '') . 'height:100%}' . $link . '{' . ($fillsBorderBox ? 'box-sizing:border-box!important;' : '') . (! $hasWidth && (! $isColumn || $stretchesCrossAxis) ? 'width:100%!important;' : '') . 'height:100%}' : '')
                 . $stretchRule
         );
+    }
+
+    /**
+     * Whether the control is an item of a flex column that stretches it
+     * across the column's cross axis ({@see self::columnFlexChildStretches()}),
+     * so the box standing in for it must fill the column rather than hug its
+     * label. Shared by the direct-flex repair (outer wrapper participates)
+     * and the flattened-wrapper source-box modifiers (link participates).
+     */
+    public function stretchesAcrossColumnFlex(DOMElement $control): bool
+    {
+        if ( LayoutParticipation::FLEX_ITEM !== LayoutParticipation::resolve($control, $this->styleResolver)->context ) {
+            return false;
+        }
+        $parentStyle = $this->parentControlSurfaceStyle($control);
+
+        return in_array(CssValueInspector::declared($parentStyle, 'display'), array( 'flex', 'inline-flex' ), true)
+            && str_starts_with(CssValueInspector::declared($parentStyle, 'flex-direction'), 'column')
+            && $this->columnFlexChildStretches($parentStyle, $control);
+    }
+
+    /**
+     * Which axis the parent lays out on is a classification question, and it
+     * has to be answered at the reference viewport the rest of the geometry
+     * is resolved for. The resting view sees only the mobile-first value, so
+     * a `flex-col md:flex-row` container reads as a column, its children read
+     * as cross-axis stretched, and a content-sized control gets pinned to
+     * `width:100%` for a column it is not in at the width being rendered.
+     *
+     * @return array<string, string>
+     */
+    private function parentControlSurfaceStyle(DOMElement $control): array
+    {
+        $parent = $control->parentNode;
+
+        return $parent instanceof DOMElement
+            ? SourceDeclarations::parse($this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($parent))
+            : array();
     }
 
     /**

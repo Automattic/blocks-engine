@@ -284,8 +284,10 @@ final class ImageBoxResolver
                     continue 2;
                 }
             }
+            // A layer, a known-true `@supports` or a media-type-only query
+            // holds at every viewport, so it does not condition the axis.
             foreach ($rule['conditions'] ?? array() as $condition) {
-                if (! preg_match('/^@layer\b/i', trim($condition))) return true;
+                if (! ConditionalStyleResolver::conditionResolvesStatically($condition)) return true;
             }
         }
         $desktop = CssValueInspector::comparable(CssValueInspector::withoutImportant($this->authorViewport->reference($image, array( $property ))[$property] ?? ''));

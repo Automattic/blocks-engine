@@ -23,6 +23,8 @@ final class RuntimeDeclarations
     public const MAX_PAYLOAD_BYTES = self::MAX_TOTAL_DECLARATION_BYTES;
     private const MAX_CANONICAL_DEPTH = self::MAX_PROVENANCE_DEPTH + 1;
     private const HASH_BUFFER_BYTES = 1048576;
+    private const HASH_NATIVE_NODES = 256;
+    private const HASH_NATIVE_BYTES = 65536;
     // A site plan carries an entity at plan.runtime_declarations[i].payload.entities[j],
     // and its identity hash walks the whole plan within MAX_CANONICAL_DEPTH.
     public const PLAN_ENTITY_DEPTH = 5;
@@ -574,7 +576,11 @@ final class RuntimeDeclarations
     private static function appendCanonicalHash($context, string &$buffer, mixed $value, int $maxDepth, int $depth): void
     {
         if ($depth > $maxDepth || is_resource($value) || is_object($value)) throw new InvalidArgumentException('Runtime declaration payload contains an unsupported value.');
-        if (is_array($value)) {
+        $budget = self::HASH_NATIVE_BYTES;
+        $native = is_array($value) && count($value, COUNT_RECURSIVE) <= self::HASH_NATIVE_NODES ? self::nativeHashSubtree($value, $budget, $maxDepth, $depth) : null;
+        if (null !== $native) {
+            $buffer .= self::hashJson($native);
+        } elseif (is_array($value)) {
             if (!array_is_list($value)) ksort($value, SORT_STRING);
             $list = array_is_list($value);
             $buffer .= $list ? '[' : '{';
@@ -597,6 +603,35 @@ final class RuntimeDeclarations
             hash_update($context, $buffer);
             $buffer = '';
         }
+    }
+
+    /**
+     * A small subtree with object keys in string order, ready for one native
+     * encode that matches the fragment stream byte for byte. Null when its
+     * escaped strings exceed the budget, when it holds a value the stream
+     * rejects, or when sorting turns an object into a list, which would encode
+     * as an array.
+     *
+     * @param array<mixed> $value
+     * @return array<mixed>|null
+     */
+    private static function nativeHashSubtree(array $value, int &$budget, int $maxDepth, int $depth): ?array
+    {
+        if (!array_is_list($value)) {
+            ksort($value, SORT_STRING);
+            if (array_is_list($value)) return null;
+        }
+        foreach ($value as $key => $item) {
+            if ($depth + 1 > $maxDepth || is_resource($item) || is_object($item)) return null;
+            $budget -= 6 * (strlen((string) $key) + (is_string($item) ? strlen($item) : 0));
+            if ($budget < 0) return null;
+            if (is_array($item)) {
+                $item = self::nativeHashSubtree($item, $budget, $maxDepth, $depth + 1);
+                if (null === $item) return null;
+                $value[$key] = $item;
+            }
+        }
+        return $value;
     }
 
     private static function hashJson(mixed $value): string

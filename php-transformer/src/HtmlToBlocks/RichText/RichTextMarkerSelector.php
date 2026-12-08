@@ -16,11 +16,15 @@ final class RichTextMarkerSelector
         );
     }
 
+    /**
+     * The `<mark>` style arms plus a tag-free data-attribute arm: a marker
+     * carrier may be any inline element (`span`, `em`, `strong`, `code`, `a`…).
+     */
     public static function carrierSelectorList(string $marker): string
     {
         return implode(',', array_merge(
             self::markSelectors($marker),
-            array('span[data-blocks-engine-richtext-marker="' . $marker . '"]')
+            array('[data-blocks-engine-richtext-marker="' . $marker . '"]')
         ));
     }
 }

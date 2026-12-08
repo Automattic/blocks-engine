@@ -281,6 +281,10 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             // a non-match (for example a different data-id).
             if ( isset($matchingSelectors[$selector])
                 || $this->selectorSubjectProvesNonMatch($selector, $element)
+                // The index can miss a functional selector; the matcher cannot.
+                // A supported selector that does not match the element (a
+                // `.label` inside another component) proves a non-match.
+                || ( ($this->isSupportedCssSelector)($selector) && ! $this->session->sourceStyleResolutionState()->matches($element, $selector) )
                 || ! ($this->unsupportedSelectorReferencesElement)($selector, $element)
             ) {
                 continue;
@@ -591,6 +595,50 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         return DeclaredPresentation::fromEntries($entries);
     }
 
+    /**
+     * The screen rules that declare `$property` on `$element`, in cascade
+     * order (the winner last), each with the selector arm that matched. Print
+     * and speech rules never paint a screen and are left out; a caller that
+     * needs one resting value reads `queries` to refuse a viewport variant.
+     *
+     * @return list<array{selector: string, value: string, queries: list<string>, important: bool}>
+     */
+    public function declaringRules(DOMElement $element, string $property): array
+    {
+        $entries = array();
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRulesInCascadeOrder($element, 'static-conditional') as $index => $rule ) {
+            $declared = trim((string) ($rule['declarations'][ $property ] ?? ''));
+            if ( '' === $declared ) {
+                continue;
+            }
+            $conditions = array_map('trim', $rule['conditions'] ?? array());
+            foreach ( $conditions as $condition ) {
+                if ( preg_match('/^@media\s*(.*)$/is', $condition, $media) && ! MediaCondition::targetsScreen($media[1]) ) {
+                    continue 2;
+                }
+            }
+            $selector = (string) ($rule['selector'] ?? '');
+            $entries[] = array(
+                'selector' => $selector,
+                'value' => CssValueInspector::withoutImportant($declared),
+                'queries' => array_values(array_filter($conditions, static fn (string $condition): bool => 1 !== preg_match('/^@layer\b/i', $condition))),
+                'important' => CssValueInspector::isImportant($declared),
+                'layer' => $rule['layerRank'] ?? null,
+                'specificity' => $this->cascade->specificity($selector),
+                'order' => (int) ($rule['cascadeOrder'] ?? $index),
+            );
+        }
+        usort($entries, static fn (array $left, array $right): int => CssCascade::wins($left, $right)
+            ? (CssCascade::wins($right, $left) ? 0 : 1) : -1);
+
+        return array_map(static fn (array $entry): array => array(
+            'selector' => $entry['selector'],
+            'value' => $entry['value'],
+            'queries' => $entry['queries'],
+            'important' => $entry['important'],
+        ), $entries);
+    }
+
     /** @return list<array{value:string,queries:list<string>,layer:string|null,layerRank:int|null,important:bool,order:int,specificity:array<int,int>}> */
     public function declarationSequence(DOMElement $element, string $property): array
     {
@@ -665,6 +713,29 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         return $declarations;
     }
 
+    /**
+     * Like hasConditionalStyleFamily(), but a print or speech rule
+     * (`@media print{body{color:black}}`) never renders on screen, so it does
+     * not vary the screen value of a root default.
+     */
+    public function hasScreenConditionalStyleFamily(DOMElement $element, string $family): bool
+    {
+        foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'conditional') as $rule ) {
+            foreach ( $rule['conditions'] ?? array() as $condition ) {
+                if ( preg_match('/^@media\s*(.*)$/is', trim((string) $condition), $media) && ! MediaCondition::targetsScreen($media[1]) ) {
+                    continue 2;
+                }
+            }
+            foreach (array_keys($rule['declarations']) as $property) {
+                if ($family === ResponsivePropertyFamily::of($property)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     public function hasConditionalStyleFamily(DOMElement $element, string $family): bool
     {
         foreach ( $this->session->sourceStyleResolutionState()->matchingRules($element, 'conditional') as $rule ) {
@@ -714,6 +785,47 @@ final class ConditionalStyleResolver implements ConditionalPresentation
             return $definitions[$name] ?? null;
         });
         return $this->hasCustomPropertyOverride($element, $readers, true);
+    }
+
+    /**
+     * The family a resting `font` shorthand renders on the element at every
+     * viewport, or null when it cannot be stated. A shorthand that reads a
+     * design token (`font:var(--paragraph-font)`) often has its token
+     * redefined per breakpoint only to scale the size; the family is then
+     * still one value, which native typography support can own. A token an
+     * interaction state redefines, or a family that differs under any
+     * condition that redefines a token the value reads, keeps the family in
+     * the stylesheet.
+     */
+    public function viewportInvariantFontFamily(DOMElement $element, string $font): ?string
+    {
+        if ( '' === trim($font) || CssValueInspector::isImportant($font) ) return null;
+        $family = self::shorthandFamily($this->customProperties->resolveCascaded($font, $element));
+        if ( null === $family || ! str_contains($font, 'var(') ) return $family;
+        $definitions = $this->cascade->customProperties($element, true);
+        $readers = array();
+        CssVariableExpander::expand($font, static function (string $name) use ($definitions, &$readers): ?string {
+            $readers[$name] = true;
+            return $definitions[$name] ?? null;
+        });
+        for ( $current = $element; $current instanceof DOMElement; $current = $current->parentNode instanceof DOMElement ? $current->parentNode : null ) {
+            foreach ( $this->session->sourceStyleResolutionState()->matchingRules($current, 'reveal-state') as $match ) {
+                $rule = $match['rule'];
+                if ( '' !== ($rule['state'] ?? '') && array_intersect_key($readers, $rule['declarations'] ?? array()) !== array() ) return null;
+            }
+        }
+        $names = implode(' ', array_map(static fn (string $name): string => 'var(' . $name . ')', array_keys($readers)));
+        foreach ( $this->customProperties->conditionStacks($names) as $conditions ) {
+            $value = $this->customProperties->expand($font, $this->conditionedCustomProperties($names, $element, $conditions));
+            if ( $family !== self::shorthandFamily($value) ) return null;
+        }
+        return $family;
+    }
+
+    private static function shorthandFamily(string $font): ?string
+    {
+        $family = trim(CssFontShorthand::expand($font, true)['font-family'] ?? '');
+        return '' === $family || str_contains($family, 'var(') ? null : $family;
     }
 
     /** @param array<string, true> $readers */

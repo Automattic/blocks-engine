@@ -383,6 +383,8 @@ final class ChromeIdentity
         foreach ($attrs as $name => &$value) {
             if (CaptureEvidence::VIEWPORT_ENTRANCE === $name) {
                 unset($attrs[$name]);
+            } elseif (CaptureEvidence::DEVICE_INLINE === $name && is_string($value)) {
+                $value = RenderEquivalentMarkup::canonicalDeviceStyles($value, true);
             } elseif (is_array($value)) {
                 $hadValues = array() !== $value;
                 self::canonicalizeIdentityStyles($value);

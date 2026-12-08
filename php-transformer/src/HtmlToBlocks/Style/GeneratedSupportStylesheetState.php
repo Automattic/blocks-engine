@@ -610,6 +610,15 @@ final class GeneratedSupportStylesheetState
             $toggle = '.wp-block-accordion-heading.' . $className . '>.wp-block-accordion-heading__toggle';
             $parts[] = $toggle . '>.wp-block-accordion-heading__toggle-icon{' . $states['closed'] . '}';
             $parts[] = $toggle . '[aria-expanded="true"]>.wp-block-accordion-heading__toggle-icon{' . $states['open'] . '}';
+            foreach ( array('before', 'after') as $pseudo ) {
+                // A painted source indicator's generated boxes, per state.
+                if ( '' !== ( $states[ $pseudo . '_closed' ] ?? '' ) ) {
+                    $parts[] = $toggle . '>.wp-block-accordion-heading__toggle-icon::' . $pseudo . '{' . $states[ $pseudo . '_closed' ] . '}';
+                }
+                if ( '' !== ( $states[ $pseudo . '_open' ] ?? '' ) ) {
+                    $parts[] = $toggle . '[aria-expanded="true"]>.wp-block-accordion-heading__toggle-icon::' . $pseudo . '{' . $states[ $pseudo . '_open' ] . '}';
+                }
+            }
             if ( isset($states['vector_closed'], $states['vector_open']) ) {
                 // A rendered source SVG replaces the editor's background artwork
                 // and owns the state transform; the slot keeps only its box.
