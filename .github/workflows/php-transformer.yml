@@ -231,6 +231,10 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/php-transformer/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/icon-anchor-bar-browser.mjs
 
+      - name: Verify an image caption keeps its inline icon and flex layout
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/php-transformer/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/image-caption-inline-svg-icon-browser.mjs
+
       - name: Verify form label required markers and flex gaps
         working-directory: php-transformer
         run: php tests/unit/form-label-marker-gap.php

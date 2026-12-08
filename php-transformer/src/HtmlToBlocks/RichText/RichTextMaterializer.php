@@ -492,6 +492,7 @@ final class RichTextMaterializer implements RichTextMaterialization
             array_unshift($sources, $element);
             array_unshift($targets, $copy);
         }
+        $colored = array();
         foreach ( $sources as $index => $source ) {
             $target = $targets[$index] ?? null;
             if ( ! $source instanceof DOMElement || ! $target instanceof DOMElement
@@ -502,17 +503,28 @@ final class RichTextMaterializer implements RichTextMaterialization
             if ( null === $color ) {
                 continue;
             }
-            if ( isset(self::FORMAT_TAG_DEFAULTS[strtolower($source->tagName)]) ) {
-                self::wrapContentInColorMark($target, $color);
-                continue;
-            }
-            $declarations = SourceDeclarations::inline($target);
-            $declarations['color'] = $color;
-            $target->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
+            $colored[] = $target;
+            $this->colorTarget($target, $color);
         }
         if ( $ownElementColor && ! $includeElement ) {
             $color = $this->ownedTextColor($element);
-            if ( null !== $color ) {
+            if ( null !== $color && $this->laysOutChildren($element) ) {
+                // A mark around a flex or grid container's content would be
+                // its only item. Each item owns the colour instead, so the
+                // container still lays out the source's items.
+                foreach ( iterator_to_array($copy->childNodes) as $child ) {
+                    if ( $child instanceof DOMElement ) {
+                        if ( ! in_array($child, $colored, true) && ! in_array(strtolower($child->tagName), array( 'svg', 'a' ), true)
+                            && '' !== trim($child->textContent) && ! isset(SourceDeclarations::inline($child)['color']) ) {
+                            $this->colorTarget($child, $color);
+                        }
+                    } elseif ( $child instanceof \DOMText && '' !== trim($child->data) ) {
+                        $mark = self::colorMark($copy->ownerDocument, $color);
+                        $copy->replaceChild($mark, $child);
+                        $mark->appendChild($child);
+                    }
+                }
+            } elseif ( null !== $color ) {
                 self::wrapContentInColorMark($copy, $color);
             }
         }
@@ -554,6 +566,39 @@ final class RichTextMaterializer implements RichTextMaterialization
     }
 
     /**
+     * Gives a copied element its owned colour: a format tag, which RichText
+     * keeps by name only, through a mark around its content, and any other
+     * inline element through its style.
+     */
+    private function colorTarget(DOMElement $target, string $color): void
+    {
+        if ( isset(self::FORMAT_TAG_DEFAULTS[strtolower($target->tagName)]) ) {
+            self::wrapContentInColorMark($target, $color);
+            return;
+        }
+        $declarations = SourceDeclarations::inline($target);
+        $declarations['color'] = $color;
+        $target->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
+    }
+
+    /** Whether the element lays its children out as flex or grid items. */
+    private function laysOutChildren(DOMElement $element): bool
+    {
+        $display = CssValueInspector::declared($this->styleResolver->resolvedPresentationDeclarations($element), 'display');
+
+        return in_array($display, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true);
+    }
+
+    private static function colorMark(DOMDocument $document, string $color): DOMElement
+    {
+        $mark = $document->createElement('mark');
+        $mark->setAttribute('style', 'color:' . $color . ';background-color:transparent');
+        $mark->setAttribute('role', 'none');
+
+        return $mark;
+    }
+
+    /**
      * Moves an element's content into the inline colour mark paragraph
      * RichText uses for a run's own colour: transparent, so it adds no
      * highlight, and with no mark role for assistive technology.
@@ -564,9 +609,7 @@ final class RichTextMaterializer implements RichTextMaterialization
         if ( ! $document instanceof DOMDocument || null === $target->firstChild ) {
             return;
         }
-        $mark = $document->createElement('mark');
-        $mark->setAttribute('style', 'color:' . $color . ';background-color:transparent');
-        $mark->setAttribute('role', 'none');
+        $mark = self::colorMark($document, $color);
         while ( null !== $target->firstChild ) {
             $mark->appendChild($target->firstChild);
         }

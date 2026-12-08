@@ -17,6 +17,8 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\BackgroundImageE
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ImageUrlResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LinkUrlSanitizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
@@ -43,7 +45,7 @@ final class ImageLowering
         private readonly ImageUrlResolver $imageUrls,
         private readonly ImageDimensionResolver $imageDimensions,
         private readonly SourceElementClassifier $sourceElementClassifier,
-        private readonly ?\Closure $ownedTextColorMarkup = null
+        private readonly ?RichTextMaterializer $richText = null
     ) {
     }
 
@@ -55,12 +57,72 @@ final class ImageLowering
      * author class that silently overrides the block's colour control.
      * core/image has no caption colour support, so a colour a rule paints on
      * the caption itself moves to a mark around its content the same way.
+     * An inline SVG icon becomes the same materialized RichText image object
+     * a paragraph's icon becomes, so it survives in the caption.
      */
     private function captionContent(DOMElement $caption): string
     {
-        return null === $this->ownedTextColorMarkup
-            ? SourceDom::innerHtml($caption)
-            : (string) ($this->ownedTextColorMarkup)($caption, false, true);
+        if ( null === $this->richText ) {
+            return SourceDom::innerHtml($caption);
+        }
+        $content = $this->richText->markupWithOwnedTextColors($caption, false, true);
+
+        return $this->richText->contentWithMaterializedSvgImages($caption, $content) ?? $content;
+    }
+
+    /**
+     * Binds each source caption element to the element that stands for it in
+     * the emitted caption, so author rules written for the source caption
+     * keep matching. The emitted caption can differ from the source: a colour
+     * mark may wrap an element's content, and an inline SVG is an image
+     * object. Source elements with no counterpart get no subject.
+     *
+     * @param list<array{0: DOMElement, 1: string}> $subjects
+     */
+    private function installCaptionSubjects(DOMElement $source, DOMElement $target, string $selector, array &$subjects): void
+    {
+        $sourceChildren = self::childElements($source);
+        $targetChildren = self::childElements($target);
+        if ( 1 === count($targetChildren) && self::isColorMark($targetChildren[0])
+            && ! ( 1 === count($sourceChildren) && 'mark' === strtolower($sourceChildren[0]->tagName) ) ) {
+            $selector .= ' > mark';
+            $targetChildren = self::childElements($targetChildren[0]);
+        }
+        $position = 0;
+        foreach ( $sourceChildren as $child ) {
+            $match = $targetChildren[$position] ?? null;
+            $sourceTag = strtolower($child->tagName);
+            $targetTag = $match instanceof DOMElement ? strtolower($match->tagName) : '';
+            if ( $sourceTag !== $targetTag && ! ( 'svg' === $sourceTag && 'img' === $targetTag ) ) {
+                if ( 'svg' === $sourceTag ) {
+                    continue;
+                }
+                return;
+            }
+            ++$position;
+            $childSelector = $selector . ' > ' . $targetTag . ':nth-child(' . $position . ')';
+            $subjects[] = array($child, $childSelector);
+            if ( 'svg' !== $sourceTag && $match instanceof DOMElement ) {
+                $this->installCaptionSubjects($child, $match, $childSelector, $subjects);
+            }
+        }
+    }
+
+    /** @return list<DOMElement> */
+    private static function childElements(DOMElement $element): array
+    {
+        $children = array();
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                $children[] = $child;
+            }
+        }
+        return $children;
+    }
+
+    private static function isColorMark(DOMElement $element): bool
+    {
+        return 'mark' === strtolower($element->tagName) && 'none' === SourceDom::attr($element, 'role');
     }
 
     /** @return array<string, mixed>|null */
@@ -700,17 +762,14 @@ final class ImageLowering
                 // whose selectors depended on the source caption's classes.
                 $projections = $this->session->authorSelectorProjectionState();
                 $captionCarrier = $projections->ensureSemanticMarker($caption->getNodePath() ?? '');
-                $subjects = array(array($caption, '.' . $captionCarrier . ' > figcaption.wp-element-caption'));
-                while ( array() !== $subjects ) {
-                    [ $subject, $selector ] = array_pop($subjects);
+                $captionSelector = '.' . $captionCarrier . ' > figcaption.wp-element-caption';
+                $subjects = array(array($caption, $captionSelector));
+                $emitted = HtmlSerialization::parseFragment('<body>' . $attrs['caption'] . '</body>')->getElementsByTagName('body')->item(0);
+                if ( $emitted instanceof DOMElement ) {
+                    $this->installCaptionSubjects($caption, $emitted, $captionSelector, $subjects);
+                }
+                foreach ( $subjects as [ $subject, $selector ] ) {
                     $projections->installInnerSubject($subject->getNodePath() ?? '', $selector);
-                    $index = 0;
-                    foreach ( $subject->childNodes as $child ) {
-                        if ( $child instanceof DOMElement ) {
-                            ++$index;
-                            $subjects[] = array($child, $selector . ' > ' . strtolower($child->tagName) . ':nth-child(' . $index . ')');
-                        }
-                    }
                 }
                 $captionMarginClassName = $this->styleResolver->imageBox()->imageCaptionMarginClassName($caption);
                 if ( '' !== $captionMarginClassName ) {

@@ -150,6 +150,51 @@ foreach ( array('margin-top:1rem', 'text-align:center', 'font-size:.875rem', 'fo
     $assert(str_contains(implode(';', $reached), $declaration), 'the issue caption retains ' . $declaration, implode(';', $reached));
 }
 
+// A flex caption holding an inline SVG icon and a label: the icon becomes the
+// RichText image object a paragraph icon becomes, the caption's own colour
+// moves onto its items instead of a mark that would be its only flex item,
+// and the rules written for the source children reach the emitted ones.
+$iconPage = (string) file_get_contents(dirname(__DIR__) . '/fixtures/image-caption-inline-svg-icon.html');
+$iconResult = ( new HtmlTransformer() )->transform($iconPage, array())->toArray();
+$iconMarkup = (string) ($iconResult['serialized_blocks'] ?? '');
+$iconCss = '';
+foreach ( $iconResult['assets'] ?? array() as $asset ) {
+    if ( is_array($asset) && 'css' === ($asset['kind'] ?? null) ) {
+        $iconCss .= "\n" . (string) ( $asset['content'] ?? '' );
+    }
+}
+$iconDocument = new DOMDocument();
+$iconDocument->loadHTML('<?xml encoding="utf-8" ?>' . $iconMarkup, LIBXML_NOERROR | LIBXML_NOWARNING);
+$iconCaption = $iconDocument->getElementsByTagName('figcaption')->item(0);
+$items = array();
+if ( $iconCaption instanceof DOMElement ) {
+    foreach ( $iconCaption->childNodes as $child ) {
+        if ( $child instanceof DOMElement ) {
+            $items[] = $child;
+        }
+    }
+}
+$assert(array( 'img', 'span' ) === array_map(static fn (DOMElement $item): string => strtolower($item->tagName), $items), 'the flex caption keeps its icon and label as its items', $iconMarkup);
+$assert(isset($items[0]) && str_contains($items[0]->getAttribute('src'), 'materialized-svg/'), 'the caption icon is a materialized SVG image object', $iconMarkup);
+$reachedBy = static function (?DOMElement $element, string $declaration) use ($iconCss): bool {
+    $reached = false;
+    (new CssStylesheetTransformer())->visitStyleRules($iconCss, static function (string $prelude, string $body) use ($element, $declaration, &$reached): void {
+        if ( ! $element instanceof DOMElement || ! str_contains(str_replace(' ', '', $body), $declaration) ) {
+            return;
+        }
+        foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+            if ( CssSelectorMatcher::matches($element, CssSelectorMatcher::parse($selector))['matches'] ) {
+                $reached = true;
+            }
+        }
+    });
+    return $reached;
+};
+$assert($reachedBy($items[0] ?? null, 'width:1.25rem'), 'the icon size rule reaches the emitted icon', $iconCss);
+$small = $iconCaption instanceof DOMElement ? $iconCaption->getElementsByTagName('small')->item(0) : null;
+$assert($reachedBy($small instanceof DOMElement ? $small : null, 'display:block'), 'the label line rule reaches the emitted small', $iconCss);
+$assert(isset($items[1]) && str_contains($items[1]->getAttribute('style'), 'color:#172619'), 'the label owns the caption colour', $iconMarkup);
+
 if ( 0 < $failures ) {
     fwrite(STDERR, "image figcaption author styling FAILED: {$passes} passed, {$failures} failed\n");
     exit(1);
