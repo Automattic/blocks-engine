@@ -1642,6 +1642,23 @@ final class NavigationPatternContext
             && ('svg' === strtolower($element->tagName) || 0 < $element->getElementsByTagName('svg')->length);
     }
 
+    /**
+     * A rule that a later rule restates verbatim (same selector, declarations
+     * and conditions) never wins: the later copy has its specificity and
+     * comes after it. A page stylesheet can repeat a rule the other routes
+     * declare once, so only the last copy is cascade identity; otherwise the
+     * same menu item takes a different marker on that route alone.
+     *
+     * @param list<array{0: string, 1: array<string, string>, 2: array<mixed>}> $rules
+     * @return list<array{0: string, 1: array<string, string>, 2: array<mixed>}>
+     */
+    private static function withoutRestatedRules(array $rules): array
+    {
+        $last = array();
+        foreach ($rules as $index => $rule) $last[(string) json_encode(array(trim($rule[0]), $rule[1], $rule[2]))] = $index;
+        return array_values(array_intersect_key($rules, array_flip($last)));
+    }
+
     /** Equivalent menu occurrences share identity, while different source cascades do not. */
     private function navigationSubjectMarker(DOMElement $element, string $kind): string
     {
@@ -1656,6 +1673,7 @@ final class NavigationPatternContext
                 }
             }
         }
+        $rules = self::withoutRestatedRules($rules);
         $projections = $this->session->authorSelectorProjectionState();
         $classes = SourceDom::tokens($element->getAttribute('class'));
         $classes = array_values(array_filter(array_diff($classes, SourceClassIdentity::routeState($element)), static fn(string $class): bool => !$projections->isCurrentNavigationClass($class, $element) && !$projections->selectsCurrentNavigationState('.' . $class, $element)));

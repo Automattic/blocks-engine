@@ -128,8 +128,11 @@ final class WrapperCoalescer
         $hasSemanticRegion = in_array($cursor['attrs']['tagName'] ?? null, $semanticTags, true)
             || array() !== array_filter($ancestorChain, static fn (array $entry): bool => in_array($entry['descriptor']['tagName'], $semanticTags, true));
         $depthBudget = $hasSemanticRegion && ! $semanticRegion ? 8 : self::MAX_NATIVE_WRAPPER_DEPTH;
-        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain, count($ancestorChain), static fn (): bool => $wrapperHeight > $depthBudget
-                || count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH)->isFold()) {
+        // A shell is only worth its non-core block when folding every chain
+        // below could bring this branch within the document budget.
+        if (WrapperDecision::ancestorChainCompression($nativeNavigationChain, count($ancestorChain), fn (): bool => ($wrapperHeight > $depthBudget
+                || count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH)
+                && $depth - 1 + $this->compressedBlockHeight($block) <= self::MAX_NATIVE_WRAPPER_DEPTH)->isFold()) {
             return $this->foldWrapperChain($ancestorChain, $this->normalizeWrapperChain($cursor, $depth + 1));
         }
 
@@ -142,6 +145,10 @@ final class WrapperCoalescer
         // nesting would breach an editability budget, or around
         // non-core terminals that need shell transport.
         $terminalName = (string) ($terminal['blockName'] ?? '');
+        // A branch that stays over budget once every chain in it folds gains
+        // nothing from a shell: native nesting is within budget for it.
+        $withinDepthBudget = $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= EditabilityPolicy::THRESHOLDS['max_nesting_depth']
+            || $depth - 1 + $this->compressedBlockHeight($block) > EditabilityPolicy::THRESHOLDS['max_nesting_depth'];
         $nativeGroupTree = (('core/freeform' === $terminalName
                 && (array() === ($terminal['innerBlocks'] ?? array())
                     || array() !== array_filter($terminal['innerBlocks'] ?? array(), static fn (array $child): bool => 'core/group' === ($child['blockName'] ?? null))))
@@ -149,7 +156,7 @@ final class WrapperCoalescer
             && ('core/freeform' === $terminalName
                 || ('core/group' === $terminalName && array() === ($terminal['innerBlocks'] ?? array()))
                 || array() === array_filter($chain, fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, (('div' === ($chain[0]['descriptor']['tagName'] ?? null) || ('nav' === ($chain[0]['descriptor']['tagName'] ?? null) && $this->isCapturedControlBox($terminal))) ? array('div', 'nav') : array('div')), true)))
-            && $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= EditabilityPolicy::THRESHOLDS['max_nesting_depth'];
+            && $withinDepthBudget;
         // Native Group ancestors remain editable even when their terminal is a generated
         // block or an extraction slot. The terminal's transport does not require
         // transporting its native parent boxes in a generated shell too.
@@ -170,7 +177,7 @@ final class WrapperCoalescer
         }
         $nativeGroupTree = $nativeGroupTree || (('core/freeform' !== $terminalName || $hasSourceBox)
             && array() === array_filter($chain, static fn (array $entry): bool => ! in_array($entry['descriptor']['tagName'] ?? null, $nativeTags, true))
-            && $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= EditabilityPolicy::THRESHOLDS['max_nesting_depth']);
+            && $withinDepthBudget);
         // The ratio budget belongs to the document, not each component. An
         // empty visual branch can have no content leaves while the complete
         // document is comfortably within budget; folding it buys no policy gain.
@@ -231,6 +238,39 @@ final class WrapperCoalescer
         }
 
         return 'core/freeform' === ($block['blockName'] ?? null) ? $height : $height + 1;
+    }
+
+    /**
+     * The fewest levels a block can occupy in the saved tree: every run of
+     * foldable wrappers that {@see self::collectWrapperChain()} could fold
+     * into one layout shell counts once. A branch deeper than the budget even
+     * at this height stays over budget however its chains are saved.
+     *
+     * @param array<string,mixed> $block
+     */
+    private function compressedBlockHeight(array $block): int
+    {
+        $run = 0;
+        $cursor = $block;
+        $inner = array();
+        while (null !== $this->foldableWrapperDescriptor($cursor)) {
+            ++$run;
+            $inner = ArrayField::array($cursor, 'innerBlocks');
+            if (1 !== count($inner)) break;
+            $cursor = $inner[0];
+        }
+        if (2 > $run) {
+            $inner = ArrayField::array($block, 'innerBlocks');
+            $own = 'core/freeform' === ($block['blockName'] ?? null) ? 0 : 1;
+        } else {
+            $own = 1;
+        }
+        $height = 0;
+        foreach ($inner as $child) {
+            if (is_array($child)) $height = max($height, $this->compressedBlockHeight($child));
+        }
+
+        return $own + $height;
     }
 
     /** @param array<string,mixed> $block @return array{chain:array<int,array{block:array<string,mixed>,descriptor:array<string,mixed>}>,terminal:array<string,mixed>,boundary:?string} */
@@ -650,6 +690,7 @@ final class WrapperCoalescer
         }
         $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass)));
         $childAttrs = $this->withFoldedWrapperTextPaint($element, $sourceChild, $childAttrs);
+        $childAttrs = $this->withoutWrapperDeferringStyle($element, $childAttrs);
         if ('' !== $decision['moved_id']) $childAttrs['anchor'] = $decision['moved_id'];
         // An id that did not survive the fold (the wrapper's, dropped; or the
         // child's, replaced) takes its editor-anchor class with it.
@@ -707,6 +748,52 @@ final class WrapperCoalescer
             && ! $this->styleResolver->hasStateStyleFamily($child, 'font') && ! $this->styleResolver->hasStateStyleFamily($child, 'font-family')) {
             $childAttrs['style']['typography']['fontFamily'] = $family;
         }
+        return $childAttrs;
+    }
+
+    /** Block style paths whose saved inline declaration is the keyed CSS property. */
+    private const FOLDED_STYLE_PROPERTIES = array(
+        'color.text' => 'color',
+        'typography.fontFamily' => 'font-family',
+        'typography.fontSize' => 'font-size',
+        'typography.fontStyle' => 'font-style',
+        'typography.fontWeight' => 'font-weight',
+        'typography.letterSpacing' => 'letter-spacing',
+        'typography.lineHeight' => 'line-height',
+        'typography.textDecoration' => 'text-decoration',
+        'typography.textTransform' => 'text-transform',
+        'typography.writingMode' => 'writing-mode',
+    );
+
+    /**
+     * The child's block style without the `inherit` values it saves inline
+     * for properties the folded wrapper declares. Under the wrapper they
+     * took the wrapper's value; on the folded block they would reach past
+     * it to the wrapper's parent, and as inline styles they would beat the
+     * wrapper's rule that now matches the block. The fold proof requires
+     * that rule to outrank the child's own `inherit` in the stylesheet, so
+     * leaving the property to the cascade keeps the value the child used.
+     *
+     * @param array<string, mixed> $childAttrs
+     * @return array<string, mixed>
+     */
+    private function withoutWrapperDeferringStyle(DOMElement $wrapper, array $childAttrs): array
+    {
+        if (! is_array($childAttrs['style'] ?? null)) return $childAttrs;
+        $declared = null;
+        foreach (self::FOLDED_STYLE_PROPERTIES as $path => $property) {
+            [$group, $key] = explode('.', $path);
+            $value = $childAttrs['style'][$group][$key] ?? null;
+            if (! is_string($value) || 'inherit' !== strtolower(trim($value))) continue;
+            $declared ??= array_map('strtolower', array_keys(SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($wrapper))));
+            $covered = array() !== array_filter($declared, static fn (string $name): bool => $name === $property || 'all' === $name
+                || ('font' === $name && str_starts_with($property, 'font-')) || ('font' === $name && 'line-height' === $property)
+                || ('text-decoration' === $property && str_starts_with($name, 'text-decoration')));
+            if (! $covered) continue;
+            unset($childAttrs['style'][$group][$key]);
+            if (array() === $childAttrs['style'][$group]) unset($childAttrs['style'][$group]);
+        }
+        if (array() === $childAttrs['style']) unset($childAttrs['style']);
         return $childAttrs;
     }
 

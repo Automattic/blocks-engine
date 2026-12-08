@@ -405,9 +405,16 @@ final class DesignUsageCollector
         }
         // A button look is a styled control: an authored corner. Its size
         // joins the look only when the button states one; an inherited size
-        // belongs to the surrounding text, not to the button.
-        if ($this->buttonElements->offsetExists($element) && isset($declarations['border-radius'])) {
-            $lookDeclarations = array_map(self::clean(...), $declarations);
+        // belongs to the surrounding text, not to the button. A styled
+        // `<button>` with no authored corner renders the square default its
+        // core/button restates (ButtonPatternContext::nativePresentationStyle()),
+        // so it votes that corner; one painting the user-agent chrome does not.
+        $corner = $declarations['border-radius'] ?? null;
+        if (null === $corner && 'button' === $tag && $this->buttonElements->offsetExists($element)
+            && array() === array_intersect_key($declarations, array_flip(array('border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius')))
+            && !NativeButtonChrome::userAgentPainted($element, $this->resolver)) $corner = '0px';
+        if ($this->buttonElements->offsetExists($element) && null !== $corner) {
+            $lookDeclarations = array_map(self::clean(...), array('border-radius' => $corner) + $declarations);
             $padding = $this->paddingObservations($lookDeclarations, (float) $context['size']);
             if (array() === array_filter($padding, static fn(string $value): bool => '' === $value || str_starts_with($value, '!'))) $lookDeclarations['padding'] = ($padding['padding-top'] === $padding['padding-bottom'] && $padding['padding-right'] === $padding['padding-left'])
                 ? ($padding['padding-top'] === $padding['padding-right'] ? $padding['padding-top'] : $padding['padding-top'] . ' ' . $padding['padding-right']) : implode(' ', array_values($padding));
