@@ -27,6 +27,8 @@ final class ListingQueryLoops
 
     /** @var array<string,string> Authored card excerpts by post source path. */
     private array $authoredExcerpts = array();
+    /** @var array<string,array<string,true>> Card texts each post alone shows on several listings, by post source path. */
+    private array $listedSummaries = array();
     /** @var array<string,list<array{href:string,text:string}>> Listing anchors by markup hash. */
     private array $anchorsByMarkup = array();
 
@@ -94,11 +96,8 @@ final class ListingQueryLoops
             if (isset($archiveSources[$page['source_path']]) || count($postsByParent) < 2) $candidates[] = array($index, null);
             else foreach ($sections as $route => $entity) $candidates[] = array($index, $route);
         }
-        foreach ($candidates as [$index, $sectionRoute]) {
-            $page = &$pages[$index];
-            if ('page' !== ($page['post_type'] ?? null) || !empty($page['synthetic']) || !is_string($page['route']['path'] ?? null)) {
-                continue;
-            }
+        $listedPosts = function (array $page, ?string $sectionRoute) use ($postsByArchive, $postsByParent, $foldedListingMarkup): ?array {
+            if ('page' !== ($page['post_type'] ?? null) || !empty($page['synthetic']) || !is_string($page['route']['path'] ?? null)) return null;
             $posts = $postsByArchive[$page['source_path']] ?? ($postsByParent[$sectionRoute ?? $page['route']['path']] ?? array());
             // A listing can page through posts that live in another folder
             // (`/journal/` listing `/notes/...`). It lists every post when it
@@ -106,7 +105,14 @@ final class ListingQueryLoops
             if (array() === $posts && null === $sectionRoute && is_string($page['canonical_block_markup'] ?? null) && array() !== ($foldedListingMarkup[$page['source_path']] ?? array())) {
                 $posts = $this->pagedPostsListing($page['canonical_block_markup'], $foldedListingMarkup[$page['source_path']], array_merge(...array_values($postsByParent)));
             }
-            if (count($posts) < (isset($postsByArchive[$page['source_path']]) ? 1 : 2) || !is_string($page['canonical_block_markup'] ?? null) || (null === $sectionRoute && str_contains($page['canonical_block_markup'], '<!-- wp:query'))) {
+            if (count($posts) < (isset($postsByArchive[$page['source_path']]) ? 1 : 2) || !is_string($page['canonical_block_markup'] ?? null) || (null === $sectionRoute && str_contains($page['canonical_block_markup'], '<!-- wp:query'))) return null;
+            return $posts;
+        };
+        $this->collectListedSummaries($pages, array() === $postsByParent ? array() : array_merge(...array_values($postsByParent)));
+        foreach ($candidates as [$index, $sectionRoute]) {
+            $page = &$pages[$index];
+            $posts = $listedPosts($page, $sectionRoute);
+            if (null === $posts) {
                 continue;
             }
             $sourceListingMarkup = $page['canonical_block_markup'];
@@ -201,6 +207,37 @@ final class ListingQueryLoops
         foreach ($pages as &$page) if (isset($postMeta[$page['source_path']])) $page['metadata']['post_meta'] = ($page['metadata']['post_meta'] ?? array()) + $postMeta[$page['source_path']];
         unset($page);
         return $pages;
+    }
+
+    /**
+     * Unlinked card text that a post shows on more than one page is that
+     * post's own: a summary written for its listings even when the post page
+     * never shows it (two posts may share one). Any page that renders the
+     * post's card counts, whether or not it becomes a listing itself.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<int,array<string,mixed>> $posts
+     */
+    private function collectListedSummaries(array $pages, array $posts): void
+    {
+        $shown = array();
+        foreach (array() === $posts ? array() : $pages as $page) {
+            if ('page' !== ($page['post_type'] ?? null) || !empty($page['synthetic']) || !is_string($page['canonical_block_markup'] ?? null)) continue;
+            $markup = $page['canonical_block_markup'];
+            foreach ($this->cardRanges(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup), $posts, 1) ?? array() as $card) {
+                $cardMarkup = substr($markup, $card['offset'], $card['length']);
+                $cardIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($cardMarkup);
+                foreach ($cardIndex->ranges() as $range) {
+                    if (array() !== $cardIndex->children($range)) continue;
+                    $leaf = substr($cardMarkup, $range['offset'], $range['length']);
+                    $text = ListingExcerptProjection::text($leaf);
+                    if ('' !== $text && array() === $this->anchors($leaf)) $shown[$text][$card['post']['source_path']][$page['source_path']] = true;
+                }
+            }
+        }
+        foreach ($shown as $text => $shownBy) foreach ($shownBy as $source => $shownOn) {
+            if (count($shownOn) > 1) $this->listedSummaries[(string) $source][(string) $text] = true;
+        }
     }
 
     /**
@@ -529,9 +566,6 @@ final class ListingQueryLoops
             $cardIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex(substr($markup, $card['offset'], $card['length']));
             $bodySlots[$card['offset']] = $this->postBodyRanges($cardIndex, $card['post'], $card['route']);
         }
-        $literalFields = $this->literalFields($markup, $templateCards, $fields, $bodySlots);
-        if (null === $literalFields) return $this->fullArticleTemplate($documentIndex, $cards);
-        $boundGroups += $literalFields;
         $sharedText = null;
         foreach ($cards as $card) {
             $texts = array();
@@ -551,15 +585,32 @@ final class ListingQueryLoops
             $sharedText = null === $sharedText ? $texts : array_intersect_key($sharedText, $texts);
         }
         $authored = $this->authoredExcerpts($markup, $cards, $sharedText ?? array());
+        // A summary that repeats a whole body paragraph is still the card's
+        // excerpt slot, not a post-content slot of that one card.
+        foreach (null === $authored ? array() : $cards as $card) {
+            $leaf = $card['offset'] + $authored['leaves'][$card['offset']];
+            foreach ($documentIndex->ranges() as $range) {
+                if (!isset($bodySlots[$card['offset']][$range['offset'] - $card['offset']]) || $leaf < $range['offset'] || $leaf >= $range['offset'] + $range['length']) continue;
+                foreach ($documentIndex->ranges() as $other) {
+                    if ($other['offset'] !== $leaf && $other['offset'] > $range['offset'] && $other['offset'] < $range['offset'] + $range['length'] && array() === $documentIndex->children($other) && '' !== ListingExcerptProjection::text(substr($markup, $other['offset'], $other['length']))) { $authored = null; break 3; }
+                }
+                unset($bodySlots[$card['offset']][$range['offset'] - $card['offset']]);
+            }
+        }
+        $literalFields = $this->literalFields($markup, $templateCards, $fields, $bodySlots, null === $authored ? array() : $authored['leaves']);
+        if (null === $literalFields) return $this->fullArticleTemplate($documentIndex, $cards);
+        $boundGroups += $literalFields;
         if (null !== $authored) {
             $withExcerpt = static function (array $card) use ($authored): array {
-                $card['post']['metadata']['excerpt'] = $authored[$card['post']['source_path']];
+                $card['post']['metadata']['excerpt'] = $authored['excerpts'][$card['post']['source_path']];
                 return $card;
             };
             $cards = array_map($withExcerpt, $cards);
             $templateCards = array_map($withExcerpt, $templateCards);
             $first = $templateCards[0];
-            $this->authoredExcerpts += $authored;
+            $this->authoredExcerpts += $authored['excerpts'];
+            $leaf = $first['offset'] + $authored['leaves'][$first['offset']];
+            foreach ($documentIndex->ranges() as $range) if ($range['offset'] === $leaf) $boundGroups[$leaf] = self::excerptBlock(substr($markup, $leaf, $range['length']), ListingExcerptProjection::length($cards));
         }
         $compact = !array_filter($cards, fn(array $card): bool => !$this->isExcerptCard($markup, $card, $sharedText ?? array()));
         $bodyOffsets = array();
@@ -634,9 +685,10 @@ final class ListingQueryLoops
      * @param list<array<string,mixed>> $cards
      * @param array<string,array<string,string>> $fields
      * @param array<int,array<int,true>> $bodySlots Body offsets by card offset.
+     * @param array<int,int> $excerptLeaves Each card's excerpt leaf offset by card offset.
      * @return array<int,string>|null Null when rows cannot be safely aligned.
      */
-    private function literalFields(string $markup, array $cards, array &$fields, array $bodySlots): ?array
+    private function literalFields(string $markup, array $cards, array &$fields, array $bodySlots, array $excerptLeaves = array()): ?array
     {
         $rows = array();
         $trees = array();
@@ -653,6 +705,11 @@ final class ListingQueryLoops
                 // shape, and only the chrome around them must correspond.
                 if (isset($postBodies[$range['offset']])) {
                     $row[$range['offset']] = array('markup' => '<!-- wp:post-content /-->', 'offset' => $card['offset'] + $range['offset'], 'children' => array(), 'name' => 'post-content', 'short' => false);
+                    continue;
+                }
+                // So is the card's excerpt, whatever element each card set it in.
+                if (($excerptLeaves[$card['offset']] ?? null) === $range['offset']) {
+                    $row[$range['offset']] = array('markup' => '<!-- wp:post-excerpt /-->', 'offset' => $card['offset'] + $range['offset'], 'children' => array(), 'name' => 'post-excerpt', 'short' => false);
                     continue;
                 }
                 $leaf = substr($slice, $range['offset'], $range['length']);
@@ -860,7 +917,7 @@ final class ListingQueryLoops
      *
      * @param list<array<string,mixed>> $cards
      * @param array<string,bool> $sharedText
-     * @return array<string,string>|null Excerpt text by post source path.
+     * @return array{excerpts:array<string,string>,leaves:array<int,int>}|null Excerpt text by post source path, and each card's excerpt leaf offset by card offset.
      */
     private function authoredExcerpts(string $markup, array $cards, array $sharedText): ?array
     {
@@ -881,32 +938,38 @@ final class ListingQueryLoops
                 $leaf = substr($slice, $range['offset'], $range['length']);
                 $text = ListingExcerptProjection::text($leaf);
                 $anchors = $this->anchors($leaf);
-                if ('paragraph' !== PostBlocks::sourceBlockName($leaf)) continue;
+                // A summary is a paragraph, or text the source set in another
+                // text element (a code block pasted as the summary).
+                if (!in_array(PostBlocks::sourceBlockName($leaf), array('paragraph', 'preformatted', 'code', 'verse'), true)) continue;
                 // A card that shows its description already has its excerpt.
                 if (ListingExcerptProjection::matches($leaf, $card['post'])) return null;
                 // Unlinked prose cut from the post's own text is its summary,
-                // even when its first declared description differs.
+                // even when its first declared description differs; so is
+                // prose the post alone shows on several listings.
                 $cut = array() === $anchors && ListingExcerptProjection::isCutSummary($text, $card['post'], $paragraphs);
+                $listed = array() === $anchors && isset($this->listedSummaries[$card['post']['source_path']][$text]);
                 // The prose is the link itself, not text under a linked wrapper.
-                if (!$cut && ('' === $text || 1 !== preg_match('/<p\b[^>]*>\s*<a\b[^>]*>.*<\/a>\s*<\/p>/s', $leaf) || array_filter($anchors, static fn(array $anchor): bool => !self::hrefMatchesRoute($anchor['href'], $card['route'])))) continue;
+                if (!$cut && !$listed && ('' === $text || 1 !== preg_match('/<p\b[^>]*>\s*<a\b[^>]*>.*<\/a>\s*<\/p>/s', $leaf) || array_filter($anchors, static fn(array $anchor): bool => !self::hrefMatchesRoute($anchor['href'], $card['route'])))) continue;
                 $parent = $index->parent($range);
                 $slot = null === $parent ? '' : (string) (PostBlocks::sourceAttributes(substr($slice, $parent['offset'], $parent['length']))['className'] ?? '');
                 $kind = $this->classifyCardBlock($leaf, $card['post'], $card['route'], $postIndex, $sharedText);
                 if ('title' === $kind) $titled[$slot] = true;
                 // An excerpt may repeat a whole body paragraph verbatim.
-                if ($cut || in_array($kind, array('unbound', 'body'), true)) $slots[$slot][$cardIndex][] = $text;
+                if ($cut || in_array($kind, array('unbound', 'body'), true)) $slots[$slot][$cardIndex][] = array('text' => $text, 'offset' => $range['offset']);
             }
         }
         $slots = array_filter(array_diff_key($slots, $titled), static fn(array $texts): bool => count($texts) === count($cards) && !array_filter($texts, static fn(array $found): bool => 1 !== count($found)));
         if (1 !== count($slots)) return null;
         $excerpts = array();
-        foreach (reset($slots) as $cardIndex => $found) {
+        $leaves = array();
+        foreach (reset($slots) as $cardIndex => [$found]) {
             $source = $cards[$cardIndex]['post']['source_path'];
             // A post shows one excerpt wherever it is listed.
-            if ($found[0] !== ($this->authoredExcerpts[$source] ?? $found[0])) return null;
-            $excerpts[$source] = $found[0];
+            if ($found['text'] !== ($this->authoredExcerpts[$source] ?? $found['text'])) return null;
+            $excerpts[$source] = $found['text'];
+            $leaves[$cards[$cardIndex]['offset']] = $found['offset'];
         }
-        return $excerpts;
+        return array('excerpts' => $excerpts, 'leaves' => $leaves);
     }
 
     /** @param array<string,mixed> $card */
@@ -961,13 +1024,7 @@ final class ListingQueryLoops
                 }
             }
             if ($excerptLength > 0 && 'paragraph' === PostBlocks::sourceBlockName($slice) && ListingExcerptProjection::matches($slice, $post)) {
-                $attrs = PostBlocks::sourceAttributes($slice);
-                $blockVisibility = $attrs['metadata']['blockVisibility'] ?? null;
-                unset($attrs['metadata']);
-                if (null !== $blockVisibility) $attrs['metadata']['blockVisibility'] = $blockVisibility;
-                $attrs['excerptLength'] = $excerptLength;
-                $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' blocks-engine-authored-excerpt');
-                return array('markup' => '<!-- wp:post-excerpt ' . BlockAttributes::encode($attrs) . ' /-->', 'title' => false, 'content' => false);
+                return array('markup' => self::excerptBlock($slice, $excerptLength), 'title' => false, 'content' => false);
             }
             $kind = $this->classifyCardBlock($slice, $post, $route, $postIndex, $sharedText);
             // An unbound media leaf cannot be replaced by post-content: the
@@ -1073,6 +1130,18 @@ final class ListingQueryLoops
             }
         }
         return array('markup' => $slice, 'title' => $foundTitle, 'content' => $emittedContent && !$foundTitle);
+    }
+
+    /** The card's summary leaf as a post-excerpt slot that keeps its presentation. */
+    private static function excerptBlock(string $slice, int $excerptLength): string
+    {
+        $attrs = PostBlocks::sourceAttributes($slice);
+        $blockVisibility = $attrs['metadata']['blockVisibility'] ?? null;
+        unset($attrs['metadata']);
+        if (null !== $blockVisibility) $attrs['metadata']['blockVisibility'] = $blockVisibility;
+        $attrs['excerptLength'] = $excerptLength;
+        $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' blocks-engine-authored-excerpt');
+        return '<!-- wp:post-excerpt ' . BlockAttributes::encode($attrs) . ' /-->';
     }
 
     /** @param array<string,mixed> $wrapper */
