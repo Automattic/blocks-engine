@@ -6,6 +6,11 @@
 // or edited. The carrier now keeps an inline box, which the flex row
 // blockifies into the same item, so the front end lays out as before and a
 // click on the text reaches the paragraph.
+//
+// The link inside that carrier is the source link, with the author's
+// presentation. Chrome paints text decoration only from a box, so a boxless
+// (display:contents) link dropped the breadcrumb's underline (#8115). The
+// front end must paint the row exactly as the source does.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || '../../tools/visual-parity/node_modules/playwright/index.mjs');
@@ -36,6 +41,19 @@ try {
     const sourceText = await textRect();
     await page.setContent(`<style>${frontEndCss}</style>${result.serialized_blocks}`);
     assert.deepEqual(await textRect(), sourceText, 'the row keeps its source layout on the front end');
+    // Paint: the author's underline on the link, pixel for pixel. The text
+    // positions match, so any differing pixel is lost or moved decoration.
+    const navShot = async () => page.locator('nav').screenshot();
+    await page.setContent(`<style>${style}</style>${markup}`);
+    const sourcePaint = await navShot();
+    await page.setContent(`<style>${frontEndCss}</style>${result.serialized_blocks}`);
+    const importPaint = await navShot();
+    const linkDecoration = await page.evaluate(() => {
+        const link = document.querySelector('nav a');
+        return { display: getComputedStyle(link).display, line: getComputedStyle(link).textDecorationLine };
+    });
+    assert.notEqual(linkDecoration.display, 'contents', `the carrier's link keeps a box, so its ${linkDecoration.line} can paint`);
+    assert.ok(sourcePaint.equals(importPaint), 'the row paints like the source, including the link underline');
     // What a click at the middle of the link's text lands on.
     const hit = () => page.evaluate(() => {
         const range = document.createRange();
