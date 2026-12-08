@@ -16,6 +16,9 @@ final class BlockMaterializer
     /** Block metadata key holding source hooks a dynamic block renders for scripts. */
     public const RUNTIME_ATTRIBUTES_KEY = 'blocksEngineRuntimeAttributes';
 
+    /** Capture presentation hooks every native block root restores on render. */
+    public const RESTORED_CAPTURE_ATTRIBUTES = array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT);
+
     public function __construct(
         private readonly BlockFactory $blockFactory,
         private readonly RuntimeIslandAnalyzer $runtimeIslands
@@ -49,7 +52,7 @@ final class BlockMaterializer
             $runtimeAttributes = $this->runtimeIslands->runtimeAttributesCarriedBy($sourceFacts->sourceElement, $name);
             // Capture presentation hooks survive independently of author runtime
             // targeting. The render filter restores them on native block roots.
-            foreach (array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT) as $evidenceAttribute) {
+            foreach (self::RESTORED_CAPTURE_ATTRIBUTES as $evidenceAttribute) {
                 if ($sourceFacts->sourceElement->hasAttribute($evidenceAttribute)
                     && !(CaptureEvidence::VIEWPORT_ENTRANCE === $evidenceAttribute && 'core/buttons' === $name && in_array(strtolower($sourceFacts->sourceElement->tagName), array('a', 'button'), true))) {
                     $runtimeAttributes[$evidenceAttribute] = $sourceFacts->sourceElement->getAttribute($evidenceAttribute);
