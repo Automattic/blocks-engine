@@ -955,10 +955,10 @@ final class SitePlanRun
         unset($shellPage);
         $inlineAreas = array_fill_keys(array_column($inlineShells['parts'], 'area'), true);
         $shells['diagnostics'] = array_values(array_filter($shells['diagnostics'], static fn(array $diagnostic): bool => !isset($inlineAreas[$diagnostic['area'] ?? '']) || 'wordpress_site_plan_shell_retained_incomplete' !== ($diagnostic['code'] ?? null)));
-        $trailingChrome = $this->shellExtraction->withSharedFooterTrailingChrome($pages, $shells['pages'], $shells['parts'], $shells['runtime_declarations'], $runtimeEntityRecords, $assets, $this->timer);
-        $shells['runtime_declarations'] = $trailingChrome['runtime_declarations'];
-        $shells['pages'] = $trailingChrome['pages'];
-        $shells['parts'] = $trailingChrome['parts'];
+        $adjacentChrome = $this->shellExtraction->withSharedFooterAdjacentChrome($pages, $shells['pages'], $shells['parts'], $shells['runtime_declarations'], $runtimeEntityRecords, $assets, $this->timer);
+        $shells['runtime_declarations'] = $adjacentChrome['runtime_declarations'];
+        $shells['pages'] = $adjacentChrome['pages'];
+        $shells['parts'] = $adjacentChrome['parts'];
         $footerContent = $this->shellExtraction->factorSharedFooterContent($shells['pages'], $shells['parts'], $shells['runtime_declarations'], $runtimeEntityRecords);
         $shells['pages'] = $footerContent['pages'];
         $shells['parts'] = $footerContent['parts'];
