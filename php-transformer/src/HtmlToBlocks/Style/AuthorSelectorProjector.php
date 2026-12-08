@@ -1476,6 +1476,19 @@ final class AuthorSelectorProjector
         if ( ! $leafParsed['supported'] ) {
             return array();
         }
+        // Only an ancestor no source element matches is dormant (a state or
+        // route class added later). One the document already has, but that
+        // does not stand in the required relation to any control, keeps the
+        // rule off every control: otherwise whether a route happens to have
+        // some other match decides whether the same control takes the rule,
+        // and the same header gets a different address on that route.
+        $ancestorSelector = rtrim(substr($selector, 0, (int) $rightmost['start']), " \t\n\r\f>+~");
+        if ( '' !== $ancestorSelector ) {
+            $ancestorParsed = $context->sourceStyles->parsedSelector($ancestorSelector);
+            if ( $ancestorParsed['supported'] && array() !== $this->matchingSourceElements($ancestorSelector, $ancestorParsed, $context) ) {
+                return array();
+            }
+        }
 
         $markers = array();
         $hasNonProjected = false;
