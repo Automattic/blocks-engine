@@ -692,7 +692,7 @@ final class RouteShellVariants
             if (str_contains($block, 'wp:template-part') || ShellCandidateDiscovery::containsMainLandmark($block)) { $contentFollows = true; break; }
             if (preg_match('/"tagName":"' . $other . '"|<' . $other . '\b/', $block)) break;
             if ($bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array(array('offset' => $offset, 'length' => $range['length'])))['blocked']) { $contentFollows = true; break; }
-            $edge[] = array('offset' => $offset, 'length' => $range['length'], 'identity' => self::edgeBlockIdentity($block), 'nested' => 0 < $depth);
+            $edge[] = array('offset' => $offset, 'length' => $range['length'], 'identity' => self::edgeBlockIdentity(self::withoutEdgeCurrentState($block, $page)), 'nested' => 0 < $depth);
         }
         // Chrome frames content: when only the other area's chrome or the
         // page end follows the edge, its innermost block is the content.
@@ -736,6 +736,21 @@ final class RouteShellVariants
         $markup = preg_replace_callback('/"className":"([^"]*)"/', static function (array $match) use ($state): string {
             return '"className":"' . implode(' ', array_filter(explode(' ', $match[1]), static fn(string $token): bool => !isset($state[$token]))) . '"';
         }, $markup) ?? $markup;
+        // A current-item rule (`[aria-current] .label`) gives the menu labels a
+        // rich-text carrier only on routes where the menu holds the current
+        // item. There the carrier is route state too.
+        if (str_contains($markup, 'blocks-engine-current-navigation-item')) {
+            $markup = preg_replace_callback('/<!--\s*wp:(navigation-(?:link|submenu)) (\{.*?\}) (\/)?-->/s', static function (array $match): string {
+                $attrs = json_decode($match[2], true);
+                if (!is_string($attrs['label'] ?? null) || !str_contains($attrs['label'], 'blocks-engine-')) return $match[0];
+                $label = preg_replace('/\sdata-blocks-engine-richtext-marker="[^"]*"/', '', $attrs['label']) ?? $attrs['label'];
+                $attrs['label'] = preg_replace_callback('/\sclass="([^"]*)"/', static function (array $class): string {
+                    $tokens = array_filter(explode(' ', $class[1]), static fn(string $token): bool => '' !== $token && 'blocks-engine-role-richtext' !== $token && !str_starts_with($token, EngineMarker::SUBJECT_BASE_CLASS));
+                    return array() === $tokens ? '' : ' class="' . implode(' ', $tokens) . '"';
+                }, $label) ?? $label;
+                return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . ' ' . ($match[3] ?? '') . '-->';
+            }, $markup) ?? $markup;
+        }
         return RestingNavigation::markup($markup);
     }
 
