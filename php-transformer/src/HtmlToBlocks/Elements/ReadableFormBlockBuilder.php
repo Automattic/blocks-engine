@@ -4,6 +4,8 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
@@ -481,8 +483,12 @@ final class ReadableFormBlockBuilder
                     'core/paragraph' === ($block['blockName'] ?? null));
                 $controlWithFeedback = 1 === count($controls) && count($feedback) > 0
                     && count($controls) + count($feedback) === count($inner);
+                // A chain laying out several boxes that each hold their own
+                // field (a builder's inline-content and grid frames) frames no
+                // control directly, so it is a layout, not a composite control.
+                $fieldLayout = 2 <= count($inner) && array() === $controls;
                 $nativeChain = null === $controlBox && count($elements) > 1
-                    && (1 === count($inner) || $controlWithFeedback);
+                    && (1 === count($inner) || $controlWithFeedback || $fieldLayout);
                 foreach ($elements as $source) {
                     $nativeChain = $nativeChain && 'div' === strtolower($source->tagName)
                         && $this->hasNativeContainerAttributes($source);
@@ -490,12 +496,12 @@ final class ReadableFormBlockBuilder
                 if ($nativeChain) {
                     $nested = $inner;
                     foreach (array_reverse($elements) as $source) {
-                        $nested = array($this->createBlock->createBlock('core/group', $this->nativeContainerAttributes($source), $nested, $source));
+                        $nested = array($this->nativeContainerGroup($source, $nested));
                     }
                     $shell = $nested[0];
                 } else {
                     $shell = $nativeContainerGroup
-                        ? $this->createBlock->createBlock('core/group', $this->nativeContainerAttributes($element), $inner, $element)
+                        ? $this->nativeContainerGroup($element, $inner)
                         : ($this->layoutShellBlockForElements)($elements, $inner, $element);
                 }
                 if ( null !== $controlBox && 1 === count($inner) && $controlBox === ($inner[0]['form_control_index'] ?? null) && ! isset($inner[0]['_form_control_box']) ) {
@@ -516,31 +522,71 @@ final class ReadableFormBlockBuilder
         return $blocks;
     }
 
-    /**
-     * Geometry provenance does not change a container's native transport. A
-     * Group carries the class and the id (as its anchor). A valueless data
-     * attribute is a presence marker: when no stylesheet, script or runtime
-     * selector tests for it, it is inert, so dropping it loses nothing and
-     * needs no generated block to keep it. A data attribute with a value
-     * carries data a Group cannot hold, so it keeps the shell.
-     */
     private function hasNativeContainerAttributes(DOMElement $element): bool
     {
+        return null !== $this->renderedContainerAttributes($element);
+    }
+
+    /**
+     * The source attributes a native Group renders besides its class and id,
+     * or null when the container needs a generated shell.
+     *
+     * Geometry provenance does not change a container's native transport. A
+     * Group carries the class and the id (as its anchor), and every block's
+     * capture responsive-fragment hook is restored on render by the block
+     * materializer. A valueless data attribute is a presence marker: when no
+     * stylesheet, script or runtime selector tests for it, it is inert, so
+     * dropping it loses nothing. Any other static data or aria attribute rides
+     * in the block's runtime attribute metadata, which the render filter
+     * restores on the Group's root, so the published element keeps exactly
+     * the attributes the shell would have saved. A script target, an engine
+     * hook or any other attribute keeps the shell.
+     *
+     * @return array<string, string>|null
+     */
+    private function renderedContainerAttributes(DOMElement $element): ?array
+    {
+        $rendered = array();
         foreach ($element->attributes as $attribute) {
             $name = strtolower($attribute->name);
-            if (in_array($name, array('class', 'id', BoxTree::NODE_ATTRIBUTE), true)
+            if (in_array($name, array('class', 'id', BoxTree::NODE_ATTRIBUTE, CaptureEvidence::RESPONSIVE_FRAGMENT), true)
                 || ('style' === $name && '' === trim($attribute->value))) {
                 continue;
             }
-            if (str_starts_with($name, 'data-')
-                && '' === $attribute->value
-                && ! $this->runtimeDomTargets->isRuntimeDomTarget($element)
-                && ! DataAttributeReferences::isReferenced($this->session, $element, $name)) {
+            $data = 1 === preg_match('/^data-(?!wp-|blocks-engine-)[a-z0-9_.:-]+$/D', $name);
+            if ((! $data && 1 !== preg_match('/^aria-[a-z]+$/D', $name))
+                || strlen($attribute->value) > 300
+                || $this->runtimeDomTargets->isRuntimeDomTarget($element)) {
+                return null;
+            }
+            if ($data && '' === $attribute->value && ! DataAttributeReferences::isReferenced($this->session, $element, $name)) {
                 continue;
             }
-            return false;
+            $rendered[$name] = $attribute->value;
         }
-        return true;
+        return $rendered;
+    }
+
+    /**
+     * A native Group for one source container, rendering the read source
+     * attributes it cannot save ({@see renderedContainerAttributes()}).
+     *
+     * @param list<array<string, mixed>> $inner
+     * @return array<string, mixed>
+     */
+    private function nativeContainerGroup(DOMElement $element, array $inner): array
+    {
+        $group = $this->createBlock->createBlock('core/group', $this->nativeContainerAttributes($element), $inner, $element);
+        $rendered = $this->renderedContainerAttributes($element) ?? array();
+        // A script-state wrapper comes back as a shell, which saves its own attributes.
+        if (array() === $rendered || 'core/group' !== ($group['blockName'] ?? null)) {
+            return $group;
+        }
+        $carried = $group['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] ?? array();
+        $runtime = (is_array($carried) ? $carried : array()) + $rendered;
+        ksort($runtime);
+        $group['attrs']['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] = $runtime;
+        return $group;
     }
 
     /**
