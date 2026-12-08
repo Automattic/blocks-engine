@@ -1579,6 +1579,9 @@ final class ShellExtraction
             $split[$index] = self::withSharedDialogId($frame, $parts);
         }
         $split = RouteShellVariants::withoutRouteListViewNames($split);
+        // Frames that differ only by each route's own container identity are
+        // one layout; RouteFrameIdentities::stylesheets() follows the rename.
+        ['frames' => $split, 'aliases' => $routeAliases] = RouteFrameIdentities::shared($split, $pages, $parts);
         // The generic page template carries the frame most inner pages share in
         // structure (compared without per-document marker seeds and dialog ids),
         // so a page made later in WordPress gets the site chrome. Its marker
@@ -1663,7 +1666,7 @@ final class ShellExtraction
         // A page that keeps its chrome in its own content must not also get the
         // generic frame, so it renders through a plain route template.
         if (isset($frames['page'])) foreach ($inner as $index => $page) if (!isset($split[$index])) $frames[TemplateSlugs::forPage($page)] = array('opening' => '', 'closing' => '', 'shells' => array());
-        return array('pages' => $pages, 'frames' => $frames, 'generic_source' => $genericSource);
+        return array('pages' => $pages, 'frames' => $frames, 'generic_source' => $genericSource, 'route_aliases' => $routeAliases);
     }
 
     /**
