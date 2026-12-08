@@ -283,6 +283,22 @@ final class RestatedWrapperFold
                 if (array_intersect($entry['parsed']['combinators'] ?? array(), array('+', '~'))) $siblingCombinator = true;
             }
         }
+        // Under a collapsed chain a rule may reach the child only through an
+        // arm an inner fold restated (`.a .b:first-child` once `.b > :first-child`
+        // folded); that arm is the form this fold must keep reaching it.
+        if ($collapsed) {
+            $projections = $this->session->authorSelectorProjectionState();
+            $current = new CssSelectorMatchCache();
+            foreach ($tokenEntries as $key => $entry) {
+                if (isset($variants[$key])) continue;
+                foreach ($projections->restatedSelectorArms((string) $entry['selector']) as $arm) {
+                    $parsed = CssSelectorMatcher::parse($this->elementSelector($arm));
+                    if (! ($parsed['supported'] ?? false) || ! $current->matches($child, $this->elementSelector($arm), $parsed, true)['matches']) continue;
+                    $variants[$key] = array($arm, array());
+                    break;
+                }
+            }
+        }
         foreach ($variants as $key => [$text]) {
             $parsed = CssSelectorMatcher::parse($this->elementSelector($text));
             if (! ($parsed['supported'] ?? false)) return self::failure(self::UNVERIFIABLE_SELECTOR, (string) $tokenEntries[$key]['selector']);
