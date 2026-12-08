@@ -690,6 +690,7 @@ final class WrapperCoalescer
         }
         $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass)));
         $childAttrs = $this->withFoldedWrapperTextPaint($element, $sourceChild, $childAttrs);
+        $childAttrs = $this->withoutWrapperDeferringStyle($element, $childAttrs);
         if ('' !== $decision['moved_id']) $childAttrs['anchor'] = $decision['moved_id'];
         // An id that did not survive the fold (the wrapper's, dropped; or the
         // child's, replaced) takes its editor-anchor class with it.
@@ -747,6 +748,52 @@ final class WrapperCoalescer
             && ! $this->styleResolver->hasStateStyleFamily($child, 'font') && ! $this->styleResolver->hasStateStyleFamily($child, 'font-family')) {
             $childAttrs['style']['typography']['fontFamily'] = $family;
         }
+        return $childAttrs;
+    }
+
+    /** Block style paths whose saved inline declaration is the keyed CSS property. */
+    private const FOLDED_STYLE_PROPERTIES = array(
+        'color.text' => 'color',
+        'typography.fontFamily' => 'font-family',
+        'typography.fontSize' => 'font-size',
+        'typography.fontStyle' => 'font-style',
+        'typography.fontWeight' => 'font-weight',
+        'typography.letterSpacing' => 'letter-spacing',
+        'typography.lineHeight' => 'line-height',
+        'typography.textDecoration' => 'text-decoration',
+        'typography.textTransform' => 'text-transform',
+        'typography.writingMode' => 'writing-mode',
+    );
+
+    /**
+     * The child's block style without the `inherit` values it saves inline
+     * for properties the folded wrapper declares. Under the wrapper they
+     * took the wrapper's value; on the folded block they would reach past
+     * it to the wrapper's parent, and as inline styles they would beat the
+     * wrapper's rule that now matches the block. The fold proof requires
+     * that rule to outrank the child's own `inherit` in the stylesheet, so
+     * leaving the property to the cascade keeps the value the child used.
+     *
+     * @param array<string, mixed> $childAttrs
+     * @return array<string, mixed>
+     */
+    private function withoutWrapperDeferringStyle(DOMElement $wrapper, array $childAttrs): array
+    {
+        if (! is_array($childAttrs['style'] ?? null)) return $childAttrs;
+        $declared = null;
+        foreach (self::FOLDED_STYLE_PROPERTIES as $path => $property) {
+            [$group, $key] = explode('.', $path);
+            $value = $childAttrs['style'][$group][$key] ?? null;
+            if (! is_string($value) || 'inherit' !== strtolower(trim($value))) continue;
+            $declared ??= array_map('strtolower', array_keys(SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($wrapper))));
+            $covered = array() !== array_filter($declared, static fn (string $name): bool => $name === $property || 'all' === $name
+                || ('font' === $name && str_starts_with($property, 'font-')) || ('font' === $name && 'line-height' === $property)
+                || ('text-decoration' === $property && str_starts_with($name, 'text-decoration')));
+            if (! $covered) continue;
+            unset($childAttrs['style'][$group][$key]);
+            if (array() === $childAttrs['style'][$group]) unset($childAttrs['style'][$group]);
+        }
+        if (array() === $childAttrs['style']) unset($childAttrs['style']);
         return $childAttrs;
     }
 
