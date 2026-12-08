@@ -478,11 +478,18 @@ final class ImageBoxResolver
         $declarationList = array();
         $inlineDeclarationList = array();
         $inlineProperties = array();
+        // core/image's save writes `height:auto` inline whenever the block has
+        // a width and no height. A height this carrier states for the same
+        // image is the source's used height, so it has to outrank that inline
+        // value; otherwise the image falls back to the file's aspect ratio.
+        $coreWritesInlineAutoHeight = '' !== $nativeWidth && '' === $nativeHeight;
         foreach ($box as $property => $value) {
             $sourceImportant = (bool) ($declarations[$property]['important'] ?? false);
-            $important = $sourceImportant && ! CssValueInspector::isImportant($value) ? '!important' : '';
+            $overridesCoreAuto = 'height' === $property && $coreWritesInlineAutoHeight
+                && 'auto' !== CssValueInspector::comparable($value);
+            $important = ($sourceImportant || $overridesCoreAuto) && ! CssValueInspector::isImportant($value) ? '!important' : '';
             if (($declarations[$property]['inline'] ?? false) && ! $sourceImportant) {
-                $inlineDeclarationList[] = $property . ':' . $value;
+                $inlineDeclarationList[] = $property . ':' . $value . $important;
                 $inlineProperties[] = $property;
                 continue;
             }
