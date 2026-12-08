@@ -184,6 +184,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     /** Author CSS visible to the document, captured once per transform for element-dispatch checks. */
     private string $documentAuthorCss = '';
 
+    /** @var array<string, list<string>> Engine classes per capture node id, from the rule match table. */
+    private array $ruleMatchClasses = array();
+
     /**
      * Reference viewport width (px) for resolving responsive image constraints
      * (aspect-ratio/object-fit) to the single value WordPress' core/image carries.
@@ -1154,6 +1157,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     public function transform(string $html, array $options = array()): TransformerResult
     {
         [$html, $options] = self::withFlatNestedStyleRules($html, $options);
+        [$html, $options, $this->ruleMatchClasses] = Style\RuleMatchSelectorCompilation::apply($html, $options);
         return $this->transformTimed($html, $options, new \Automattic\BlocksEngine\PhpTransformer\Support\StepTimer('transform.source_preparation'));
     }
 
@@ -1198,6 +1202,23 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         return array( $html, $options );
     }
 
+    /**
+     * Put each compiled author selector's engine class on the source elements
+     * the capture matched ({@see Style\RuleMatchSelectorCompilation}), before
+     * any stage reads the source document.
+     */
+    private function applyRuleMatchClasses(\DOMDocument $document): void
+    {
+        if (array() === $this->ruleMatchClasses) return;
+        $evidence = $this->session->boxTreeWrapperEvidence();
+        foreach (iterator_to_array($document->getElementsByTagName('*')) as $element) {
+            if (! $element instanceof DOMElement) continue;
+            $classes = $this->ruleMatchClasses[$evidence->nodeId($element) ?? ''] ?? array();
+            if (array() === $classes) continue;
+            $element->setAttribute('class', trim($element->getAttribute('class') . ' ' . implode(' ', $classes)));
+        }
+    }
+
     /** @param array<string, mixed> $options */
     private function transformTimed(string $html, array $options, \Automattic\BlocksEngine\PhpTransformer\Support\StepTimer $timer): TransformerResult
     {
@@ -1233,6 +1254,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // Read capture node identity into the evidence and remove the carrier
         // before any stage reads or serializes the source document.
         $this->session->boxTreeWrapperEvidence()->bindSourceDocument($document, $html);
+        $this->applyRuleMatchClasses($document);
         // Product JSON-LD may arrive as document metadata after an inert script policy removed its tag.
         $hasSingleProduct = SchemaProductEvidence::hasSingleProduct((string) ($options['declarative_state_html'] ?? $html), is_array($options['structured_data'] ?? null) ? $options['structured_data'] : array());
         CommerceStructureRecognizer::registerSourceDocument($document, $hasSingleProduct, Patterns\CatalogProductEvidence::fromOption($options['catalog_products'] ?? null));

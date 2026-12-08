@@ -121,6 +121,12 @@ final class BoxTreeWrapperEvidence
         return $this->sourceScriptText;
     }
 
+    /** The evidence node id bound to a source element, if any. */
+    public function nodeId(DOMElement $element): ?string
+    {
+        return $this->boundIds->offsetExists($element) ? $this->boundIds[$element] : null;
+    }
+
     /** Whether this route carries any usable evidence. */
     public function hasEvidence(): bool
     {
