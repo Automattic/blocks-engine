@@ -436,7 +436,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->styleResolver,
             $this->navigationToggleRecognizer
         );
-        $this->tableAttributesBuilder = new TableAttributesBuilder($this->styleResolver, $this->navigationToggleSuppressor, $this->session);
+        $this->tableAttributesBuilder = new TableAttributesBuilder($this->styleResolver, $this->navigationToggleSuppressor, $this->session, $this->richTextMaterializer->markupWithOwnedTextColors(...));
         $formControlMetadataBuilder = new FormControlMetadataBuilder(
             $this->styleResolver,
             $this->session,
