@@ -754,7 +754,7 @@ final class PostChrome
             if ($promoteLead) {
                 $transformed = $this->transformDocument($post['canonical_block_markup'], $post, $route, $shared, $transformed['retained'][0]['offset'], $posts);
             }
-            if ((!$transformed['title'] && !$this->hasDeclaredEmptyTitle($post)) || ('post' === $this->articleType && !$transformed['date'] && !$transformed['shared']) || '' === trim($transformed['body']) || 1 !== substr_count($transformed['template'], '<!-- wp:post-content')) {
+            if ((!$transformed['title'] && !$this->hasDeclaredEmptyTitle($post)) || ('post' === $this->articleType && !$transformed['date'] && !$transformed['shared']) || '' === trim($transformed['body']) || ($transformed['copies'] ?? 1) !== substr_count($transformed['template'], '<!-- wp:post-content')) {
                 return array('pages' => $pages, 'single' => null);
             }
             // A runtime entity binding anchors one exact block of the document
@@ -1305,6 +1305,8 @@ final class PostChrome
         if (array() === $top) {
             return array('template' => '', 'body' => '', 'title' => false, 'date' => false, 'shared' => false, 'content' => false, 'retained' => array());
         }
+        $copies = $this->transformDeviceCopies($index, $post, $route, $shared, $posts);
+        if (null !== $copies) return $copies;
         // A content-only main landmark is stronger evidence than varying
         // media leaves. Materialized SVG attachment identities are route-local,
         // and must never turn header logos or metadata icons into body slots.
@@ -1371,6 +1373,184 @@ final class PostChrome
             $template .= substr($markup, $cursor);
         }
         return array('template' => $template, 'body' => $body, 'title' => $title, 'date' => $date, 'shared' => $sharedChrome, 'content' => $content, 'retained' => $retained, 'fields' => $fields, 'featured' => $featured);
+    }
+
+    /**
+     * Factor an article captured once per device copy.
+     *
+     * A capture can hold one rendering of the page per device: device
+     * documents, and device-only islands inside them. Each copy repeats the
+     * article, so a body chosen in one copy leaves the other copies' title,
+     * body and per-post controls outside it. Each copy is an article of its
+     * own: factor every copy like a single-device document, so the template
+     * places the title and content slot inside each copy. Post content keeps
+     * the body once when every copy's body is the same, else each copy's body
+     * inside a boxless wrapper restating that copy's device gates, so every
+     * device still shows only its own body.
+     *
+     * Returns null when the document is not one article per device copy, or
+     * when any copy, or anything outside the copies, varies in a way a
+     * single-device document could not factor either.
+     *
+     * @param array<string,mixed> $post
+     * @param array<string,true> $shared
+     * @param array<int,array<string,mixed>> $posts
+     * @return array<string,mixed>|null
+     */
+    private function transformDeviceCopies(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $post, string $route, array $shared, array $posts): ?array
+    {
+        $markup = $index->markup;
+        if ($this->hasDeclaredEmptyTitle($post) || (!str_contains($markup, CaptureEvidence::DEVICE_DOCUMENT) && !str_contains($markup, CaptureEvidence::DEVICE_ONLY) && !str_contains($markup, CaptureEvidence::DEVICE_HIDE))) return null;
+        $titles = array();
+        foreach ($index->ranges() as $range) {
+            if (array() === $index->children($range) && $this->headingMatchesPostTitle(substr($markup, $range['offset'], $range['length']), $post)) $titles[] = $range;
+        }
+        if (count($titles) < 2) return null;
+        // Each title's copy is its innermost device-scoped ancestor, and it
+        // must hold that title alone: one article per copy.
+        $copies = array();
+        foreach ($titles as $title) {
+            $root = null;
+            $gates = array();
+            for ($node = $index->parent($title); null !== $node; $node = $index->parent($node)) {
+                $gate = self::deviceGate(substr($markup, $node['offset'], $node['length']));
+                if (null === $gate) continue;
+                $root ??= $node;
+                array_unshift($gates, $gate);
+            }
+            if (null === $root || isset($copies[$root['offset']])) return null;
+            foreach ($titles as $other) {
+                if ($other !== $title && $other['offset'] >= $root['offset'] && $other['offset'] < $root['offset'] + $root['length']) return null;
+            }
+            $copies[$root['offset']] = array('range' => $root, 'gates' => $gates);
+        }
+        $source = (string) ($post['source_path'] ?? '');
+        $finding = null;
+        $scopes = array();
+        $slots = array();
+        $bodies = array();
+        $retained = array();
+        $fields = array();
+        $featured = null;
+        $dated = true;
+        $settled = true;
+        foreach ($copies as $offset => $copy) {
+            $children = $index->children($copy['range']);
+            if (array() === $children) return $this->withoutCopyState($source);
+            $start = $children[0]['offset'];
+            $last = $children[count($children) - 1];
+            $end = $last['offset'] + $last['length'];
+            $transformed = $this->transformDocument(substr($markup, $start, $end - $start), $post, $route, $shared, null, $posts);
+            $finding ??= $this->orderRetained[$source] ?? null;
+            $scopes += $this->renderedRelatedScopes[$source] ?? array();
+            if (!$transformed['title'] || 1 !== substr_count($transformed['template'], '<!-- wp:post-content') || '' === trim($transformed['body'])) return $this->withoutCopyState($source);
+            $slots[$offset] = substr($markup, $offset, $start - $offset) . $transformed['template'] . substr($markup, $end, $offset + $copy['range']['length'] - $end);
+            $bodies[$offset] = $transformed['body'];
+            foreach ($transformed['retained'] as $kept) $retained[] = array('offset' => $kept['offset'] + $start, 'length' => $kept['length']);
+            foreach ($transformed['fields'] ?? array() as $path => $values) $fields[$path] = ($fields[$path] ?? array()) + $values;
+            $featured ??= $transformed['featured'] ?? null;
+            $dated = $dated && $transformed['date'];
+            $settled = $settled && ($transformed['date'] || $transformed['shared']);
+        }
+        $this->withoutCopyState($source);
+        // Outside the copies only shared chrome may remain: anything that
+        // varies there would need a content slot of its own.
+        $postIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex((string) ($post['canonical_block_markup'] ?? ''));
+        $template = '';
+        $cursor = 0;
+        $sharedChrome = false;
+        foreach ($index->topLevel() as $range) {
+            $outside = $this->transformRange($index, $postIndex, $range, $post, $route, $shared, false, null, null, $slots);
+            if ($outside['content'] || $outside['title']) return $this->withoutCopyState($source);
+            $template .= substr($markup, $cursor, $range['offset'] - $cursor) . $outside['template'];
+            $sharedChrome = $sharedChrome || $outside['shared'];
+            $cursor = $range['offset'] + $range['length'];
+        }
+        $template .= substr($markup, $cursor);
+        $body = reset($bodies);
+        if (1 !== count(array_unique($bodies))) {
+            $body = '';
+            foreach ($bodies as $offset => $copyBody) {
+                $gated = self::deviceGated($copies[$offset]['gates'], $copyBody);
+                if (null === $gated) return $this->withoutCopyState($source);
+                $body .= $gated;
+            }
+        }
+        // Findings and related scopes a copy recorded belong to the article.
+        if (null !== $finding) $this->orderRetained[$source] = $finding;
+        if (array() !== $scopes) $this->renderedRelatedScopes[$source] = $scopes;
+        return array('template' => $template, 'body' => $body, 'title' => true, 'date' => $dated, 'shared' => $settled || $sharedChrome, 'content' => true, 'retained' => $retained, 'fields' => $fields, 'featured' => $featured, 'copies' => count($copies));
+    }
+
+    /** Forget what an abandoned copy pass recorded, as the document pass starts. */
+    private function withoutCopyState(string $source): null
+    {
+        unset($this->orderRetained[$source], $this->renderedRelatedScopes[$source]);
+        return null;
+    }
+
+    /**
+     * The device gates a block's opening carries: a device document, or a
+     * device-only or device-hidden island, written as runtime attributes, on
+     * the block's own element, or as native viewport visibility.
+     *
+     * @return array{block:string,attributes:array<string,string>,visibility:array<string,bool>}|null
+     */
+    private static function deviceGate(string $slice): ?array
+    {
+        $names = array(CaptureEvidence::DEVICE_DOCUMENT, \Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker::DEVICE_SCOPE_ATTRIBUTE, CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE);
+        $attrs = PostBlocks::sourceAttributes($slice);
+        $gate = array();
+        $runtime = $attrs['metadata']['blocksEngineRuntimeAttributes'] ?? array();
+        foreach (is_array($runtime) ? $names : array() as $name) {
+            if (is_string($runtime[$name] ?? null)) $gate[$name] = $runtime[$name];
+        }
+        if (preg_match('/^\s*<!--.*?-->\s*(<(?![!\/])[^>]*>)/s', $slice, $tag)) {
+            foreach (array_intersect_key(HtmlTagScanner::attributes($tag[1]), array_flip($names)) as $name => $value) {
+                if (is_string($value)) $gate[$name] ??= $value;
+            }
+        }
+        // A device-only island lowered to native block visibility keeps its
+        // gate as the viewports it is hidden on.
+        $visibility = $attrs['metadata']['blockVisibility']['viewport'] ?? null;
+        $visibility = is_array($visibility) && in_array(false, $visibility, true) ? $visibility : array();
+        if (array() === $gate && array() === $visibility) return null;
+        ksort($gate);
+        return array('block' => preg_match('/^\s*<!--\s*wp:([a-z0-9-]+(?:\/[a-z0-9-]+)?)/', $slice, $name) ? $name[1] : '', 'attributes' => $gate, 'visibility' => $visibility);
+    }
+
+    /**
+     * A body inside boxless wrappers restating its copy's device gates, from
+     * the outermost in, or null when a gate has no block to ride on. A device
+     * document gate renders from a core group's runtime attributes, and a
+     * native viewport gate from its block visibility; an island attribute
+     * gate is saved markup, so it rides on the island's own layout shell. Each wrapper carries the transport class, whose display:contents
+     * adds no box; device visibility rules still hide it outright.
+     *
+     * @param list<array{block:string,attributes:array<string,string>,visibility:array<string,bool>}> $gates
+     */
+    private static function deviceGated(array $gates, string $body): ?string
+    {
+        $transport = 'blocks-engine-shell-transport';
+        $documentGates = array_flip(array(CaptureEvidence::DEVICE_DOCUMENT, \Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker::DEVICE_SCOPE_ATTRIBUTE));
+        foreach (array_reverse($gates) as $gate) {
+            $runtime = array_intersect_key($gate['attributes'], $documentGates);
+            $island = array_diff_key($gate['attributes'], $runtime);
+            if (array() !== $island) {
+                if (!str_ends_with($gate['block'], '/layout-shell')) return null;
+                $attributes = array('class' => $transport) + $island;
+                $opening = '<div';
+                foreach ($attributes as $name => $value) $opening .= ' ' . $name . '="' . htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
+                $body = '<!-- wp:' . $gate['block'] . ' ' . BlockAttributes::encode(array('wrappers' => array(array('tagName' => 'div', 'attributes' => $attributes)))) . ' -->' . $opening . '>' . $body . '</div><!-- /wp:' . $gate['block'] . ' -->';
+            }
+            $metadata = array();
+            if (array() !== $gate['visibility']) $metadata['blockVisibility'] = array('viewport' => $gate['visibility']);
+            if (array() !== $runtime) $metadata['blocksEngineRuntimeAttributes'] = $runtime;
+            if (array() !== $metadata) {
+                $body = '<!-- wp:group ' . BlockAttributes::encode(array('className' => $transport, 'metadata' => $metadata)) . ' --><div class="wp-block-group ' . $transport . '">' . $body . '</div><!-- /wp:group -->';
+            }
+        }
+        return $body;
     }
 
     /**
