@@ -290,6 +290,26 @@ final class AuthorSelectorProjectionState
         return $this->navigationSubjects[$path] ?? '';
     }
 
+    /** @var array<string, string> Source item list path => its rendered top-level item container, '' when two navigations claim it. */
+    private array $navigationItemContainers = array();
+
+    /**
+     * Record the rendered container (`.wp-block-navigation.<instance>
+     * .wp-block-navigation__container`) whose child items are the items of a
+     * source list. A list whose items reach more than one navigation has no
+     * single container.
+     */
+    public function installNavigationItemContainer(string $listPath, string $selector): void
+    {
+        $existing = $this->navigationItemContainers[$listPath] ?? null;
+        $this->navigationItemContainers[$listPath] = null === $existing || $existing === $selector ? $selector : '';
+    }
+
+    public function navigationItemContainer(string $listPath): string
+    {
+        return $this->navigationItemContainers[$listPath] ?? '';
+    }
+
     /** @var array<string,true> Source classes that mark the served route's navigation item. */
     private array $currentNavigationClasses = array();
 
