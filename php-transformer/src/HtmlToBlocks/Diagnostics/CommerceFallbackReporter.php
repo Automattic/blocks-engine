@@ -1321,6 +1321,7 @@ final class CommerceFallbackReporter
         $optionRegions = array();
         $counterpartRegions = array();
         $counterpartQuantityRegions = array();
+        $quantityRegions = array();
         foreach ( $body->getElementsByTagName('*') as $element ) {
             if ( SourceDom::hasNonAuthoredAncestor($element) || ListingControlsRecognizer::inSearchContext($element) ) {
                 continue;
@@ -1357,6 +1358,12 @@ final class CommerceFallbackReporter
                 // upsell. Outside a grid, require the compiler's product evidence,
                 // or a capture-declared counterpart of a proven purchase control.
                 if ( null === $this->recognizer->productCardData($element) || ! $hasSingleProduct ) {
+                    // As for a script-driven purchase form, the declared
+                    // product's quantity and add-to-cart action are that
+                    // evidence when no region also holds its name and price.
+                    if ( $hasSingleProduct && FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($element) ) {
+                        $quantityRegions[SourceDom::elementSelector($control)] = $element;
+                    }
                     $token = $this->responsiveCounterpartToken($control);
                     if ( null !== $token ) {
                         $counterpartRegions[$token][SourceDom::elementSelector($control)] = $element;
@@ -1378,6 +1385,7 @@ final class CommerceFallbackReporter
                 $optionRegions[$selector] = $element;
             }
         }
+        $regions += $quantityRegions;
         // Another device document's copy of a proven purchase control is the
         // same purchase placement, so it needs its own runtime binding. Prefer
         // the smallest copy region that also holds its quantity input.
