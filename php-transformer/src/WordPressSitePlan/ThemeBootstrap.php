@@ -257,7 +257,7 @@ PHP;
      * @param array<string,array<string,mixed>> $deviceFallbacks
      * @return array{selection:list<string>,enqueue:list<string>}
      */
-    private static function routeStylesheetTable(array $routes, array $deviceFallbacks = array()): array
+    private static function routeStylesheetTable(array $routes, array $deviceFallbacks, string $deviceStylesheetSource): array
     {
         $sequences = $indices = $matches = $fallbacks = array();
         foreach ($routes as $source => $route) {
@@ -286,8 +286,8 @@ PHP;
             // Keep the route's handles and sequence, and enqueue only the
             // device-related occurrences when it serves as a fallback.
             $tables[] = '    $blocks_engine_device_style_fallbacks = ' . BootstrapData::literal($fallbacks) . ';';
-            $selection[] = '    if ( ! $blocks_engine_route_styles && isset( $blocks_engine_device_style_fallbacks[ $blocks_engine_device_source ] ) ) {';
-            $selection[] = '        [[$sequence, $handles], $positions, $originals] = $blocks_engine_device_style_fallbacks[ $blocks_engine_device_source ];';
+            $selection[] = '    if ( ! $blocks_engine_route_styles && isset( $blocks_engine_device_style_fallbacks[ ' . $deviceStylesheetSource . ' ] ) ) {';
+            $selection[] = '        [[$sequence, $handles], $positions, $originals] = $blocks_engine_device_style_fallbacks[ ' . $deviceStylesheetSource . ' ];';
             $selection[] = '        $blocks_engine_style_routes[] = [$sequence, array_intersect_key( $handles, array_fill_keys( $positions, true ) ), $originals];';
             $selection[] = '    }';
             $enqueue = array(
@@ -311,7 +311,7 @@ PHP;
      * captured chrome its template renders. The entry capture is the default
      * when a template has no captured chrome owner with a device runtime.
      *
-     * @param array<string,array<string,mixed>> $fallbacks
+     * @param array<string,list<string>> $fallbacks
      * @param array<string,string> $postSources
      * @param list<array<string,mixed>> $templates
      * @param list<array<string,mixed>> $parts
@@ -473,18 +473,44 @@ PHP;
         $lines[] = "    \$blocks_engine_page_uri = \$blocks_engine_page_id && '' === \$blocks_engine_page_identity && 'page' === get_post_type( \$blocks_engine_page_id ) ? trim( get_page_uri( \$blocks_engine_page_id ), '/' ) : null;";
         $importLoaded = self::importLoadedStylesheets($assets);
         $stylesheetAttributes = array();
-        $stylesheetEnqueues = self::stylesheetEnqueues($assets, $pages, $rootDocuments);
-        $deviceFallbacks = array_map(static fn(array $handles): array => array('scripts' => $handles), DocumentScripts::deviceRuntimes($scripts));
-        if (array() !== $deviceFallbacks) {
+        $deviceScripts = DocumentScripts::deviceRuntimes($scripts);
+        $postRepresentatives = array() === $deviceScripts ? null : array();
+        $stylesheetEnqueues = self::stylesheetEnqueues($assets, $pages, $rootDocuments, $postRepresentatives);
+        $frontendEnqueues = array_filter($stylesheetEnqueues, static fn(array $enqueue): bool => 'editor' !== ($enqueue['asset']['stylesheet_target'] ?? 'both') && !isset($importLoaded[$enqueue['asset']['target_path']]));
+        $deviceFallbacks = $replayed = array();
+        $deviceStylesheetSource = '$blocks_engine_device_source';
+        if (array() !== $deviceScripts) {
+            $postRuntimes = array();
+            foreach (array_keys($deviceScripts) as $source) if (isset($postRepresentatives[$source])) {
+                $representative = $postRepresentatives[$source];
+                $postRuntimes[$representative] ??= isset($deviceScripts[$representative]) ? $representative : $source;
+            }
             $postDeviceSources = array();
             foreach ($stylesheetEnqueues as $enqueue) {
-                if (!isset($enqueue['route'], $deviceFallbacks[$enqueue['route']]) || 'post_template' !== $enqueue['scope']['kind']) continue;
-                $postDeviceSources[$enqueue['scope']['template']] = $enqueue['route'];
+                if (isset($enqueue['route'], $postRuntimes[$enqueue['route']]) && 'post_template' === $enqueue['scope']['kind']) {
+                    $postDeviceSources[$enqueue['scope']['template']] = $postRuntimes[$enqueue['route']];
+                }
             }
             $capturedDocuments = array_filter(array_merge($pages, $rootDocuments), static fn(array $document): bool => empty($document['synthetic']));
-            $selection = self::deviceFallbackSelection($deviceFallbacks, $postDeviceSources, $templates, $parts, $capturedDocuments);
-            $deviceFallbacks = array_intersect_key($deviceFallbacks, $selection['sources']);
+            $selection = self::deviceFallbackSelection($deviceScripts, $postDeviceSources, $templates, $parts, $capturedDocuments);
+            $deviceScripts = array_intersect_key($deviceScripts, $selection['sources']);
             $lines = array_merge($lines, $selection['lines']);
+            $aliases = array();
+            foreach (array_keys($deviceScripts) as $source) {
+                $stylesheetSource = $postRepresentatives[$source] ?? $source;
+                $deviceFallbacks[$stylesheetSource] = array();
+                if ($source !== $stylesheetSource) $aliases[$source] = $stylesheetSource;
+            }
+            if (array() !== $aliases) {
+                $deviceStylesheetSource = '$blocks_engine_device_stylesheet_source';
+                $lines[] = '    ' . $deviceStylesheetSource . ' = ( ' . BootstrapData::literal($aliases) . ' )[ $blocks_engine_device_source ] ?? $blocks_engine_device_source;';
+            }
+            foreach ($frontendEnqueues as $enqueue) {
+                if (isset($enqueue['route'], $deviceFallbacks[$enqueue['route']]) && !empty($enqueue['device_replay'])) {
+                    $path = $enqueue['fallback_target_path'] ?? $enqueue['asset']['target_path'];
+                    $replayed[$path][$enqueue['route']] = true;
+                }
+            }
         }
         // A shared sheet names many pages and post designs. Number them once
         // per request, so each sheet's condition lists numbers rather than
@@ -502,9 +528,8 @@ PHP;
         // their place in the document. Pinning the table at the top would let
         // a route's author sheet name its layers first and invert that order.
         $routePosition = $fallbackPosition = null;
-        foreach ($stylesheetEnqueues as $enqueue) {
+        foreach ($frontendEnqueues as $enqueue) {
             $asset = $enqueue['asset'];
-            if ('editor' === ($asset['stylesheet_target'] ?? 'both') || isset($importLoaded[$asset['target_path']])) continue;
             // Stylesheet-set membership travels on every instance's link.
             if (isset($asset['stylesheet_activation'])) {
                 $state = $asset['stylesheet_activation'];
@@ -534,16 +559,18 @@ PHP;
             if (!empty($enqueue['fallback']) && null === $routePosition && array() !== $routeRows) $routePosition = count($lines);
             if (!empty($enqueue['fallback']) && null === $fallbackPosition) $fallbackPosition = count($lines);
             $condition = empty($enqueue['fallback']) ? (count($enqueue['scopes'] ?? array()) > 1 ? self::indexedStylesheetCondition($enqueue['scopes'], $lookup) : $enqueue['condition']) : '! $blocks_engine_route_styles';
-            if (array() !== $deviceFallbacks && !empty($enqueue['device_fallback'])) {
-                $replayed = true === $enqueue['device_fallback'] ? $deviceFallbacks : array_intersect_key($deviceFallbacks, array_fill_keys($enqueue['device_fallback'], true));
-                if (count($replayed) === count($deviceFallbacks)) $condition .= " && '' === \$blocks_engine_device_source";
-                elseif (array() !== $replayed) $condition .= ' && ! in_array( $blocks_engine_device_source, ' . BootstrapData::literal(array_keys($replayed)) . ', true )';
+            if (array() !== $deviceFallbacks && !empty($enqueue['fallback'])) {
+                // A flat device sheet has no usable device/media state. Other
+                // fallback sheets stay unless this source actually replays them.
+                $sources = !empty($enqueue['device_sheet']) ? $deviceFallbacks : ($replayed[$asset['target_path']] ?? array());
+                if (count($sources) === count($deviceFallbacks)) $condition .= " && '' === {$deviceStylesheetSource}";
+                elseif (array() !== $sources) $condition .= ' && ! in_array( ' . $deviceStylesheetSource . ', ' . BootstrapData::literal(array_keys($sources)) . ', true )';
             }
             $lines[] = "    if ( {$condition} ) {$call}";
         }
         if (null === $routePosition && array() !== $routeRows) $routePosition = count($lines);
         if (null !== $routePosition) {
-            $table = self::routeStylesheetTable($routeRows, $deviceFallbacks);
+            $table = self::routeStylesheetTable($routeRows, $deviceFallbacks, $deviceStylesheetSource);
             array_splice($lines, $routePosition, 0, $table['enqueue']);
             // The selection sets the route flag ahead of the first fallback
             // that reads it, even one ordered before every route instance.
@@ -559,8 +586,8 @@ PHP;
             $lines[] = "    wp_register_script( " . var_export($handle, true) . ", {$source}, array(), null, " . var_export($args, true) . " );";
             $attributes[$handle] = array_filter(array('type' => $script['type'], 'nomodule' => $script['nomodule'], 'integrity' => $script['integrity'], 'crossorigin' => $script['crossorigin'], 'referrerpolicy' => $script['referrerpolicy'], 'fetchpriority' => $script['fetchpriority'], 'async' => $script['async'] && $script['module'], 'defer' => $script['defer'] && ($script['async'] || $script['module'])), static fn(mixed $value): bool => false !== $value && null !== $value);
         }
-        if (array() !== $deviceFallbacks) {
-            $lines[] = '    $blocks_engine_device_scripts = ' . BootstrapData::literal(array_map(static fn(array $fallback): array => $fallback['scripts'], $deviceFallbacks)) . ';';
+        if (array() !== $deviceScripts) {
+            $lines[] = '    $blocks_engine_device_scripts = ' . BootstrapData::literal($deviceScripts) . ';';
             $lines[] = '    foreach ( $blocks_engine_device_scripts[ $blocks_engine_device_source ] ?? [] as $handle ) wp_enqueue_script( $handle );';
         }
         $lines[] = "}, 1 );";
@@ -1085,9 +1112,10 @@ PHP;
      * @param array<int,array<string,mixed>> $assets
      * @param array<int,array<string,mixed>> $pages
      * @param array<int,array<string,mixed>> $rootDocuments Captured documents omitted from pages.
+     * @param array<string,string>|null $postRepresentatives Maps post sources to the document whose shared stylesheet rows are emitted, when requested.
      * @return array<int,array<string,mixed>>
      */
-    private static function stylesheetEnqueues(array $assets, array $pages, array $rootDocuments = array()): array
+    private static function stylesheetEnqueues(array $assets, array $pages, array $rootDocuments = array(), ?array &$postRepresentatives = null): array
     {
         $documentsBySource = StylesheetScopes::documentsBySource($pages, $rootDocuments);
         // Replay owners are delivery metadata, not empty stylesheet resources.
@@ -1117,17 +1145,14 @@ PHP;
             $parent = $asset['stylesheet_parent'] ?? null;
             if (array() === $occurrences && is_string($parent)) $occurrences = $assetsBySource[$parent]['stylesheet_instances'] ?? array();
             $global = in_array('global', array_column($asset['scopes'], 'kind'), true);
-            $deviceSheet = (bool) array_filter($occurrences, static fn(array $occurrence): bool => isset($occurrence[CaptureEvidence::DEVICE_STYLE]) || !empty($occurrence[CaptureEvidence::DEVICE_VISIBILITY]));
-            // Replay the selected device sequence and the sheets the fallback
-            // already uses, without adding ordinary document-only sheets.
-            $deviceReplay = $deviceSheet || $global || !empty($asset['frame_fallback']);
-            // Device sheets come only from the selected source. Ordinary
-            // sheets keep their flat fallback when it has no occurrence.
-            $deviceFallback = $deviceSheet ? true : array_values(array_unique(array_column($occurrences, 'source_path')));
+            $deviceSheet = false;
             foreach ($occurrences as $occurrence) {
                 $source = $occurrence['source_path'];
                 if (!isset($documentsBySource[$source])) continue;
                 if (!array_filter($asset['scopes'], static fn(array $scope): bool => 'global' === $scope['kind'] || ($scope['source_path'] ?? null) === $source)) continue;
+                $deviceOccurrence = isset($occurrence[CaptureEvidence::DEVICE_STYLE]) || !empty($occurrence[CaptureEvidence::DEVICE_VISIBILITY]);
+                $deviceSheet = $deviceSheet || $deviceOccurrence;
+                $deviceReplay = $deviceOccurrence || $global || !empty($asset['frame_fallback']);
                 $scope = PageStylesheets::documentScope($documentsBySource[$source]);
                 // The handle stays the shared sheet's occurrence; the bytes are
                 // that route's copy without other routes' gated arms.
@@ -1140,7 +1165,7 @@ PHP;
             // every view, so lending it as a frame fallback would load it twice.
             $everywhere = array() === $occurrences && $global;
             if (!empty($asset['frame_fallback']) && !$everywhere) {
-                $row = array('asset' => $asset, 'scope' => array('kind' => 'global'), 'condition' => 'true', 'media' => (string) ($asset['media'] ?? ''), 'handle' => 'blocks-engine-frame-fallback-' . substr(hash('sha256', $asset['target_path']), 0, 12), 'fallback' => true, 'device_fallback' => $deviceFallback);
+                $row = array('asset' => $asset, 'scope' => array('kind' => 'global'), 'condition' => 'true', 'media' => (string) ($asset['media'] ?? ''), 'handle' => 'blocks-engine-frame-fallback-' . substr(hash('sha256', $asset['target_path']), 0, 12), 'fallback' => true, 'device_sheet' => $deviceSheet);
                 if ('before-author' === ($asset['stylesheet_placement'] ?? '')) $before[] = $row; else $after[] = $row;
             }
             foreach ($asset['scopes'] as $scopeIndex => $scope) {
@@ -1150,7 +1175,7 @@ PHP;
                 // WordPress-native routes (archives, search) that no source
                 // document owns; the bootstrap guards it with the route flag.
                 $fallback = array() !== $occurrences;
-                $row = array('asset' => $asset, 'scope' => $scope, 'condition' => self::bootstrapScopeCondition($scope, true), 'media' => (string) ($asset['media'] ?? ''), 'handle' => 'blocks-engine-' . substr(hash('sha256', $asset['target_path']), 0, 12), 'fallback' => $fallback, 'device_fallback' => $deviceFallback);
+                $row = array('asset' => $asset, 'scope' => $scope, 'condition' => self::bootstrapScopeCondition($scope, true), 'media' => (string) ($asset['media'] ?? ''), 'handle' => 'blocks-engine-' . substr(hash('sha256', $asset['target_path']), 0, 12), 'fallback' => $fallback, 'device_sheet' => $deviceSheet);
                 if (!$fallback) {
                     $row['scopes'] = $asset['scopes'];
                     $row['condition'] = self::compactStylesheetCondition($asset['scopes']);
@@ -1180,7 +1205,10 @@ PHP;
         // of every imported post. Keep source ownership for publication clients.
         $postTemplates = self::sharedPostStylesheetTemplates($expanded, $pages);
         $representatives = array();
-        foreach ($postTemplates as $source => $template) $representatives[$template] ??= $source;
+        foreach ($postTemplates as $source => $template) {
+            $representatives[$template] ??= $source;
+            if (null !== $postRepresentatives) $postRepresentatives[$source] = $representatives[$template];
+        }
         $designScope = static function (array $scope) use ($postTemplates): array {
             if ('post' !== $scope['kind'] || !isset($postTemplates[$scope['source_path']])) return $scope;
             return array('kind' => 'post_template', 'template' => $postTemplates[$scope['source_path']], 'source_path' => $scope['source_path']);

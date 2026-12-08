@@ -6,6 +6,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentScripts;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PageStylesheets;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RouteStylesheetDeliveries;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
@@ -48,14 +49,15 @@ $document = static function (string $title) use ($head): string {
         . '<script data-blocks-engine-capture-device-body>document.body.dataset.capture = "' . $title . '";</script></body></html>';
 };
 $files = array(
-    'index.html' => str_replace(array('</head>', '<main>'), array('<link rel="stylesheet" href="/entry-content.css"></head>', '<main class="entry-content">'), $document('Home')),
+    'index.html' => str_replace(array('</head>', '<main>'), array('<link rel="stylesheet" href="/entry-content.css"><link rel="stylesheet" href="/notice.css"></head>', '<main class="entry-content notice-body">'), $document('Home')),
     // The same file can be unconditional on one capture and gated on another.
-    'about.html' => str_replace(' media="not all" data-blocks-engine-capture-device-style="desktop" data-blocks-engine-capture-source-media="screen"', '', $document('About')),
+    'about.html' => str_replace(array(' media="not all" data-blocks-engine-capture-device-style="desktop" data-blocks-engine-capture-source-media="screen"', '</head>', '<main>'), array('', '<link rel="stylesheet" href="/notice.css" media="not all" data-blocks-engine-capture-device-style="desktop" data-blocks-engine-capture-source-media="screen"></head>', '<main class="notice-body">'), $document('About')),
     'catalog.html' => preg_replace('~<link[^>]+/desktop\.css[^>]*>~', '', $document('Catalog')),
     'desktop.css' => '.brand{border-top:7px solid}',
     'mobile.css' => '.brand{border-top:2px solid}',
     'base.css' => '.brand{--brand-spacing:3px}',
     'entry-content.css' => '.entry-content{--entry-spacing:4px}',
+    'notice.css' => '.notice-body{--notice-spacing:5px}',
     'logo.png' => base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', true),
 );
 $compile = static function (array $files): array {
@@ -134,6 +136,7 @@ foreach (array(true, false) as $frontPage) {
     if ($frontPage) $capturedOrder = $order;
     elseif ($capturedOrder !== $order) $failures[] = 'Fallback styles must keep the captured cascade order: ' . json_encode($order);
     if ($frontPage !== in_array('assets/entry-content.css', array_column($GLOBALS['styles'], 0), true)) $failures[] = $route . ' must keep entry-only CSS scoped to the entry.';
+    if ($frontPage !== in_array('assets/notice.css', array_column($GLOBALS['styles'], 0), true)) $failures[] = $route . ' must keep the ungated page-only occurrence scoped to its page.';
 }
 
 // A visibility-only capture still needs the device scripts. The marker must
@@ -165,6 +168,18 @@ unset($copy['stylesheet_instances'], $copy['frame_fallback']);
 $assets[] = array_replace($copy, array('source_path' => 'desktop.route-example.css', 'target_path' => $desktopCopy));
 $assets[$desktopIndex][RouteStylesheetDeliveries::FIELD]['index.html'] = $desktopCopy;
 $assets[$desktopIndex]['frame_fallback'] = true;
+$entry = array_column($plan['pages'], null, 'source_path')['index.html'];
+$projection = 'assets/base.page-example.css';
+$assets[] = array(
+    'kind' => 'css',
+    'source_path' => 'base.page-example.css',
+    'target_path' => $projection,
+    'content' => '.brand{--frame-spacing:1px}',
+    'content_hash' => hash('sha256', '.brand{--frame-spacing:1px}'),
+    'scopes' => array(PageStylesheets::documentScope($entry)),
+    'stylesheet_parent' => 'base.css',
+    'frame_fallback' => true,
+);
 $parts = $plan['template_parts'];
 foreach ($parts as &$part) if ('header' === $part['slug']) $part['placement']['source_path'] = 'catalog.html';
 unset($part);
@@ -176,9 +191,49 @@ if (!in_array($desktopCopy, array_column($GLOBALS['styles'], 0), true)) throw ne
 $enqueueRoute(false);
 $paths = array_column($GLOBALS['styles'], 0);
 if (!in_array('assets/desktop.css', $paths, true) || in_array($desktopCopy, $paths, true)) $failures[] = 'Fallback delivery must load the original shared stylesheet.';
+if (1 !== count(array_keys($paths, $projection, true))) $failures[] = 'The entry frame must replay its projection once.';
 $enqueueRoute(false, 'example//archive');
 if (!in_array('document.documentElement.dataset.capture = "Catalog";', $scriptBodies($contents), true)) throw new RuntimeException('The archive must select the catalog frame.');
 if (in_array('assets/desktop.css', array_column($GLOBALS['styles'], 0), true)) $failures[] = 'The catalog frame must not load a mixed-use device sheet it never linked.';
+if (1 !== count(array_keys(array_column($GLOBALS['styles'], 0), $projection, true))) $failures[] = 'The catalog frame must retain the projection it cannot replay.';
+
+// The archive borrows the second post's header. WordPress shares the first
+// post's stylesheet rows across that design, while the header keeps its own scripts.
+$postDocument = static fn(string $title, string $day): string => str_replace(
+    array('<main>', '</main>'),
+    array('<main><article><time datetime="2026-01-' . $day . '">January ' . $day . '</time>', '<p>Article details.</p></article></main>'),
+    $document($title)
+);
+$postFiles = array_diff_key($files, array('about.html' => true, 'catalog.html' => true, 'notice.css' => true, 'entry-content.css' => true));
+$postFiles['index.html'] = '<!doctype html><html><head><title>Home</title></head><body><main><h1>Home</h1></main></body></html>';
+$postFiles['articles/first.html'] = $postDocument('First article', '01');
+$postFiles['articles/second.html'] = $postDocument('Second article', '02');
+$postPlan = $compile($postFiles);
+$postPages = array_column($postPlan['pages'], null, 'source_path');
+foreach (array('articles/first.html', 'articles/second.html') as $path) {
+    if ('post' !== ($postPages[$path]['post_type'] ?? null)) throw new RuntimeException('The fixture must import both articles as posts.');
+}
+$postParts = $postPlan['template_parts'];
+foreach ($postParts as &$part) if ('header' === $part['slug']) $part['placement']['source_path'] = 'articles/second.html';
+unset($part);
+$postScripts = DocumentScripts::loading($postPlan['pages'], $postParts, $postPlan['assets'], $postPlan['reference_tokens'], $postPlan['operations'], $postPlan['runtime_declarations'])['scripts'];
+$postBootstrap = ThemeBootstrap::functionsPhp($postPlan['assets'], $postScripts, $postParts, $postPlan['reference_tokens'], $templates, $postPlan['pages']);
+if (!preg_match('/\$blocks_engine_device_style_fallbacks = (\[[^\n]*\]);/', $postBootstrap, $match) || array('articles/first.html') !== array_keys(eval('return ' . $match[1] . ';'))) {
+    throw new RuntimeException('The fixture must share the first post’s stylesheet sequence.');
+}
+[$postAttributes, $postBodies] = $register($postBootstrap);
+$enqueueRoute(false);
+$representativeStyles = $GLOBALS['styles'];
+$postDevices = array();
+foreach ($representativeStyles as $handle => [$path, $media]) {
+    $attributes = $postBodies[$postAttributes[$handle] ?? -1] ?? array();
+    if ('not all' === $media && isset($attributes[CaptureEvidence::DEVICE_STYLE])) $postDevices[$attributes[CaptureEvidence::DEVICE_STYLE]] = true;
+}
+if (!isset($postDevices['desktop'], $postDevices['mobile'])) throw new RuntimeException('The shared post stylesheet sequence must cover both devices.');
+$enqueueRoute(false, 'example//archive');
+$postContents = array_column($postPlan['assets'], 'content', 'target_path');
+if (!in_array('document.documentElement.dataset.capture = "Second article";', $scriptBodies($postContents), true)) throw new RuntimeException('The archive must run the selected header’s device scripts.');
+if ($representativeStyles !== $GLOBALS['styles']) $failures[] = 'The archive must replay the shared stylesheet sequence for the second post.';
 
 if (array() !== $failures) throw new RuntimeException(implode("\n", $failures));
 
