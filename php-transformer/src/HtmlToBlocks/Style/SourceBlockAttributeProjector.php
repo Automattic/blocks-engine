@@ -79,6 +79,7 @@ final class SourceBlockAttributeProjector
     public const COVERED_FILL_IMAGE_FIGURE_CLASS = 'blocks-engine-covered-fill-image';
     /** A positioned sibling layer whose box covers an earlier fill image's whole box. */
     public const IMAGE_COVERING_LAYER_CLASS = 'blocks-engine-image-covering-layer';
+    public const EDITOR_IMAGE_BACKDROP_CLASS = 'blocks-engine-editor-image-backdrop';
     public const SYNTHETIC_FILL_VIDEO_FIGURE_CLASS = 'blocks-engine-synthetic-video-figure-fill';
     /** A core/video figure that took over the source video's authored aspect-ratio box. */
     public const SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS = 'blocks-engine-synthetic-video-figure-ratio';
@@ -176,6 +177,11 @@ final class SourceBlockAttributeProjector
         $attrs = $this->withHostRenderedFormIdentity($name, $attrs, $sourceElement, $context);
         $attrs = $this->withSyntheticImageFigureClasses($name, $attrs, $sourceElement, $sourceTagName, $facts);
         $attrs = $this->withImageCoveringLayerClass($attrs, $sourceElement);
+        if ('core/group' === $name && 'div' === $sourceTagName
+            && null !== SourceDom::documentVariantRoot($sourceElement)
+            && $this->isImageBackdrop($sourceElement)) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::EDITOR_IMAGE_BACKDROP_CLASS);
+        }
         $attrs = $this->withInlineImageAlignment($name, $attrs, $innerBlocks, $sourceElement);
         $attrs = $this->withVideoSizeHints($name, $attrs, $sourceElement, $sourceTagName, $context);
         $attrs = $this->withInlineParagraphCarrierClasses($name, $attrs, $sourceElement, $sourceTagName, $facts, $context);
@@ -781,6 +787,30 @@ final class SourceBlockAttributeProjector
             }
         }
         return false;
+    }
+
+    private function isImageBackdrop(DOMElement $sourceElement): bool
+    {
+        if ('' !== trim($sourceElement->textContent)
+            || !$sourceElement->getElementsByTagName('img')->length) {
+            return false;
+        }
+        $declarations = $this->styleResolver->structuralPresentationDeclarations($sourceElement);
+        $value = fn (string $property): string => CssValueInspector::comparable($this->styleResolver->customProperties->resolve(
+            (string) ($declarations[$property] ?? ''),
+            $sourceElement
+        ));
+        $fillsViewport = 'fixed' === $value('position') && '100%' === $value('width') && '100%' === $value('height');
+        if (!$fillsViewport && !$this->styleResolver->positionedLayerCoversContainingBlock($sourceElement)) {
+            return false;
+        }
+        foreach ($sourceElement->getElementsByTagName('*') as $child) {
+            if (in_array(strtolower($child->tagName), array('a', 'button', 'iframe', 'input', 'select', 'textarea'), true)
+                || $child->hasAttribute('tabindex') || $child->hasAttribute('role')) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
