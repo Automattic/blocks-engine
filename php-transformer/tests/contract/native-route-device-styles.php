@@ -18,7 +18,13 @@ function add_action(string $hook, mixed $callback, int $priority = 10): void
 
 function add_filter(...$args): void {}
 function remove_action(...$args): void {}
-function is_singular(): bool { return false; }
+function is_singular(string $type = ''): bool { return isset($GLOBALS['queried_post']) && in_array($type, array('', 'post'), true); }
+function is_page(): bool { return false; }
+function is_home(): bool { return false; }
+function get_queried_object_id(): int { return isset($GLOBALS['queried_post']) ? 42 : 0; }
+function get_page_template_slug(int $id): string { return $GLOBALS['queried_post']['template']; }
+function get_post_meta(int $id, string $key, bool $single = false): string { return $GLOBALS['queried_post']['identity']; }
+function get_post_type(int $id): string { return 'post'; }
 function is_front_page(): bool { return $GLOBALS['front_page']; }
 function apply_filters(string $hook, mixed $value): mixed { return $value; }
 function get_theme_file_uri(string $path): string { return $path; }
@@ -96,8 +102,9 @@ $register = static function (string $bootstrap): array {
     ksort($GLOBALS['actions']);
     return array($blocks_engine_stylesheet_attributes ?? array(), $blocks_engine_stylesheet_attribute_bodies ?? array());
 };
-$enqueueRoute = static function (bool $frontPage, string $template = ''): void {
+$enqueueRoute = static function (bool $frontPage, string $template = '', ?array $post = null): void {
     $GLOBALS['front_page'] = $frontPage;
+    $GLOBALS['queried_post'] = $post;
     $GLOBALS['_wp_current_template_id'] = $template;
     $GLOBALS['styles'] = $GLOBALS['scripts'] = $GLOBALS['loaded_scripts'] = array();
     foreach ($GLOBALS['actions'] as $callbacks) foreach ($callbacks as $callback) $callback();
@@ -234,6 +241,56 @@ $enqueueRoute(false, 'example//archive');
 $postContents = array_column($postPlan['assets'], 'content', 'target_path');
 if (!in_array('document.documentElement.dataset.capture = "Second article";', $scriptBodies($postContents), true)) throw new RuntimeException('The archive must run the selected header’s device scripts.');
 if ($representativeStyles !== $GLOBALS['styles']) $failures[] = 'The archive must replay the shared stylesheet sequence for the second post.';
+
+// Imported posts can all use a shared override. A post added later has no
+// template or import identity, so WordPress renders it with `single`.
+$sharedTemplate = 'single-post-shared-example';
+$singleFiles = $postFiles;
+$singleFiles['index.html'] = $document('Home');
+foreach (array('first', 'second') as $name) {
+    $singleFiles['articles/' . $name . '.html'] = str_replace('</head>', '<link rel="stylesheet" href="/article.css" media="not all" data-blocks-engine-capture-device-style="desktop" data-blocks-engine-capture-source-media="screen"></head>', $singleFiles['articles/' . $name . '.html']);
+}
+$singleFiles['article.css'] = 'article{--article-spacing:6px}';
+$singlePlan = $compile($singleFiles);
+$singlePages = $singlePlan['pages'];
+foreach ($singlePages as &$page) if ('post' === $page['post_type']) {
+    $page['route_template'] = $sharedTemplate;
+    $page['metadata']['post_meta']['_wp_page_template'] = $sharedTemplate;
+}
+unset($page);
+$singleParts = $singlePlan['template_parts'];
+foreach ($singleParts as &$part) if ('header' === $part['slug']) $part['placement']['source_path'] = 'index.html';
+unset($part);
+$singleTemplates = $singlePlan['templates'];
+$singleMarkup = array_column($singleTemplates, 'canonical_block_markup', 'slug')['single'] ?? '';
+if (!str_contains($singleMarkup, '"slug":"header"')) throw new RuntimeException('The single template must render the shared header.');
+$singleTemplates[] = array('slug' => $sharedTemplate, 'canonical_block_markup' => $singleMarkup);
+$singleScripts = DocumentScripts::loading($singlePages, $singleParts, $singlePlan['assets'], $singlePlan['reference_tokens'], $singlePlan['operations'], $singlePlan['runtime_declarations'])['scripts'];
+[$singleAttributes, $singleBodies] = $register(ThemeBootstrap::functionsPhp($singlePlan['assets'], $singleScripts, $singleParts, $singlePlan['reference_tokens'], $singleTemplates, $singlePages));
+$singleContents = array_column($singlePlan['assets'], 'content', 'target_path');
+$firstPost = array_column($singlePages, null, 'source_path')['articles/first.html'];
+foreach (array(
+    'An imported post' => array('First article', $sharedTemplate, array('template' => $sharedTemplate, 'identity' => $firstPost['reconciliation_identity'])),
+    'A new post on single' => array('Home', 'single', array('template' => '', 'identity' => '')),
+) as $label => [$title, $template, $post]) {
+    $enqueueRoute(false, 'example//' . $template, $post);
+    $loaded = array_values(array_filter($scriptBodies($singleContents), static fn(string $body): bool => str_contains($body, 'dataset.capture')));
+    if ($loaded !== array('document.documentElement.dataset.capture = "' . $title . '";', 'document.body.dataset.capture = "' . $title . '";')) $failures[] = $label . ' must load one device script pair: ' . json_encode($loaded);
+    $devices = array();
+    $visibilitySheets = $articleSheets = 0;
+    foreach ($GLOBALS['styles'] as $handle => [$path, $media]) {
+        $css = $singleContents[$path] ?? '';
+        if (str_contains($css, CaptureEvidence::SELECTED_DOCUMENT)) ++$visibilitySheets;
+        if (str_contains($css, '--article-spacing:6px')) ++$articleSheets;
+        if (!str_contains($css, 'border-top:7px') && !str_contains($css, 'border-top:2px') && !str_contains($css, 'letter-spacing:2px')) continue;
+        $attributes = $singleBodies[$singleAttributes[$handle] ?? -1] ?? array();
+        $devices[] = array($media, $attributes[CaptureEvidence::DEVICE_STYLE] ?? null, $attributes[CaptureEvidence::SOURCE_MEDIA] ?? null);
+    }
+    sort($devices);
+    if ($devices !== $expectedDevices) $failures[] = $label . ' must mark its linked and inline device styles: ' . json_encode($devices);
+    if (1 !== $visibilitySheets) $failures[] = $label . ' must hide the unselected device document.';
+    if ('single' !== $template && 1 !== $articleSheets) $failures[] = $label . ' must load its shared design.';
+}
 
 if (array() !== $failures) throw new RuntimeException(implode("\n", $failures));
 
