@@ -381,9 +381,10 @@ final class SitePlanRun
         // Only the block-theme lifecycle can supply the generic single frame.
         $singleContent = $blockThemeChrome['templates']['single'] ?? null;
           $pages = $this->listings->materialize($pages, $runtimeDeclarations, $taxonomyProjection['entities'], true, $foldedListingRoutes, $foldedListingMarkup);
-         $navigation = NavigationEntityProjection::project($pages, $parts, $this->input->menus, $runtimeDeclarations, $runtimeEntityRecords);
+         $navigation = NavigationEntityProjection::project($pages, $parts, $this->input->menus, $runtimeDeclarations, $runtimeEntityRecords, $shellFrames['frames']);
          $pages = $navigation['pages'];
          $parts = $navigation['parts'];
+         $shellFrames['frames'] = $navigation['frames'];
          $menus = $navigation['menus'];
           $pages = ListingFieldProjection::resolveFeaturedImageTargets($pages, $tokens);
          // Content every panel of one tabs block repeats is declared once.
