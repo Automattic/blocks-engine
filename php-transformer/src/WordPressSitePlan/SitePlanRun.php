@@ -183,6 +183,10 @@ final class SitePlanRun
      * share, else in the entry document's. A captured page that renders
      * through its own route template (its frame differs only in captured
      * identity, say) is still a page beside them, so it counts as well.
+     * Among columns as many pages share, one that renders at every viewport
+     * (centred, or resolved at more than one) comes first, then the widest:
+     * a column resolved off centre at one viewport has no margins for the
+     * others.
      *
      * @param array<int,array<string,mixed>> $pages
      * @return array<string,mixed>
@@ -205,9 +209,13 @@ final class SitePlanRun
                 $shared[$key] ??= array('column' => $observed, 'pages' => 0);
                 ++$shared[$key]['pages'];
             }
-            $best = null;
-            foreach ($shared as $candidate) if (null === $best || $candidate['pages'] > $best['pages']) $best = $candidate;
-            if (null !== $best) return $best['column'] + array('separate' => true);
+            $rank = static fn(array $candidate): array => array(
+                $candidate['pages'],
+                null !== $candidate['column']['prose_width'] || count($candidate['column']['prose_columns']) > 1,
+                (float) ($candidate['column']['prose_width'] ?? max(array_column($candidate['column']['prose_columns'], 'width'))),
+            );
+            usort($shared, static fn(array $a, array $b): int => $rank($b) <=> $rank($a));
+            if (array() !== $shared) return $shared[0]['column'] + array('separate' => true);
         }
         $entry = $lone ? $this->initialDocuments[0] : (array_values(array_filter($this->initialDocuments, static fn(array $document): bool => !empty($document['entrypoint'])))[0] ?? null);
         if (null === $entry) return array();

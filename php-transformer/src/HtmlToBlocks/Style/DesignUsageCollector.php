@@ -157,7 +157,8 @@ final class DesignUsageCollector
                 }
             }
         }
-        if (array() === $viewports) $this->proseColumns = DeclarativeProseColumns::collect($body, $this->resolver);
+        $centeredProseWidth = null;
+        if (array() === $viewports) ['columns' => $this->proseColumns, 'centered_width' => $centeredProseWidth] = DeclarativeProseColumns::collect($body, $this->resolver);
         $this->headingTypography = $this->buttonLooks = $this->buttonContextFamilies = $this->schemeColors = array();
         $resolvedRootPx = $this->resolver->typography()->documentRootFontSize($body);
         $this->rootPx = $resolvedRootPx ?? 16.0;
@@ -187,6 +188,9 @@ final class DesignUsageCollector
         $bodyContext = $this->inherit($htmlContext, $body, $bodyDeclarations);
         $bodyContext['background'] = $canvas;
         $mass = $this->walkChildren($body, $bodyContext);
+        // A centred column no max-width describes (a fixed width, or a grid
+        // track) is still the column body prose renders in.
+        if (null === $this->proseWidth && null !== $centeredProseWidth) $this->proseWidth = (float) $centeredProseWidth;
         $this->addBackground($canvas, 'root', max(1, $mass), $rootBackground ?? $canvas);
         $this->spacingFrom($body, $bodyDeclarations, $bodyContext['size']);
         [$wrapperFamily, $wrapperClasses] = $this->pageWrapperFont($body, $bodyContext);
