@@ -670,7 +670,8 @@ final class DesignSystem
             foreach ($matches[1] as $json) {
                 $attributes = json_decode($json, true);
                 $typography = is_array($attributes) && is_array($attributes['style']['typography'] ?? null) ? $attributes['style']['typography'] : array();
-                $size = is_string($typography['fontSize'] ?? null) ? trim($typography['fontSize']) : '';
+                // An `!important` size names the same size as one without it.
+                $size = is_string($typography['fontSize'] ?? null) ? PresetValues::withoutImportant($typography['fontSize']) : '';
                 // Only absolute lengths: a relative size renders differently
                 // under each parent, so it has no single exact token.
                 if (1 === preg_match('/^\d*\.?\d+(?:px|rem)$/i', $size) && null === $this->fontSizeSlug($size)) {

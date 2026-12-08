@@ -347,7 +347,7 @@ final class PresetBlockBinding
             foreach ($supplemental as $preset) {
                 if (0 !== $preset['weight'] || !is_string($literal) || isset($attributes->{$attribute}) || isset($deviceOverridden[$property])) continue;
                 $value = 'fontSize' === $key ? $preset['size'] : $preset['fontFamily'];
-                if ($literal !== $value) continue;
+                if (PresetValues::withoutImportant($literal) !== $value) continue;
                 if ($this->cascade->safe($property, $tokens, array(), true) && $this->values->inlinePreset($style->typography, $key, $property, $preset['slug'], $d->declarations, $property, $literal)) ++$d->bound;
                 continue 2;
             }
