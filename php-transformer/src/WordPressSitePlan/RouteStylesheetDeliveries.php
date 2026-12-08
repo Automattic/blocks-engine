@@ -151,7 +151,7 @@ final class RouteStylesheetDeliveries
         foreach ($assets as $index => &$asset) {
             if (!isset($sheets[$index])) continue;
             [$named, $authored] = $sheets[$index];
-            $deliveries = $byAbsent = array();
+            $deliveries = $byAbsent = $unloaded = array();
             $requirements = $spelled = null;
             foreach ($asset['stylesheet_instances'] as $instance) {
                 $source = is_array($instance) ? ($instance['source_path'] ?? null) : null;
@@ -180,12 +180,21 @@ final class RouteStylesheetDeliveries
                     // source rule spelling the same arm: ship it once.
                     $content = (new CssStylesheetTransformer())->withoutRestatedArms(CssSelectorListCompactor::withoutSubsumedArmsInStylesheet($content));
                     $content = CssSelectorListCompactor::mergeClassWhereListsInStylesheet($content);
-                    $byAbsent[$key] = strlen($asset['content']) - strlen($content) < self::MIN_SAVED_BYTES || '' === trim($content) ? null : self::copy($asset, $content, $targets, $copies);
+                    // A copy keeping nothing means the route loads no part of the sheet.
+                    $byAbsent[$key] = '' === trim($content) && '' !== trim($asset['content']) ? false : (strlen($asset['content']) - strlen($content) < self::MIN_SAVED_BYTES ? null : self::copy($asset, $content, $targets, $copies));
                 }
-                if (null === $byAbsent[$key]) continue;
+                if (false === $byAbsent[$key]) $unloaded[$source] = true;
+                if (!is_string($byAbsent[$key])) continue;
                 $deliveries[$source] = $byAbsent[$key];
                 $scope = PageStylesheets::documentScope($documentsBySource[$source]);
                 if (!in_array($scope, $copies[$byAbsent[$key]]['scopes'], true)) $copies[$byAbsent[$key]]['scopes'][] = $scope;
+            }
+            // Routes none of whose arms can match drop their instances, as long
+            // as some route still loads the sheet: one without instances would
+            // load on every view.
+            if (array() !== $unloaded) {
+                $kept = array_values(array_filter($asset['stylesheet_instances'], static fn(mixed $instance): bool => !is_array($instance) || !isset($unloaded[(string) ($instance['source_path'] ?? '')])));
+                if (array() !== $kept) $asset['stylesheet_instances'] = $kept;
             }
             if (array() === $deliveries) continue;
             ksort($deliveries, SORT_STRING);
