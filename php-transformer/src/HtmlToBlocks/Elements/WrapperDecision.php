@@ -14,6 +14,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipatio
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Closure;
 use DOMElement;
@@ -141,6 +142,10 @@ final class WrapperDecision
         return $this->firstRefusal(array(
             array(self::STAGE_IDENTITY, 'preserves_script_state', fn (): bool => ($this->preservesScriptStateWrapper)($wrapper)),
             array(self::STAGE_IDENTITY, 'child_has_runtime_attributes', fn (): bool => !empty($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes'])),
+            // A published native control replaces its box's tag, class and
+            // style with the source control's: a wrapper folded onto it, such
+            // as a list item, would vanish from the front end.
+            array(self::STAGE_IDENTITY, 'child_is_published_native_control', fn (): bool => !empty($childBlock['attrs']['metadata']['blocksEngineControlTagName'])),
             array(self::STAGE_GEOMETRY, 'layout_geometry_corrective_target', fn (): bool => $this->signals->isLayoutGeometryCorrectiveTarget($wrapper)),
         ));
     }
@@ -930,16 +935,20 @@ final class WrapperDecision
                 }
                 return false;
             }),
-            // An unreferenced wrapper id is dropped. A referenced one moves
-            // onto the child, replacing the child's own id only when nothing
-            // references that one.
-            array(self::STAGE_IDENTITY, 'child_has_own_id', static function () use (&$sourceChild, &$movedId, &$detail, $wrapperId, $childBlock, $identity, $wrapper): bool {
+            // A referenced wrapper id moves onto the child, replacing the
+            // child's own id only when nothing references that one. An
+            // unreferenced one still moves onto a child with no id of its own
+            // that takes an anchor: an author rule whose ancestry the
+            // stylesheet projection cannot keep is bound to its subject's id,
+            // and the folded block is that subject now. Otherwise it is dropped.
+            array(self::STAGE_IDENTITY, 'child_has_own_id', static function () use (&$sourceChild, &$movedId, &$detail, $wrapperId, $childBlock, $identity, $wrapper, $blockName): bool {
                 if ('' === $wrapperId) return false;
+                $childIds = array_unique(array_filter(array(trim(SourceDom::attr($sourceChild, 'id')), trim((string) ($childBlock['attrs']['anchor'] ?? '')))));
                 if (null === $identity->idReference($wrapper, $wrapperId)) {
-                    $movedId = '';
+                    if (array() !== $childIds || ! $identity->childBlockTakesIdentity($blockName, true)) $movedId = '';
                     return false;
                 }
-                foreach (array_unique(array_filter(array(trim(SourceDom::attr($sourceChild, 'id')), trim((string) ($childBlock['attrs']['anchor'] ?? ''))))) as $childId) {
+                foreach ($childIds as $childId) {
                     $reference = $identity->idReference($sourceChild, $childId);
                     if (null === $reference) continue;
                     $detail = $childId . ':' . $reference;
@@ -1063,8 +1072,17 @@ final class WrapperDecision
      */
     public static function scriptState(EmptyVisualRetentionPolicy $signals, DOMElement $element, bool $coreCarriesHidden = false): WrapperDisposition
     {
+        // A Core block carries a folded device variant's tag itself, as core
+        // block visibility or a device class (BlockMaterializer), so the tag
+        // alone does not need a layout shell.
+        // A captured document root still does, and so does a variant holding
+        // a page landmark: shared chrome pairs those variants by their shell.
+        $coreCarriesDevice = $coreCarriesHidden && SourceDom::isDeviceVisibilityCarrier($element)
+            && !($element->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && SourceDom::isDocumentVariantRoot($element))
+            && EngineMarker::deviceVisibilityIsClassCarried($element)
+            && !self::holdsGlobalShellLandmark($element);
         $preserve = self::firstMatch(array(
-            array(self::STAGE_IDENTITY, 'capture_device_visibility_carrier', fn (): bool => SourceDom::isCaptureDeviceVisibilityCarrier($element)),
+            array(self::STAGE_IDENTITY, 'capture_device_visibility_carrier', fn (): bool => !$coreCarriesDevice && SourceDom::isCaptureDeviceVisibilityCarrier($element)),
         ), WrapperDisposition::preserve(...));
         if (null !== $preserve) {
             return $preserve;
@@ -1076,7 +1094,7 @@ final class WrapperDecision
             return $fold;
         }
         $coreCarried = $coreCarriesHidden
-            && array() === array_diff(array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes ?? array(), false)), array( 'hidden', 'id', 'class' ));
+            && array() === array_diff(array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes ?? array(), false)), array_merge(array( 'hidden', 'id', 'class' ), $coreCarriesDevice ? array( CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE ) : array()));
         foreach ( $element->attributes ?? array() as $attribute ) {
             $name = strtolower($attribute->nodeName);
             $preserve = self::firstMatch(array(
@@ -1089,6 +1107,15 @@ final class WrapperDecision
         }
 
         return WrapperDisposition::fold('no_script_state', self::STAGE_IDENTITY);
+    }
+
+    private static function holdsGlobalShellLandmark(DOMElement $element): bool
+    {
+        if (ShellLandmarkPolicy::isGlobalShellLandmarkTag($element->tagName)) return true;
+        foreach ($element->getElementsByTagName('*') as $descendant) {
+            if (ShellLandmarkPolicy::isGlobalShellLandmarkTag($descendant->tagName)) return true;
+        }
+        return false;
     }
 
     /**

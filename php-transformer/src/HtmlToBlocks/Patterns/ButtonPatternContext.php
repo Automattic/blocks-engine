@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NativeButtonChrome;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AccessibleLinkBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterialization;
@@ -130,6 +131,13 @@ final class ButtonPatternContext
         );
     }
 
+    /** Whether the source control paints the browser's own button chrome. */
+    public function paintsUserAgentChrome(DOMElement $element): bool
+    {
+        return $this->styleResolver instanceof StyleResolver
+            && NativeButtonChrome::userAgentPainted($element, $this->styleResolver);
+    }
+
     /** Native supports must leave conditional families on their projected author selectors. */
     public function nativePresentationStyle(DOMElement $element): string
     {
@@ -156,11 +164,14 @@ final class ButtonPatternContext
         // supplies a pill radius, so materialize the source default as native style.
         // Check before class-owned declarations are removed: those radii still
         // belong to the projected stylesheet, including individual corners.
+        // A button painting the user-agent chrome reverts its corners in
+        // generated support instead: an author radius drops the native frame.
         if ( 'button' === strtolower($element->tagName)
             && array() === array_intersect_key($declarations, array_flip(array(
                 'border-radius', 'border-top-left-radius', 'border-top-right-radius',
                 'border-bottom-left-radius', 'border-bottom-right-radius',
-            ))) ) {
+            )))
+            && ! NativeButtonChrome::userAgentPainted($element, $this->styleResolver) ) {
             $declarations['border-radius'] = '0px';
         }
 

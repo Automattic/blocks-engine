@@ -118,7 +118,7 @@ final class CssSelectorListCompactor
     }
 
     /** One RichText carrier selector of a page-local marker. */
-    private const RICHTEXT_CARRIER = '(?:mark\[style\*="--blocks-engine-richtext-marker:blocks-engine-richtext-[a-f0-9]{12}-[0-9]+;"\]|mark\[style\$="--blocks-engine-richtext-marker:blocks-engine-richtext-[a-f0-9]{12}-[0-9]+"\]|span\[data-blocks-engine-richtext-marker="blocks-engine-richtext-[a-f0-9]{12}-[0-9]+"\])';
+    private const RICHTEXT_CARRIER = '(?:mark\[style\*="--blocks-engine-richtext-marker:blocks-engine-richtext-[a-f0-9]{12}-[0-9]+;"\]|mark\[style\$="--blocks-engine-richtext-marker:blocks-engine-richtext-[a-f0-9]{12}-[0-9]+"\]|(?:span)?\[data-blocks-engine-richtext-marker="blocks-engine-richtext-[a-f0-9]{12}-[0-9]+"\])';
 
     /**
      * The first eligible top-level `:where()` of an arm, as [kind, prefix,
@@ -235,7 +235,7 @@ final class CssSelectorListCompactor
     {
         // Richtext carriers use style attributes rather than marker classes.
         $identity = 'blocks-engine-richtext-[a-f0-9]{12}-[0-9]+';
-        $richtext = '(?:mark\\[style\\*="--blocks-engine-richtext-marker:' . $identity . ';"\\]|mark\\[style\\$="--blocks-engine-richtext-marker:' . $identity . '"\\]|span\\[data-blocks-engine-richtext-marker="' . $identity . '"\\])';
+        $richtext = '(?:mark\\[style\\*="--blocks-engine-richtext-marker:' . $identity . ';"\\]|mark\\[style\\$="--blocks-engine-richtext-marker:' . $identity . '"\\]|(?:span)?\\[data-blocks-engine-richtext-marker="' . $identity . '"\\])';
         if ( ! str_contains($arm, '\\') && preg_match_all('/:where\\(((?:' . $richtext . ',)+' . $richtext . ')\\)/', $arm, $lists, PREG_OFFSET_CAPTURE) ) {
             foreach ( $lists[0] as $index => [$text, $offset] ) {
                 $before = substr($arm, 0, $offset);

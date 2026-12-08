@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssPropertyName;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
+use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
 
@@ -59,9 +60,10 @@ final class ThemeJsonProjection
      *
      * @param list<string> $documentPaths All documents to which site-wide styles apply.
      * @param list<string> $evidenceDocumentPaths Documents that retire author stylesheets.
+     * @param list<string> $syntheticDocumentPaths Generated route parents among $documentPaths: they have no source rendering to preserve, so they never veto a shared default.
      * @return array{assets:array<int,array<string,mixed>>,theme:array<string,mixed>,provenance:array<int,array<string,mixed>>,presets:array<string,array<string,string>>,responsive_breakpoints:array<string,mixed>|null}
      */
-    public function project(array $assets, array $documentPaths = array(), ?DesignSystem $system = null, array $evidenceDocumentPaths = array()): array
+    public function project(array $assets, array $documentPaths = array(), ?DesignSystem $system = null, array $evidenceDocumentPaths = array(), array $syntheticDocumentPaths = array()): array
     {
         $this->authorDefinitionsRetired = array() !== $evidenceDocumentPaths;
         $deliveryAssets = $assets;
@@ -96,6 +98,11 @@ final class ThemeJsonProjection
                 $conditional = false;
                 foreach ($ancestors as $ancestor) {
                     if (1 === preg_match('/^@layer(?:\s|$)/', $ancestor)) { $layer[] = $ancestor; continue; }
+                    // A print or speech rule (`@media print{a{color:black}}`)
+                    // never renders on screen, so it neither varies nor
+                    // supplies a screen element default; it stays in the
+                    // source stylesheet, which still wins in print.
+                    if (1 === preg_match('/^@media\s*(.*)$/is', $ancestor, $media) && !MediaCondition::targetsScreen($media[1])) return;
                     $conditional = true;
                 }
                 $rank = $this->layerRank($layer, $layerRanks);
@@ -120,7 +127,7 @@ final class ThemeJsonProjection
                 // inside a conditional cascade, so keep that property source-owned.
                 if ($conditional) {
                     foreach ($resolved as $name => $value) {
-                        foreach ($targets as $target) {
+                        foreach (array_keys($targets) as $target) {
                             $key = $target . "\n" . $name;
                             if ($this->representable($target, $name, $value)) $conditionalProperties[$key] = true;
                             else $unrepresentableProperties[$key] = true;
@@ -136,12 +143,12 @@ final class ThemeJsonProjection
                     // invert the source cascade — turning "defer" into "override".
                     // The deferral stays source-owned.
                     if (array() !== $layer && in_array(strtolower($value), self::CSS_WIDE_KEYWORDS, true)) continue;
-                    foreach ($targets as $target) {
+                    foreach ($targets as $target => $gates) {
                         if (!$this->representable($target, $name, $value)) {
                             $unrepresentableProperties[$target . "\n" . $name] = true;
                             continue;
                         }
-                        $candidates[] = array('asset' => $assetIndex, 'path' => $path, 'hash' => $hash, 'selector' => strtolower(trim($prelude)), 'target' => $target, 'property' => $name, 'value' => $value, 'layer' => implode('>', $layer), 'rank' => $rank);
+                        $candidates[] = array('asset' => $assetIndex, 'path' => $path, 'hash' => $hash, 'selector' => strtolower(trim($prelude)), 'target' => $target, 'property' => $name, 'value' => $value, 'layer' => implode('>', $layer), 'rank' => $rank, 'gates' => $gates);
                     }
                 }
             });
@@ -153,6 +160,7 @@ final class ThemeJsonProjection
         $layers = array();
         foreach ($candidates as $candidate) $layers[$candidate['target'] . "\n" . $candidate['property']][$candidate['layer']] = true;
         $candidates = array_values(array_filter($candidates, static fn(array $candidate): bool => 1 === count($layers[$candidate['target'] . "\n" . $candidate['property']])));
+        $candidates = self::withRouteCoveredCandidates($candidates, $unrepresentableProperties);
 
         // Constant-time lookups per candidate: never rescan or retokenize the
         // stylesheet for each projected declaration (large galleries depend on it).
@@ -183,7 +191,7 @@ final class ThemeJsonProjection
             if (isset($elementFamilies[$key])) unset($selected[$elementFamilies[$key]]);
             $elementFamilies[$key] = $index;
         }
-        $selected = $this->sharedDefaults(array_values($selected), $assets, $documentPaths);
+        $selected = $this->sharedDefaults(array_values($selected), $assets, array_values(array_diff($documentPaths, $syntheticDocumentPaths)), array('element:a' . "\n" . 'color' => is_array($system?->root['raised']['link_color'] ?? null) ? $system->root['raised']['link_color'] : array()));
         $responsiveBreakpoints = ResponsiveBreakpoints::fromAssets($assets);
         $theme = $this->theme($selected, $presets, $this->fontFaces($assets, $documentPaths), $responsiveBreakpoints['viewport'], $system);
         if (null !== $system) $theme = $this->withSystem($theme, $system, $presets, array_replace($this->authoredElementProperties($deliveryAssets, $variables), $contestedProperties));
@@ -257,14 +265,27 @@ final class ThemeJsonProjection
      * can be promoted. Conflicting contenders stay in source CSS: asset order
      * alone cannot prove the winner of a document's specificity/layer cascade.
      * Presets are collected before this gate because they do not apply styles.
+     * A document that keeps its own value above the default
+     * (DesignSystem::dominantRoot() `raised`) neither needs nor contests
+     * it: its own stylesheets drop out, and the rest must reach every other
+     * document.
      *
      * @param array<int,array<string,mixed>> $candidates
      * @param array<int,array<string,mixed>> $assets
      * @param list<string> $documentPaths
+     * @param array<string,list<string>> $raised Per target and property, the documents raising their own value.
      * @return array<int,array<string,mixed>>
      */
-    private function sharedDefaults(array $candidates, array $assets, array $documentPaths): array
+    private function sharedDefaults(array $candidates, array $assets, array $documentPaths, array $raised = array()): array
     {
+        $raised = array_map(static fn(array $sources): array => array_fill_keys($sources, true), array_filter($raised));
+        $candidates = array_values(array_filter($candidates, static function (array $candidate) use ($raised, $assets): bool {
+            $own = $raised[$candidate['target'] . "\n" . $candidate['property']] ?? null;
+            if (null === $own) return true;
+            $scopes = $assets[$candidate['asset']]['scopes'] ?? array(array('kind' => 'global'));
+            foreach ($scopes as $scope) if (!is_string($scope['source_path'] ?? null) || !isset($own[$scope['source_path']])) return true;
+            return array() === $scopes;
+        }));
         $evidence = array();
         foreach ($candidates as $candidate) {
             $key = $candidate['target'] . "\n" . $candidate['property'];
@@ -276,33 +297,64 @@ final class ThemeJsonProjection
                 elseif (is_string($scope['source_path'] ?? null)) $evidence[$key]['documents'][$scope['source_path']] = true;
             }
         }
-        return array_values(array_filter($candidates, static function (array $candidate) use ($evidence, $documentPaths): bool {
+        return array_values(array_filter($candidates, static function (array $candidate) use ($evidence, $documentPaths, $raised): bool {
             $entry = $evidence[$candidate['target'] . "\n" . $candidate['property']];
             if (1 !== count($entry['values'])) return false;
             if (!empty($entry['global'])) return true;
             if (array() === $documentPaths) return false;
-            foreach ($documentPaths as $path) if (!isset($entry['documents'][$path])) return false;
+            foreach ($documentPaths as $path) if (!isset($entry['documents'][$path]) && !isset($raised[$candidate['target'] . "\n" . $candidate['property']][$path])) return false;
             return true;
         }));
     }
 
     /**
-     * One theme.json target per source selector, or null when the rule targets
-     * none. Comma-separated global rules (`h1,h2,h3,h4,h5,h6{…}`) project onto
-     * every element they style; a malformed selector list falls back to a single
-     * exact-match attempt.
+     * The theme.json targets a source selector list styles, or null when it
+     * targets none. Comma-separated global rules (`h1,h2,h3,h4,h5,h6{…}`)
+     * project onto every element they style; a malformed selector list falls
+     * back to a single exact-match attempt. Each target lists the route gate
+     * of every arm that styles it (DocumentRootContext::routeGate()), null for
+     * an ungated arm: route-variant scoping splits one element rule into
+     * complementary gated arms, which state the element default only
+     * together (see withRouteCoveredCandidates()).
      *
-     * @return array<int,string>|null
+     * @return array<string,list<array{negated:bool,classes:list<string>,selector:string}|null>>|null
      */
     private function targets(string $prelude): ?array
     {
         $selectors = CssStylesheetTransformer::splitSelectorList(strtolower(trim($prelude))) ?? array(strtolower(trim($prelude)));
         $targets = array();
         foreach ($selectors as $selector) {
-            $target = $this->target(trim($selector));
-            if (null !== $target) $targets[] = $target;
+            $gate = DocumentRootContext::routeGate($selector);
+            $target = $this->target(trim($gate['selector'] ?? $selector));
+            if (null !== $target) $targets[$target][] = $gate;
         }
-        return array() === $targets ? null : array_values(array_unique($targets));
+        return array() === $targets ? null : $targets;
+    }
+
+    /**
+     * Keeps a target and property declared only in route-gated arms when, in
+     * every stylesheet declaring it, those arms together reach every document
+     * (DocumentRootContext::gatesCoverEveryRoute()). Otherwise the gated arms
+     * style some routes only, which Global Styles cannot state, and the
+     * property stays source-owned.
+     *
+     * @param list<array<string,mixed>> $candidates
+     * @param array<string,true> $unrepresentable
+     * @return list<array<string,mixed>>
+     */
+    private static function withRouteCoveredCandidates(array $candidates, array &$unrepresentable): array
+    {
+        $gates = array();
+        foreach ($candidates as $candidate) {
+            $key = $candidate['target'] . "\n" . $candidate['property'];
+            foreach ($candidate['gates'] as $gate) $gates[$key][$candidate['asset']][] = $gate;
+        }
+        $covered = array();
+        foreach ($gates as $key => $byAsset) {
+            $covered[$key] = array() === array_filter($byAsset, static fn(array $assetGates): bool => !DocumentRootContext::gatesCoverEveryRoute($assetGates));
+            if (!$covered[$key]) $unrepresentable[$key] = true;
+        }
+        return array_values(array_filter($candidates, static fn(array $candidate): bool => $covered[$candidate['target'] . "\n" . $candidate['property']]));
     }
 
     /**
@@ -777,7 +829,7 @@ final class ThemeJsonProjection
                 if (null === $targets) return;
                 foreach ($this->nonImportantDeclarationMap($body) as $name => $value) {
                     if ('font-family' === $name) $value = $this->resolveVariableReferences($value, $variables);
-                    foreach ($targets as $target) $authored[$target . "\n" . $name][] = $value;
+                    foreach (array_keys($targets) as $target) $authored[$target . "\n" . $name][] = $value;
                 }
             });
         }
@@ -1053,14 +1105,16 @@ final class ThemeJsonProjection
         foreach ($selected as $candidate) {
             $target = $candidate['target']; $property = $candidate['property']; $value = $candidate['value'];
             if ('layout' === $target) { $settings['layout']['contentSize'] = $value; continue; }
-            $destination = 'body' === $target ? $styles : ($styles['elements'][substr($target, 8)] ?? array());
+            // theme.json names the `a` element `link`; core ignores `elements.a`.
+            $element = 'element:a' === $target ? 'link' : substr($target, 8);
+            $destination = 'body' === $target ? $styles : ($styles['elements'][$element] ?? array());
             if ('color' === $property) $destination['color']['text'] = $presetValue('color', $value);
             elseif ('background-color' === $property) $destination['color']['background'] = $presetValue('color', $value);
             elseif ('font-family' === $property) $destination['typography']['fontFamily'] = $presetValue('font-family', $value);
             elseif ('font-size' === $property) $destination['typography']['fontSize'] = $presetValue('font-size', $value);
             elseif (in_array($property, array('line-height', 'font-weight', 'letter-spacing', 'text-transform', 'font-style'), true)) $destination['typography'][str_replace(array('line-height', 'font-weight', 'letter-spacing', 'text-transform', 'font-style'), array('lineHeight', 'fontWeight', 'letterSpacing', 'textTransform', 'fontStyle'), $property)] = $value;
             elseif ('body' === $target) $destination['spacing'][('gap' === $property ? 'blockGap' : $property)] = $presetValue('spacing', $value);
-            if ('body' === $target) $styles = $destination; else $styles['elements'][substr($target, 8)] = $destination;
+            if ('body' === $target) $styles = $destination; else $styles['elements'][$element] = $destination;
         }
         // Authored CSS owns every gap in a materialized static site. Without an
         // explicit blockGap the block editor inherits WordPress's default 24px

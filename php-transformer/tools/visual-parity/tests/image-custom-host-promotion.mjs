@@ -76,8 +76,8 @@ try {
     const responsiveCrop = responsiveCropResult.blocks.find((block) => block.blockName === 'core/image');
     assert.deepEqual(
         { aspectRatio: responsiveCrop?.attrs.aspectRatio, scale: responsiveCrop?.attrs.scale },
-        { aspectRatio: '4/3', scale: 'cover' },
-        '#841 promotes the desktop crop selected after the base rule'
+        { aspectRatio: undefined, scale: undefined },
+        '#841 keeps a viewport-conditioned crop in the projected stylesheet instead of inline core/image attributes'
     );
     const responsiveCropCss = responsiveCropResult.assets
         .filter((asset) => asset.kind === 'css')

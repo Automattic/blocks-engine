@@ -255,7 +255,7 @@ final class DeadProjectedSelectorReporter
     /** @return list<string> */
     private function wellKnownEngineClasses(string $selector): array
     {
-        if ( ! preg_match_all('/\.(blocks-engine-(?:inline-layout-carrier|css-owned-layout|css-owned-grid|css-owned-flow|synthetic-paragraph|synthetic-anchor-undecorated|synthetic-anchor-block-display|empty-flex-item|empty-flex-column-item))/', $selector, $matches) ) {
+        if ( ! preg_match_all('/\.(blocks-engine-(?:inline-layout-carrier|css-owned-layout|css-owned-grid|css-owned-flow|synthetic-paragraph|synthetic-anchor-undecorated|synthetic-anchor-block-display|synthetic-blockified-item|empty-flex-item|empty-flex-column-item))/', $selector, $matches) ) {
             return array();
         }
 

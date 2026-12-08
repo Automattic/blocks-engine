@@ -301,6 +301,12 @@ foreach ($designFixtures as $fixture => [$unusedFamily]) {
         // The page colours follow `prefers-color-scheme`, so no fixed root
         // colour may replace them.
         $assert(!isset($theme['styles']['color']) && !isset($theme['styles']['elements']['link']['color']) && 'var:preset|font-family|body' === ($theme['styles']['typography']['fontFamily'] ?? null), "$fixture: root colours that follow the dark theme stay with the source; the family is a preset reference");
+    } elseif ('tailwind-v3' === $fixture) {
+        // Preflight's bare `a{color:inherit}` is what every unclassed link
+        // renders, so it is the link element colour, and the theme
+        // stylesheet yields it to Global Styles.
+        $assert('var:preset|color|base' === ($theme['styles']['color']['background'] ?? null) && 'var:preset|font-family|body' === ($theme['styles']['typography']['fontFamily'] ?? null), "$fixture: root background and family are preset references");
+        $assert('inherit' === ($theme['styles']['elements']['link']['color']['text'] ?? null), "$fixture: the preflight link colour is the link element colour (" . json_encode($theme['styles']['elements']['link'] ?? null) . ')');
     } else {
         $assert('var:preset|color|base' === ($theme['styles']['color']['background'] ?? null) && 'var:preset|font-family|body' === ($theme['styles']['typography']['fontFamily'] ?? null), "$fixture: root background and family are preset references");
         $assert(is_string($theme['styles']['elements']['link']['color']['text'] ?? null) && str_starts_with($theme['styles']['elements']['link']['color']['text'], 'var:preset|color|'), "$fixture: link element colour is a preset reference");

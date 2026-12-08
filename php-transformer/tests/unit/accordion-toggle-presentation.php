@@ -153,7 +153,7 @@ foreach ( $endIconVariants as $variant => $endIconItem ) {
     $assert(2 === substr_count($endBlocks, '<!-- wp:accordion-heading'), $variant . ': the disclosure list converts to core/accordion', $endBlocks);
     preg_match('/<!-- wp:accordion-heading (\{.*?\}) -->/', $endBlocks, $endHeading);
     $endHeadingAttrs = json_decode($endHeading[1] ?? 'null', true);
-    $endMarker = (string) ( $endHeadingAttrs['className'] ?? '' );
+    $endMarker = preg_match('/blocks-engine-accordion-toggle-[0-9a-f]{12}/', (string) ( $endHeadingAttrs['className'] ?? '' ), $endMarkerMatch) ? $endMarkerMatch[0] : '';
     $assert(str_contains((string) ( $endHeadingAttrs['metadata']['blocksEngineIcon'] ?? '' ), 'M5 12h14M12 5v14'), $variant . ': the source end icon is carried as the heading icon', $endBlocks);
     $assert(str_contains(rawurldecode($endCss), 'M5 12h14M12 5v14') && str_contains($endCss, 'toggle-icon{width:24px;height:24px'), $variant . ': the icon slot shows the source artwork at the source size', $endCss);
     preg_match('/\.wp-block-accordion-heading\.' . preg_quote($endMarker, '/') . '>\.wp-block-accordion-heading__toggle\{([^}]*)\}/', $endCss, $toggleRule);
@@ -223,7 +223,7 @@ $assert(! str_contains($faqCss, '>.wp-block-accordion-heading__toggle-icon{displ
 $assert(1 === preg_match('/>\.wp-block-accordion-heading__toggle-icon\{[^}]*width:22px;height:22px;color:#b99a5a/', $faqCss), 'the native icon slot carries the source glyph box and paint', $faqCss);
 $faqBlocks = (string) ( $faq['serialized_blocks'] ?? '' );
 $assert(1 === preg_match('/<span [^>]*data-blocks-engine-richtext-marker="(blocks-engine-richtext-[0-9a-f]+-\d+)"[^>]*>01<\/span>/', $faqBlocks, $indexMarker), 'the grid summary\'s index prefix stays an addressable RichText run in the title', $faqBlocks);
-$assert(1 === preg_match('/span\[data-blocks-engine-richtext-marker="' . preg_quote($indexMarker[1] ?? 'missing', '/') . '"\][^{]*\{color:#b99a5a;font:500 9px\/1 Arial,sans-serif\}/', $faqCss), 'the author rule for the index prefix reaches that run, not a carrier paragraph that is never emitted', $faqCss);
+$assert(1 === preg_match('/,\[data-blocks-engine-richtext-marker="' . preg_quote($indexMarker[1] ?? 'missing', '/') . '"\][^{]*\{color:#b99a5a;font:500 9px\/1 Arial,sans-serif\}/', $faqCss), 'the author rule for the index prefix reaches that run, not a carrier paragraph that is never emitted', $faqCss);
 
 if ( $failures > 0 ) {
     fwrite(STDERR, "Accordion toggle presentation: {$failures} failed, {$passes} passed\n");

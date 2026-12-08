@@ -1433,8 +1433,7 @@ final class InlineGeometry
 
         foreach ( ($this->authorDeclaredValuesAtAnyViewport)($element, array( 'flex-direction', 'flex-wrap', 'flex-flow' )) as $values ) {
             foreach ( $values as $value ) {
-                // A custom property can resolve to `wrap` or `column`; keep core's default.
-                if ( 1 === preg_match('/\b(?:column|column-reverse|wrap|wrap-reverse|var)\b/', CssValueInspector::comparable((string) $value)) ) {
+                if ( CssValueInspector::mayWrapOrStackFlexRow((string) $value) ) {
                     return $layout;
                 }
             }

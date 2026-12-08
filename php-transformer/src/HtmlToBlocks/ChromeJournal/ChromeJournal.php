@@ -55,7 +55,7 @@ final class ChromeJournal
         // The source path enters a key only where the subtree resolves links
         // against it; the page HTML through the prepared subtree and its
         // context; box observations per subtree element.
-        unset($options['source'], $options['declarative_state_html'], $options['chrome_journal']);
+        unset($options['source'], $options['declarative_state_html'], $options['structured_data'], $options['chrome_journal']);
         $options = array_filter($options, static fn (mixed $option): bool => !is_object($option));
         ksort($options);
         // Inline CSS names the page as its source. Key relative URLs by

@@ -82,6 +82,18 @@ final class ButtonElementConverter implements ElementConverter
             return ConversionOutcome::handled($this->context->runtimeButton($element));
         }
 
+        // Block content must not reach core/button's phrasing RichText, which
+        // erases a heading to plain button text and an icon to its alt text,
+        // nor a plain group, which drops the control. Keep one real button
+        // around the editable inner blocks whatever artwork sits beside the
+        // label (#7952); a plain-text button still lowers to core/button below.
+        if ( '' !== trim($element->textContent) && $this->sourceElementClassifier->hasBlockLevelDescendant($element) ) {
+            $container = $this->context->convertButtonWrapperGroup($element, $fallbacks);
+            if ( null !== $container ) {
+                return ConversionOutcome::handled($container);
+            }
+        }
+
         if ( $this->sourceElementClassifier->isImageCarrierButton($element) || $this->hasContentScaleImage($element) || ! $this->sourceElementClassifier->isRichTextButtonLabel($element) ) {
             $children = $this->context->convertChildren($element, $fallbacks, true);
             if ( array() !== $children ) {
@@ -96,18 +108,6 @@ final class ButtonElementConverter implements ElementConverter
             }
 
             return ConversionOutcome::unhandled();
-        }
-
-        // Flow content that still reads as one label must not reach
-        // core/button's phrasing RichText, which erases a heading to plain
-        // button text and loses its level, typography and color. Keep one real
-        // button around the editable inner blocks, mirroring the flow-content
-        // anchor path; a plain-text button still lowers to core/button below.
-        if ( '' !== trim($element->textContent) && $this->sourceElementClassifier->hasBlockLevelDescendant($element) ) {
-            $container = $this->context->convertButtonWrapperGroup($element, $fallbacks);
-            if ( null !== $container ) {
-                return ConversionOutcome::handled($container);
-            }
         }
 
         // Decide before pattern recognition projects author selectors onto

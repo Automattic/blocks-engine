@@ -472,11 +472,15 @@ final class RichTextMaterializer implements RichTextMaterialization
      * typography stay owned by the retained classes. A colour that changes
      * with breakpoints or interaction states stays with its class rules: an
      * inline resting value would freeze it. Format tags (`<b>`, `<em>`) are
-     * kept by name only, so RichText would drop a style they carried. A link
-     * is the core/link format, which keeps no style either: its colour stays
-     * with its class rule, as in paragraph RichText.
+     * kept by name only, so RichText would drop a style they carried: their
+     * colour moves to an inline colour mark nested inside the tag, as
+     * paragraph RichText nests one. A link is the core/link format, which
+     * keeps no style either: its colour stays with its class rule, as in
+     * paragraph RichText. With `$ownElementColor`, the colour an author rule
+     * paints on the element itself (a caption, which has no colour support of
+     * its own) moves to a mark around its content the same way.
      */
-    public function markupWithOwnedTextColors(DOMElement $element, bool $includeElement): string
+    public function markupWithOwnedTextColors(DOMElement $element, bool $includeElement, bool $ownElementColor = false): string
     {
         $copy = $element->cloneNode(true);
         if ( ! $copy instanceof DOMElement ) {
@@ -488,27 +492,128 @@ final class RichTextMaterializer implements RichTextMaterialization
             array_unshift($sources, $element);
             array_unshift($targets, $copy);
         }
+        $colored = array();
         foreach ( $sources as $index => $source ) {
             $target = $targets[$index] ?? null;
-            if ( ! $source instanceof DOMElement || ! $target instanceof DOMElement || '' === trim($source->textContent ?? '')
-                || in_array(strtolower($source->tagName), array( 'svg', 'a' ), true) || isset(self::FORMAT_TAG_DEFAULTS[strtolower($source->tagName)]) || SourceDom::hasAncestorTag($source, array( 'svg' ))
-                || isset(SourceDeclarations::inline($source)['color']) || $this->styleResolver->hasStateStyleFamily($source, 'color') ) {
+            if ( ! $source instanceof DOMElement || ! $target instanceof DOMElement
+                || in_array(strtolower($source->tagName), array( 'svg', 'a' ), true) || SourceDom::hasAncestorTag($source, array( 'svg' )) ) {
                 continue;
             }
-            $color = $this->inlineVisualDeclarations($source)['color'] ?? null;
-            if ( ! is_string($color) ) {
+            $color = $this->ownedTextColor($source);
+            if ( null === $color ) {
                 continue;
             }
-            $color = $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations($source, array( 'color' => $color ), true)['color'] ?? null;
-            if ( ! is_string($color) || in_array(strtolower(trim($color)), array( 'inherit', 'unset', 'initial', 'currentcolor' ), true) ) {
-                continue;
+            $colored[] = $target;
+            $this->colorTarget($target, $color);
+        }
+        if ( $ownElementColor && ! $includeElement ) {
+            $color = $this->ownedTextColor($element);
+            if ( null !== $color && $this->laysOutChildren($element) ) {
+                // A mark around a flex or grid container's content would be
+                // its only item. Each item owns the colour instead, so the
+                // container still lays out the source's items.
+                foreach ( iterator_to_array($copy->childNodes) as $child ) {
+                    if ( $child instanceof DOMElement ) {
+                        if ( ! in_array($child, $colored, true) && ! in_array(strtolower($child->tagName), array( 'svg', 'a' ), true)
+                            && '' !== trim($child->textContent) && ! isset(SourceDeclarations::inline($child)['color']) ) {
+                            $this->colorTarget($child, $color);
+                        }
+                    } elseif ( $child instanceof \DOMText && '' !== trim($child->data) ) {
+                        $mark = self::colorMark($copy->ownerDocument, $color);
+                        $copy->replaceChild($mark, $child);
+                        $mark->appendChild($child);
+                    }
+                }
+            } elseif ( null !== $color ) {
+                self::wrapContentInColorMark($copy, $color);
             }
-            $declarations = SourceDeclarations::inline($target);
-            $declarations['color'] = $color;
-            $target->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
         }
 
         return $includeElement ? SourceDom::outerHtml($copy) : SourceDom::innerHtml($copy);
+    }
+
+    /**
+     * The static text colour author rules paint on an element with text, or
+     * null when none does or when it is not the element's alone to freeze
+     * inline: an inline source colour, a state or breakpoint variant, or a
+     * CSS-wide keyword.
+     */
+    private function ownedTextColor(DOMElement $source): ?string
+    {
+        if ( '' === trim($source->textContent ?? '') || isset(SourceDeclarations::inline($source)['color'])
+            || $this->styleResolver->hasStateStyleFamily($source, 'color') ) {
+            return null;
+        }
+        $color = $this->inlineVisualDeclarations($source)['color'] ?? null;
+        if ( ! is_string($color) ) {
+            return null;
+        }
+        $color = $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations($source, array( 'color' => $color ), true)['color'] ?? null;
+        if ( ! is_string($color) || in_array(strtolower(trim($color)), array( 'inherit', 'unset', 'initial', 'currentcolor' ), true) ) {
+            return null;
+        }
+        if ( ! str_contains($color, 'var(') ) {
+            return $color;
+        }
+        // An author custom property may be undefined where the run lands, or
+        // redefined by a breakpoint or state: own only its static value.
+        if ( $this->styleResolver->conditionalStyle()->readsConditionalCustomProperty($source, array( 'color' )) ) {
+            return null;
+        }
+        $resolved = trim($this->styleResolver->customProperties->resolve($color, $source));
+
+        return '' === $resolved || 1 === preg_match('/var\(\s*--(?!wp--preset--)/i', $resolved) || 1 === preg_match('/[;{}<>"]/', $resolved) ? null : $resolved;
+    }
+
+    /**
+     * Gives a copied element its owned colour: a format tag, which RichText
+     * keeps by name only, through a mark around its content, and any other
+     * inline element through its style.
+     */
+    private function colorTarget(DOMElement $target, string $color): void
+    {
+        if ( isset(self::FORMAT_TAG_DEFAULTS[strtolower($target->tagName)]) ) {
+            self::wrapContentInColorMark($target, $color);
+            return;
+        }
+        $declarations = SourceDeclarations::inline($target);
+        $declarations['color'] = $color;
+        $target->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
+    }
+
+    /** Whether the element lays its children out as flex or grid items. */
+    private function laysOutChildren(DOMElement $element): bool
+    {
+        $display = CssValueInspector::declared($this->styleResolver->resolvedPresentationDeclarations($element), 'display');
+
+        return in_array($display, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true);
+    }
+
+    private static function colorMark(DOMDocument $document, string $color): DOMElement
+    {
+        $mark = $document->createElement('mark');
+        $mark->setAttribute('style', 'color:' . $color . ';background-color:transparent');
+        $mark->setAttribute('role', 'none');
+
+        return $mark;
+    }
+
+    /**
+     * Moves an element's content into the inline colour mark paragraph
+     * RichText uses for a run's own colour: transparent, so it adds no
+     * highlight, and with no mark role for assistive technology.
+     */
+    private static function wrapContentInColorMark(DOMElement $target, string $color): void
+    {
+        $document = $target->ownerDocument;
+        if ( ! $document instanceof DOMDocument || null === $target->firstChild ) {
+            return;
+        }
+        $mark = self::colorMark($document, $color);
+        while ( null !== $target->firstChild ) {
+            $mark->appendChild($target->firstChild);
+        }
+        $target->appendChild($mark);
     }
 
     public function contentWithoutDecorativeSvg(DOMElement $element): string

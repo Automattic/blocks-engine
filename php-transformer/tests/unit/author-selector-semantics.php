@@ -563,18 +563,19 @@ if ( '' !== $headerAnchorClass && preg_match('/p\.' . preg_quote($headerAnchorCl
 }
 $assert(
     '' !== $headerAnchorClass
-        && str_contains($headerAnchorRule, 'color:#fff')
+        && str_contains($headerAnchorRule, 'color:inherit')
+        && 1 === preg_match('/<!-- wp:paragraph (?=[^>]*"color":\{"text":"#fff"\})[^>]*' . preg_quote($headerAnchorClass, '/') . '/', $headerLockupMarkup)
         && str_contains($headerAnchorRule, 'display:inline-flex')
         && str_contains($headerAnchorRule, 'align-items:center')
         && str_contains($headerAnchorRule, 'row-gap:.5rem')
         && str_contains($headerAnchorRule, 'column-gap:.5rem'),
-    'header synthetic anchor carries explicit inherit colour plus authored layout winners'
+    'header synthetic anchor paragraph owns the inherited colour natively; its anchor inherits it and carries authored layout winners'
 );
 preg_match('/--blocks-engine-richtext-marker:([^;" ]+)/', $headerLockupMarkup, $headerRichTextMarker);
 $headerRichTextRule = '';
 if ( isset($headerRichTextMarker[1])
     && preg_match(
-        '/mark\[style\*="--blocks-engine-richtext-marker:' . preg_quote($headerRichTextMarker[1], '/') . ';"\],mark\[style\$="--blocks-engine-richtext-marker:' . preg_quote($headerRichTextMarker[1], '/') . '"\],span\[data-blocks-engine-richtext-marker="' . preg_quote($headerRichTextMarker[1], '/') . '"\]\{([^}]*)\}/',
+        '/mark\[style\*="--blocks-engine-richtext-marker:' . preg_quote($headerRichTextMarker[1], '/') . ';"\],mark\[style\$="--blocks-engine-richtext-marker:' . preg_quote($headerRichTextMarker[1], '/') . '"\],\[data-blocks-engine-richtext-marker="' . preg_quote($headerRichTextMarker[1], '/') . '"\]\{([^}]*)\}/',
         $headerLockupCss,
         $headerRichTextRuleMatch
     )

@@ -7,6 +7,13 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 $assert = static function (bool $condition, string $message): void { if (! $condition) throw new RuntimeException($message); };
+// Two headers whose ids differ for a reason do not merge: the entry header is
+// the site header and About keeps its own, in its content or a variant part.
+$separate = static function (array $plan, string $homeId, string $aboutId, string $message) use ($assert): void {
+    $headers = array_column(array_filter($plan['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)), 'canonical_block_markup', 'slug');
+    $about = array_column($plan['pages'], 'canonical_block_markup', 'source_path')['about/index.html'] ?? '';
+    $assert(str_contains($headers['header'] ?? '', $homeId) && !str_contains($headers['header'], $aboutId) && str_contains($about . implode('', $headers), $aboutId), $message . ': ' . json_encode(array_column($plan['diagnostics'], 'code')));
+};
 
 // Builder-generated sites number chrome element ids per route
 // (top-101 versus top-202). A header that differs only by such an
@@ -87,7 +94,7 @@ foreach ($suffixCases as $label => [$homeId, $aboutId, $extracts]) {
     $suffixHeaders = array_values(array_filter($suffixPlan['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)));
     $suffixCodes = array_column($suffixPlan['diagnostics'], 'code');
     if (!$extracts) {
-        $assert(array() === $suffixHeaders, "{$label}: ids differing outside the route number keep the header page-owned: " . json_encode($suffixCodes));
+        $separate($suffixPlan, $homeId, $aboutId, "{$label}: ids differing outside the route number keep separate headers");
         continue;
     }
     $assert(1 === count($suffixHeaders), "{$label}: the repeated header is one shared part: " . json_encode($suffixCodes));
@@ -99,7 +106,7 @@ foreach ($suffixCases as $label => [$homeId, $aboutId, $extracts]) {
 }
 
 // An id referenced inside the shell is a real per-route navigation target:
-// those shells keep differing identities and stay page-owned.
+// those shells keep differing identities and do not share a part.
 $referencedPlan = (new ArtifactCompiler())->compile(array(
     'entrypoint' => 'index.html',
     'files' => array(
@@ -109,12 +116,7 @@ $referencedPlan = (new ArtifactCompiler())->compile(array(
     ),
 ))->toArray()['source_reports']['wordpress_site_plan'];
 WordPressSitePlan::assertValid($referencedPlan);
-$referencedHeaders = array_values(array_filter($referencedPlan['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)));
-$referencedCodes = array_column(array_filter($referencedPlan['diagnostics'], static fn(array $diagnostic): bool => 'wordpress_site_plan_shell_retained_ambiguous' === ($diagnostic['code'] ?? null) && 'header' === ($diagnostic['area'] ?? null)), 'code');
-$assert(array() === $referencedHeaders && array() !== $referencedCodes, 'Referenced route-numbered ids keep the header page-owned: ' . json_encode(array_column($referencedPlan['diagnostics'], 'code')));
-foreach (array_column($referencedPlan['pages'], null, 'source_path') as $source => $row) {
-    $assert(str_contains((string) $row['canonical_block_markup'], 'Acme') && str_contains((string) $row['canonical_block_markup'], 'href="#top-'), "{$source} keeps its referenced header.");
-}
+$separate($referencedPlan, 'top-101', 'top-202', 'Referenced route-numbered ids keep separate headers');
 
 // An id an author stylesheet names carries per-route presentation: the shared
 // part keeps one page's id, so the other page would lose the styling written
@@ -141,9 +143,6 @@ foreach ($styleCases as $label => [$head, $extracts]) {
     if ($extracts) {
         $assert(1 === count($styleHeaders) && array() === $styleCodes, "{$label}: an unrelated stylesheet reference still extracts the header: " . json_encode(array_column($stylePlan['diagnostics'], 'code')));
     } else {
-        $assert(array() === $styleHeaders && array() !== $styleCodes, "{$label}: a stylesheet-named route-numbered id keeps the header page-owned: " . json_encode(array_column($stylePlan['diagnostics'], 'code')));
-        foreach (array_column($stylePlan['pages'], null, 'source_path') as $source => $row) {
-            $assert(str_contains((string) $row['canonical_block_markup'], 'Acme') && str_contains((string) $row['canonical_block_markup'], 'body text.'), "{$label}: {$source} keeps its header copy and content.");
-        }
+        $separate($stylePlan, 'top-101', 'top-202', "{$label}: a stylesheet-named route-numbered id keeps separate headers");
     }
 }

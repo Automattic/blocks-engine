@@ -27,12 +27,17 @@ foreach (array($picture, '<a class="photo-link" href="/photo">' . $picture . '</
     $attrs = json_decode($match[1], true);
     $selection = $attrs['metadata']['blocksEngineImageSelection'];
     $assert($sources === $selection['sources'], 'ordered sources retain media and exact descriptors');
-    $assert('c1-4 c1-81' === $selection['picture']['class'], 'picture box retains classes');
+    // Without a source figure or link, core's figure stands in for the
+    // picture and carries its classes; the restored picture adds only sources.
+    $standIn = !str_contains($source, '<a') && !str_contains($source, '<figure');
+    $pictureClass = $standIn ? '' : 'c1-4 c1-81';
+    $assert($pictureClass === ($selection['picture']['class'] ?? ''), 'picture box retains classes unless its figure carries them');
+    $assert($standIn === (1 === preg_match('/<figure class="wp-block-image c1-4 c1-81 /', $match[2])), 'stand-in figure carries picture classes');
     $rendered = ($GLOBALS['imageSelectionRenderer'])($match[2], array('attrs' => $attrs));
     $dom = new DOMDocument();
     @$dom->loadHTML($rendered);
     $box = $dom->getElementsByTagName('picture')->item(0);
-    $assert($box instanceof DOMElement && 'c1-4 c1-81' === $box->getAttribute('class'), 'renderer restores picture box');
+    $assert($box instanceof DOMElement && $pictureClass === $box->getAttribute('class'), 'renderer restores picture box');
     $assert(6 === $box->getElementsByTagName('source')->length, 'renderer restores all source children');
     foreach ($sources as $i => $attributes) foreach ($attributes as $name => $value) {
         $assert($value === $box->getElementsByTagName('source')->item($i)->getAttribute($name), 'renderer retains source selection');

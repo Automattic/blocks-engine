@@ -42,6 +42,14 @@ foreach ($cases as $case => [$html, $css, $bodyClass, $hook]) {
     $page = array_values(array_filter($plan['pages'], static fn(array $page): bool => 'index.html' === $page['source_path']))[0];
     $markup = $result['serialized_blocks'];
     $emittedCss = implode("\n", array_column(array_filter($plan['assets'], static fn(array $asset): bool => 'css' === ($asset['kind'] ?? '') && 'editor' !== ($asset['stylesheet_target'] ?? '') && array_filter($asset['scopes'] ?? array(), static fn(array $scope): bool => 'global' === $scope['kind'] || 'index.html' === ($scope['source_path'] ?? ''))), 'content'));
+    // The bare `a{color:inherit}` is the link element default, so it
+    // renders from Global Styles, which WordPress prints before the theme
+    // stylesheet as `a:where(:not(.wp-element-button))`.
+    $themeJson = array();
+    foreach ($plan['writes'] as $write) if ('theme.json' === $write['target_path']) $themeJson = json_decode($write['payload']['data'], true);
+    $linkColor = $themeJson['styles']['elements']['link']['color']['text'] ?? null;
+    if ('inherit' !== $linkColor) throw new RuntimeException($case . ': the bare link colour is the link element default: ' . json_encode($linkColor));
+    $globalStyles = 'a:where(:not(.wp-element-button)){color:inherit}';
     if (!str_contains($emittedCss, ':where(:root:not(.be-rs-')) throw new RuntimeException('Fixture must exercise route-guarded author CSS: ' . $emittedCss);
     // Match whole contextual bodies against both emitted carriers, with route
     // root classes applied: declaration presence alone misses guarded-off CSS.
@@ -73,7 +81,7 @@ foreach ($cases as $case => [$html, $css, $bodyClass, $hook]) {
         $expected = 'authored inline override' === $case ? array('18px', '800', 'rgb(18, 52, 86)') : array(in_array($case, array('responsive', 'real-page reduction'), true) && 390 === $width ? '16px' : '14px', '750', 'rgb(49, 90, 11)');
         $key = count($frames);
         $rootClass = htmlspecialchars($page['document_metadata']['root_attributes']['class'], ENT_QUOTES);
-        $document = '<!doctype html><html class="' . $rootClass . '"><head><style>' . $emittedCss . '</style></head><body class="' . $bodyClass . '">' . $markup . '<script>const marks=[...document.querySelectorAll("' . ('real-page reduction' === $case ? '' : 'mark') . '.' . $hook . '")];const values=marks.map(m=>{const s=getComputedStyle(m);return [s.fontSize,s.fontWeight,s.color]});const link=document.querySelector(".' . $hook . ' a");if(link){const s=getComputedStyle(link);values.push([s.fontSize,s.fontWeight,s.color])}parent.document.body.dataset.typography' . $key . '=JSON.stringify(values);parent.document.body.dataset.width' . $key . '=innerWidth;</script></body></html>';
+        $document = '<!doctype html><html class="' . $rootClass . '"><head><style>' . $globalStyles . $emittedCss . '</style></head><body class="' . $bodyClass . '">' . $markup . '<script>const marks=[...document.querySelectorAll("' . ('real-page reduction' === $case ? '' : 'mark') . '.' . $hook . '")];const values=marks.map(m=>{const s=getComputedStyle(m);return [s.fontSize,s.fontWeight,s.color]});const link=document.querySelector(".' . $hook . ' a");if(link){const s=getComputedStyle(link);values.push([s.fontSize,s.fontWeight,s.color])}parent.document.body.dataset.typography' . $key . '=JSON.stringify(values);parent.document.body.dataset.width' . $key . '=innerWidth;</script></body></html>';
         // Headless Chromium clamps top-level windows to 500px. An iframe
         // provides the exact captured CSS viewport, including 390px.
         $frames[] = array('label' => $case . ' at ' . $width, 'width' => $width, 'expected' => $expected, 'detail' => $markup . "\n" . $emittedCss, 'iframe' => '<iframe style="display:block;border:0;width:' . $width . 'px;height:900px" srcdoc="' . htmlspecialchars($document, ENT_QUOTES) . '"></iframe>');

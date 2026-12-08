@@ -69,6 +69,9 @@ final class AuthorSelectorProjectionState
     /** @var array<string, true> Source paths whose stylesheet background a core/cover consumed. */
     private array $consumedCoverBackgroundPaths = array();
 
+    /** @var array<string, string> Source link paths whose colour, keyed to the declared value, a container block owns. */
+    private array $containerOwnedLinkColors = array();
+
     /** @var array<string, true> */
     private array $buttonLabelPaths = array();
 
@@ -382,13 +385,40 @@ final class AuthorSelectorProjectionState
         return preg_replace_callback('/\[\s*(data-[a-z0-9_-]+)[^\]]*\]/i', fn(array $match): string => isset($this->currentNavigationAttributes[strtolower($match[1])]) && $this->selectsCurrentNavigationState($match[0]) ? '' : $match[0], $selector) ?? $selector;
     }
 
+    /** CSS attribute selector semantics for one recorded attribute value. */
+    private static function attributePredicateMatches(string $operator, string $expected, ?string $value, bool $insensitive): bool
+    {
+        if (null === $value) return false;
+        if ('' === $operator) return true;
+        if ($insensitive) {
+            $expected = strtolower($expected);
+            $value = strtolower($value);
+        }
+        return match ($operator) {
+            '=' => $value === $expected,
+            '~=' => '' !== $expected && in_array($expected, preg_split('/[ \t\n\f\r]+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: array(), true),
+            '|=' => $value === $expected || str_starts_with($value, $expected . '-'),
+            '^=' => '' !== $expected && str_starts_with($value, $expected),
+            '$=' => '' !== $expected && str_ends_with($value, $expected),
+            '*=' => '' !== $expected && str_contains($value, $expected),
+            default => false,
+        };
+    }
+
     /** Whether a selector addresses the served route's current-item state. */
     public function selectsCurrentNavigationState(string $selector, ?DOMElement $element = null): bool
     {
         foreach ($this->currentNavigationAttributes as $name => $state) {
-            preg_match_all('/\[\s*' . preg_quote($name, '/') . '\s*(?:=\s*["\']?([^"\'\]\\s]+)["\']?\s*)?\]/i', $selector, $attributes, PREG_SET_ORDER);
+            preg_match_all('/\[\s*' . preg_quote($name, '/') . '\s*(?:([~|^$*]?=)\s*(?:"([^"]*)"|\'([^\']*)\'|([^\]\s"\']+))\s*([iIsS])?\s*)?\]/', $selector, $attributes, PREG_SET_ORDER);
             foreach ($attributes as $attribute) {
-                if (isset($attribute[1]) ? $attribute[1] === $state['current'] : null === $state['rest']) return true;
+                // A predicate names current state only when the current value
+                // matches it and the resting value does not: `[data-state~=selected]`
+                // against `menu selected link` / `menu false link`.
+                $operator = $attribute[1] ?? '';
+                $expected = ($attribute[2] ?? '') . ($attribute[3] ?? '') . ($attribute[4] ?? '');
+                $insensitive = 'i' === strtolower($attribute[5] ?? '');
+                if (self::attributePredicateMatches($operator, $expected, $state['current'], $insensitive)
+                    && !self::attributePredicateMatches($operator, $expected, $state['rest'], $insensitive)) return true;
             }
         }
         if (1 === preg_match('/\[\s*(?:aria-current\b|data-status\s*=\s*["\']?active\b)/i', $selector)) return true;
@@ -497,6 +527,20 @@ final class AuthorSelectorProjectionState
     public function consumedCoverBackground(string $path): bool
     {
         return isset($this->consumedCoverBackgroundPaths[$path]);
+    }
+
+    /** A container block's link colour control owns the declared colour of the link at `$path`. */
+    public function recordContainerOwnedLinkColor(string $path, string $value): void
+    {
+        if ( '' !== $path ) {
+            $this->containerOwnedLinkColors[$path] = $value;
+        }
+    }
+
+    /** The declared colour a container block owns for the link at `$path`; '' when none. */
+    public function containerOwnedLinkColor(string $path): string
+    {
+        return $this->containerOwnedLinkColors[$path] ?? '';
     }
 
     public function markSocialAnchor(DOMElement $anchor): string
@@ -897,8 +941,11 @@ final class AuthorSelectorProjectionState
         return $this->imageLinkMarkers;
     }
 
-    /** Remember which figure a source image became, and what identity the figure carries. */
-    public function recordImageFigure(string $path, string $className, string $anchor, bool $linked, string $leafMarker = ''): void
+    /**
+     * Remember which figure a source image became, what identity the figure
+     * carries, and the classes its saved inner link keeps from the source link.
+     */
+    public function recordImageFigure(string $path, string $className, string $anchor, bool $linked, string $leafMarker = '', string $linkClassName = ''): void
     {
         if ( '' === $path ) {
             return;
@@ -908,10 +955,11 @@ final class AuthorSelectorProjectionState
             'anchor' => $anchor,
             'linked' => $linked,
             'leafMarker' => $leafMarker,
+            'linkClasses' => array_values(array_filter(SourceDom::tokens($linkClassName), static fn (string $class): bool => '' !== $class)),
         );
     }
 
-    /** @return array{classes: list<string>, anchor: string, linked: bool, leafMarker: string}|null */
+    /** @return array{classes: list<string>, anchor: string, linked: bool, leafMarker: string, linkClasses: list<string>}|null */
     public function imageFigure(string $path): ?array
     {
         return $this->imageFigures[$path] ?? null;
@@ -1177,6 +1225,31 @@ final class AuthorSelectorProjectionState
             }
         }
         return $markers;
+    }
+
+    /**
+     * Whether every semantic marker a path carries comes from a selector
+     * whose only data predicate on an ancestor is the device-document gate.
+     * That gate is engine evidence the output document still carries, so
+     * such a marker records no author state. A RichText marker reaches the
+     * subject just as well under the live gate.
+     */
+    public function marksOnlyThroughDeviceGate(string $path): bool
+    {
+        if ( '' === $path || '' !== $this->semanticMarker($path) || isset($this->attributeMarkers[$path])
+            || array() !== $this->attributeStateMarkers($path) || '' !== $this->rootChildMarker($path)
+            || array() === ($this->stableAttributeMarkers[$path] ?? array()) ) {
+            return false;
+        }
+        $deviceGate = '/\[\s*(?:' . preg_quote(CaptureEvidence::DEVICE_DOCUMENT, '/') . '|' . preg_quote(EngineMarker::DEVICE_SCOPE_ATTRIBUTE, '/') . ')\s*=\s*(?:"[^"\r\n]*"|\'[^\'\r\n]*\')\s*\]/i';
+        foreach ( array_keys($this->stableAttributeMarkers[$path]) as $identity ) {
+            if ( true !== ($this->ancestorContextAttributeIdentities[$path][$identity] ?? false)
+                || ! preg_match($deviceGate, (string) $identity)
+                || preg_match('/\[\s*data-[a-z0-9_-]+(?:\s*[~|^$*]?=|\s*\])/i', (string) preg_replace($deviceGate, '', (string) $identity)) ) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public function attributeMarker(string $path, ?string $stableIdentity = null): string

@@ -5,7 +5,8 @@ declare(strict_types=1);
 // in a disposable site. BE_ARTIFACT_PATH is an existing writable evidence
 // directory; rendered.html there is the page as WordPress styles it (block
 // library, base layout styles, layout support CSS and the transformer's CSS),
-// for a browser to measure at 390px (Automattic/blocks-engine#7859).
+// for a browser to measure at 390px (Automattic/blocks-engine#7859,
+// Automattic/blocks-engine#7880).
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
@@ -42,6 +43,15 @@ if (1 !== preg_match('/<nav class="([^"]*blocks-engine-brand-navigation-carrier[
     || ! str_contains($supports, '.' . $container[1] . '{flex-wrap:nowrap;')
 ) {
     $failures[] = 'the carrier container renders core flex-wrap:nowrap';
+}
+// The menu's items lay out in the navigation block itself (its list is
+// display:contents), so its container must not keep core's flex-wrap:wrap
+// either, or "See Inventory" drops under "Categories" (#7880).
+if (1 !== preg_match('/<nav class="((?=[^"]*\bwp-block-navigation\s)(?=[^"]*\bnav-links\s)[^"]*)"/', $rendered, $navigation)
+    || 1 !== preg_match('/(wp-container-core-navigation-is-layout-[a-f0-9]+)/', $navigation[1], $navigationContainer)
+    || ! str_contains($supports, '.' . $navigationContainer[1] . '{flex-wrap:nowrap;')
+) {
+    $failures[] = 'the navigation container renders core flex-wrap:nowrap';
 }
 if (1 !== preg_match('/@media\(max-width:700px\)\{\.wp-block-navigation\.(blocks-engine-navigation-instance-[a-f0-9]{12}-\d+)\{gap:8px\}/', $css, $gap)
     || ! str_contains($rendered, $gap[1])

@@ -1115,7 +1115,7 @@ final class CssStylesheetTransformer
     {
         if (str_contains($arm, '/*') || str_contains($arm, '\\')) return null;
         $marker = '(blocks-engine-[a-z-]+-[a-f0-9]{12}-[0-9]+)';
-        $pattern = '/:where\((?:\.' . $marker . '|mark\[style\*="--blocks-engine-richtext-marker:' . $marker . ';"\]|mark\[style\$="--blocks-engine-richtext-marker:' . $marker . '"\]|span\[data-blocks-engine-richtext-marker="' . $marker . '"\])\)/';
+        $pattern = '/:where\((?:\.' . $marker . '|mark\[style\*="--blocks-engine-richtext-marker:' . $marker . ';"\]|mark\[style\$="--blocks-engine-richtext-marker:' . $marker . '"\]|(?:span)?\[data-blocks-engine-richtext-marker="' . $marker . '"\])\)/';
         if (!preg_match_all($pattern, $arm, $matches, PREG_OFFSET_CAPTURE)) return null;
         foreach ($matches[0] as $index => [, $offset]) {
             $before = substr($arm, 0, $offset);

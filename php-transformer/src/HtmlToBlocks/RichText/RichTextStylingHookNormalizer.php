@@ -264,6 +264,19 @@ final class RichTextStylingHookNormalizer
         return $attributes;
     }
 
+    private function authorRulesPaintBackground(DOMElement $element): bool
+    {
+        foreach ( $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'background', 'background-color', 'background-image' )) as $values ) {
+            foreach ( $values as $value ) {
+                if ( CssValueInspector::backgroundPaints($value) ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /** Inherited text styling a descendant carrier reproduces exactly. */
     private function descendantInheritsLinkDeclaration(string $property): bool
     {
@@ -356,8 +369,11 @@ final class RichTextStylingHookNormalizer
         }
 
         // A `background` shorthand already sets the background color; a later
-        // reset would erase the author's paint (a CSS-drawn dot or bar).
-        if ( '' === $marker && ! isset($declarations['background-color']) && ! isset($declarations['background']) ) {
+        // reset would erase the author's paint (a CSS-drawn dot or bar). The
+        // same holds when a rule the replacing mark keeps matching paints it:
+        // that author rule already outranks the user-agent mark background.
+        if ( '' === $marker && ! isset($declarations['background-color']) && ! isset($declarations['background'])
+            && ! ( $carrierReplacesSource && $this->authorRulesPaintBackground($element) ) ) {
             $declarations['background-color'] = 'transparent';
         }
         if ( '' === $marker && ! SourceDom::hasClass($element, 'blocks-engine-role-semantic') && ! isset($declarations['color']) ) {
@@ -373,7 +389,10 @@ final class RichTextStylingHookNormalizer
         foreach ( $sourceIsLink ? array() : $this->richTextSafeIdentityAttributes($element) as $name => $value ) {
             $mark->setAttribute($name, $value);
         }
-        $mark->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
+        $style = $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations);
+        if ( '' !== $style ) {
+            $mark->setAttribute('style', $style);
+        }
         if ( ! $sourceTagWasMark ) {
             $mark->setAttribute('role', 'none');
         }

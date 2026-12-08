@@ -28,4 +28,15 @@ if ( str_contains((string) $result['serialized_blocks'], 'Skip to content') ) {
     throw new RuntimeException('The focus-revealed skip link is still omitted from the blocks');
 }
 
+// Issue #8057: a skip link translated out of its own box at rest, and back on
+// :focus, is the same shortcut; a half-height nudge leaves it painted.
+$page = (string) file_get_contents(dirname(__DIR__) . '/fixtures/transform-hidden-skip-link.html');
+$markup = (string) ( new HtmlTransformer() )->transform($page)->toArray()['serialized_blocks'];
+if ( str_contains($markup, 'Skip to content') || 1 !== preg_match('/<main\\b[^>]*\\bid="main"/', $markup) ) {
+    throw new RuntimeException('The transform-hidden skip link is not omitted, or main lost its anchor: ' . $markup);
+}
+if ( ! str_contains((string) ( new HtmlTransformer() )->transform(str_replace('translateY(-150%)', 'translateY(-50%)', $page))->toArray()['serialized_blocks'], 'Skip to content') ) {
+    throw new RuntimeException('A skip link only nudged by a transform is painted at rest and must stay.');
+}
+
 echo "focus-revealed skip link conservation: ok\n";

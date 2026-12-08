@@ -22,6 +22,9 @@ final class RuntimeDeclarations
     public const MAX_TOTAL_DECLARATION_BYTES = ArtifactNormalizer::DEFAULT_MAX_FILE_BYTES;
     public const MAX_PAYLOAD_BYTES = self::MAX_TOTAL_DECLARATION_BYTES;
     private const MAX_CANONICAL_DEPTH = self::MAX_PROVENANCE_DEPTH + 1;
+    private const HASH_BUFFER_BYTES = 1048576;
+    private const HASH_NATIVE_NODES = 256;
+    private const HASH_NATIVE_BYTES = 65536;
     // A site plan carries an entity at plan.runtime_declarations[i].payload.entities[j],
     // and its identity hash walks the whole plan within MAX_CANONICAL_DEPTH.
     public const PLAN_ENTITY_DEPTH = 5;
@@ -555,70 +558,85 @@ final class RuntimeDeclarations
         try { return json_encode(self::canonical($value), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE); } catch (JsonException) { throw new InvalidArgumentException('Runtime declaration payload is not serializable.'); }
     }
 
+    /**
+     * SHA-256 of the canonical JSON (sorted object keys) without holding the
+     * whole document: one pass appends encoded fragments to a buffer that is
+     * hashed and cleared each time it reaches HASH_BUFFER_BYTES.
+     */
     public static function hash(mixed $value, int $maxDepth = self::MAX_CANONICAL_DEPTH): string
     {
         $context = hash_init('sha256');
-        self::updateCanonicalHash($context, $value, $maxDepth);
+        $buffer = '';
+        self::appendCanonicalHash($context, $buffer, $value, $maxDepth, 0);
+        hash_update($context, $buffer);
         return hash_final($context);
     }
 
     /** @param resource $context */
-    private static function updateCanonicalHash($context, mixed $value, int $maxDepth, int $depth = 0): void
+    private static function appendCanonicalHash($context, string &$buffer, mixed $value, int $maxDepth, int $depth): void
     {
         if ($depth > $maxDepth || is_resource($value) || is_object($value)) throw new InvalidArgumentException('Runtime declaration payload contains an unsupported value.');
-        // Bound the native JSON buffer, including worst-case string escaping.
-        $budget = 8 * 1024 * 1024;
-        $canonical = self::boundedCanonicalHashValue($value, $budget, $maxDepth, $depth);
-        if ($budget >= 0) {
-            try { hash_update($context, json_encode($canonical, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE, $maxDepth + 2)); } catch (JsonException) { throw new InvalidArgumentException('Runtime declaration payload is not serializable.'); }
-            return;
-        }
-        if (!is_array($value)) {
-            if (is_string($value)) {
-                self::updateCanonicalStringHash($context, $value);
-                return;
+        $budget = self::HASH_NATIVE_BYTES;
+        $native = is_array($value) && count($value, COUNT_RECURSIVE) <= self::HASH_NATIVE_NODES ? self::nativeHashSubtree($value, $budget, $maxDepth, $depth) : null;
+        if (null !== $native) {
+            $buffer .= self::hashJson($native);
+        } elseif (is_array($value)) {
+            if (!array_is_list($value)) ksort($value, SORT_STRING);
+            $list = array_is_list($value);
+            $buffer .= $list ? '[' : '{';
+            $first = true;
+            foreach ($value as $key => $item) {
+                if (!$first) $buffer .= ',';
+                $first = false;
+                if (!$list) $buffer .= self::hashJson((string) $key) . ':';
+                self::appendCanonicalHash($context, $buffer, $item, $maxDepth, $depth + 1);
             }
-            try { hash_update($context, json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)); } catch (JsonException) { throw new InvalidArgumentException('Runtime declaration payload is not serializable.'); }
-            return;
+            $buffer .= $list ? ']' : '}';
+        } elseif (is_string($value) && strlen($value) > self::HASH_BUFFER_BYTES) {
+            hash_update($context, $buffer);
+            $buffer = '';
+            self::updateCanonicalStringHash($context, $value);
+        } else {
+            $buffer .= self::hashJson($value);
         }
-        foreach ($value as $key => $_item) if (!is_int($key) && !is_string($key)) throw new InvalidArgumentException('Runtime declaration payload has an unsupported key.');
-        $keys = array_keys($value);
-        if (!array_is_list($value)) {
-            ksort($value, SORT_STRING);
-            $keys = array_keys($value);
+        if (strlen($buffer) >= self::HASH_BUFFER_BYTES) {
+            hash_update($context, $buffer);
+            $buffer = '';
         }
-        $list = true;
-        foreach ($keys as $index => $key) {
-            if ($index !== $key) {
-                $list = false;
-                break;
-            }
-        }
-        hash_update($context, $list ? '[' : '{');
-        foreach ($keys as $index => $key) {
-            if (0 < $index) hash_update($context, ',');
-            if (!$list) {
-                self::updateCanonicalStringHash($context, (string) $key);
-                hash_update($context, ':');
-            }
-            self::updateCanonicalHash($context, $value[$key], $maxDepth, $depth + 1);
-        }
-        hash_update($context, $list ? ']' : '}');
     }
 
-    private static function boundedCanonicalHashValue(mixed $value, int &$budget, int $maxDepth, int $depth): mixed
+    /**
+     * A small subtree with object keys in string order, ready for one native
+     * encode that matches the fragment stream byte for byte. Null when its
+     * escaped strings exceed the budget, when it holds a value the stream
+     * rejects, or when sorting turns an object into a list, which would encode
+     * as an array.
+     *
+     * @param array<mixed> $value
+     * @return array<mixed>|null
+     */
+    private static function nativeHashSubtree(array $value, int &$budget, int $maxDepth, int $depth): ?array
     {
-        if ($depth > $maxDepth || is_resource($value) || is_object($value)) throw new InvalidArgumentException('Runtime declaration payload contains an unsupported value.');
-        $budget -= is_string($value) ? 2 + 6 * strlen($value) : 32;
-        if ($budget < 0 || !is_array($value)) return $value;
-        if (!array_is_list($value)) ksort($value, SORT_STRING);
+        if (!array_is_list($value)) {
+            ksort($value, SORT_STRING);
+            if (array_is_list($value)) return null;
+        }
         foreach ($value as $key => $item) {
-            $budget -= 8 + 6 * strlen((string) $key);
+            if ($depth + 1 > $maxDepth || is_resource($item) || is_object($item)) return null;
+            $budget -= 6 * (strlen((string) $key) + (is_string($item) ? strlen($item) : 0));
             if ($budget < 0) return null;
-            $value[$key] = self::boundedCanonicalHashValue($item, $budget, $maxDepth, $depth + 1);
-            if ($budget < 0) return null;
+            if (is_array($item)) {
+                $item = self::nativeHashSubtree($item, $budget, $maxDepth, $depth + 1);
+                if (null === $item) return null;
+                $value[$key] = $item;
+            }
         }
         return $value;
+    }
+
+    private static function hashJson(mixed $value): string
+    {
+        try { return json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE); } catch (JsonException) { throw new InvalidArgumentException('Runtime declaration payload is not serializable.'); }
     }
 
     /** @param resource $context */

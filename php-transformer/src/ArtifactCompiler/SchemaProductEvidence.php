@@ -37,11 +37,15 @@ final class SchemaProductEvidence
         return strlen($fraction) > 2 ? number_format((float) ($integer . '.' . $fraction), 2, '.', '') : $integer . '.' . str_pad($fraction, 2, '0');
     }
 
-    /** Use the same qualified, deduplicated rows as the compiler's purchase join. */
-    public static function hasSingleProduct(string $html): bool
+    /**
+     * Use the same qualified, deduplicated rows as the compiler's purchase join.
+     *
+     * @param array<int,mixed> $structuredData The document's `metadata.structured_data` records.
+     */
+    public static function hasSingleProduct(string $html, array $structuredData = array()): bool
     {
         return 1 === count(self::rows(
-            array(array('path' => 'index.html', 'content' => $html)),
+            array(array('path' => 'index.html', 'content' => $html, 'metadata' => array('structured_data' => $structuredData))),
             self::productSlug(...),
             self::productPrice(...)
         ));
@@ -62,8 +66,14 @@ final class SchemaProductEvidence
     {
         $entryRoot = trim($entryRoot, '/');
         $documents = array();
+        $declared = array();
         foreach ($files as $file) {
-            if (is_array($file) && is_string($file['path'] ?? null) && is_string($file['content'] ?? null) && false !== stripos($file['content'], 'ld+json')) $documents[$file['path']] = $file['content'];
+            if (!is_array($file) || !is_string($file['path'] ?? null) || !is_string($file['content'] ?? null)) continue;
+            // An inert script policy moves JSON-LD from the document into metadata.
+            foreach ((array) ($file['metadata']['structured_data'] ?? array()) as $record) {
+                if (is_array($record) && 'application/ld+json' === ($record['type'] ?? null) && is_array($record['data'] ?? null)) $declared[$file['path']][] = $record['data'];
+            }
+            if (isset($declared[$file['path']]) || false !== stripos($file['content'], 'ld+json')) $documents[$file['path']] = $file['content'];
         }
         ksort($documents, SORT_STRING);
 
@@ -85,7 +95,7 @@ final class SchemaProductEvidence
             $pagePath = self::routePath(self::entryRelative($path, $entryRoot));
             $canonicalPagePath = ltrim(self::pageRoute('/' . self::entryRelative($path, $entryRoot), $path, $entryRoot), '/');
             $language = '';
-            $schemas = array();
+            $schemas = $declared[$path] ?? array();
             foreach (HtmlMarkupParser::htmlMarkupNodes($content) as $node) {
                 if ('html' === ($node['name'] ?? null)) {
                     $lang = strtolower(trim($node['attributes']['lang'] ?? ''));
@@ -104,12 +114,17 @@ final class SchemaProductEvidence
                     if ('' !== $name) $siteNames[] = $name;
                 }
             }
-            $pageClaims = array();
             $listing = false;
+            foreach ($schemas as $schema) $listing = $listing || array() !== self::typedNodes($schema, 'ItemList');
+            // A detail page may declare its product twice; both declarations are one product.
+            $pageClaims = array();
             foreach ($schemas as $schema) {
-                $pageClaims = array_merge($pageClaims, self::typedNodes($schema, 'Product'));
-                $listing = $listing || array() !== self::typedNodes($schema, 'ItemList');
+                foreach (self::typedNodes($schema, 'Product') as $product) {
+                    if (!$listing) foreach ($pageClaims as $claimed) if (self::sameProduct($claimed, $product)) continue 2;
+                    $pageClaims[] = $product;
+                }
             }
+            $pageProductNodes = $pageClaims;
             // Only narrow page ownership when there is an explicit self-routed claim.
             // Listings without one retain all their observed products.
             $claims = array_filter($pageClaims, static function (array $product) use ($path, $entryRoot, $canonicalPagePath): bool {
@@ -118,36 +133,34 @@ final class SchemaProductEvidence
             });
             $hasSelfClaim = count($claims) > count(array_filter($claims, static fn (array $product): bool => '' === self::declaredUrl($product)));
             if ($hasSelfClaim) $pageClaims = $claims;
-            foreach ($schemas as $schema) {
-                foreach (self::typedNodes($schema, 'Product') as $product) {
-                    $row = self::row($product, $path, $pagePath, $slug, $price, $siteNames);
-                    if (null !== $row && isset($row[1]['_variants_undeclared'])) {
-                        unset($row[1]['_variants_undeclared']);
-                        $diagnostics[] = array('code' => 'product_variants_undeclared', 'severity' => 'warning', 'source_path' => $path, 'message' => 'ProductGroup variants lack declared, distinct attribute combinations.', 'slug' => $row[0]);
-                    }
-                    if (null === $row) continue;
-                    [$productSlug, $fields] = $row;
-                    $pageClaim = !$hasSelfClaim || in_array($product, $pageClaims, true);
-                    if ($pageClaim) $pageEvidence[$path] = $product;
-                    $tokens = array('slug:' . $productSlug);
-                    $identity = '';
-                    foreach (array('productGroupID', 'sku', '@id') as $key) {
-                        $value = $product[$key] ?? null;
-                        if (is_array($value)) $value = $value['value'] ?? null;
-                        $value = self::name($value);
-                        if ('' !== $value) { $identity = $key . ':' . $value; break; }
-                    }
-                    if ('' !== $identity) $tokens = array('id:' . $identity);
-                    $routeUrl = !isset($product['url']) && !isset($product['offers']['url']) ? '/' . self::entryRelative($path, $entryRoot) : ($fields['url'] ?? '/' . self::entryRelative($path, $entryRoot));
-                    $route = ltrim(self::pageRoute($routeUrl, $path, $entryRoot), '/');
-                    if (!$listing && 1 === count($pageClaims) && '' !== $pagePath && $route === $canonicalPagePath) $detailPages[$path] = '/' . $route;
-                    $hasRoute = isset($product['url']) || isset($product['offers']['url']) || in_array('ProductGroup', (array) ($product['@type'] ?? array()), true);
-                    if ($hasRoute) {
-                        $tokens[] = 'route:' . $route;
-                        foreach ($alternates[$route] ?? array() as $alternate) $tokens[] = 'route:' . $alternate;
-                    }
-                    $entries[] = array('page_claim' => $pageClaim, 'language' => $language, 'path' => $path, 'fields' => $fields, 'tokens' => $tokens, 'routes' => $hasRoute ? array($route) : array(), 'score' => (isset($defaults[$route]) ? 2 : 0) + ($route === $canonicalPagePath ? 1 : 0));
+            foreach ($pageProductNodes as $product) {
+                $row = self::row($product, $path, $pagePath, $slug, $price, $siteNames);
+                if (null !== $row && isset($row[1]['_variants_undeclared'])) {
+                    unset($row[1]['_variants_undeclared']);
+                    $diagnostics[] = array('code' => 'product_variants_undeclared', 'severity' => 'warning', 'source_path' => $path, 'message' => 'ProductGroup variants lack declared, distinct attribute combinations.', 'slug' => $row[0]);
                 }
+                if (null === $row) continue;
+                [$productSlug, $fields] = $row;
+                $pageClaim = !$hasSelfClaim || in_array($product, $pageClaims, true);
+                if ($pageClaim) $pageEvidence[$path] = $product;
+                $tokens = array('slug:' . $productSlug);
+                $identity = '';
+                foreach (array('productGroupID', 'sku', '@id') as $key) {
+                    $value = $product[$key] ?? null;
+                    if (is_array($value)) $value = $value['value'] ?? null;
+                    $value = self::name($value);
+                    if ('' !== $value) { $identity = $key . ':' . $value; break; }
+                }
+                if ('' !== $identity) $tokens = array('id:' . $identity);
+                $routeUrl = !isset($product['url']) && !isset($product['offers']['url']) ? '/' . self::entryRelative($path, $entryRoot) : ($fields['url'] ?? '/' . self::entryRelative($path, $entryRoot));
+                $route = ltrim(self::pageRoute($routeUrl, $path, $entryRoot), '/');
+                if (!$listing && 1 === count($pageClaims) && '' !== $pagePath && $route === $canonicalPagePath) $detailPages[$path] = '/' . $route;
+                $hasRoute = isset($product['url']) || isset($product['offers']['url']) || in_array('ProductGroup', (array) ($product['@type'] ?? array()), true);
+                if ($hasRoute) {
+                    $tokens[] = 'route:' . $route;
+                    foreach ($alternates[$route] ?? array() as $alternate) $tokens[] = 'route:' . $alternate;
+                }
+                $entries[] = array('page_claim' => $pageClaim, 'language' => $language, 'path' => $path, 'fields' => $fields, 'tokens' => $tokens, 'routes' => $hasRoute ? array($route) : array(), 'score' => (isset($defaults[$route]) ? 2 : 0) + ($route === $canonicalPagePath ? 1 : 0));
             }
         }
         // Connected components join stable identifiers and explicit language alternates.
@@ -198,6 +211,26 @@ final class SchemaProductEvidence
         }
         ksort($chosen, SORT_STRING);
         return $chosen;
+    }
+
+    /**
+     * Two declarations of one named product: the same `@id` once its query and
+     * fragment are dropped, or the same offer. Fragment ids alone (`#p1`, `#p2`)
+     * never merge differently named products.
+     */
+    private static function sameProduct(array $a, array $b): bool
+    {
+        $name = self::name($a['name'] ?? null);
+        if ('' === $name || $name !== self::name($b['name'] ?? null)) return false;
+        $id = static fn (array $product): string => is_string($product['@id'] ?? null) ? (string) preg_replace('/[?#].*$/s', '', trim($product['@id'])) : '';
+        if ('' !== $id($a) && $id($a) === $id($b)) return true;
+        $offer = static function (array $product): array {
+            $offers = $product['offers'] ?? null;
+            if (is_array($offers) && array_is_list($offers)) $offers = $offers[0] ?? null;
+            if (!is_array($offers)) return array();
+            return array(self::productPrice($offers['price'] ?? $offers['lowPrice'] ?? null), self::name($offers['priceCurrency'] ?? null));
+        };
+        return array() !== $offer($a) && $offer($a) === $offer($b);
     }
 
     /** Declared page used only to filter ownership claims, never product slugs or route tokens. */

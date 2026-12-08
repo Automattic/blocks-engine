@@ -197,7 +197,20 @@ final class RepeatedBlockStyles
     private static function hoistVariations(array $documents, array $assets, array $anchors, array $theme): array
     {
         $groups = array();
-        $rules = self::classRules($assets, false);
+        // A rule can block a set only through a property a variation moves:
+        // one of the style map's declarations or the longhands they expand
+        // to. Every other declaration of every delivered sheet (layout,
+        // custom properties, each device's gated copy) is never compared, so
+        // it is not collected or parsed.
+        $movable = array_fill_keys(self::styleMap(), true);
+        $movedLonghands = $movable;
+        foreach ($movable as $property => $_) $movedLonghands += self::longhands($property, '0') ?? array();
+        $rules = self::classRules($assets, false, static function (string $property, string $value) use ($movable, $movedLonghands): bool {
+            $longhands = self::longhands($property, $value);
+            if (null !== $longhands) return array() !== array_intersect_key($longhands, $movedLonghands);
+            foreach ($movable as $moved => $_) if (self::competes((string) $moved, $property)) return true;
+            return false;
+        });
         foreach ($rules as $index => $rule) {
             $rules[$index]['longhands'] = self::longhands($rule['property'], $rule['value']);
             // Unsupported selectors remain competitors; their zero counts are
@@ -694,8 +707,12 @@ final class RepeatedBlockStyles
         return array('margin-' . $side, $css);
     }
 
-    /** Delivered margin rules, retaining selectors and values for conservative matching. */
-    private static function classRules(array $assets, bool $marginsOnly = true): array
+    /**
+     * Delivered margin rules, retaining selectors and values for conservative matching.
+     *
+     * @param null|callable(string,string):bool $relevant Declarations to keep, by property and value.
+     */
+    private static function classRules(array $assets, bool $marginsOnly = true, ?callable $relevant = null): array
     {
         $margins = array_fill_keys(array_merge(...array_values(self::SIDE_PROPERTIES)), true);
         $rules = array();
@@ -706,13 +723,14 @@ final class RepeatedBlockStyles
         $visitor = new CssStylesheetTransformer();
         foreach ($assets as $asset) {
             if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null) || ($marginsOnly && !str_contains($asset['content'], 'margin'))) continue;
-            $visitor->visitStyleRules($asset['content'], static function (string $prelude, string $body, array $ancestors) use (&$rules, &$parsed, $margins, $marginsOnly): void {
+            $visitor->visitStyleRules($asset['content'], static function (string $prelude, string $body, array $ancestors) use (&$rules, &$parsed, $margins, $marginsOnly, $relevant): void {
                 foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
                     // Type/universal resets were already resolved by the capture.
                     // Only class rules can compete with the block-type style.
                     if ($marginsOnly && !str_contains($selector, '.')) continue;
                     foreach (CssRuleAnalyzer::declarationList($body) as $declaration) {
                         if ($marginsOnly && !isset($margins[$declaration['name']])) continue;
+                        if (null !== $relevant && !$relevant($declaration['name'], $declaration['value'])) continue;
                         $rules[] = array('selector' => $selector, 'parsed' => $parsed[$selector] ??= CssSelectorMatcher::parse($selector), 'property' => $declaration['name'], 'value' => $declaration['value'], 'unconditional' => array() === $ancestors);
                     }
                 }
