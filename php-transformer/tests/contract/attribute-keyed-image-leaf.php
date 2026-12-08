@@ -30,6 +30,17 @@ $cases = array(
         'height',
         'max(648px,66.64vw)',
     ),
+    // The same rule sizing the image to a definite width wider than its
+    // clipping frame: the source leaves max-width at none, so core's
+    // `max-width:100%` must not clamp the leaf back to the frame.
+    'attribute-only definite width' => array(
+        '<style>.frame{position:relative;overflow:hidden;width:390px}'
+        . '@media (max-width:599px){[data-fit="crop"]{width:1022px !important;height:575px !important}}'
+        . '@media (min-width:600px){[data-fit="crop"]{width:max(1273px,100vw) !important;height:716px !important}}</style>'
+        . '<div class="frame"><figure style="overflow:hidden;margin:0"><img data-fit="crop" src="' . $image . '" alt="" style="position:relative;top:-47px"></figure><p>Headline</p></div>',
+        'max-width',
+        'none',
+    ),
 );
 foreach ($cases as $name => [$source, $property, $expected]) {
     $out = (new HtmlTransformer())->transform($source)->toArray();
