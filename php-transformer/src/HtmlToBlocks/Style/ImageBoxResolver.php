@@ -486,10 +486,10 @@ final class ImageBoxResolver
         foreach ($box as $property => $value) {
             $sourceImportant = (bool) ($declarations[$property]['important'] ?? false);
             $overridesCoreAuto = 'height' === $property && $coreWritesInlineAutoHeight
-                && 'auto' !== CssValueInspector::comparable($value) && ! CssValueInspector::isImportant($value);
+                && 'auto' !== CssValueInspector::comparable($value);
             $important = ($sourceImportant || $overridesCoreAuto) && ! CssValueInspector::isImportant($value) ? '!important' : '';
             if (($declarations[$property]['inline'] ?? false) && ! $sourceImportant) {
-                $inlineDeclarationList[] = $property . ':' . $value . ($overridesCoreAuto ? '!important' : '');
+                $inlineDeclarationList[] = $property . ':' . $value . $important;
                 $inlineProperties[] = $property;
                 continue;
             }
