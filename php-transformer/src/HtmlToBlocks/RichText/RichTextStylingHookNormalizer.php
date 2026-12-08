@@ -607,6 +607,17 @@ final class RichTextStylingHookNormalizer
             if ( array() !== $mapped ) {
                 $existing       = ArrayField::array($attrs, 'style');
                 $attrs['style'] = array_replace_recursive($mapped, $existing);
+                // A host value that defers to its parent (`font-style:
+                // inherit`) is what the span overrode in the source: on the
+                // block the span's own value must still win.
+                foreach ( $mapped as $group => $values ) {
+                    foreach ( is_array($values) ? $values : array() as $property => $value ) {
+                        $host = $existing[$group][$property] ?? null;
+                        if ( is_string($host) && in_array(strtolower(trim($host)), array( 'inherit', 'unset' ), true) ) {
+                            $attrs['style'][$group][$property] = $value;
+                        }
+                    }
+                }
                 // A size on the content overrides the host's size in the source
                 // cascade too, even when the host carries a reset such as 100%.
                 if ( isset($mapped['typography']['fontSize']) ) {
