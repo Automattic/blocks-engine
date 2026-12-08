@@ -491,6 +491,13 @@ final class RestatedWrapperFold
                     $restated = array() !== $overlapping && array() === array_filter($overlapping, static fn (array $other): bool => strtolower($other['property']) !== $property
                         || self::plainValue($other['value']) !== self::plainValue($value));
                     foreach ($overlapping as $other) {
+                        // A child value that defers to its parent took the
+                        // wrapper's value; after the fold it would reach the
+                        // wrapper's parent instead, so the wrapper's own
+                        // declaration must win on the folded child.
+                        if (self::defersToParent($other['value']) && self::outranks($other, $precedence, $value)) {
+                            return self::failure(self::INHERITED_TEXT_OVERRIDE, $property . ':inherit');
+                        }
                         // The child's own declaration must win wherever it
                         // applies, as it did over the inherited value.
                         if ((! self::covers($other['property'], $property) || (! $restated && ! self::outranks($other, $precedence, $value)))
@@ -644,6 +651,12 @@ final class RestatedWrapperFold
     {
         $used = $evidence->usedValues($child, $property);
         return null !== $used && array() !== $used && $used === $evidence->usedValues($wrapper, $property);
+    }
+
+    /** Whether an inherited property's value takes the parent's: `inherit`, or a keyword that does so for inherited properties. */
+    private static function defersToParent(string $value): bool
+    {
+        return in_array(self::plainValue($value), array('inherit', 'unset'), true);
     }
 
     private static function plainValue(string $value): string
