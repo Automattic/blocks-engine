@@ -396,7 +396,10 @@ final class PresetBlockBinding
                 if (null !== $inlineSlug && $this->cascade->safe($property, $tokens, array(), true, false, $inlineReason, true) && $this->values->inlinePreset($style->typography, $key, $property, $inlineSlug, $d->declarations, $property, $literal)) ++$d->bound;
                 continue;
             }
-            if (!$this->cascade->safe($property, $tokens, array(sprintf($presetClass, $slug)))) {
+            // An `!important` inline literal outranks every author rule; a
+            // preset class does not, so it keeps its inline slot.
+            $important = is_string($literal) && PresetValues::isImportant($literal);
+            if ($important || !$this->cascade->safe($property, $tokens, array(sprintf($presetClass, $slug)))) {
                 if (is_string($literal) && $this->cascade->safe($property, $tokens, array(), true, false, $inlineReason, true) && $this->values->inlinePreset($style->typography, $key, $property, $slug, $d->declarations, $property, $literal)) ++$d->bound;
                 continue;
             }
