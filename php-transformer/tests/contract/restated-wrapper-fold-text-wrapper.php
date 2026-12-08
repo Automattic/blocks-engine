@@ -21,6 +21,8 @@ declare(strict_types=1);
  * - The wrapper's contextual text paint lands on the child.
  * - The wrapper id moves onto a child without one, so rules the stylesheet
  *   binds to that id still reach the folded block.
+ * - A paragraph that opens with a link keeps its text and link when its
+ *   padded wrapper folds onto it.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -136,5 +138,23 @@ array_walk_recursive($idResult, static function (mixed $value) use (&$idStyles):
 rwftw_assert($headingFolded($idMarkup), 'the identified heading wrapper should fold: ' . $idMarkup);
 rwftw_assert(str_contains($idStyles, ':where(#w-one)'), 'the attribute-ancestry rule should bind to the wrapper id: ' . $idStyles);
 rwftw_assert(1 === preg_match('/<h2 id="w-one" class="[^"]*\brt c1\b/', $idMarkup), 'the folded heading should carry the id that rule targets: ' . $idMarkup);
+
+// 10. A padded wrapper folds onto a paragraph that opens with a link; the
+// paragraph keeps its link and text rather than saving empty.
+$linkHtml = '<html><head><link rel="stylesheet" href="s.css"></head><body><main>'
+    . '<div class="answer" data-blocks-engine-node-id="w"><p data-blocks-engine-node-id="p"><a href="/form" data-blocks-engine-node-id="a">Open the form</a> and tell us what you need.</p></div>'
+    . '</main></body></html>';
+$linkNodes = array(
+    'w' => array('box' => array(100, 100, 780, 70), 'styles' => array('padding-top' => '2.4px', 'padding-right' => '4px', 'padding-bottom' => '15.2px', 'padding-left' => '4px')),
+    'p' => array('box' => array(104, 102.4, 772, 52.4)),
+    'a' => array('box' => array(104, 102.4, 200, 22), 'styles' => array('display' => 'inline')),
+);
+$linkMarkup = (string) (new ArtifactCompiler())->compile(array('files' => array(
+    array('path' => 'index.html', 'kind' => 'html', 'content' => $linkHtml),
+    array('path' => 's.css', 'kind' => 'css', 'content' => '.answer{padding:.15rem .25rem .95rem}'),
+    box_tree_fixture_sidecar('index.html', $linkHtml, $linkNodes),
+)))->toArray()['serialized_blocks'];
+rwftw_assert(! str_contains($linkMarkup, 'wp-block-group answer'), 'the padded wrapper should fold onto its paragraph: ' . $linkMarkup);
+rwftw_assert(1 === preg_match('#<p class="[^"]*\banswer\b[^"]*"><a href="/form">Open the form</a> and tell us what you need\.</p>#', $linkMarkup), 'the folded paragraph should keep its leading link and text: ' . $linkMarkup);
 
 echo "restated-wrapper-fold-text-wrapper: ok\n";
