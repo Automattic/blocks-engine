@@ -19,12 +19,12 @@ $result = (new HtmlTransformer())->transform('<style>
 <div class="outer"><div class="ordinary-wrapper"><div class="item"><div class="boxed-inner"><img src="other.jpg" alt="Other"></div></div></div></div>')->toArray();
 $css = implode("\n", array_column($result['assets'] ?? array(), 'content'));
 if (!preg_match('/\.inner\{[^}]*grid-template-rows:1fr/', $css)
-    || preg_match('/\.inner\{[^}]*grid-template-rows:min-content/', $css)) {
+    || preg_match('/\.inner\{[^}]*grid-template-rows:minmax\(auto,max-content\)/', $css)) {
     throw new RuntimeException('Boxless wrappers must preserve the definite grid block-size chain.');
 }
 // Only display:contents is transparent to layout participation. An ordinary
 // auto-height block must not pass the outer grid's definite size to its child.
-if (!preg_match('/\.boxed-inner\{[^}]*grid-template-rows:min-content/', $css)) {
+if (!preg_match('/\.boxed-inner\{[^}]*grid-template-rows:minmax\(auto,max-content\)/', $css)) {
     throw new RuntimeException('Ordinary wrappers must still interrupt grid stretch sizing.');
 }
 // Definite height must come from the same condition domain too, even when
@@ -39,7 +39,7 @@ $result = (new HtmlTransformer())->transform('<style>
 }
 </style><div class="outer"><div class="bridge"><div class="item"><div class="inner"><img src="photo.jpg" alt="Photo"></div></div></div></div>')->toArray();
 $css = implode("\n", array_column($result['assets'] ?? array(), 'content'));
-if (preg_match('/\.inner\{[^}]*grid-template-rows:min-content/', $css)) {
+if (preg_match('/\.inner\{[^}]*grid-template-rows:minmax\(auto,max-content\)/', $css)) {
     throw new RuntimeException('Conditional ancestor height must preserve definite grid tracks.');
 }
 
@@ -52,7 +52,7 @@ $result = (new HtmlTransformer())->transform('<style>
 .inner{display:grid;height:100%;grid-template-rows:1fr}
 </style><div class="outer"><div class="bridge"><div class="item"><div class="inner"><img src="photo.jpg" alt="Photo"></div></div></div></div>')->toArray();
 $css = implode("\n", array_column($result['assets'] ?? array(), 'content'));
-if (!preg_match('/\.inner\{[^}]*grid-template-rows:min-content/', $css)) {
+if (!preg_match('/\.inner\{[^}]*grid-template-rows:minmax\(auto,max-content\)/', $css)) {
     throw new RuntimeException('Conditional display:contents must not leak into an unconditional grid rule.');
 }
 // Ancestor sizing still resolves inherited custom properties after selecting
@@ -68,7 +68,7 @@ $result = (new HtmlTransformer())->transform('<style>
 </style><div class="outer"><div class="bridge"><div class="item"><div class="inner"><img src="photo.jpg" alt="Photo"></div></div></div></div>')->toArray();
 $css = implode("\n", array_column($result['assets'] ?? array(), 'content'));
 if (!preg_match('/\.inner\{[^}]*grid-template-rows:1fr/', $css)
-    || preg_match('/\.inner\{[^}]*grid-template-rows:min-content/', $css)) {
+    || preg_match('/\.inner\{[^}]*grid-template-rows:minmax\(auto,max-content\)/', $css)) {
     throw new RuntimeException('Conditional ancestor sizing must resolve custom properties.');
 }
 echo "Grid block size through contents regression passed\n";

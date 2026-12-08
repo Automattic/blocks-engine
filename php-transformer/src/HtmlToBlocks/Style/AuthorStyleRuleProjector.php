@@ -736,7 +736,7 @@ final class AuthorStyleRuleProjector
      * common "100% all the way up, one definite size far above" wrapper stack
      * (e.g. a repeater/slideshow item) that {@see isIntrinsicallySizedGridContainer}
      * would otherwise treat as unsized at every level, collapsing every
-     * `1fr` row track it owns to `min-content` and losing the whole subtree's
+     * `1fr` row track it owns to a content-sized track and losing the whole subtree's
      * box even where the eventual size is genuinely resolvable.
      */
     private function receivesDefiniteBlockSize(DOMElement $element, int $depth = 0, ?string $height = null, ?string $minHeight = null): bool
@@ -1160,7 +1160,7 @@ final class AuthorStyleRuleProjector
     /**
      * Unequal factors (`1fr 8fr 1fr`) are proportional geometry: an auto-height
      * grid sizes one `fr` from its content, so a track no item fills alone
-     * still takes its share. `min-content` would collapse it to zero.
+     * still takes its share. A content-sized track would collapse it to zero.
      */
     private function gridTemplateRowsHaveUnequalFlexFactors(string $rows): bool
     {
@@ -1208,11 +1208,21 @@ final class AuthorStyleRuleProjector
         ));
     }
 
+    /**
+     * On an auto-height grid a `1fr` row (`minmax(auto, 1fr)`) resolves to its
+     * content's max-content size while keeping the automatic minimum, so an
+     * item spanning it and a fixed-minimum sibling row only adds height once
+     * it outgrows both rows. `minmax(auto, max-content)` keeps that sizing
+     * without absorbing leftover height from a stretched parent. A
+     * `min-content` track would instead receive the spanning item's whole
+     * height on its own, because it is the only spanned track with an
+     * intrinsic minimum.
+     */
     private function collapseFractionalGridRowTrack(string $track): string
     {
         $track = trim($track);
         if ( $this->isNonZeroFlexibleTrack($track) ) {
-            return 'min-content';
+            return 'minmax(auto,max-content)';
         }
         if ( 1 !== preg_match('/^repeat\(\s*(.+)\)$/i', $track, $matches) ) {
             return $track;
