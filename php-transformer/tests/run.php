@@ -40,11 +40,15 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/Support/TestIsolation.php';
 require_once __DIR__ . '/Support/TestJobBudget.php';
+require_once __DIR__ . '/Support/TestPhpIni.php';
 require_once __DIR__ . '/Support/TestSchedule.php';
 
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\TestIsolation;
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\TestJobBudget;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\TestPhpIni;
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\TestSchedule;
+
+TestPhpIni::configure();
 
 $root = dirname(__DIR__);
 $jobs = 0;

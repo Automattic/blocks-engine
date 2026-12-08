@@ -199,7 +199,7 @@ final class NavigationItemExtractor
                 continue;
             }
 
-            if ( $child instanceof DOMElement && $this->discovery->isCollapsedNavigationDuplicate($child, $element, $navigationContext) ) {
+            if ( $child instanceof DOMElement && $this->discovery->shouldSkipNavigationChild($child, $element, $navigationContext) ) {
                 continue;
             }
 
@@ -1256,6 +1256,19 @@ final class NavigationItemExtractor
     }
 
     /**
+     * Whether a list item's link (`<a>`) carries classes of its own: not WordPress
+     * core's navigation classes and not capture or engine markers.
+     */
+    private function isClassedListItemLink(DOMElement $item, DOMElement $anchor): bool
+    {
+        if ('li' !== strtolower($item->tagName) || 'a' !== strtolower($anchor->tagName)) return false;
+        foreach (SourceDom::tokens($anchor->getAttribute('class')) as $className) {
+            if ('' !== $className && 1 !== preg_match('/^(?:wp-block-navigation|(?:data-)?blocks-engine-)/', $className)) return true;
+        }
+        return false;
+    }
+
+    /**
      * @param array<string, mixed> $baseAttrs
      * @return array<string, mixed>
      */
@@ -1354,6 +1367,15 @@ final class NavigationItemExtractor
         }
         $itemClasses = SourceDom::tokens((string) ($itemAttrs['className'] ?? ''));
         $anchorClasses = SourceDom::tokens((string) ($anchorAttrs['className'] ?? ''));
+        if ( '' === $subjectMarker && $submenuContainer instanceof DOMElement && $this->isClassedListItemLink($item, $anchor) ) {
+            // A plain linked submenu's link keeps its own classes on Core's
+            // rendered link, not on the item: rules written for the link
+            // (`.dropdown-toggle{padding:…}`) must not style the item. Its
+            // item keeps the plain path, so route-state rules written through
+            // the item (`li.active>a`) stay live on every route.
+            $itemAttrs['metadata']['blocksEngineNavigationAnchor'] = array('style' => '', 'className' => implode(' ', array_filter($anchorClasses, static fn(string $class): bool => '' !== $class)));
+            $anchorClasses = array();
+        }
         $classes = array_values(array_unique(array_filter(array_merge($itemClasses, $anchorClasses, array($subjectMarker, $navigationContext?->navigationLabelWidthMarker($anchor) ?? '')))));
         if ( ! $item->isSameNode($anchor) && null !== $navigationContext ) {
             $classes = array_values(array_unique(array_merge($classes, $navigationContext->sourcePresentationMarkers($item))));
@@ -1441,9 +1463,9 @@ final class NavigationItemExtractor
             }
         }
 
-        // Captures that marked this item current where its URL cannot say so:
-        // the runtime marks it current on exactly those routes.
-        if ( is_array($currentSources) && array() !== $currentSources ) {
+        // An explicit list overrides URL matching, including an empty list
+        // when no capture marks this item current.
+        if ( is_array($currentSources) ) {
             $itemAttrs['metadata']['blocksEngineCurrentSources'] = array_values(array_filter($currentSources, 'is_string'));
         }
         // A URL-less parent painted by route is the section holding the

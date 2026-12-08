@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
@@ -34,7 +35,7 @@ $assert(!str_contains($bootstrap, '$slugs =') && str_contains($bootstrap, ':wher
 
 // Exercise the actual emitted transport CSS and part HTML in a browser. A
 // sticky header must still be at the viewport top after scrolling its app root.
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v chromium || command -v google-chrome || true'));
+$chrome = HeadlessChrome::find();
 if ('' !== $chrome) {
     $header = current(array_filter($plan['template_parts'], static fn(array $part): bool => 'header' === $part['area']));
     $html = preg_replace('/<!--.*?-->/s', '', $header['canonical_block_markup']);
@@ -48,7 +49,7 @@ if ('' !== $chrome) {
     // layout after scrolling, so this still checks the real sticky geometry.
     file_put_contents($file, '<!doctype html><style>body{margin:0}' . $transport[1] . $global . '</style><div id="root"><div class="wp-block-template-part blocks-engine-shell-transport">' . $html . '</div><main style="height:2500px"></main></div><script>addEventListener("load",()=>{scrollTo(0,500);const h=document.querySelector("header");document.body.dataset.sticky=JSON.stringify([h.tagName,getComputedStyle(h).position,h.getBoundingClientRect().top]);});</script>');
     try {
-        $output = shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --virtual-time-budget=1000 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+        $output = shell_exec(HeadlessChrome::command($chrome) . ' --virtual-time-budget=1000 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
         preg_match('/data-sticky="([^"]+)"/', (string) $output, $match);
         $measured = json_decode(html_entity_decode($match[1] ?? '', ENT_QUOTES), true);
         $assert(array('HEADER', 'sticky', 0) === $measured, 'The real browser retains the header tag and sticky position after scrolling: ' . json_encode($measured));

@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\CapturedDialogConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Closure;
@@ -91,9 +92,11 @@ final class HiddenStateResolver
             || $this->isDecorativeHiddenElement($element)
             || $this->isExplicitlyInactiveState($element)
             || $this->isHiddenPositionedLayer($element, $declarations)
+            || $this->isInactiveCrossFadeFrame($element, $declarations)
             || $this->hasKeyboardFocusReveal($element, $declarations)
             || $this->session->authorSelectorProjectionState()->isRuntimeAttributePath(SourceDom::sourceElementIdentity($element))
             || $this->hasRetainedCaptureDialogTrigger($element)
+            || CapturedDialogConverter::isAdoptedPanel($element)
             || $this->isNativeNavigationDropdownPanel($element)
             || ($this->declaresHiddenState($declarations) && $this->hasRevealedTwin($element))
         ) {
@@ -220,7 +223,11 @@ final class HiddenStateResolver
         return $this->unrepairableElements[$document];
     }
 
-    /** Source-wired capture panels remain reachable without dialog projection. */
+    /**
+     * Source-wired capture panels remain reachable without dialog projection.
+     * A panel adopted in place as the dialog is opened by the dialog runtime,
+     * which owns its closed rest (see CapturedDialogConverter::isAdoptedPanel).
+     */
     private function hasRetainedCaptureDialogTrigger(DOMElement $element): bool
     {
         $key = trim(SourceDom::attr($element, CaptureEvidence::DIALOG_PANEL));
@@ -281,6 +288,13 @@ final class HiddenStateResolver
             }
             if ('hidden' === CssValueInspector::declared($declarations, 'visibility') && 'visible' === CssValueInspector::declared($revealed, 'visibility')) {
                 return true;
+            }
+            // A zero-height control can still receive focus and expand. Do not
+            // emit a static height reset that would override the live reveal.
+            foreach (array('height', 'max-height') as $property) {
+                if (CssValueInspector::isZeroLength((string) ($declarations[$property] ?? '')) && $this->isExpandedLength($property, (string) ($revealed[$property] ?? ''))) {
+                    return true;
+                }
             }
         }
 
@@ -441,6 +455,42 @@ final class HiddenStateResolver
         $resolved = SourceDeclarations::merge($resolved, $declarations);
         $position = CssValueInspector::declared($resolved, 'position');
         return in_array($position, array( 'absolute', 'fixed' ), true);
+    }
+
+    /**
+     * An inactive frame of a cross-faded slideshow (Swiper's or FlexSlider's
+     * fade effect): the script writes an inline opacity on every frame and
+     * exactly one is opaque. The frames share one stage, so revealing an
+     * inactive frame adds no reachable content and only paints it over the
+     * active one.
+     *
+     * @param array<string, string> $declarations
+     */
+    private function isInactiveCrossFadeFrame(DOMElement $element, array $declarations): bool
+    {
+        $parent = $element->parentNode;
+        $opacity = CssValueInspector::declared($declarations, 'opacity');
+        if ( ! $parent instanceof DOMElement || ! is_numeric($opacity) || 0.0 !== (float) $opacity ) {
+            return false;
+        }
+
+        $frames = 0;
+        $opaque = 0;
+        foreach ( SourceDom::elementElementChildren($parent) as $frame ) {
+            if ( $frame->tagName !== $element->tagName ) {
+                continue;
+            }
+            $frameOpacity = CssValueInspector::declared(SourceDeclarations::inline($frame), 'opacity');
+            if ( ! is_numeric($frameOpacity) ) {
+                return false;
+            }
+            ++$frames;
+            if ( 0.0 < (float) $frameOpacity ) {
+                ++$opaque;
+            }
+        }
+
+        return 1 < $frames && 1 === $opaque;
     }
 
     /** @return list<string> */

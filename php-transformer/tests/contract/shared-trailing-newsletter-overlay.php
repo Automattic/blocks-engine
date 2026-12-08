@@ -111,6 +111,14 @@ $markerCases = array(
     'control unsupported arm' => array('control', 'unsupported', false),
     'control unequal declarations' => array('control', 'unequal', false),
     'control missing evidence' => array('control', 'missing', false),
+    // Unstyled text and source-tag markers carry no presentation on any route.
+    'semantic missing evidence' => array('semantic', 'missing', true),
+    'source kind missing evidence' => array('source-button', 'missing', true),
+    // A dynamic state suffix cannot select an element its stateless arm misses.
+    'control unmatched state suffix arm' => array('control', 'state-suffix', true),
+    'control matching state suffix arm' => array('control', 'matching-state-suffix', false),
+    // An arm too long to match is read through its broader form.
+    'control unmatched oversized arm' => array('control', 'oversized', true),
     'control different media' => array('control', 'media', false),
     'control different container' => array('control', 'container', false),
     'semantic equivalent' => array('semantic', 'equal', true),
@@ -134,6 +142,9 @@ foreach ($markerCases as $name => [$kind, $mode, $moves]) {
         if (2 === $number) {
             $context = array('ancestor' => '.yui-popup-container-node', 'state' => '.header-nav-item:hover', 'unsupported' => '.header-nav-item::before');
             if (isset($context[$mode])) $markerRules .= $context[$mode] . ' :where(.' . $class . '){display:flex}';
+            if ('matching-state-suffix' === $mode) $markerRules .= '.yui-popup-container-node :where(.' . $class . '):hover{display:flex}';
+            if ('state-suffix' === $mode) $markerRules .= '.header-nav-item :where(.' . $class . ') > a:hover{display:flex}';
+            if ('oversized' === $mode) $markerRules .= '.editor-canvas .' . $class . ':is(' . implode(',', array_map(static fn(int $item): string => '.lorem-' . $item . ' .ipsum', range(1, 2000))) . '){display:flex}';
         }
         $markerRules .= '@media(min-width:' . $width . '){@container(min-width:' . $container . '){' . $arm . '{display:' . $display . ';align-items:center}}}';
     }
@@ -153,7 +164,8 @@ foreach ($markerCases as $name => [$kind, $mode, $moves]) {
     foreach ($markerPlan['pages'] as $page) {
         $assert($moves !== str_contains($page['canonical_block_markup'], 'yui-popup-container-node'), $name . ': route ownership follows rule equivalence.');
     }
-    if ($moves) {
+    // An unstyled marker has no rule left to address; only styled copies keep theirs.
+    if ($moves && 'missing' !== $mode) {
         $assert(str_contains($markerFooters, $markerClasses[0]), $name . ': the moved copy keeps its original marker.');
         $assert(str_contains(implode("\n", array_column($markerPlan['assets'], 'content')), '.' . $markerClasses[0]), $name . ': emitted CSS still addresses the moved copy.');
     }

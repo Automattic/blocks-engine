@@ -1,0 +1,8 @@
+.site-bar{background:#fff;position:relative}
+.bar-inner{display:flex;justify-content:space-between;align-items:center;padding:16px}
+.menu{display:flex;gap:16px}
+.menu-link{color:#334155}
+.toggle{display:none;padding:12px}
+.bar{display:block;width:24px;height:2px;background:#111}
+.overlay{display:none;position:absolute;top:100%;left:0;right:0}
+@media (max-width:991px){.bar-inner .menu{display:none}.toggle{display:block}.overlay .menu{display:block;background:#fff}}

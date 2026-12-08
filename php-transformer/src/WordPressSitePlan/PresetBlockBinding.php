@@ -112,6 +112,8 @@ final class PresetBlockBinding
         $d = new PresetBlockDraft($name, $html, $classes, $attributes, $style, $declarations, $tokens, $observed, $supports, $isLink, $deviceOverridden, $buttonLook);
         if (!$colorsOnly) $this->buttons->bindButtonLook($d, $variation);
         $this->bindColorPresets($d);
+        $this->bindGradientPreset($d);
+        $this->bindLinkColor($d);
         if (!$colorsOnly) {
             $bindWrapperOrLink = $isLink || in_array($name, self::WRAPPER_BLOCKS, true);
             if ($bindWrapperOrLink) $this->bindBorderColors($d);
@@ -144,14 +146,15 @@ final class PresetBlockBinding
         );
         foreach ($presets as $key => [$attribute, $property, $observedProperty, $flagClass, $presetClass]) {
             if (isset($attributes->{$attribute})) continue;
-            // Text, and a background no author class on the block paints, may
-            // name a near shade's derived token; a class-painted background
-            // keeps its stylesheet derivation.
-            $kind = 'text' === $key || !$this->classDeclaresColor($property, $tokens) ? 'block-color' : 'color';
             // A core preset class is !important and would mask the value the
             // device-inline runtime writes for another device.
             if (isset($deviceOverridden[$property]) || ('background' === $key && isset($deviceOverridden['background']))) continue;
             $literal = $style->color->{$key} ?? null;
+            // Text, and a background the block carries itself or no author
+            // class on it paints, may name a near shade's derived token: the
+            // block's own declaration masks a class rule's derivation. A
+            // background only a class paints keeps its stylesheet derivation.
+            $kind = 'text' === $key || is_string($literal) || !$this->classDeclaresColor($property, $tokens) ? 'block-color' : 'color';
             if ($buttonLook && null === $literal && $this->buttons->matchesButtonElement($property, (string) ($observed[$observedProperty] ?? ''))) continue;
             if (is_string($literal) && str_starts_with($literal, 'var:')) continue;
             if (!in_array($name, array_merge(self::WRAPPER_BLOCKS, self::LINK_BLOCKS), true)) {
@@ -270,6 +273,40 @@ final class PresetBlockBinding
     }
 
     /**
+     * A block gradient equal to a gradient preset (DesignSystem::
+     * withBlockGradients()) as its inline preset variable
+     * (`var:preset|gradient|<slug>`). The declaration keeps its place in the
+     * cascade and paints the same gradient, so state, media and class rules
+     * resolve exactly as before; no `!important` preset class is added.
+     */
+    private function bindGradientPreset(PresetBlockDraft $d): void
+    {
+        if (!in_array($d->name, array_merge(self::WRAPPER_BLOCKS, self::LINK_BLOCKS), true)) return;
+        $literal = $d->style->color->gradient ?? null;
+        if (!is_string($literal) || str_starts_with($literal, 'var:')) return;
+        $slug = $this->system->gradientSlug($literal);
+        if (null === $slug) return;
+        if ($this->cascade->safe('background', $d->tokens, array(), true, false, $reason, true) && $this->values->inlinePreset($d->style->color, 'gradient', 'gradient', $slug, $d->declarations, 'background', $literal)) ++$d->bound;
+        else $this->tally->refuse($reason ?? 'inconsistent_source');
+    }
+
+    /**
+     * A link colour control equal to a palette preset names that preset.
+     * Core prints the control as its own elements rule, never in the saved
+     * markup, so the reference paints the same value from the same rule.
+     */
+    private function bindLinkColor(PresetBlockDraft $d): void
+    {
+        $color = $d->style->elements->link->color ?? null;
+        $literal = $color instanceof \stdClass ? ($color->text ?? null) : null;
+        if (!is_string($literal) || str_starts_with($literal, 'var:')) return;
+        $slug = $this->values->matchBindingPresetSlug('color', $literal, null);
+        if (null === $slug) return;
+        $color->text = 'var:preset|color|' . $slug;
+        ++$d->bound;
+    }
+
+    /**
      * Border colours: a link block's preset attribute, and inline preset
      * variables for every border and border side.
      */
@@ -347,7 +384,7 @@ final class PresetBlockBinding
             foreach ($supplemental as $preset) {
                 if (0 !== $preset['weight'] || !is_string($literal) || isset($attributes->{$attribute}) || isset($deviceOverridden[$property])) continue;
                 $value = 'fontSize' === $key ? $preset['size'] : $preset['fontFamily'];
-                if ($literal !== $value) continue;
+                if (PresetValues::withoutImportant($literal) !== $value) continue;
                 if ($this->cascade->safe($property, $tokens, array(), true) && $this->values->inlinePreset($style->typography, $key, $property, $preset['slug'], $d->declarations, $property, $literal)) ++$d->bound;
                 continue 2;
             }
@@ -396,7 +433,10 @@ final class PresetBlockBinding
                 if (null !== $inlineSlug && $this->cascade->safe($property, $tokens, array(), true, false, $inlineReason, true) && $this->values->inlinePreset($style->typography, $key, $property, $inlineSlug, $d->declarations, $property, $literal)) ++$d->bound;
                 continue;
             }
-            if (!$this->cascade->safe($property, $tokens, array(sprintf($presetClass, $slug)))) {
+            // An `!important` inline literal outranks every author rule; a
+            // preset class does not, so it keeps its inline slot.
+            $important = is_string($literal) && PresetValues::isImportant($literal);
+            if ($important || !$this->cascade->safe($property, $tokens, array(sprintf($presetClass, $slug)))) {
                 if (is_string($literal) && $this->cascade->safe($property, $tokens, array(), true, false, $inlineReason, true) && $this->values->inlinePreset($style->typography, $key, $property, $slug, $d->declarations, $property, $literal)) ++$d->bound;
                 continue;
             }

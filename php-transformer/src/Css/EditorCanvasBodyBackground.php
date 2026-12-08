@@ -28,11 +28,24 @@ namespace Automattic\BlocksEngine\PhpTransformer\Css;
  * no longer propagates past it, so body's box covers every negative-z layer of
  * the root stacking context (a fixed `body::before` backdrop). The source body
  * stays transparent, on the frontend and on the editor's canvas body.
+ *
+ * The import nests a page's content in core/post-content, which core makes a
+ * `flow-root` formatting context. The source has no such wrapper, so the post
+ * content rendered by the page goes back to `block`. A new formatting context
+ * changes layout in two ways the source never shows. A body with a block-axis
+ * margin and no padding or border there shares that margin with its first and
+ * last in-flow children: `body{margin:8px}` above `.content{margin:35px auto}`
+ * starts the content at y=35, but the margins stack to 43 through flow-root.
+ * And a float the header leaves in the root flow (a floated full-width column
+ * that overhangs its header by a pixel) pushes a formatting context beside it,
+ * into the page gutter, where the source content just flows under it. Post
+ * content inside a query loop card keeps core's containment.
  */
 final class EditorCanvasBodyBackground
 {
     public const RULE = ':root body.editor-styles-wrapper{background-color:revert-layer}';
     public const TRANSPARENT_BODY_RULE = ':root body{background-color:transparent;background-image:none}';
+    public const POST_CONTENT_FLOW_RULE = '.wp-site-blocks .wp-block-post-content:where(:not(.wp-block-post *)){display:block}';
 
     /**
      * @param array<string, string>|null $bodyDeclarations Resolved source author declarations.
@@ -62,6 +75,9 @@ final class EditorCanvasBodyBackground
         });
 
         $css = $layered && ! $unlayered ? self::RULE : '';
+        if ($ownsBody && null !== $bodyDeclarations) {
+            $css .= self::POST_CONTENT_FLOW_RULE;
+        }
         if ($ownsBody && null !== $bodyDeclarations && ! isset($bodyDeclarations['margin'])) {
             $margin = '';
             foreach (array('top', 'right', 'bottom', 'left') as $side) {

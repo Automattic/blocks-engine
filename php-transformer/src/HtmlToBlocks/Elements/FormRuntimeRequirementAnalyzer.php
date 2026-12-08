@@ -205,6 +205,38 @@ final class FormRuntimeRequirementAnalyzer
     }
 
     /**
+     * A region holding an enabled quantity control (as above) and a stated
+     * sold-out state: an element whose whole text is "out of stock" or "sold
+     * out". This is the purchase panel of an out-of-stock product that shows
+     * its stock state in place of the add-to-cart action rather than as that
+     * action disabled. Only meaningful where the page's single Product
+     * declaration itself states the product is out of stock.
+     */
+    public static function holdsQuantityAndSoldOutState(DOMElement $region): bool
+    {
+        $quantity = false;
+        $soldOut = false;
+        foreach ( $region->getElementsByTagName('*') as $element ) {
+            if ( SourceDom::hasNonAuthoredAncestor($element) ) continue;
+            $tag = strtolower($element->tagName);
+            if ( in_array($tag, array( 'script', 'style', 'template' ), true) ) continue;
+            if ( ! $quantity && ! $element->hasAttribute('disabled') && 'true' !== strtolower(trim(SourceDom::attr($element, 'aria-disabled')))
+                && ('spinbutton' === SourceDom::role($element)
+                    || ('input' === $tag && ('number' === (FormControlClassifier::isControlElement($element) ? FormControlClassifier::controlType($element) : '')
+                        || in_array(strtolower(SourceDom::attr($element, 'name')), array( 'quantity', 'qty' ), true)))) ) {
+                $quantity = true;
+            }
+            if ( ! $soldOut ) {
+                $text = strtolower(trim((string) preg_replace('/\s+/u', ' ', $element->textContent)));
+                $soldOut = 1 === preg_match('/^(?:out[ _-]*of[ _-]*stock|sold[ _-]*out)[.!]?$/', $text);
+            }
+            if ( $quantity && $soldOut ) return true;
+        }
+
+        return false;
+    }
+
+    /**
      * A script-driven form (no `action`) whose single enabled action buys one
      * of its radio choices, each labelled only by a price ("$5.00"), with no
      * quantity: a variable product whose variations are the priced amounts,
@@ -593,6 +625,15 @@ final class FormRuntimeRequirementAnalyzer
     private static function hasCommerceSubmissionSignal(DOMElement $form, bool $addToCartOnly = false, ?Closure $soleActionControl = null): bool
     {
         $soleActionControl ??= FormControlClassifier::soleActionControlMemo();
+        // A form that asks for a password registers an account, not a paid
+        // seat or ticket, so its "Register" submit is not a purchase.
+        $registration = '|register|registration';
+        foreach ( FormControlClassifier::controlElements($form) as $control ) {
+            if ( 'password' === FormControlClassifier::controlType($control) ) {
+                $registration = '';
+                break;
+            }
+        }
         foreach ( $form->getElementsByTagName('*') as $control ) {
             if ( $control->hasAttribute('disabled') || ! FormControlClassifier::isSubmitLikeControl($control, $soleActionControl) ) {
                 continue;
@@ -615,7 +656,7 @@ final class FormRuntimeRequirementAnalyzer
                 SourceDom::attr($control, 'title'),
             )));
 
-            $semantics = $addToCartOnly ? 'add[ _-]*(?:to[ _-]*)?cart' : 'add to cart|cart|checkout|pay|payment|paypal|purchase|buy|order|register|registration|ticket';
+            $semantics = $addToCartOnly ? 'add[ _-]*(?:to[ _-]*)?cart' : 'add to cart|cart|checkout|pay|payment|paypal|purchase|buy|order|ticket' . $registration;
             if ( preg_match('/(?:^|[^a-z0-9])(?:' . $semantics . ')(?:[^a-z0-9]|$)/', $haystack) ) {
                 return true;
             }

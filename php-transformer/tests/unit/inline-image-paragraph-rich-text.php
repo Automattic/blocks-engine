@@ -148,6 +148,48 @@ foreach ( $rows as $name => [$source, $native] ) {
     }
 }
 
+// 6. A mark that lays out its own box around a paragraph's image (here a
+// floated, half-width frame) is a styled container, not passive formatting.
+// Unwrapping the paragraph straight to the image dropped the frame, so the
+// image lost its float and width and the text no longer wrapped beside it.
+$floated = ( new HtmlTransformer() )->transform(
+    '<!doctype html><html><head><meta charset="utf-8"><title>Floated frame</title></head><body><article class="post">'
+    . '<p><span class="frame"><span style="display: block !important;"><img src="/media/photo.png" class="photo" alt=""></span></span></p>'
+    . '<div><h2>Heading beside the picture</h2></div>'
+    . '<p>Copy that wraps beside the floated picture.</p>'
+    . '</article></body></html>',
+    array( 'static_css' => '.post { width: 600px; }'
+        . ' .frame { display: block; max-width: 100%; margin-bottom: 24px; text-align: center; }'
+        . ' .photo { width: 100%; max-width: 100%; }'
+        . ' @media (min-width: 1024px) { .frame { float: left; margin-right: 24px; max-width: 50%; } }' )
+)->toArray();
+$floatedMarkup = (string) ($floated['serialized_blocks'] ?? '');
+$findFrame = static function (array $blocks) use (&$findFrame): ?array {
+    foreach ( $blocks as $block ) {
+        if ( 'core/group' === ($block['blockName'] ?? '') && in_array('frame', explode(' ', (string) ($block['attrs']['className'] ?? '')), true) ) {
+            return $block;
+        }
+        $nested = $findFrame($block['innerBlocks'] ?? array());
+        if ( null !== $nested ) {
+            return $nested;
+        }
+    }
+    return null;
+};
+$frame = $findFrame($floated['blocks'] ?? array());
+if ( null === $frame || null === $findBlock($frame['innerBlocks'] ?? array(), 'core/image') ) {
+    $failures[] = 'a floated frame around a paragraph image stays a box holding the core/image: ' . $floatedMarkup;
+}
+$floatedCss = '';
+foreach ( $floated['assets'] ?? array() as $asset ) {
+    if ( 'css' === ($asset['kind'] ?? '') && is_string($asset['content'] ?? null) ) {
+        $floatedCss .= $asset['content'];
+    }
+}
+if ( 1 !== preg_match('/@media \(min-width: 1024px\)\s*\{\.frame\b[^{]*\{[^}]*float:left/', $floatedCss) ) {
+    $failures[] = 'the frame float rule targets the frame class: ' . $floatedCss;
+}
+
 if ( array() !== $failures ) {
     fwrite(STDERR, 'FAIL: ' . implode("\nFAIL: ", $failures) . "\n");
     exit(1);

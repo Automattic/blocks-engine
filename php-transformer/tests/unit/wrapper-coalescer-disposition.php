@@ -193,6 +193,10 @@ $scriptState = $makeCoalescer(array(), array('preservesScriptStateWrapper' => st
 $assert('preserves_script_state' === $scriptState->reason && WrapperDecision::STAGE_IDENTITY === $scriptState->stage, 'decision-preflight-script-state', $scriptState->reason);
 $coalesced = $makeCoalescer()->decision()->decide($elementFrom('<div><p>Copy</p></div>'), array('blockName' => 'core/group', '_source_provenance_id' => 1));
 $assert($coalesced->isCoalesce() && null === $coalesced->stage, 'decision-coalesce-has-no-refusing-stage');
+// Inherited-text values guard.
+$textWrapper = $elementFrom('<div><p>Copy</p></div>');
+$assert(! $makeCoalescer()->decision()->inheritedTextValues($textWrapper, array())->isCoalesce(), 'inherited-text-empty');
+$assert($makeCoalescer()->decision()->inheritedTextValues($textWrapper, array('color' => 'red'))->isCoalesce(), 'inherited-text-restated');
 
 $geometry = 'be-inline-geometry-0123456789abcdef';
 $geometryGroup = array(

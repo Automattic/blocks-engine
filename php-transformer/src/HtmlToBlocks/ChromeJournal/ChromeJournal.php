@@ -95,7 +95,7 @@ final class ChromeJournal
      */
     public function convert(DOMElement $element, array &$fallbacks, \Closure $convert): ?array
     {
-        $this->candidates->detach($element);
+        $this->candidates->offsetUnset($element);
         // A journal records one subtree's effects; a candidate inside one
         // being recorded is part of that recording.
         if ($this->recording) return $convert($fallbacks);
@@ -223,7 +223,7 @@ final class ChromeJournal
                 return array() === $markers ? $value : strtr($value, $markers);
             }
             if (is_int($value)) {
-                return isset(self::PROVENANCE_ID_FIELDS[$field]) && $value >= $journal['next_source_id'] ? $value + $offset : $value;
+                return null !== $field && isset(self::PROVENANCE_ID_FIELDS[$field]) && $value >= $journal['next_source_id'] ? $value + $offset : $value;
             }
             if (!is_array($value)) return $value;
             if (array_key_exists(self::ELEMENT, $value)) {
@@ -234,7 +234,7 @@ final class ChromeJournal
             }
             $translated = array();
             foreach ($value as $key => $entry) {
-                $translated[is_string($key) ? $translate($key) : $key] = isset(self::PROVENANCE_ID_LIST_FIELDS[$field])
+                $translated[is_string($key) ? $translate($key) : $key] = null !== $field && isset(self::PROVENANCE_ID_LIST_FIELDS[$field])
                     ? $translate($entry, '_source_provenance_id')
                     : $translate($entry, is_string($key) ? $key : $field);
             }

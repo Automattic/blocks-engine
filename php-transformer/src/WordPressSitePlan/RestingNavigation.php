@@ -161,7 +161,12 @@ final class RestingNavigation
                 // than name its state. Match the producer's structural proof:
                 // shared presentation plus missing resting classes identifies
                 // the item's peer-unique replacement classes as route state.
-                $replaces = array() !== array_intersect($classes, $peerClasses) && array() !== array_diff($peerClasses, $classes);
+                // Only an authored resting class counts as missing: engine
+                // markers derive from the item's own classes, so an item with
+                // its own authored class (a homepage marker) names a different
+                // marker on every route, current or not.
+                $replaces = array() !== array_intersect($classes, $peerClasses)
+                    && array() !== array_filter(array_diff($peerClasses, $classes), static fn(string $class): bool => !str_starts_with($class, 'blocks-engine-') && !str_starts_with($class, 'be-'));
                 $stable = array_values(array_filter($classes, static fn(string $class): bool => '' !== $class && (!$replaces || str_starts_with($class, 'blocks-engine-') || str_starts_with($class, 'be-')) && !self::isCurrentPageClass($class, $peerClasses) && !preg_match('/^blocks-engine-navigation-(?:current|link)-color-[a-f0-9]{64}$/', $class) && !preg_match('/^blocks-engine-navigation-link-color-states-\d+$/', $class) && !preg_match('/^be-inline-geometry-[a-f0-9]{16}(?:-[a-f0-9]{16})?$/', $class) && !in_array($class, $peerClasses, true)));
                 // The part keeps the item's own link-state carrier, which the
                 // navigation-root current-color rule resolves its state against.

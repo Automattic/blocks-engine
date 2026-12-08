@@ -254,8 +254,12 @@ final class RouteShellVariants
         $candidates = array_values(array_filter($page['shell_candidates'] ?? array(), static fn(array $candidate): bool => $area === ($candidate['area'] ?? null)));
         if (1 !== count($candidates) || empty($candidates[0]['device_document_bundle']) || count($rows) < 2) return null;
         $candidate = $candidates[0];
-        // Each device copy must show the shared part's chrome.
-        foreach ($rows as $row) if (array() === array_intersect(self::chromeReferences($row['markup']), self::chromeReferences($partLandmark))) return null;
+        if ('header' === $area && ShellCandidateDiscovery::leavesStyledHeaderAncestors($this->discovery->markupIndex($page['canonical_block_markup']), $rows)) return null;
+        // Each device copy must show the shared part's chrome. A copy is
+        // already its document's own landmark, so the menu items it shares
+        // count too: a header that is only the site menu shows nothing else.
+        $partReferences = array_merge(self::chromeReferences($partLandmark), self::menuItemReferences($partLandmark));
+        foreach ($rows as $row) if (array() === array_intersect(array_merge(self::chromeReferences($row['markup']), self::menuItemReferences($row['markup'])), $partReferences)) return null;
         $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, $rows);
         if ($bindings['blocked']) return null;
         $hoist = array() === $bindings['refs'] ? null : $this->bindings->sharedShellBindingHoist($runtimeDeclarations, $pages, array($index), array($index => $bindings['refs']), $candidate, $area);
@@ -273,22 +277,68 @@ final class RouteShellVariants
             $parts[$key]['placement']['template_slugs'][] = $templateSlug;
             $parts[$key]['placement']['excluded_template_slugs'] = array_values(array_diff($part['placement']['excluded_template_slugs'], array($templateSlug)));
             $parts[$key]['provenance']['sources'][$page['source_path']] = ArrayField::string($candidate, 'source_hash');
+            if (is_array($candidate['ancestor_context'] ?? null)) $parts[$key]['ancestor_context'] = self::bundleAncestorContext($pages, $area, array_merge_recursive((array) ($part['ancestor_context'] ?? array()), array_intersect_key($candidate['ancestor_context'], array('classes' => true, 'ids' => true))));
             ksort($parts[$key]['provenance']['sources'], SORT_STRING);
             return array($pages, $parts, array('code' => 'wordpress_site_plan_shell_route_variant_extracted', 'severity' => 'info', 'message' => "Bound a route's device {$area} copies to an existing route variant part.", 'area' => $area, 'slug' => $part['slug'], 'page_count' => 1, 'source_paths' => array($page['source_path'])), $joined);
         }
         // A bound part applies to every route override it does not exclude.
         $otherOverrides = array();
-        foreach ($pages as $other) {
+        // The route's generic template (page.html for the front page) also
+        // renders this shell when it serves no other captured route and no
+        // part binds that area there: otherwise the pages authored later,
+        // which it renders, get no site header or footer at all.
+        $generic = TemplateSlugs::genericForPage($page, array());
+        $templateSlugs = array($templateSlug);
+        foreach ($pages as $otherIndex => $other) {
             if (!empty($other['synthetic'])) continue;
             $otherSlug = TemplateSlugs::forPage($other);
             if ($otherSlug !== $templateSlug && 1 === preg_match('/^(?:page|single)-[a-z0-9_-]+$/', $otherSlug)) $otherOverrides[$otherSlug] = true;
+            if ($otherIndex !== $index && $generic === TemplateSlugs::genericForPage($other, array())) $generic = null;
         }
+        foreach ($parts as $part) if (null !== $generic && $area === $part['area'] && TemplateSlugs::partBindsTemplate($part, $generic)) $generic = null;
+        if (null !== $generic && $generic !== $templateSlug) $templateSlugs[] = $generic;
         $slug = $area . '-' . substr(hash('sha256', $page['source_path']), 0, 12);
         $sourcePath = 'wordpress-site-plan/shared/' . $slug;
         $title = self::routeVariantTitle($area, $page, count($parts) + 1);
-        $parts[] = array('source_path' => $sourcePath . '#' . $area, 'slug' => $slug, 'title' => $title, 'post_type' => 'wp_template_part', 'parent_source_path' => '', 'entrypoint' => false, 'area' => $area, 'tag_name' => 'div', 'placement' => array('kind' => 'shared_shell', 'source_path' => $sourcePath, 'template_slugs' => array($templateSlug), 'excluded_template_slugs' => array_keys($otherOverrides)), 'canonical_block_markup' => $markup, 'metadata' => array(), 'document_metadata' => array('source_context' => array('source_path' => $sourcePath . '#' . $area, 'kind' => 'template_part'), 'title' => $title, 'title_declaration' => array('order' => 0, 'placement' => 'head'), 'meta' => array(), 'links' => array(), 'scripts' => array()), 'provenance' => ShellExtraction::shellProvenance($area, 'extracted', 'route_device_bundle', array(array($candidate)), hash('sha256', (string) $candidate['identity_markup'])), 'reconciliation_identity' => WordPressSitePlan::identity('template-part', $sourcePath . '#' . $area, 'parts/' . $slug . '.html'), 'content_hash' => WordPressSitePlan::contentHash($markup)) + (is_array($candidate['ancestor_context'] ?? null) ? array('ancestor_context' => $candidate['ancestor_context']) : array());
+        $parts[] = array('source_path' => $sourcePath . '#' . $area, 'slug' => $slug, 'title' => $title, 'post_type' => 'wp_template_part', 'parent_source_path' => '', 'entrypoint' => false, 'area' => $area, 'tag_name' => 'div', 'placement' => array('kind' => 'shared_shell', 'source_path' => $sourcePath, 'template_slugs' => $templateSlugs, 'excluded_template_slugs' => array_keys($otherOverrides)), 'canonical_block_markup' => $markup, 'metadata' => array(), 'document_metadata' => array('source_context' => array('source_path' => $sourcePath . '#' . $area, 'kind' => 'template_part'), 'title' => $title, 'title_declaration' => array('order' => 0, 'placement' => 'head'), 'meta' => array(), 'links' => array(), 'scripts' => array()), 'provenance' => ShellExtraction::shellProvenance($area, 'extracted', 'route_device_bundle', array(array($candidate)), hash('sha256', (string) $candidate['identity_markup'])), 'reconciliation_identity' => WordPressSitePlan::identity('template-part', $sourcePath . '#' . $area, 'parts/' . $slug . '.html'), 'content_hash' => WordPressSitePlan::contentHash($markup)) + (is_array($candidate['ancestor_context'] ?? null) ? array('ancestor_context' => self::bundleAncestorContext($pages, $area, $candidate['ancestor_context'])) : array());
         $runtimeDeclarations = null === $hoist ? $runtimeDeclarations : ShellRuntimeBindings::applySharedShellBindingHoist($runtimeDeclarations, $hoist, $sourcePath . '#' . $area);
         return array($pages, $parts, array('code' => 'wordpress_site_plan_shell_route_variant_extracted', 'severity' => 'info', 'message' => "Extracted a route's device {$area} copies as an editable template part.", 'area' => $area, 'slug' => $slug, 'page_count' => 1, 'source_paths' => array($page['source_path'])), $runtimeDeclarations);
+    }
+
+    /**
+     * A route variant part's ancestor context, with each ancestor class that
+     * some route's {$area} lacks listed as route state (`route_classes`, as
+     * {@see ShellExtraction} lists a population's). Other routes' parts keep
+     * the same landmark id, so a rule re-anchored through a class only these
+     * routes carry (`#frame.landing #header`) must stay on the routes
+     * carrying it rather than reach every part with that root.
+     *
+     * @param array<int,array<string,mixed>> $pages @param array<string,mixed> $context
+     * @return array<string,mixed>
+     */
+    private static function bundleAncestorContext(array $pages, string $area, array $context): array
+    {
+        foreach (array('classes', 'ids') as $kind) $context[$kind] = array_values(array_unique(array_map('strval', (array) ($context[$kind] ?? array()))));
+        $carriers = array();
+        $routes = 0;
+        foreach ($pages as $page) {
+            if (!empty($page['synthetic'])) continue;
+            $classes = array();
+            $seen = false;
+            foreach ($page['shell_candidates'] ?? array() as $candidate) {
+                if ($area !== ($candidate['area'] ?? null) || !is_array($candidate['ancestor_context'] ?? null)) continue;
+                $seen = true;
+                foreach ((array) ($candidate['ancestor_context']['classes'] ?? array()) as $class) $classes[(string) $class] = true;
+            }
+            if (!$seen) continue;
+            ++$routes;
+            foreach (array_keys($classes) as $class) $carriers[$class][] = (string) $page['source_path'];
+        }
+        $routeClasses = array();
+        foreach ($context['classes'] as $class) if (count($carriers[$class] ?? array()) < $routes) $routeClasses[$class] = $carriers[$class] ?? array();
+        unset($context['route_classes']);
+        if (array() !== $routeClasses) $context['route_classes'] = $routeClasses;
+        return $context;
     }
 
     /**
@@ -342,6 +392,27 @@ final class RouteShellVariants
     {
         preg_match_all('/\s(?:href|src)="([^"#][^"]*)"/i', $markup, $urls);
         return array_values(array_unique(array_merge(self::textRuns($markup), array_map(static fn(string $url): string => 'url:' . html_entity_decode($url, ENT_QUOTES | ENT_HTML5), $urls[1]))));
+    }
+
+    /**
+     * The labels and destinations of a landmark's menu items, in the form
+     * {@see chromeReferences()} reports markup text and links. Native menu
+     * items keep both in block attributes, which markup text never shows.
+     *
+     * @return list<string>
+     */
+    public static function menuItemReferences(string $markup): array
+    {
+        preg_match_all('/<!--\s*wp:navigation-(?:link|submenu)\s+(\{.*?\})\s*\/?-->/s', $markup, $items);
+        $references = array();
+        foreach ($items[1] as $json) {
+            $attrs = json_decode($json, true);
+            if (!is_array($attrs)) continue;
+            array_push($references, ...self::textRuns((string) ($attrs['label'] ?? '')));
+            $url = (string) ($attrs['url'] ?? '');
+            if ('' !== $url && !str_starts_with($url, '#')) $references[] = 'url:' . $url;
+        }
+        return array_values(array_unique($references));
     }
 
     /**
@@ -577,11 +648,16 @@ final class RouteShellVariants
                 $ranges[$index] = self::edgeRange($edges[$index], $group['length']);
                 if (array() !== $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $pages[$index], array($ranges[$index]))['refs']) continue 2;
             }
-            $first = $group['indexes'][0];
-            $sourceMarkup = substr((string) $pages[$first]['canonical_block_markup'], $ranges[$first]['offset'], $ranges[$first]['length']);
+            // Edge identity ignores rule-match classes; take the copy that
+            // carries the group's most common set of them.
+            $copies = array();
+            foreach ($ranges as $index => $range) $copies[$index] = substr((string) $pages[$index]['canonical_block_markup'], $range['offset'], $range['length']);
+            $copy = ChromeIdentity::commonRuleMatchCopies($copies)[0];
+            $sourceMarkup = $copies[$copy];
             // A route-local landmark is already compiled in its resting page
             // context. Edge normalization would strip its authored paint.
-            $markup = null !== $routeSlug || 1 === count($group['indexes']) ? $sourceMarkup : ShellCandidateDiscovery::landmarkPartMarkup(self::withoutEdgeCurrentState($sourceMarkup, $pages[$first]), $area);
+            $markup = null !== $routeSlug || 1 === count($group['indexes']) ? $sourceMarkup : ShellCandidateDiscovery::landmarkPartMarkup(self::withoutEdgeCurrentState($sourceMarkup, $pages[$copy]), $area);
+            $first = $group['indexes'][0];
             $reference = '<!-- wp:template-part {"slug":"' . $slug . '","area":"' . $area . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';
             // Replace from the end of each page so earlier offsets stay valid.
             foreach ($group['indexes'] as $index) {
@@ -596,6 +672,9 @@ final class RouteShellVariants
                 }
                 $pages[$index]['canonical_block_markup'] = substr($page, 0, $insert) . $reference . substr($page, $insert, $at - $insert) . substr($page, $end);
                 $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($pages[$index]['canonical_block_markup']);
+                // The part now owns this route's area; its candidates name
+                // markup that left the page.
+                if (null === $routeSlug) $pages[$index]['shell_candidates'] = array_values(array_filter($pages[$index]['shell_candidates'] ?? array(), static fn(array $row): bool => $area !== ($row['area'] ?? null)));
             }
             $title = null === $routeSlug && $groupKey === $mainGroup ? ucfirst($area) : self::routeVariantTitle($area, $pages[$first], count($parts) + 1);
             $sourcePath = 'wordpress-site-plan/shared/' . $slug;
@@ -692,7 +771,7 @@ final class RouteShellVariants
             if (str_contains($block, 'wp:template-part') || ShellCandidateDiscovery::containsMainLandmark($block)) { $contentFollows = true; break; }
             if (preg_match('/"tagName":"' . $other . '"|<' . $other . '\b/', $block)) break;
             if ($bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array(array('offset' => $offset, 'length' => $range['length'])))['blocked']) { $contentFollows = true; break; }
-            $edge[] = array('offset' => $offset, 'length' => $range['length'], 'identity' => self::edgeBlockIdentity($block), 'nested' => 0 < $depth);
+            $edge[] = array('offset' => $offset, 'length' => $range['length'], 'identity' => self::edgeBlockIdentity(self::withoutEdgeCurrentState($block, $page)), 'nested' => 0 < $depth);
         }
         // Chrome frames content: when only the other area's chrome or the
         // page end follows the edge, its innermost block is the content.
@@ -736,6 +815,21 @@ final class RouteShellVariants
         $markup = preg_replace_callback('/"className":"([^"]*)"/', static function (array $match) use ($state): string {
             return '"className":"' . implode(' ', array_filter(explode(' ', $match[1]), static fn(string $token): bool => !isset($state[$token]))) . '"';
         }, $markup) ?? $markup;
+        // A current-item rule (`[aria-current] .label`) gives the menu labels a
+        // rich-text carrier only on routes where the menu holds the current
+        // item. There the carrier is route state too.
+        if (str_contains($markup, 'blocks-engine-current-navigation-item')) {
+            $markup = preg_replace_callback('/<!--\s*wp:(navigation-(?:link|submenu)) (\{.*?\}) (\/)?-->/s', static function (array $match): string {
+                $attrs = json_decode($match[2], true);
+                if (!is_string($attrs['label'] ?? null) || !str_contains($attrs['label'], 'blocks-engine-')) return $match[0];
+                $label = preg_replace('/\sdata-blocks-engine-richtext-marker="[^"]*"/', '', $attrs['label']) ?? $attrs['label'];
+                $attrs['label'] = preg_replace_callback('/\sclass="([^"]*)"/', static function (array $class): string {
+                    $tokens = array_filter(explode(' ', $class[1]), static fn(string $token): bool => '' !== $token && 'blocks-engine-role-richtext' !== $token && !str_starts_with($token, EngineMarker::SUBJECT_BASE_CLASS));
+                    return array() === $tokens ? '' : ' class="' . implode(' ', $tokens) . '"';
+                }, $label) ?? $label;
+                return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . ' ' . ($match[3] ?? '') . '-->';
+            }, $markup) ?? $markup;
+        }
         return RestingNavigation::markup($markup);
     }
 
@@ -798,7 +892,7 @@ final class RouteShellVariants
 
     private static function deriveEdgeBlockIdentity(string $block): string
     {
-        $markup = ChromeIdentity::markup(RestingNavigation::markup($block, true));
+        $markup = ChromeIdentity::withoutRuleMatchClasses(ChromeIdentity::markup(RestingNavigation::markup($block, true)));
         $markup = preg_replace('/\b(?:id|anchor)="[^"]*"/i', '', $markup) ?? $markup;
         $markup = preg_replace('/"anchor":"[^"]*"/', '', $markup) ?? $markup;
         // A class list is a set: removing a route's current-state class can
@@ -1152,8 +1246,9 @@ final class RouteShellVariants
         $names = static fn (array $attrs, string $route): bool => $urlPath($attrs) === $route;
         $namesAncestor = static fn (array $attrs, string $route): bool => !in_array($urlPath($attrs), array(null, '/'), true) && str_starts_with($route, $urlPath($attrs) . '/');
         // An item's attributes as the shell identity sees them, without
-        // generated markers (a label's per-document semantic class).
-        $asIdentity = static fn (array $attrs): array => json_decode(preg_replace('/^<!-- wp:navigation-submenu (.*) -->$/s', '$1', ChromeIdentity::markup('<!-- wp:navigation-submenu ' . BlockAttributes::encode($attrs) . ' -->')) ?? '', true) ?: array();
+        // generated markers (a label's per-document semantic class) or the
+        // rule-match classes only some routes compiled.
+        $asIdentity = static fn (array $attrs): array => json_decode(preg_replace('/^<!-- wp:navigation-submenu (.*) -->$/s', '$1', ChromeIdentity::withoutRuleMatchClasses(ChromeIdentity::markup('<!-- wp:navigation-submenu ' . BlockAttributes::encode($attrs) . ' -->'))) ?? '', true) ?: array();
         // Each menu item of a candidate, in order: its key, attributes, comment
         // range, and whether it names the route or (a submenu) holds one that does.
         $items = static function (string $markup, string $area, string $route) use ($item, $names, $asIdentity): array {

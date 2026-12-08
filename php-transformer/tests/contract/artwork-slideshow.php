@@ -55,8 +55,7 @@ $assert(str_contains($definition['view_js'], 'context.count = slidesOf( ref ).le
 // Exercise real layout without a WordPress or JS-package dependency. The DOM
 // check runs after layout in headless Chrome, against actual projected CSS and
 // the saved block markup, at both issue viewport widths.
-$chrome = getenv('CHROME_PATH') ?: '/usr/bin/google-chrome';
-$assert(is_executable($chrome), 'Chrome is required for the slideshow layout contract.');
+$chrome = HeadlessChrome::find(true);
 $directory = '/tmp/artwork-slideshow-' . bin2hex(random_bytes(6));
 mkdir($directory);
 try {
@@ -86,7 +85,7 @@ const result = {
 document.body.innerHTML = "<pre id=measurement>" + JSON.stringify(result) + "</pre>";
 </script></body></html>';
         file_put_contents($directory . '/fixture.html', $document);
-        $command = HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --no-proxy-server --user-data-dir=' . escapeshellarg($directory . '/profile')
+        $command = HeadlessChrome::command($chrome) . ' --no-proxy-server --user-data-dir=' . escapeshellarg($directory . '/profile')
             . ' --window-size=' . $width . ',800 --dump-dom ' . escapeshellarg('file://' . $directory . '/fixture.html') . ' 2>/dev/null';
         exec($command, $lines, $exitCode);
         $dom = implode("\n", $lines);

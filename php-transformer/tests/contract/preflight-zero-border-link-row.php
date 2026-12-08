@@ -27,7 +27,10 @@ foreach (array(
         throw new RuntimeException($label . ': a zero-width reset must not make a link row a button.');
     }
     // A zero-width reset paints nothing, so it must not change how the rows classify.
-    $blocks = static fn (string $markup): array => array_values(array_diff(preg_match_all('/<!-- wp:([a-z\/-]+)/', $markup, $m) ? $m[1] : array(), array('group')));
+    // Wrapper blocks are excluded: the reset's zero margin/padding can keep
+    // `<main>` as a wrapper (a group, or a layout shell coalescing it with the
+    // rows' container), which is not a row classification.
+    $blocks = static fn (string $markup): array => array_values(array_diff(preg_match_all('/<!-- wp:([a-z\/-]+)/', $markup, $m) ? $m[1] : array(), array('group', 'custom/layout-shell')));
     $plain = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html, 's.css' => str_replace($reset, '', $css))))
         ->toWordPressSitePlanView()['wordpress_site_plan']['pages'][0]['canonical_block_markup'];
     if (!$outline && $blocks($markup) !== $blocks($plain)) {

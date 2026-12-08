@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\ChromeJournal\ChromeJour
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\ChromeJournal\ChromeJournalStore;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssNestingFlattener;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CaptureReplayScripts;
@@ -184,6 +185,12 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     /** Author CSS visible to the document, captured once per transform for element-dispatch checks. */
     private string $documentAuthorCss = '';
 
+    /** @var array<string, list<string>> Engine classes per capture node id, from the rule match table. */
+    private array $ruleMatchClasses = array();
+
+    /** @var array<string, string> Compiled resting arm => original selector, from the rule match table. */
+    private array $ruleMatchSources = array();
+
     /**
      * Reference viewport width (px) for resolving responsive image constraints
      * (aspect-ratio/object-fit) to the single value WordPress' core/image carries.
@@ -281,6 +288,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     private array $retainedCustomWrapperHooks = array();
 
     private readonly ElementConversionPrelude $elementPrelude;
+    private readonly InertScaffoldingSuppressor $inertScaffolding;
     /** Element conversion steps, in dispatch order. */
     private readonly OrderedElementConverterRegistry $elementConverters;
 
@@ -346,7 +354,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     )
     {
         $this->sourceElementClassifier = new SourceElementClassifier();
-        $listStructure = new ListStructure($this->sourceElementClassifier);
+        $listStructure = new ListStructure($this->sourceElementClassifier, fn (): HtmlTransformerSession => $this->session);
         $commercePattern = $this->createCommercePattern();
         $this->sourceElementDescription = new SourceElementDescription($this->sourceElementClassifier, $commercePattern);
         $this->session = new HtmlTransformerSession($this->runtime, $this->sourceElementDescription);
@@ -364,12 +372,13 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->session,
             $this->analysisCache->cssFontAnalysis,
             $this->navigationToggleRecognizer,
-            $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport(...)
+            fn (DOMElement $element): bool => $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport($element)
+                || $this->styleResolver->hiddenState()->isVisuallyClippedBox($element)
         );
         $this->sourceInterItemSpaces = new SourceInterItemSpaces($this->styleResolver, $this->sourceElementClassifier);
         $this->imageUrls = new ImageUrlResolver($this->session);
         $mediaLowering = new Elements\MediaLowering($this, $this->styleResolver, $this->imageUrls);
-        $this->imageDimensions = new ImageDimensionResolver($this->styleResolver);
+        $this->imageDimensions = new ImageDimensionResolver($this->styleResolver, $this->session);
         $this->svgMaterializer = new SvgMaterializer($this, $this->session, $this->sourceElementClassifier,
             $this->styleResolver,
             $this->runtime
@@ -475,6 +484,13 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $styledClassBoundaries,
             $this->generatedComponents
         );
+        $this->inertScaffolding = new InertScaffoldingSuppressor(
+            $this->styleResolver,
+            $this->runtimeIslands,
+            $this->sourceElementClassifier,
+            $this->emptyVisualRetention->soleElementChild(...),
+            $this->emptyVisualRetention->shouldPreserveEmptyVisualElement(...)
+        );
         $this->layoutShells = new Elements\LayoutShellLowering($this, $this->session, $this->styleResolver, $this->runtimeIslands);
         $this->sourceProvenance = new SourceProvenance(
             $this->session,
@@ -519,7 +535,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->documentEnvelope = new Support\SourceDocumentEnvelope($this->styleResolver);
         $customVideoHosts = new Elements\CustomVideoHostLowering($this->session, $this->styleResolver, $this->imageUrls, $this->runtimeIslands, $mediaLowering, $this->imageLowering, $this->layoutShells, $this);
         $listItemLowering = new Elements\ListItemLowering($this, $this, $this->runtime, $this->session, $this->styleResolver, $listStructure, $this->richTextMaterializer, $this->wrapperCoalescer, $this->authorLayoutOwnership);
-        $structuredInlineItemLowering = new Elements\StructuredInlineItemLowering($this, $this->runtime, $this->sourceElementClassifier, $this->styleResolver, $inlineSvgTextGroups, $this->richTextMaterializer);
+        $structuredInlineItemLowering = new Elements\StructuredInlineItemLowering($this, $this->session, $this->runtime, $this->sourceElementClassifier, $this->styleResolver, $inlineSvgTextGroups, $this->richTextMaterializer);
         $inlineTextWrappers = new Elements\InlineTextWrapperLowering(
             $this,
             $this,
@@ -624,7 +640,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->emptyVisualRetention->shouldPreserveEmptyVisualElement(...),
             $emptyVisualSpacers->emptyVisualSpacerBlock(...),
             $this->session->rememberNativeDisclosure(...),
-            $this->runtimeIslands->retainsRuntimeTextLeafInRichText(...)
+            $this->runtimeIslands->retainsRuntimeTextLeafInRichText(...),
+            $this->session->authorSelectorProjectionState()->semanticMarkersForElement(...)
         ), $this->styleResolver, $this->runtime, $this->sourceBlockAttributeProjector, $imageFrames);
         $this->authoredFormControlBlockConverter = new AuthoredFormControlBlockConverter(
             $formControlMetadataBuilder,
@@ -637,7 +654,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             fn (DOMElement $label): string => $this->richTextMaterializer->content($label, array( 'input', 'select', 'textarea' )),
             $this->richTextStylingHooks->inlineContent(...),
             $this->wrapperCoalescer,
-            $this->styleResolver->classRecipeTextColor(...)
+            $this->styleResolver->classRecipeTextColor(...),
+            fn (DOMElement $control): ?DOMElement => $this->sourceTagProjectedClone($control, $this->svgMaterializer->materializeControlSpriteImages(...)),
+            $this->svgMaterializer->controlSpriteImageBlock(...)
         );
         $this->projectedNavigation = new ProjectedNavigationConverter(
             $this->navigationToggleSuppressor,
@@ -730,7 +749,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->runtimeIslands,
             $this->runtimeAuthoredButton(...),
             $this->convertButtonWrapperGroup(...),
-            $this->imageDimensions->minimumPixelSize(...)
+            $this->imageDimensions->minimumPixelSize(...),
+            $this->styleResolver
         ));
         $detailsConverter = new DetailsElementConverter(new DetailsElementContext(
             $capturedDisclosureDialogs->fromDetails(...),
@@ -851,7 +871,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             patternContext: $this->patternContext,
             visualTextWrapperBlock: $inlineTextWrappers->visualTextWrapperBlockFromElement(...),
             coalescedSingleGroupWrapper: $this->wrapperCoalescer->coalescedSingleGroupWrapper(...),
-            wrapperDisposition: $this->emptyVisualRetention->wrapperDisposition(...)
+            wrapperDisposition: $this->emptyVisualRetention->wrapperDisposition(...),
+            wrapperRetentionRefusals: $this->emptyVisualRetention->wrapperRetentionRefusals(...)
         ),
             $emptyFeatureShells,
             $formDispatcher,
@@ -896,13 +917,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this->styleResolver,
                 $this
             ),
-            new InertScaffoldingSuppressor(
-                $this->styleResolver,
-                $this->runtimeIslands,
-                $this->sourceElementClassifier,
-                $this->emptyVisualRetention->soleElementChild(...),
-                $this->emptyVisualRetention->shouldPreserveEmptyVisualElement(...)
-            ),
+            $this->inertScaffolding,
             $this->projectedNavigation,
             new PhrasingSvgConverter($this->svgMaterializer, $this, $inertElements),
              $capturedDialogConverter,
@@ -916,7 +931,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this,
                 $this->styleResolver,
                 $this,
-                $this->session
+                $this->session,
+                $this->tabTriggerPresentation()
             ),
             new ScrollStateConverter(
                 $this,
@@ -1110,11 +1126,13 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             function (DOMElement $element, array &$fallbacks): ?array {
                 return $this->textlessMedia->mediaBlockFromTextlessElement($element, $fallbacks);
             },
-            $this->emptyVisualRetention->shouldPreserveEmptyVisualElement(...)
+            $this->emptyVisualRetention->shouldPreserveEmptyVisualElement(...),
+            $this->paragraphImages->boxedImageMark(...)
         );
     }
 
     private ?\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CodePresentation $codePresentation = null;
+    private ?\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation $tabTriggerPresentation = null;
 
     /**
      * Collaborator surface for {@see TextLeafElementConverter}. Enumerating the
@@ -1154,6 +1172,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     public function transform(string $html, array $options = array()): TransformerResult
     {
         [$html, $options] = self::withFlatNestedStyleRules($html, $options);
+        [$html, $options, $this->ruleMatchClasses, $this->ruleMatchSources] = Style\RuleMatchSelectorCompilation::applyWithSources($html, $options);
         return $this->transformTimed($html, $options, new \Automattic\BlocksEngine\PhpTransformer\Support\StepTimer('transform.source_preparation'));
     }
 
@@ -1170,7 +1189,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $styles = StyleTagScanner::scan($html);
         foreach ( array_reverse($styles) as $style ) {
             $content = $style['content'];
-            $flat = CssNestingFlattener::flatten($content);
+            $flat = self::flatStylesheet($content);
             if ( $flat === $content ) {
                 continue;
             }
@@ -1181,7 +1200,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $html = substr_replace($html, $flat, $contentEnd - strlen($content), strlen($content));
         }
         if ( is_string($options['static_css'] ?? null) ) {
-            $options['static_css'] = CssNestingFlattener::flatten($options['static_css']);
+            $options['static_css'] = self::flatStylesheet($options['static_css']);
         }
         foreach ( array( 'stylesheet_payloads', 'author_stylesheet_assets' ) as $key ) {
             if ( ! is_array($options[$key] ?? null) ) {
@@ -1190,12 +1209,41 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             foreach ( $options[$key] as $index => $asset ) {
                 foreach ( array( 'content', 'cascade_content' ) as $field ) {
                     if ( is_array($asset) && is_string($asset[$field] ?? null) ) {
-                        $options[$key][$index][$field] = CssNestingFlattener::flatten($asset[$field]);
+                        $options[$key][$index][$field] = self::flatStylesheet($asset[$field]);
                     }
                 }
             }
         }
         return array( $html, $options );
+    }
+
+    /**
+     * The flat rules the browser applies: nesting desugared and the
+     * statements it ignores for their position dropped
+     * ({@see CssStylesheetTransformer::withoutIgnoredStatements()}).
+     */
+    private static function flatStylesheet(string $css): string
+    {
+        return CssNestingFlattener::flatten(( new CssStylesheetTransformer() )->withoutIgnoredStatements($css));
+    }
+
+    /**
+     * Put each compiled author selector's engine class on the source elements
+     * the capture matched ({@see Style\RuleMatchSelectorCompilation}), before
+     * any stage reads the source document, and record the original selectors
+     * for compiled resting arms.
+     */
+    private function applyRuleMatchClasses(\DOMDocument $document): void
+    {
+        $this->session->authorSelectorProjectionState()->installCompiledSelectorSources($this->ruleMatchSources);
+        if (array() === $this->ruleMatchClasses) return;
+        $evidence = $this->session->boxTreeWrapperEvidence();
+        foreach (iterator_to_array($document->getElementsByTagName('*')) as $element) {
+            if (! $element instanceof DOMElement) continue;
+            $classes = $this->ruleMatchClasses[$evidence->nodeId($element) ?? ''] ?? array();
+            if (array() === $classes) continue;
+            $element->setAttribute('class', trim($element->getAttribute('class') . ' ' . implode(' ', $classes)));
+        }
     }
 
     /** @param array<string, mixed> $options */
@@ -1233,8 +1281,11 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // Read capture node identity into the evidence and remove the carrier
         // before any stage reads or serializes the source document.
         $this->session->boxTreeWrapperEvidence()->bindSourceDocument($document, $html);
+        $this->applyRuleMatchClasses($document);
         // Product JSON-LD may arrive as document metadata after an inert script policy removed its tag.
-        $hasSingleProduct = SchemaProductEvidence::hasSingleProduct((string) ($options['declarative_state_html'] ?? $html), is_array($options['structured_data'] ?? null) ? $options['structured_data'] : array());
+        $singleProduct = SchemaProductEvidence::singleProduct((string) ($options['declarative_state_html'] ?? $html), is_array($options['structured_data'] ?? null) ? $options['structured_data'] : array());
+        $hasSingleProduct = null !== $singleProduct;
+        $singleProductSoldOut = 'outofstock' === ($singleProduct['stock_status'] ?? null);
         CommerceStructureRecognizer::registerSourceDocument($document, $hasSingleProduct, Patterns\CatalogProductEvidence::fromOption($options['catalog_products'] ?? null));
         if ( Support\SourceDocumentEnvelope::isDocument($html) ) {
             Classification\FormControlClassifier::registerWholeDocument($document);
@@ -1307,6 +1358,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
         $this->styleResolver->inlineStyle()->dropAuthorOverriddenInlineDeclarations($body);
         $this->session->sourceStyleResolutionState()->invalidateSelectorMatches();
+        // An empty solid fill the capture proves covers its paint-free layer
+        // becomes the layer's background before any element is lowered.
+        (new Elements\SolidFillLayerLowering($this->session->boxTreeWrapperEvidence(), $this->session->authorStyleAnalysis(), $this->session->sourceStyleResolutionState(), $this->styleResolver, $this->runtimeIslands))->lower($body);
         $this->styleResolver->hiddenState()->collectEditorHiddenStateFindings($body);
         $this->session->reusableComponentState()->installRecognition($this->reusableComponentRecognizer->recognize($body));
         $chromeJournal = $options['chrome_journal'] ?? null;
@@ -1352,7 +1406,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->runtimeIslands->recordRuntimeIslandsForPreservedHtmlBlocks($blocks);
         $this->interactionFallbackReporter->appendInteractiveControlBehaviorLossFallbacks($body, $fallbacks);
         $this->commerceReporter->appendProductGridFallbacks($body, $fallbacks, $blocks, $options['source_has_purchase_affordance'] ?? null);
-        $this->commerceReporter->appendCommerceControlsFallbacks($body, $fallbacks, $hasSingleProduct);
+        $this->commerceReporter->appendCommerceControlsFallbacks($body, $fallbacks, $hasSingleProduct, $singleProductSoldOut);
         $this->commerceReporter->appendCartViewFallbacks($body, $fallbacks);
         $this->commerceReporter->appendCheckoutViewFallbacks($body, $fallbacks);
         // Inserted into a theme the engine does not own, core's flow layout
@@ -1422,6 +1476,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // Shared-shell compilation can materialize a source control more than
         // once; the collector observes each DOM identity only once.
         $buttonElements = $this->session->transformationProvenanceState()->sourceElementsOfBlockType($blocks, 'core/button');
+        $keptWrappers = $this->session->wrapperRefusalLedger()->keptWrappers($blocks, $this->session->transformationProvenanceState());
         $sourceProvenance = $this->session->transformationProvenanceState()->resolveBlockPaths($blocks);
         $responsiveCounterpartContracts = (new ResponsiveCorrespondence())->declare($blocks, $sourceProvenance);
         $this->session->authorSelectorProjectionState()->confirmRichTextCarriers($serializedBlocks);
@@ -1519,13 +1574,14 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // resolver's caches.
         $conversionSelectorCache = clone $selectorCache;
         $timer->start('transform.validation.design_usage');
-        $designUsageCollector = new DesignUsageCollector($this->styleResolver);
+        $designUsageCollector = new DesignUsageCollector($this->styleResolver, $this->session->boxTreeWrapperEvidence());
         $designUsage = $designUsageCollector->collect($body, $buttonElements);
         foreach ( $designUsageCollector->schemeColorFindings() as $finding ) {
             $diagnostics[] = ConversionFindingContract::withClassification($finding + array('source' => HtmlTransformer::class));
         }
         $timer->start('transform.validation.editability');
         $editabilityReport = (new EditabilityReport())->fromBlocks($blocks, (string) ($options['source'] ?? ''), $serializedBlocks, $generatedCarrierCss, $ownershipPaths['runtime'], $ownershipPaths['visual'], $sourceProvenance, $this->session->requireGeneratedBlockRegistry()->definitions());
+        $editabilityReport = (new EditabilityReport())->withKeptWrappers($editabilityReport, $keptWrappers);
         $timer->start('transform.result_composition');
         $blockCompilationOutput = new BlockCompilationOutput(
             sourceProvenance: $sourceProvenance,
@@ -1817,7 +1873,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this->runtimeIslands,
                 $this->session->sourceTargetProjectionState(),
                 $this->svgMaterializer,
-                $this->projectedNavigation
+                $this->projectedNavigation,
+                isHiddenPresentationScaffolding: fn (DOMElement $element): bool => $this->inertScaffolding->isHiddenPresentationScaffolding($element, insideNavigation: true)
             ),
             new MediaPatternContext($this->styleResolver, $this->imageUrls, $this->imageDimensions, $this->session),
             new ColumnsPatternContext($this->styleResolver),
@@ -1847,8 +1904,14 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             ),
             $this->styleResolver,
             $this->session,
-            $this->richTextStylingHooks->inlineContent(...)
+            $this->richTextStylingHooks->inlineContent(...),
+            $this->tabTriggerPresentation()
         );
+    }
+
+    private function tabTriggerPresentation(): \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation
+    {
+        return $this->tabTriggerPresentation ??= new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation($this->styleResolver, $this->session);
     }
 
     /**
@@ -1943,7 +2006,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             navigationContext: new NavigationPatternContext(
                 $this->styleResolver,
                 $this->session,
-                publishesSubjects: false
+                publishesSubjects: false,
+                isHiddenPresentationScaffolding: fn (DOMElement $element): bool => $this->inertScaffolding->isHiddenPresentationScaffolding($element, insideNavigation: true)
             ),
             markupContext: new MarkupPatternContext(
                 $this->session,
@@ -2160,6 +2224,17 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             if ( '' !== $positionClass ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $positionClass);
             }
+            // A hero stating no colour of its own inherits its text colour,
+            // which core's default white cover text would otherwise replace.
+            if ( ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text']) && array() === $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($sourceElement, array( 'color' )) ) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), CoverPattern::INHERIT_COLOR_CLASS);
+            }
+            // The cover's positioned media follows the authored ::before in
+            // tree order; keep it beneath the generated content, as a source
+            // background paints.
+            if ( $this->styleResolver->generatesPseudoElementBox($sourceElement) ) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), CoverPattern::UNDER_GENERATED_CONTENT_CLASS);
+            }
         }
         if ( 'core/cover' === $name && $sourceElement instanceof DOMElement && in_array(CoverPattern::CONSUMED_BACKGROUND_CLASS, preg_split('/\s+/', (string) ($attrs['className'] ?? '')) ?: array(), true) ) {
             $this->session->authorSelectorProjectionState()->markConsumedCoverBackground($sourceElement->getNodePath() ?? '');
@@ -2305,13 +2380,10 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // is built from these attributes and so carries them too.
         $attrs = $this->session->authorSelectorProjectionState()->withRichTextCarrierAttrs($attrs);
 
-        return $this->sourceInterItemSpaces->apply($this->blockMaterializer->materialize(
-            $name,
-            $attrs,
-            $innerBlocks,
-            $sourceMaterializationFacts,
-            $this->session->transformationProvenanceState()
-        ), $sourceElement);
+        $provenance = $this->session->transformationProvenanceState();
+        $block = $this->blockMaterializer->materialize($name, $attrs, $innerBlocks, $sourceMaterializationFacts, $provenance);
+
+        return $this->sourceInterItemSpaces->apply($block, $sourceElement, $provenance);
     }
 
     /**

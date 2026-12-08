@@ -30,28 +30,35 @@ final class CssStylesheetTransformer
      * The callback receives the complete prelude, including its original whitespace
      * and comments, and must return its replacement. It may optionally return a
      * list of prelude/body pairs when a caller needs to split one source rule.
+     * Ancestor at-rule preludes carry no author comments, as in
+     * {@see self::visitStyleRules()}: a comment before an at-rule is not part
+     * of its condition.
      *
      * @param callable(string, string, list<string>): string|list<array{prelude: string, body: string}> $transformSelectorPrelude
      */
     public function transform(string $stylesheet, callable $transformSelectorPrelude): string
     {
-        if ( ! $this->tree($stylesheet)->recoverable ) {
+        $tree = $this->tree($stylesheet);
+        if ( ! $tree->recoverable ) {
             return $stylesheet;
         }
-        return $this->transformRules($stylesheet, $transformSelectorPrelude, null);
+        return $this->renderTree($tree, -1, $transformSelectorPrelude, null, array());
     }
 
     /**
      * Transform complete style rules while retaining at-rule nesting.
+     * Ancestor at-rule preludes carry no author comments, as in
+     * {@see self::visitStyleRules()}.
      *
      * @param callable(string, string): string $transformStyleRule
      */
     public function transformStyleRules(string $stylesheet, callable $transformStyleRule): string
     {
-        if ( ! $this->tree($stylesheet)->recoverable ) {
+        $tree = $this->tree($stylesheet);
+        if ( ! $tree->recoverable ) {
             return $stylesheet;
         }
-        return $this->transformRules($stylesheet, static fn (string $prelude): string => $prelude, $transformStyleRule);
+        return $this->renderTree($tree, -1, static fn (string $prelude): string => $prelude, $transformStyleRule, array());
     }
 
     /**
@@ -62,12 +69,13 @@ final class CssStylesheetTransformer
      */
     public function splitStyleRuleBody(string $body): array
     {
-        if ( ! $this->isWellFormedStylesheet($body) ) {
+        $tree = $this->tree($body);
+        if ( ! $tree->wellFormed ) {
             return array(array('declarations' => $body));
         }
         $parts = array();
         $start = 0;
-        foreach ($this->tree($body)->rules() as $rule) {
+        foreach ($tree->rules() as $rule) {
             ['start' => $offset, 'boundary' => $boundary, 'end' => $end] = $rule;
             if (';' === $body[$boundary]) continue;
             $prelude = substr($body, $offset, $boundary - $offset);
@@ -143,11 +151,13 @@ final class CssStylesheetTransformer
      */
     public function compactStylesheet(string $css): string
     {
-        if ( ! $this->isWellFormedStylesheet($css) ) {
+        $tree = $this->tree($css);
+        if ( ! $tree->wellFormed ) {
             return $css;
         }
         $units = array();
-        $this->collectRuleUnits($css, array(), $units);
+        $this->collectTreeUnits($tree, -1, array(), $units);
+        unset($tree);
         return $this->serializeRuleUnits($this->withoutDominatedUnits($this->withoutEarlierDuplicates(array($this->withoutEmptyStyleRules($units)))));
     }
 
@@ -424,11 +434,16 @@ final class CssStylesheetTransformer
      */
     public function mergeRepeatedDeclarationRules(string $css, bool $includeDocumentRules = false, bool $classCarriersOnly = false): string
     {
-        if ( ! str_contains($css, '{') || ! $this->isWellFormedStylesheet($css) ) {
+        if ( ! str_contains($css, '{') ) {
+            return $css;
+        }
+        $tree = $this->tree($css);
+        if ( ! $tree->wellFormed ) {
             return $css;
         }
         $units = array();
-        $this->collectRuleUnits($css, array(), $units);
+        $this->collectTreeUnits($tree, -1, array(), $units);
+        unset($tree);
         $anchors = array();
         $families = array();
         $subjects = array();
@@ -460,8 +475,12 @@ final class CssStylesheetTransformer
                         && ( isset($families[ $between ]['*']) || ! self::selectorListsDisjoint($prelude, $this->styleRulePrelude($units[ $between ]), $subjects) );
                 }
                 if ( ! $blocked ) {
-                    [$anchorLead, $anchorPrelude, $anchorBody] = $this->repeatableDeclarationRuleParts($units[ $anchor ], $includeDocumentRules) ?? array( '', '', '' );
-                    $units[ $anchor ]['text'] = $anchorLead . $anchorPrelude . ',' . $prelude . '{' . $anchorBody . '}';
+                    // The anchor and each appended list already passed the
+                    // eligibility checks. Recover its spelling without
+                    // re-splitting the increasingly long selector list.
+                    [$anchorLead, $anchorRule] = self::splitLeadingComments($units[ $anchor ]['text']);
+                    $brace = (int) strpos($anchorRule, '{');
+                    $units[ $anchor ]['text'] = $anchorLead . trim(substr($anchorRule, 0, $brace)) . ',' . $prelude . rtrim(substr($anchorRule, $brace));
                     unset($units[ $index ], $families[ $anchor ]);
                     $merged = true;
                     continue;
@@ -658,7 +677,11 @@ final class CssStylesheetTransformer
         }
         $prelude = trim(substr($rule, 0, $brace));
         $body = substr($rule, $brace + 1, -1);
-        if ( '' === $prelude || str_contains($prelude, '/*') || str_contains($body, '{') || str_contains($body, '}') || str_contains($body, '/*') || '' === trim($body) || null === self::splitSelectorList($prelude) || (!$includeDocumentRules && self::namesDocumentOrEveryElement($prelude)) ) {
+        if ( '' === $prelude || str_contains($prelude, '/*') || str_contains($body, '{') || str_contains($body, '}') || str_contains($body, '/*') || '' === trim($body) ) {
+            return null;
+        }
+        $arms = self::splitSelectorList($prelude);
+        if ( null === $arms || (!$includeDocumentRules && self::namesDocumentOrEveryElement($arms)) ) {
             return null;
         }
         return array( $lead, $prelude, $body );
@@ -679,12 +702,14 @@ final class CssStylesheetTransformer
      * shim (`:root:root:root :is(…)`) names the root only to condition or
      * weigh a carrier rule; the rule still styles that carrier, and its
      * restatements for other carriers ship their shared block once.
+     *
+     * @param list<string> $arms
      */
-    private static function namesDocumentOrEveryElement(string $prelude): bool
+    private static function namesDocumentOrEveryElement(array $arms): bool
     {
         $strip = static fn (string $selector): string => preg_replace(array( '/"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'/s', '/\\\\./s', '/\\[[^\\]]*\\]/' ), '', $selector) ?? $selector;
         $document = '/(?:^|[\\s,>+~(])(?:\\*|html|body|:root)(?![\\w-])/i';
-        foreach ( self::splitSelectorList($prelude) ?? array( $prelude ) as $arm ) {
+        foreach ( $arms as $arm ) {
             if ( 1 === preg_match('/\\.editor-styles-wrapper(?![\\w-])/', $arm) ) {
                 return true;
             }
@@ -986,53 +1011,26 @@ final class CssStylesheetTransformer
     }
 
     /**
-     * What a stylesheet may set on one route's document: the cascade families
-     * (see cascadePropertyFamilies) it declares on each element it may style,
-     * or null when that cannot be proven — malformed CSS, an unreadable
-     * selector or an arm the index cannot evaluate. Two stylesheets whose
-     * footprints do not overlap can trade places on that route without
-     * changing its cascade.
+     * Prepare the rule units for cascade proofs. A malformed sheet is opaque.
      *
-     * @return array<int|string, array<string, true>>|null
+     * @return list<array{arms:array<string|int,string>, families:array<string,true>}>|null
      */
-    public function cascadeFootprint(string $css, RouteSelectorMatchIndex $matchIndex, string $owner): ?array
+    public function cascadeFootprintRules(string $css): ?array
     {
         if ( ! $this->isWellFormedStylesheet($css) ) {
             return null;
         }
         $units = array();
         $this->collectRuleUnits($css, array(), $units);
-        $footprint = array();
+        $rules = array();
         foreach ( $units as $unit ) {
             $families = self::cascadePropertyFamilies($unit['text']);
-            if ( array() === $families ) {
-                continue;
-            }
-            $targets = self::cascadeTargets($matchIndex, $owner, $unit['text']);
-            if ( null === $targets ) {
-                return null;
-            }
-            foreach ( array_keys($targets) as $id ) {
-                $footprint[ $id ] = ( $footprint[ $id ] ?? array() ) + $families;
-            }
+            if (array() === $families) continue;
+            $arms = self::cascadeArms($unit['text']);
+            if (is_int($arms)) return null;
+            $rules[] = array('arms' => $arms, 'families' => $families);
         }
-        return $footprint;
-    }
-
-    /**
-     * Whether two cascade footprints set an overlapping family on one target.
-     *
-     * @param array<int|string, array<string, true>> $first
-     * @param array<int|string, array<string, true>> $second
-     */
-    public static function cascadeFootprintsOverlap(array $first, array $second): bool
-    {
-        foreach ( array_intersect_key($first, $second) as $id => $families ) {
-            if ( self::cascadeFamiliesOverlap($families, $second[ $id ]) ) {
-                return true;
-            }
-        }
-        return false;
+        return $rules;
     }
 
     /**
@@ -1044,7 +1042,15 @@ final class CssStylesheetTransformer
      */
     private static function cascadeTargets(RouteSelectorMatchIndex $matchIndex, string $owner, string $rule): ?array
     {
+        $arms = self::cascadeArms($rule);
+        return is_int($arms) ? null : self::cascadeArmTargets($matchIndex, $owner, $arms);
+    }
+
+    /** @return array<string|int,string>|int */
+    private static function cascadeArms(string $rule): array|int
+    {
         // A shared rule recurs on every route: read its arms once per pass.
+        /** @var array<string|int,string>|int $arms */
         $arms = CssRuleTreeCache::memo('cascade-target-arms', $rule, static function () use ($rule): array|int {
             // Keyframes compete only with keyframes of the same name.
             if ( 1 === preg_match('/^@(?:-[a-z]+-)?keyframes\s+([^\s{]+)\s*\{/i', ltrim(CssSyntaxScanner::withoutComments($rule)), $keyframes) ) {
@@ -1052,12 +1058,16 @@ final class CssStylesheetTransformer
             }
             return self::cascadeSelectorArms($rule) ?? 0;
         });
-        if ( is_int($arms) ) {
-            return null;
-        }
+        return $arms;
+    }
+
+    /** @param array<string|int,string> $arms @return array<int|string,true>|null */
+    public static function cascadeArmTargets(RouteSelectorMatchIndex $matchIndex, string $owner, array $arms): ?array
+    {
         if ( isset($arms['keyframes']) ) {
             return array( $arms['keyframes'] => true );
         }
+        if (1 === count($arms)) return $matchIndex->matchedElements(reset($arms), $owner);
         $targets = array();
         foreach ( $arms as $arm ) {
             $matched = $matchIndex->matchedElements($arm, $owner);
@@ -1945,7 +1955,7 @@ final class CssStylesheetTransformer
                 $families[ $property ] = true;
                 continue;
             }
-            $root = explode('-', (string) preg_replace('/^-(?:webkit|moz|ms|o)-/', '', $property))[0];
+            $root = explode('-', CssPropertyName::unprefixed($property))[0];
             $families[ 'all' === $root ? '*' : ( $aliases[ $root ] ?? $root ) ] = true;
         }
         return $families;
@@ -2042,6 +2052,60 @@ final class CssStylesheetTransformer
     }
 
     /**
+     * Drop the top-level `@import` and `@namespace` statements a browser
+     * ignores because of where they stand.
+     *
+     * `@import` is valid only before every rule other than `@charset` and
+     * `@layer` statements; `@namespace` only after those and before every
+     * other rule (CSS Cascade 5 §6.1, CSS Namespaces 3 §2). A misplaced one
+     * is not part of the source cascade. Kept, it becomes valid as soon as
+     * pruning removes the rules before it or a split moves it into another
+     * sheet's preamble: an `@import` would then load a stylesheet the source
+     * never applied, and a default `@namespace` would stop every untyped
+     * selector in the sheet from matching HTML elements.
+     */
+    public function withoutIgnoredStatements(string $stylesheet): string
+    {
+        if ( ! str_contains($stylesheet, '@') || ! preg_match('/@(?:import|namespace)\b/i', $stylesheet) ) {
+            return $stylesheet;
+        }
+        $tree = $this->tree($stylesheet);
+        if ( ! $tree->recoverable ) {
+            return $stylesheet;
+        }
+        // 0: @import allowed, 1: @namespace allowed, 2: neither.
+        $phase = 0;
+        $ignored = array();
+        foreach ( $tree->rules() as $rule ) {
+            ['start' => $start, 'boundary' => $boundary, 'end' => $end] = $rule;
+            $prelude = substr($stylesheet, $start, $boundary - $start);
+            $name = $this->isAtRule($prelude) ? self::atRuleName($prelude) : '';
+            $statement = ';' === $stylesheet[ $boundary ];
+            if ( $statement && 'import' === $name ) {
+                if ( 0 !== $phase ) $ignored[] = array( $start, $end );
+                continue;
+            }
+            if ( $statement && 'namespace' === $name ) {
+                if ( 2 === $phase ) $ignored[] = array( $start, $end );
+                else $phase = 1;
+                continue;
+            }
+            if ( $statement && 'charset' === $name ) {
+                continue;
+            }
+            if ( $statement && 'layer' === $name && 0 === $phase ) {
+                continue;
+            }
+            $phase = 2;
+        }
+        foreach ( array_reverse($ignored) as [ $start, $end ] ) {
+            $stylesheet = substr($stylesheet, 0, $start) . substr($stylesheet, $end + 1);
+        }
+
+        return $stylesheet;
+    }
+
+    /**
      * @return array{preamble: string, stylesheet: string, statements: list<string>}
      */
     public function splitLeadingAtRulePreamble(string $stylesheet): array
@@ -2077,6 +2141,11 @@ final class CssStylesheetTransformer
      */
     public static function splitSelectorList(string $prelude): ?array
     {
+        // Without lexical delimiters, every comma is structural. Do not let
+        // these cheap lists displace syntax that actually needs to be cached.
+        if (strlen($prelude) === strcspn($prelude, "\\\"'/()[]")) {
+            return explode(',', $prelude);
+        }
         $result = CssRuleTreeCache::memo('selectors', $prelude, static fn (): array|int => self::splitSelectorListUncached($prelude) ?? 0);
         return is_array($result) ? $result : null;
     }
@@ -2088,19 +2157,21 @@ final class CssStylesheetTransformer
         $state  = CssSyntaxScanner::state();
         $length = strlen($prelude);
 
-        for ( $index = 0; $index < $length; ++$index ) {
-            $index = CssSyntaxScanner::inertEnd($prelude, $index, $state, ',');
+        for ( $index = 0; $index < $length; ) {
+            // Grouped and literal commas cannot end the inert run.
+            $stops = 0 === $state['parens'] && 0 === $state['brackets'] ? ',' : '';
+            $index = CssSyntaxScanner::inertEnd($prelude, $index, $state, $stops);
             if ( $index >= $length ) break;
-            $topLevel = CssSyntaxScanner::isTopLevel($state);
+            if ( ',' === $prelude[ $index ] ) {
+                $parts[] = substr($prelude, $start, $index - $start);
+                $start   = ++$index;
+                continue;
+            }
             $next = CssSyntaxScanner::consume($prelude, $index, $state);
             if ( null === $next ) {
                 return null;
             }
-            if ( ',' === $prelude[ $index ] && $topLevel && $next === $index + 1 ) {
-                $parts[] = substr($prelude, $start, $index - $start);
-                $start   = $index + 1;
-            }
-            $index = $next - 1;
+            $index = $next;
         }
 
         if ( ! CssSyntaxScanner::isComplete($state) ) {
@@ -2109,15 +2180,6 @@ final class CssStylesheetTransformer
 
         $parts[] = substr($prelude, $start);
         return $parts;
-    }
-
-    /**
-     * @param callable(string): string $transformSelectorPrelude
-     */
-    private function transformRules(string $css, callable $transformSelectorPrelude, ?callable $transformStyleRule, bool $walkNested = true, array $ancestors = array()): string
-    {
-        $tree = $this->tree($css);
-        return $this->renderTree($tree, -1, $transformSelectorPrelude, $transformStyleRule, $walkNested, $ancestors);
     }
 
     /**
@@ -2136,7 +2198,8 @@ final class CssStylesheetTransformer
             if (';' === $tree->source[$boundary] || $tree->hasInvalidPrelude($start)) continue;
             $prelude = substr($tree->source, $start, $boundary - $start);
             $body = substr($tree->source, $boundary + 1, $end - $boundary - 1);
-            $kind = $this->isAtRule($prelude) ? ($this->walksNestedRules($prelude) ? 2 : 0) : ($this->isStylePrelude($prelude) ? 1 : 0);
+            $first = self::firstSignificantCharacter($prelude);
+            $kind = '@' === $first ? ($this->walksNestedRules($prelude) ? 2 : 0) : ('' !== $first && !$tree->hasUnbalancedPrelude($start) ? 1 : 0);
             $records[] = array_merge($rule, array('prelude' => $prelude, 'body' => $body, 'kind' => $kind));
         }
         $scopes[$scope] = $records;
@@ -2144,7 +2207,7 @@ final class CssStylesheetTransformer
         return $records;
     }
 
-    private function renderTree(CssRuleTree $tree, int $scope, callable $selector, ?callable $style, bool $walkNested, array $ancestors): string
+    private function renderTree(CssRuleTree $tree, int $scope, callable $selector, ?callable $style, array $ancestors): string
     {
         $css = $tree->source;
         $offset = $scope + 1;
@@ -2154,12 +2217,10 @@ final class CssStylesheetTransformer
             ['start' => $start, 'boundary' => $boundary, 'end' => $end, 'prelude' => $prelude, 'body' => $body, 'kind' => $kind] = $rule;
             $replacement = null;
             if (2 === $kind) {
-                if ($walkNested) {
-                    $nested = $ancestors;
-                    $nested[] = trim($prelude);
-                    $changed = $this->renderTree($tree, $boundary, $selector, $style, true, $nested);
-                    if ($changed !== $body) $replacement = $prelude . '{' . $changed . '}';
-                }
+                $nested = $ancestors;
+                $nested[] = trim(CssSyntaxScanner::withoutComments($prelude));
+                $changed = $this->renderTree($tree, $boundary, $selector, $style, $nested);
+                if ($changed !== $body) $replacement = $prelude . '{' . $changed . '}';
             } elseif (1 === $kind) {
                 if (null !== $style) $replacement = $style($prelude, $body, $ancestors);
                 else {
@@ -2189,19 +2250,28 @@ final class CssStylesheetTransformer
         foreach ($tree->rules($scope) as $rule) {
             ['start' => $start, 'boundary' => $boundary, 'end' => $end] = $rule;
             if (';' === $tree->source[$boundary] || $tree->hasInvalidPrelude($start)) continue;
-            $prelude = CssSyntaxScanner::withoutComments(substr($tree->source, $start, $boundary - $start));
-            $body = substr($tree->source, $boundary + 1, $end - $boundary - 1);
-            if ($this->isAtRule($prelude)) {
+            $rawPrelude = substr($tree->source, $start, $boundary - $start);
+            $prelude = CssSyntaxScanner::withoutComments($rawPrelude);
+            $first = self::firstSignificantCharacter($prelude);
+            if ('@' === $first) {
                 $name = self::atRuleName($prelude);
                 if (null !== $visitKeyframes && ('keyframes' === $name || str_ends_with($name, '-keyframes'))) {
                     $animationName = self::keyframesAnimationName($prelude);
-                    if ('' !== $animationName) $visitKeyframes($animationName, $body);
+                    if ('' !== $animationName) $visitKeyframes($animationName, substr($tree->source, $boundary + 1, $end - $boundary - 1));
                 } elseif ($this->walksNestedRules($prelude)) {
                     $nested = $ancestors;
                     $nested[] = trim($prelude);
                     $this->visitTree($tree, $boundary, $visitStyleRule, $visitKeyframes, $nested);
                 }
-            } elseif (null !== $visitStyleRule && $this->isStylePrelude($prelude)) $visitStyleRule($prelude, $body, $ancestors);
+            } elseif (null !== $visitStyleRule && '' !== $first) {
+                // The tree already checked lexical balance. Revalidate only
+                // when comment removal changed the token stream (e.g. a slash
+                // and a star on either side can form a new comment opener).
+                $valid = $rawPrelude === $prelude
+                    ? !$tree->hasUnbalancedPrelude($start)
+                    : null !== self::splitSelectorList($prelude);
+                if ($valid) $visitStyleRule($prelude, substr($tree->source, $boundary + 1, $end - $boundary - 1), $ancestors);
+            }
         }
     }
 
@@ -2224,11 +2294,6 @@ final class CssStylesheetTransformer
     private function isAtRule(string $prelude): bool
     {
         return '@' === self::firstSignificantCharacter($prelude);
-    }
-
-    private function isStylePrelude(string $prelude): bool
-    {
-        return '' !== self::firstSignificantCharacter($prelude) && null !== self::splitSelectorList($prelude);
     }
 
     public function nestsStyleRules(string $prelude): bool

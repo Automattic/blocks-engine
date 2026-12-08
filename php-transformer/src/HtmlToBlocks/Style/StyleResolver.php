@@ -603,7 +603,10 @@ final class StyleResolver implements ElementPresentationResolver
                 $collapse = CssValueInspector::comparable($declarations['white-space-collapse'] ?? $declarations['white-space'] ?? '');
                 if (!in_array($collapse, array('', 'inherit', 'unset'), true)) break;
             }
-            if (!in_array($collapse, array('', 'normal', 'nowrap', 'collapse', 'initial'), true)) continue;
+            if (!in_array($collapse, array('', 'normal', 'nowrap', 'collapse', 'initial'), true)) {
+                if (!in_array($collapse, array('pre-line', 'preserve-breaks'), true)) self::keepPaintedSpaceRuns($targets[$index]);
+                continue;
+            }
             $endsWithSpace = false;
             foreach ($targets[$index]->childNodes as $child) {
                 if ($child instanceof \DOMText) {
@@ -617,6 +620,28 @@ final class StyleResolver implements ElementPresentationResolver
             }
         }
         return $clone;
+    }
+
+    /**
+     * RichText collapses every run of spaces to one, and drops a space at the
+     * edge of its value, even where the cascade paints them (a `pre-wrap` gap
+     * between two words), so the editor would show less space than the front
+     * end. Alternate no-break spaces into each run, with one at an edge of the
+     * text: both views then paint every space, and the run still wraps.
+     */
+    private static function keepPaintedSpaceRuns(DOMElement $element): void
+    {
+        foreach ($element->childNodes as $child) {
+            $text = $child instanceof \DOMText ? (string) $child->nodeValue : '';
+            if (!str_contains($text, '  ')) continue;
+            $child->nodeValue = (string) preg_replace_callback('/ {2,}/', static function (array $run) use ($text): string {
+                $length = strlen($run[0][0]);
+                $atEnd = $run[0][1] + $length === strlen($text);
+                $spaces = '';
+                for ($i = 0; $i < $length; $i++) $spaces .= 0 === $i % 2 || ($atEnd && $i === $length - 1) ? "\u{00A0}" : ' ';
+                return $spaces;
+            }, $text, -1, $count, PREG_OFFSET_CAPTURE);
+        }
     }
 
     /**
@@ -1999,7 +2024,10 @@ final class StyleResolver implements ElementPresentationResolver
         // Author #id rules for an id shared across document variants are
         // projected as :is(#id,.anchor-class), so every copy needs the class:
         // the editor wrapper's id is block-<clientId>, not the source id.
-        if ( ! $renamedForVariant && ! in_array(strtolower($element->tagName), array('article', 'aside', 'div', 'footer', 'header', 'main', 'section'), true) ) {
+        // An attribute-ancestry rule that binds its subject by this id is
+        // restated on the class in the editor sheet as well.
+        if ( ! $renamedForVariant && ! in_array(strtolower($element->tagName), array('article', 'aside', 'div', 'footer', 'header', 'main', 'section'), true)
+            && ! $this->session->authorSelectorProjectionState()->isBoundByOwnId($element->getNodePath() ?? '') ) {
             $this->scopedAnchorIdentities ??= ScopedAnchorSelectorProjection::identities($this->session->authorStyleAnalysis());
             if ( ! isset($this->scopedAnchorIdentities[ $anchor ]) ) {
                 return '';
@@ -2806,6 +2834,24 @@ final class StyleResolver implements ElementPresentationResolver
             $declarations[$property] = $resolved;
         }
         return $declarations;
+    }
+
+    /**
+     * Whether a table caption renders below its table. `caption-side`
+     * inherits and defaults to `top`, so the nearest declared value from the
+     * caption outward decides.
+     */
+    public function captionRendersBelow(DOMElement $caption): bool
+    {
+        for ( $node = $caption; $node instanceof DOMElement; $node = $node->parentNode ) {
+            $side = strtolower(trim((string) ($this->structuralPresentationDeclarations($node)['caption-side'] ?? '')));
+            $side = trim((string) preg_replace('/\s*!important$/', '', $side));
+            if ( '' === $side || 'inherit' === $side || 'unset' === $side ) {
+                continue;
+            }
+            return in_array($side, array( 'bottom', 'block-end' ), true);
+        }
+        return false;
     }
 
     public function resolvedDeclaration(DOMElement $element, string $property): string

@@ -16,11 +16,21 @@ use Automattic\BlocksEngine\PhpTransformer\Tests\Support\DeviceGateRender;
 // interior page shows them. Once the shell is detached into template parts,
 // the splash route must still hide them at every device, and the interior
 // route must not.
+//
+// The footer lays out its columns as a grid through the same page root, in a
+// rule scoped to each device document but carrying no route state. The
+// template renders the footer outside that root, so the rule must still reach
+// the columns on every route at every device.
+//
+// The muted note style is device-scoped through the same root too, but only
+// for notes in the main content. The footer carries the class and no element
+// that rule selects, so it must not be re-anchored onto the parts: re-anchoring
+// every such rule repeats the wrapper arm across the shared chrome sheets.
 $suffix = CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX . 'mobile';
 $document = static fn (string $rootClass, string $title, string $s): string => '<div id="page-root' . $s . '" class="' . $rootClass . '">'
     . '<header id="site-header' . $s . '"><p>Example Supply</p><nav><ul><li><a href="/">Home</a></li><li><a href="/about/">About</a></li></ul></nav></header>'
-    . '<main id="content' . $s . '"><h1>' . $title . '</h1><p>' . $title . ' copy.</p></main>'
-    . '<footer id="site-footer' . $s . '"><p>© 2026 Example Supply</p></footer></div>';
+    . '<main id="content' . $s . '"><h1>' . $title . '</h1><p>' . $title . ' copy.</p><p class="muted">Prices exclude delivery.</p></main>'
+    . '<footer id="site-footer' . $s . '"><div class="footer-columns"><p>Example Supply makes things.</p><div><h2>Catalogue</h2><p><a href="/shop/">Shop</a></p></div><div><h2>Policies</h2><p><a href="/terms/">Terms</a></p></div></div><p class="muted">© 2026 Example Supply</p></footer></div>';
 $page = static function (string $rootClass, string $title) use ($document, $suffix): string {
     $body = '';
     foreach (array('desktop' => array(CaptureEvidence::DESKTOP_DOCUMENT_CLASS, ''), 'mobile' => array(CaptureEvidence::MOBILE_DOCUMENT_CLASS, $suffix)) as $device => [$class, $s]) {
@@ -38,6 +48,10 @@ foreach ($scopes as $landmark => $groups) {
         $css .= ":where($scope) :is(#page-root,#page-root$suffix).splash :is(#$landmark,#$landmark$suffix){display:none}";
     }
 }
+$css .= ':where([' . CaptureEvidence::DEVICE_DOCUMENT . '="desktop"]) #page-root .footer-columns{display:grid;grid-template-columns:2fr 1fr 1fr}'
+    . ':where([' . CaptureEvidence::DEVICE_DOCUMENT . '="mobile"]) #page-root' . $suffix . ' .footer-columns{display:grid;grid-template-columns:1fr}'
+    . ':where([' . CaptureEvidence::DEVICE_DOCUMENT . '="desktop"]) #page-root main .muted{outline:3px dotted #c00}'
+    . '.muted{color:#666}';
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
     'index.html' => $page('root splash', 'Welcome'),
     'about/index.html' => $page('root', 'About us'),
@@ -51,6 +65,19 @@ $assert = static function (bool $ok, string $message) use (&$failures): void {
 $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
 $parts = array_column($plan['template_parts'], 'canonical_block_markup', 'slug');
 $assert(isset($parts['header'], $parts['footer']), 'The shared header and footer are template parts.');
+// Only the rules whose subject a part carries follow it, and each arm names
+// only the roots of the parts that carry it.
+foreach ($plan['assets'] as $asset) {
+    if ('css' !== ($asset['kind'] ?? null) || !str_contains((string) ($asset['target_path'] ?? ''), 'shared-chrome')) continue;
+    (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $prelude, string $body) use ($assert, $asset, $suffix): void {
+        if (!str_contains($prelude, ':has(>')) return;
+        $assert(!str_contains($body, 'dotted'), $asset['target_path'] . ': a main-content rule is re-anchored onto the parts: ' . $prelude);
+        if (!str_contains($prelude, '.footer-columns')) return;
+        $assert(!str_contains($prelude, 'site-header'), $asset['target_path'] . ': the footer grid arm names the header root: ' . $prelude);
+        // The desktop grid reaches only the desktop document's copy of the footer.
+        if (str_contains($body, '2fr')) $assert(!str_contains($prelude, 'site-footer' . $suffix), $asset['target_path'] . ': the desktop footer grid arm names the mobile footer root: ' . $prelude);
+    });
+}
 // The editor canvas renders blocks without their anchor ids; an element keeps
 // its source id as an editor anchor class. A browser does not match `#id`
 // against that class, so the editor render renames the anchor prefix in the
@@ -69,12 +96,15 @@ foreach ($plan['pages'] as $route) {
     if ($editor) $markup = (string) preg_replace('/\sid="[^"]*"/', '', $anchor((string) $markup));
     $dom = HtmlSerialization::parseDocument('<html class="' . ($route['document_metadata']['root_attributes']['class'] ?? '') . '"><body>' . $markup . '</body></html>');
     $hiding = array();
+    $grids = array();
     foreach ($plan['assets'] as $asset) {
         if ('css' !== ($asset['kind'] ?? null) || ($editor ? 'frontend' : 'editor') === ($asset['stylesheet_target'] ?? null)) continue;
         if (!array_filter($asset['scopes'] ?? array(array('kind' => 'global')), static fn (array $scope): bool => 'global' === $scope['kind'] || $path === ($scope['source_path'] ?? null))) continue;
-        (new CssStylesheetTransformer())->visitStyleRules($editor ? $anchor($asset['content']) : $asset['content'], static function (string $prelude, string $body) use (&$hiding): void {
-            if (!preg_match('/(?:^|;)\s*display\s*:\s*none/i', $body)) return;
-            foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $arm) $hiding[] = CssSelectorMatcher::parse(trim($arm));
+        (new CssStylesheetTransformer())->visitStyleRules($editor ? $anchor($asset['content']) : $asset['content'], static function (string $prelude, string $body) use (&$hiding, &$grids): void {
+            if (preg_match('/(?:^|;)\s*display\s*:\s*none/i', $body)) $list = &$hiding;
+            elseif (preg_match('/(?:^|;)\s*display\s*:\s*grid/i', $body)) $list = &$grids;
+            else return;
+            foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $arm) $list[] = CssSelectorMatcher::parse(trim($arm));
         });
     }
     $landmarks = 0;
@@ -87,5 +117,12 @@ foreach ($plan['pages'] as $route) {
         }
     }
     $assert($landmarks >= 2, "$view: $path renders its header and footer");
+    $columns = 0;
+    foreach ((new DOMXPath($dom))->query('//footer//*[contains(concat(" ", normalize-space(@class), " "), " footer-columns ")]') ?: array() as $element) {
+        ++$columns;
+        $grid = (bool) array_filter($grids, static fn (array $selector): bool => CssSelectorMatcher::matches($element, $selector)['matches']);
+        $assert($grid, "$view: $path footer columns lay out as a grid");
+    }
+    $assert($columns >= 2, "$view: $path renders the footer columns at each device");
 }
 exit($failures ? 1 : 0);

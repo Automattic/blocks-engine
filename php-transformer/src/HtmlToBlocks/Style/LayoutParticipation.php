@@ -115,9 +115,6 @@ final class LayoutParticipation
             in_array(strtolower($element->tagName), array( 'button', 'input' ), true),
             self::hasNativeButtonSaveWrappers($element),
             self::isIntrinsicRatioColumnItem($element, $styleResolver, $context),
-            // An inline control alone on a line its wrapper aligns: the
-            // synthesized core/buttons wrapper restates that alignment as
-            // justifyContent, which needs the wrapper's flex box.
             self::INLINE === $context && ! $positioned && $styleResolver->typography()->inheritedTextAlignmentNeedsLineBox($element)
         );
     }
@@ -182,14 +179,23 @@ final class LayoutParticipation
     /**
      * Synthesized core/buttons must not generate a box when it would change
      * the source element's participation (inline / flattened flex item) or
-     * steal a positioned child's containing block. An inline control that
-     * fills an aligned line alone keeps the wrapper's flex box: it is the
-     * only box left to hold the restated justifyContent. Decided by
+     * steal a positioned child's containing block. A lone inline control in
+     * an aligned line keeps the wrapper box to carry that alignment. Decided by
      * {@see WrapperDecision::buttonsSaveWrapper()} (#7471).
      */
     public function neutralizeButtonsWrapper(): bool
     {
         return WrapperDecision::buttonsSaveWrapper($this)->isCssOwned();
+    }
+
+    /**
+     * The alignment carrier can supply a line box instead of a flex row.
+     * This preserves the strut and baseline alignment of the inline-block link.
+     */
+    public function needsAlignedButtonLineBox(): bool
+    {
+        return $this->ownsAlignedLine && 'inline-block' === $this->sourceDisplay
+            && ! $this->sourceIsNativeControl && ! $this->sourceWrappersAreNative;
     }
 
     /**
@@ -243,10 +249,15 @@ final class LayoutParticipation
      * declarations are therefore important. Author `!important` sizes that
      * arrive later still win. The width and height resets live in
      * EngineSupportCss axis rules, which spare author-sized buttons.
+     *
+     * Core's link `word-break:break-word` (`overflow-wrap:anywhere` in newer
+     * releases) makes every character a wrap opportunity, so a squeezed row
+     * shrinks the link below its longest word. The source control inherits
+     * its line breaking, so the link does too.
      */
     public static function transferredItemDeclarations(): string
     {
-        return 'display:inline!important;word-break:normal!important';
+        return 'display:inline!important;word-break:normal!important;overflow-wrap:inherit!important';
     }
 
     /**
@@ -259,7 +270,7 @@ final class LayoutParticipation
      */
     public static function transferredFlexContainerDeclarations(): string
     {
-        return 'display:flex!important;align-items:inherit;justify-content:inherit;flex-direction:inherit;flex-wrap:inherit;gap:inherit;column-gap:inherit;row-gap:inherit;word-break:normal!important';
+        return 'display:flex!important;align-items:inherit;justify-content:inherit;flex-direction:inherit;flex-wrap:inherit;gap:inherit;column-gap:inherit;row-gap:inherit;word-break:normal!important;overflow-wrap:inherit!important';
     }
 
     /**
@@ -304,7 +315,7 @@ final class LayoutParticipation
      */
     public static function retainedWrapperLinkDeclarations(): string
     {
-        return 'display:block;word-break:normal';
+        return 'display:block;word-break:normal;overflow-wrap:inherit';
     }
 
     /**

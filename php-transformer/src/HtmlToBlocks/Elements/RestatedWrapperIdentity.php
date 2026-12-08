@@ -3,7 +3,9 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -85,14 +87,22 @@ final class RestatedWrapperIdentity
      * does not matter whether the child already carries the attribute; one
      * the wrapper's block would carry to its saved root moves; any other
      * read keeps the wrapper. `dir` moves. Anything else keeps the wrapper.
+     * An inline style that only sets custom properties is dropped only when
+     * `$childTakesClass`: its values reach the child on the presentation
+     * carrier the child takes with the wrapper's classes.
      *
      * @return array{0: string, 1: string}
      */
-    public function attributeUse(DOMElement $wrapper, string $name): array
+    public function attributeUse(DOMElement $wrapper, string $name, bool $childTakesClass = true): array
     {
         $name = strtolower($name);
         if ('dir' === $name) return array(self::MOVE, $name);
-        if ('style' === $name && $this->inlineStyleIsInherited($wrapper)) return array(self::DROP, $name);
+        // A viewport entrance plays on the box the runtime observes, which the
+        // geometry proof showed the child shares; the state attributes it sets
+        // go with it, so what reads them reads the child that now takes them.
+        if (CaptureEvidence::VIEWPORT_ENTRANCE === $name) return array(self::MOVE, $name);
+        if (array_key_exists($name, BlockMaterializer::viewportEntranceStateAttributes($wrapper))) return array(self::MOVE, $name);
+        if ('style' === $name && ($this->inlineStyleIsInherited($wrapper) || $this->inlineStyleMovesWithEntrance($wrapper) || ($childTakesClass && $this->inlineStyleMovesToChild($wrapper)))) return array(self::DROP, $name);
         if (! str_starts_with($name, 'data-') || str_starts_with($name, 'data-blocks-engine-') || str_starts_with($name, 'data-wp-')) {
             return array(self::KEEP, $name);
         }
@@ -151,6 +161,93 @@ final class RestatedWrapperIdentity
     }
 
     /**
+     * Whether the wrapper's inline style only sets custom properties its
+     * captured viewport entrance reads (#6107), the capture listing them as
+     * the entrance's `customProperties`. The wrapper's presentation carries
+     * its inline declarations onto the folded child with its classes, and
+     * the entrance moves there too ({@see self::attributeUse()}): every
+     * element that inherited them from the wrapper inherits them from the
+     * child instead, as long as none of them, the child included, sets one
+     * itself, and none is registered (a registered property may not inherit).
+     */
+    private function inlineStyleMovesWithEntrance(DOMElement $wrapper): bool
+    {
+        if (! $wrapper->hasAttribute(CaptureEvidence::VIEWPORT_ENTRANCE)) return false;
+        $entrance = json_decode($wrapper->getAttribute(CaptureEvidence::VIEWPORT_ENTRANCE), true);
+        if (! is_array($entrance) || ! is_array($entrance['customProperties'] ?? null)) return false;
+        $declarations = self::declarations($wrapper);
+        if (null === $declarations || array() === $declarations) return false;
+        $properties = array_map('strval', array_keys($declarations));
+        $css = $this->session->authorStyleAnalysis()->combinedCss();
+        foreach ($properties as $property) {
+            if (! str_starts_with($property, '--') || ! in_array($property, $entrance['customProperties'], true)) return false;
+            if (1 === preg_match('/@property\s+' . preg_quote($property, '/') . '(?![\w-])/', $css)) return false;
+        }
+        foreach ($wrapper->getElementsByTagName('*') as $descendant) {
+            if (! $descendant instanceof DOMElement) continue;
+            $inline = self::declarations($descendant);
+            if (null === $inline || array() !== array_intersect_key($inline, $declarations)) return false;
+            if ($this->authorRuleSets($descendant, $properties)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether the wrapper's inline style only sets custom properties that
+     * move onto the folded child unchanged. The wrapper's presentation
+     * carries its inline declarations onto the child with its classes, and
+     * custom properties inherit: every element that inherited them from the
+     * wrapper inherits them from the child instead, with the same values.
+     * Nothing inside the wrapper, the child included, may set a custom
+     * property one of their values reads (the value would resolve against
+     * that instead), nor set one of them to other text or through an author
+     * rule (the wrapper's value would compete with it on the child); text
+     * identical to the wrapper's resolves alike wherever it lands. A
+     * registered property may not inherit. A per-device inline style the
+     * capture replays on the wrapper would have no element to replay on, so
+     * a wrapper carrying one is not proven; one replayed inside is read like
+     * an inline style.
+     */
+    private function inlineStyleMovesToChild(DOMElement $wrapper): bool
+    {
+        if ($wrapper->hasAttribute(CaptureEvidence::DEVICE_INLINE)) return false;
+        $declarations = self::declarations($wrapper);
+        if (null === $declarations || array() === $declarations) return false;
+        $css = $this->session->authorStyleAnalysis()->combinedCss();
+        $read = array();
+        foreach ($declarations as $property => $value) {
+            $property = (string) $property;
+            if (! str_starts_with($property, '--')) return false;
+            if (1 === preg_match('/@property\s+' . preg_quote($property, '/') . '(?![\w-])/', $css)) return false;
+            preg_match_all('/var\(\s*(--[\w-]+)/', $value, $matches);
+            foreach ($matches[1] as $name) {
+                if (! isset($declarations[$name])) $read[$name] = true;
+            }
+        }
+        $guarded = array_merge(array_map('strval', array_keys($declarations)), array_keys($read));
+        $restates = static function (?array $inline) use ($declarations, $read): bool {
+            if (null === $inline) return false;
+            foreach ($inline as $name => $value) {
+                if (isset($read[$name]) || (isset($declarations[$name]) && $declarations[$name] !== $value)) return false;
+            }
+            return true;
+        };
+        foreach ($wrapper->getElementsByTagName('*') as $descendant) {
+            if (! $descendant instanceof DOMElement) continue;
+            if (! $restates(self::declarations($descendant))) return false;
+            if ($descendant->hasAttribute(CaptureEvidence::DEVICE_INLINE)) {
+                $variants = json_decode($descendant->getAttribute(CaptureEvidence::DEVICE_INLINE), true);
+                if (! is_array($variants)) return false;
+                foreach ($variants as $variant) {
+                    if (! is_string($variant) || ! $restates(self::styleDeclarations($variant))) return false;
+                }
+            }
+            if ($this->authorRuleSets($descendant, $guarded)) return false;
+        }
+        return true;
+    }
+
+    /**
      * An element's inline declarations by name, the last one winning; null
      * when one is `!important` or repeats a name, which a map cannot tell.
      *
@@ -158,8 +255,18 @@ final class RestatedWrapperIdentity
      */
     private static function declarations(DOMElement $element): ?array
     {
+        return self::styleDeclarations(SourceDom::attr($element, 'style'));
+    }
+
+    /**
+     * The declarations of a style attribute value, as {@see self::declarations()}.
+     *
+     * @return array<string, string>|null
+     */
+    private static function styleDeclarations(string $style): ?array
+    {
         $declarations = array();
-        foreach (CssRuleAnalyzer::declarationList(SourceDom::attr($element, 'style')) as ['name' => $name, 'value' => $value]) {
+        foreach (CssRuleAnalyzer::declarationList($style) as ['name' => $name, 'value' => $value]) {
             if (isset($declarations[$name]) || CssValueInspector::isImportant($value)) return null;
             $declarations[$name] = trim((string) preg_replace('/\s+/', ' ', $value));
         }

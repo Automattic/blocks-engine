@@ -33,6 +33,7 @@ final class StylesheetRuleAnalyzer
             'image_shape' => array(),
             'pseudo' => array(),
             'cascaded_values' => array(),
+            'state_custom_property_readers' => array(),
         );
         $imageOrder = 0;
         $cascadeOrder = 0;
@@ -247,6 +248,18 @@ final class StylesheetRuleAnalyzer
                         $pseudoDeclarations['content'] = $rawDeclarations['content'];
                     }
                     $analysis['pseudo'][] = $readingCustomProperties(array('selector' => $baseSelector, 'pseudo' => strtolower($pseudoMatch[1]), 'declarations' => $pseudoDeclarations, 'conditions' => $selectorConditions));
+                }
+            }
+            // An interaction-state rule reads custom properties too: a
+            // `:hover` / `:focus-within` / `:has(:hover)` selector that
+            // paints `rgb(var(--x-rgb) / .8)` needs the inline `--x-rgb` an
+            // ancestor declares, even though no resting reader matches. The
+            // state is evaluated live by the browser, so the carrier must
+            // keep the definition whichever branch is active at rest.
+            if (array() !== $customPropertyReferences && StyleResolver::selectorCarriesPseudoState($selector) && ! preg_match('/::?(?:before|after)\b/i', $selector)) {
+                $restingSelector = trim((string) preg_replace('/:(?:hover|focus-within|focus-visible|focus|active|visited)\b/i', '', $selector));
+                if ('' !== $restingSelector && ! StyleResolver::selectorCarriesPseudoState($restingSelector) && $this->isSupportedCssSelector($restingSelector)) {
+                    $analysis['state_custom_property_readers'][] = array('selector' => $restingSelector, 'customPropertyReferences' => $customPropertyReferences);
                 }
             }
             $positiveOpacity = CssValueInspector::declared($rawDeclarations, 'opacity');

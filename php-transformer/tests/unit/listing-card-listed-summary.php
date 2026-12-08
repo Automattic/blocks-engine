@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ListingExcerptProjection;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 // A card summary written for the listings, found neither in the post nor in
@@ -40,13 +41,14 @@ foreach (array(
     $pages = array_column($plan['pages'], null, 'source_path');
     // A term archive's listing is its own template.
     $listingMarkup = array_column(array_merge($plan['pages'], $plan['templates']), 'canonical_block_markup', 'source_path');
-    $declined = array_column(array_filter($plan['diagnostics'], static fn(array $d): bool => 'unsafe_card_template' === ($d['reason_code'] ?? null)), 'source_path');
+    $declined = array_column(array_filter($plan['diagnostics'], static fn(array $d): bool => str_starts_with($d['reason_code'] ?? '', 'unsafe_card_template:')), 'source_path');
     foreach (array_keys($listings) as $listing) {
         $markup = $listingMarkup[$listing];
         if ($bound) {
             $assert(!in_array($listing, $declined, true), $name . ': ' . $listing . ' card template accepted');
             $assert(str_contains($markup, 'wp:query ') && 1 === substr_count($markup, 'wp:post-title') && 1 === substr_count($markup, 'wp:post-excerpt'), $name . ': ' . $listing . ' loop with the summary as the excerpt slot');
             $assert(!str_contains($markup, 'wp:post-content') && !str_contains($markup, 'A long teaser') && !str_contains($markup, 'Opening paragraph'), $name . ': ' . $listing . ' template renders no post text');
+            $assert(str_contains($markup, '"blocksEngineListingExcerpt":true'), $name . ': ' . $listing . ' reads the stored listing excerpt');
         } else {
             $assert(in_array($listing, $declined, true) && !str_contains($markup, 'wp:query '), $name . ': ' . $listing . ' stays as captured');
         }
@@ -54,6 +56,8 @@ foreach (array(
     for ($n = 1; $n <= 4; ++$n) {
         $excerpt = $pages['posts/post-' . $n . '/index.html']['metadata']['excerpt'] ?? null;
         $assert($bound ? $summary($n, '') === $excerpt : null === $excerpt, $name . ': post ' . $n . ($bound ? ' keeps its own summary as its excerpt' : ' gets no invented excerpt'));
+        $override = $pages['posts/post-' . $n . '/index.html']['metadata']['post_meta'][ListingExcerptProjection::META_KEY] ?? null;
+        $assert($excerpt === $override, $name . ': post ' . $n . ' stores an excerpt override only when its summary binds');
     }
 }
 fwrite(STDOUT, "listing-card-listed-summary: passed\n");

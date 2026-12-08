@@ -76,12 +76,28 @@ final class ShellExtraction
                 }
             }
         }
-        $variantIdentities = array(); $sourceRows = array();
+        // A route outside every isolated group (its landmark styles arrive in
+        // another stylesheet) still compiles the same shell as the members
+        // whose route-compiled identity it shares. It adopts that group's
+        // identity, so re-identifying members cannot split them from it.
+        $variantIdentities = array(); $sourceRows = array(); $adoptable = array();
         foreach ($pages as $page) {
             $index = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($page['canonical_block_markup']);
             foreach (array('header', 'footer') as $area) {
                 $sourceRows[$page['source_path']][$area] = $this->discovery->nestedLandmarkCandidates($index, '', $area);
-                foreach ($sourceRows[$page['source_path']][$area] as $position => $row) $variantIdentities[$area][$position + 1][$row['identity_markup']] = true;
+                foreach ($sourceRows[$page['source_path']][$area] as $position => $row) {
+                    $variantIdentities[$area][$position + 1][$row['identity_markup']] = true;
+                    $artifact = null === ShellCandidateDiscovery::responsiveVariantClass($row) ? null : self::sourceSharedShellArtifact($artifacts, $page, $area, $position + 1);
+                    if (null !== $artifact) $adoptable['variant'][$area][$position + 1][$row['identity_markup']][(string) $artifact['source_path']] = $artifact;
+                }
+            }
+            $variants = array();
+            foreach ($page['shell_candidates'] ?? array() as $candidate) {
+                $variant = ($variants[$candidate['area']] ?? 0) + 1;
+                $variants[$candidate['area']] = $variant;
+                if (null !== ShellCandidateDiscovery::responsiveVariantClass($candidate) || !empty($candidate['device_document_bundle'])) continue;
+                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant);
+                if (null !== $artifact) $adoptable['primary'][$candidate['area']][$variant][$candidate['identity_markup'] ?? $candidate['markup']][(string) $artifact['source_path']] = $artifact;
             }
         }
         foreach ($pages as &$page) {
@@ -94,8 +110,15 @@ final class ShellExtraction
                     ++$variant;
                     $class = ShellCandidateDiscovery::responsiveVariantClass($row);
                     if (null === $class || !empty($row['capture_scope_edge']) || count($variantIdentities[$area][$variant]) < 2) continue;
-                    $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant);
+                    $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['variant'] ?? array(), $page, $area, $variant, $row['identity_markup']);
                     if (null === $artifact) continue;
+                    // Source rows count every landmark, compiled rows only those
+                    // that kept content: an empty `<footer></footer>` leaves no
+                    // block, so the same position can name another copy. Either
+                    // copy may be the empty one, so the text must match both ways.
+                    $rowRuns = RouteShellVariants::textRuns($row['markup']);
+                    $artifactRuns = RouteShellVariants::textRuns((string) $artifact['canonical_block_markup']);
+                    if (array() !== array_diff($rowRuns, $artifactRuns) || array() !== array_diff($artifactRuns, $rowRuns)) continue;
                     $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array($row));
                     if ($bindings['blocked']) continue;
                     $identity = array('identity_markup' => ChromeIdentity::markup($artifact['canonical_block_markup']));
@@ -137,7 +160,7 @@ final class ShellExtraction
                     if ($bindings['blocked']) continue;
                     $bound = array() !== $bindings['refs'];
                 }
-                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant);
+                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['primary'] ?? array(), $page, $candidate['area'], $variant, $candidate['identity_markup'] ?? $candidate['markup']);
                 if (null === $artifact) continue;
                 $markup = (string) $artifact['canonical_block_markup'];
                 // Area and position match an artifact to a candidate, not its
@@ -170,6 +193,22 @@ final class ShellExtraction
         return 1 === count($matches) ? $matches[0] : null;
     }
 
+    /**
+     * The one isolated group whose members compile this route's shell
+     * identity, for a route that belongs to no group at this position.
+     *
+     * @param array<int,array<string,mixed>> $artifacts @param array<string,array<int,array<string,array<string,array<string,mixed>>>>> $adoptable @param array<string,mixed> $page
+     * @return array<string,mixed>|null
+     */
+    private static function adoptedSourceSharedShellArtifact(array $artifacts, array $adoptable, array $page, string $area, int $variant, string $identity): ?array
+    {
+        foreach ($artifacts as $artifact) {
+            if (($artifact['area'] ?? null) === $area && ($artifact['placement']['variant'] ?? 1) === $variant && in_array($page['source_path'], $artifact['placement']['source_paths'] ?? array(), true)) return null;
+        }
+        $groups = $adoptable[$area][$variant][$identity] ?? array();
+        return 1 === count($groups) ? current($groups) : null;
+    }
+
     /** Preserve page ranges/markup while comparing proven source identities. */
     private static function withVariantSourceIdentity(array $row, array $identities): array
     {
@@ -184,21 +223,25 @@ final class ShellExtraction
      * Evidence comes from the original block-tree siblings in every contributing
      * route and document scope. Varying siblings or non-equivalent runtime
      * entities stay per-page; equivalent bindings move with their chrome.
+     * Siblings after the footer move by position; siblings before it move only
+     * as the unbroken run that ends at the footer, so the run stops at the
+     * first varying sibling or the main landmark.
      *
      * @return array{pages:array,parts:array,runtime_declarations:array}
      */
-    public function withSharedFooterTrailingChrome(array $originals, array $pages, array $parts, array $declarations, array $records = array(), array $assets = array(), ?StepTimer $timer = null): array
+    public function withSharedFooterAdjacentChrome(array $originals, array $pages, array $parts, array $declarations, array $records = array(), array $assets = array(), ?StepTimer $timer = null): array
     {
         $this->bindings->resolveManifestEntities($declarations, $records);
         // Every footer tail of every source compares its markers against the
         // same stylesheets: index their marker arms once, not per comparison.
         $markerArms = array('assets' => array());
-        $footers = array_filter($parts, static fn (array $part): bool => 'footer' === ($part['area'] ?? null) && 'shared_shell' === ($part['placement']['kind'] ?? null));
+        $footers = array_filter($parts, static fn (array $part): bool => 'footer' === ($part['area'] ?? null) && in_array($part['placement']['kind'] ?? null, array('shared_shell', 'inline_shared_shell'), true));
         $done = 0;
         $total = count($footers);
         if ($total > 0) $timer?->progress('compose.site_plan.shell_extraction.footer_parts', 0, $total);
         foreach ($footers as $partIndex => $part) {
-            $sources = array_keys($part['provenance']['sources'] ?? array());
+            // An inline shell names the routes it serves in its placement.
+            $sources = 'inline_shared_shell' === $part['placement']['kind'] ? array_values((array) ($part['placement']['source_paths'] ?? array())) : array_keys($part['provenance']['sources'] ?? array());
             $evidence = array();
             foreach ($originals as $original) {
                 if (!in_array($original['source_path'], $sources, true)) continue;
@@ -210,16 +253,20 @@ final class ShellExtraction
                     foreach ($nodes as $id => $node) {
                         if ($node['offset'] !== $row['offset'] || $node['end'] !== $row['offset'] + $row['length']) continue;
                         $siblings = null === $node['parent'] ? ShellCandidateDiscovery::topLevelNodeIds($nodes) : $nodes[$node['parent']]['children'];
-                        $position = array_search($id, $siblings, true);
-                        foreach (array_slice($siblings, $position + 1) as $tailPosition => $tailId) {
+                        $position = (int) array_search($id, $siblings, true);
+                        // Leading siblings are read nearest first. Inside the main
+                        // landmark they are the page's own content.
+                        $adjacent = array('leading' => self::withinMainLandmark($nodes, $id, $markup) ? array() : array_reverse(array_slice($siblings, 0, $position)), 'trailing' => array_slice($siblings, $position + 1));
+                        foreach ($adjacent as $side => $sideIds) foreach ($sideIds as $sidePosition => $tailId) {
                             $tail = $nodes[$tailId];
                             $range = array('offset' => $tail['offset'], 'length' => $tail['end'] - $tail['offset']);
+                            $content = substr($markup, $range['offset'], $range['length']);
+                            if ('leading' === $side && ShellCandidateDiscovery::containsMainLandmark($content)) break;
                             $bindings = $this->bindings->runtimeBindingsInRanges($declarations, $original, array($range));
                             if ($bindings['blocked']) continue;
-                            $content = substr($markup, $range['offset'], $range['length']);
                             $identity = ChromeIdentity::document($content, $markup);
                             $identity = ShellCandidateDiscovery::engineMarkerChromeIdentity($identity, $original['source_path'], $assets, $markerArms, substr_replace($markup, '<!--engine-chrome-start-->' . $content . '<!--engine-chrome-end-->', $range['offset'], $range['length']));
-                            $evidence[$scope][$tailPosition][$identity][$original['source_path']] = array('content' => $content, 'refs' => $bindings['refs']);
+                            $evidence[$scope][$side][$sidePosition][$identity][$original['source_path']] = array('content' => $content, 'refs' => $bindings['refs']);
                         }
                     }
                 }
@@ -229,57 +276,22 @@ final class ShellExtraction
             $pendingBindings = array();
             foreach ($this->discovery->nestedLandmarkCandidates(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($partMarkup), '', 'footer', false) as $row) {
                 $scope = ShellCandidateDiscovery::responsiveVariantClass($row) ?? '';
-                $trailing = '';
-                foreach ($evidence[$scope] ?? array() as $identities) {
-                    if (1 !== count($identities)) continue;
-                    $contents = reset($identities);
-                    if (count($contents) !== count($sources) || count($sources) < 2) continue;
-                    // Validate all removals before moving any occurrence. Ambiguous
-                    // copies or a retained footer cannot prove ownership.
-                    $removals = array();
-                    foreach ($pages as $index => $page) {
-                        $content = $contents[$page['source_path']]['content'] ?? null;
-                        if (null === $content) continue;
-                        $current = $page['canonical_block_markup'];
-                        $matches = array();
-                        $currentIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($current);
-                        $currentNodes = ShellCandidateDiscovery::blockNodes($currentIndex);
-                        foreach ($currentNodes as $nodeId => $node) {
-                            if ($content !== substr($current, $node['offset'], $node['end'] - $node['offset'])) continue;
-                            $classes = '';
-                            for ($parent = $node['parent']; null !== $parent; $parent = $currentNodes[$parent]['parent']) {
-                                $ancestor = $currentNodes[$parent];
-                                $openingEnd = $currentNodes[$ancestor['children'][0]]['offset'];
-                                $classes .= substr($current, $ancestor['offset'], $openingEnd - $ancestor['offset']);
-                            }
-                            if ('' !== $scope && !str_contains($classes, $scope)) continue;
-                            $matches[] = $node['offset'];
-                        }
-                        if (1 !== count($matches)) continue;
-                        $retained = false;
-                        foreach ($this->discovery->nestedLandmarkCandidates($currentIndex, '', 'footer', false) as $remaining) {
-                            if ((ShellCandidateDiscovery::responsiveVariantClass($remaining) ?? '') === $scope) $retained = true;
-                        }
-                        if (!$retained) $removals[$index] = array('offset' => $matches[0], 'content' => $content);
-                    }
-                    if (count($removals) !== count($sources)) continue;
-                    $bindingRefs = array();
-                    $originalIndexes = array();
-                    foreach ($originals as $originalIndex => $original) {
-                        if (!isset($contents[$original['source_path']])) continue;
-                        $originalIndexes[] = $originalIndex;
-                        $bindingRefs[$originalIndex] = $contents[$original['source_path']]['refs'];
-                    }
-                    $firstSource = array_key_first($contents);
-                    $first = array('source_path' => $firstSource, 'template_part_markup' => $contents[$firstSource]['content']);
-                    if (null === $this->bindings->sharedShellBindingHoist($declarations, $originals, $originalIndexes, $bindingRefs, $first, 'footer')) continue;
-                    $pendingBindings[] = array($originalIndexes, $bindingRefs, $first);
-                    foreach ($removals as $index => $removal) {
-                        $pages[$index]['canonical_block_markup'] = substr_replace($pages[$index]['canonical_block_markup'], '', $removal['offset'], strlen($removal['content']));
-                        $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($pages[$index]['canonical_block_markup']);
-                    }
-                    $trailing .= $contents[$firstSource]['content'];
+                $leading = '';
+                $positions = $evidence[$scope]['leading'] ?? array();
+                for ($sidePosition = 0; isset($positions[$sidePosition]); ++$sidePosition) {
+                    $moved = $this->movedFooterSibling($positions[$sidePosition], $sources, $scope, $pages, $originals, $declarations);
+                    if (null === $moved) break;
+                    $pendingBindings[] = $moved['binding'];
+                    $leading = $moved['content'] . $leading;
                 }
+                $trailing = '';
+                foreach ($evidence[$scope]['trailing'] ?? array() as $identities) {
+                    $moved = $this->movedFooterSibling($identities, $sources, $scope, $pages, $originals, $declarations);
+                    if (null === $moved) continue;
+                    $pendingBindings[] = $moved['binding'];
+                    $trailing .= $moved['content'];
+                }
+                if ('' !== $leading) $insertions[$row['offset']] = $leading;
                 if ('' !== $trailing) $insertions[$row['offset'] + $row['length']] = $trailing;
             }
             krsort($insertions, SORT_NUMERIC);
@@ -298,6 +310,82 @@ final class ShellExtraction
             $timer?->progress('compose.site_plan.shell_extraction.footer_parts', ++$done, $total);
         }
         return array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $declarations);
+    }
+
+    /**
+     * Whether one of the node's ancestor blocks is the main landmark. Only each
+     * ancestor's own markup before its first child is read.
+     *
+     * @param array<int,array<string,mixed>> $nodes
+     */
+    private static function withinMainLandmark(array $nodes, int $id, string $markup): bool
+    {
+        for ($parent = $nodes[$id]['parent']; null !== $parent; $parent = $nodes[$parent]['parent']) {
+            $node = $nodes[$parent];
+            $head = substr($markup, $node['offset'], ($nodes[$node['children'][0] ?? -1]['offset'] ?? $node['end']) - $node['offset']);
+            if (ShellCandidateDiscovery::containsMainLandmark($head)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Remove one footer sibling from every contributing page when all of them
+     * hold the same copy once, beside a footer that already left the page, and
+     * its runtime bindings can follow the part. Pages stay untouched otherwise.
+     *
+     * @param array<string,array<string,array{content:string,refs:array}>> $identities
+     * @param list<string> $sources
+     * @return array{content:string,binding:array}|null
+     */
+    private function movedFooterSibling(array $identities, array $sources, string $scope, array &$pages, array $originals, array $declarations): ?array
+    {
+        if (1 !== count($identities)) return null;
+        $contents = reset($identities);
+        if (count($contents) !== count($sources) || count($sources) < 2) return null;
+        // Validate all removals before moving any occurrence. Ambiguous
+        // copies or a retained footer cannot prove ownership.
+        $removals = array();
+        foreach ($pages as $index => $page) {
+            $content = $contents[$page['source_path']]['content'] ?? null;
+            if (null === $content) continue;
+            $current = $page['canonical_block_markup'];
+            $matches = array();
+            $currentIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($current);
+            $currentNodes = ShellCandidateDiscovery::blockNodes($currentIndex);
+            foreach ($currentNodes as $node) {
+                if ($content !== substr($current, $node['offset'], $node['end'] - $node['offset'])) continue;
+                $classes = '';
+                for ($parent = $node['parent']; null !== $parent; $parent = $currentNodes[$parent]['parent']) {
+                    $ancestor = $currentNodes[$parent];
+                    $openingEnd = $currentNodes[$ancestor['children'][0]]['offset'];
+                    $classes .= substr($current, $ancestor['offset'], $openingEnd - $ancestor['offset']);
+                }
+                if ('' !== $scope && !str_contains($classes, $scope)) continue;
+                $matches[] = $node['offset'];
+            }
+            if (1 !== count($matches)) continue;
+            $retained = false;
+            foreach ($this->discovery->nestedLandmarkCandidates($currentIndex, '', 'footer', false) as $remaining) {
+                if ((ShellCandidateDiscovery::responsiveVariantClass($remaining) ?? '') === $scope) $retained = true;
+            }
+            if (!$retained) $removals[$index] = array('offset' => $matches[0], 'content' => $content);
+        }
+        if (count($removals) !== count($sources)) return null;
+        $bindingRefs = array();
+        $originalIndexes = array();
+        foreach ($originals as $originalIndex => $original) {
+            if (!isset($contents[$original['source_path']])) continue;
+            $originalIndexes[] = $originalIndex;
+            $bindingRefs[$originalIndex] = $contents[$original['source_path']]['refs'];
+        }
+        $firstSource = (string) array_key_first($contents);
+        $first = array('source_path' => $firstSource, 'template_part_markup' => $contents[$firstSource]['content']);
+        if (null === $this->bindings->sharedShellBindingHoist($declarations, $originals, $originalIndexes, $bindingRefs, $first, 'footer')) return null;
+        foreach ($removals as $index => $removal) {
+            $pages[$index]['canonical_block_markup'] = substr_replace($pages[$index]['canonical_block_markup'], '', $removal['offset'], strlen($removal['content']));
+            $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($pages[$index]['canonical_block_markup']);
+        }
+        return array('content' => $contents[$firstSource]['content'], 'binding' => array($originalIndexes, $bindingRefs, $first));
     }
 
     /**
@@ -927,7 +1015,15 @@ final class ShellExtraction
             }
             [$templateWrappers, $withoutShells] = $this->templateChromeWrappers($pages, $applicable, $cluster['indexes'], $candidates, $area, $inlineShell, $withoutShells);
             [$shellBindings, $retainedForRuntimeBinding] = $this->shellBindings($runtimeDeclarations, $pages, $cluster['indexes'], $candidates, $area);
-            $bindingHoist = array() === $shellBindings || $retainedForRuntimeBinding ? null : $this->bindings->sharedShellBindingHoist($runtimeDeclarations, $pages, $cluster['indexes'], $shellBindings, $first, $area);
+            // The part keeps one member's copy whole. Chrome identity ignores
+            // viewport-entrance evidence, so prefer the member that observed
+            // the most entrances; a binding hoist addresses that exact copy,
+            // so fall back to the cluster's own copy when it cannot.
+            $representative = self::entranceRepresentative($pages, $first, $cluster['indexes'], $candidates);
+            $hoistable = array() !== $shellBindings && !$retainedForRuntimeBinding;
+            $bindingHoist = $hoistable ? $this->bindings->sharedShellBindingHoist($runtimeDeclarations, $pages, $cluster['indexes'], $shellBindings, $representative, $area) : null;
+            if ($hoistable && null === $bindingHoist && $representative !== $first) $bindingHoist = $this->bindings->sharedShellBindingHoist($runtimeDeclarations, $pages, $cluster['indexes'], $shellBindings, $representative = $first, $area);
+            $first = $representative;
             // Routes whose bound entities the canonical copy does not stand for
             // (a route stylesheet restyles the form) keep their shell
             // page-owned, as an unremovable shell does; the rest of the
@@ -990,7 +1086,7 @@ final class ShellExtraction
             $placement = $inlineShell ? 'inline_shared_shell' : ($singlePage ? 'entry_shell' : 'shared_shell');
             if ($inlineShell) { $templateSlugs = array(); $excludedTemplateSlugs = array(); }
             elseif ($singlePage) $templateSlugs = WordPressSitePlan::NATIVE_TEMPLATE_SLUGS;
-            $partMarkup = is_array($absorbed) ? ShellCandidateDiscovery::landmarkPartMarkup($absorbed['markup'], $area) : ($inlineShell ? $first['template_part_markup'] : self::detachedPartMarkup($first, array_map(static fn(int $index): mixed => $candidates[$index][0] ?? null, array_keys($withoutShells))));
+            $partMarkup = is_array($absorbed) ? ShellCandidateDiscovery::landmarkPartMarkup($absorbed['markup'], $area) : ($inlineShell ? ($first['inline_template_part_markup'] ?? $first['template_part_markup']) : self::detachedPartMarkup($first, array_map(static fn(int $index): mixed => $candidates[$index][0] ?? null, array_keys($withoutShells))));
             // An entry shell renders on every route, but its in-page sections exist only on the entry page.
             if ($singlePage && !$inlineShell) $partMarkup = $this->links->qualifyShellFragments($partMarkup, $pages[array_key_first($applicable)]['source_path']);
             $ancestorContext = is_array($absorbed) ? ($absorbed['ancestor_context'] ?? null) : self::populationAncestorContext($first['ancestor_context'] ?? null, RouteShellVariants::routeAncestorContexts($pages, array_keys($withoutShells), static fn(int $index): mixed => $candidates[$index][0]['ancestor_context'] ?? null));
@@ -1165,7 +1261,9 @@ final class ShellExtraction
             foreach ($cluster['indexes'] as $index) {
                 $candidate = $candidates[$index][0];
                 if (!empty($candidate['device_document_bundle']) || isset($candidate['legacy_content_markup'])) continue 2;
-                $variants = $this->scopedVariantLandmarks($pages[$index]['canonical_block_markup'], $area);
+                $markup = $pages[$index]['canonical_block_markup'];
+                if ('header' === $area && ShellCandidateDiscovery::leavesStyledHeaderAncestors($this->discovery->markupIndex($markup), $this->nestedShellRanges($markup, $candidate, $area), empty($candidate['additional_ranges']))) continue 2;
+                $variants = $this->scopedVariantLandmarks($markup, $area);
                 if (is_array($variants) && count($variants) > 1) continue 2;
                 $withoutShell = !empty($candidate['nested_shell'])
                     ? $this->withoutNestedShell($pages[$index]['canonical_block_markup'], $candidate)
@@ -1399,6 +1497,10 @@ final class ShellExtraction
      * across the area's candidates collapse to that stem. Each candidate
      * keeps its own markup for removal and for the emitted part.
      *
+     * Rule-match classes are left out of the key
+     * ({@see ChromeIdentity::withoutRuleMatchClasses()}); the part is taken
+     * from a candidate with the cluster's most common set of them.
+     *
      * @param array<int,array<string,mixed>> $pages @param array<int,array<string,mixed>> $applicable @param array<int,true> $unremovable
      * @return array{0:array<int,array<int,array<string,mixed>>>,1:array<int,string>,2:array<string,array<string,mixed>>,3:array<int,string>}
      */
@@ -1410,18 +1512,23 @@ final class ShellExtraction
         foreach ($candidates as $index => $rows) {
             if (1 !== count($rows)) continue;
             $identityPages[] = $index;
-            $identityInputs[] = $this->links->withoutShellSelfReferences((string) ($rows[0]['identity_markup'] ?? $rows[0]['markup']), $pages[$index], $pages);
+            $identityInputs[] = ChromeIdentity::withoutRuleMatchClasses($this->links->withoutShellSelfReferences((string) ($rows[0]['identity_markup'] ?? $rows[0]['markup']), $pages[$index], $pages));
             $sourceMarkups[] = (string) ($rows[0]['markup'] ?? '');
         }
         $clusterIdentities = array_combine($identityPages, RouteShellVariants::canonicalizeRouteNumberedShellIds($identityInputs, $stylesheetIds, $sourceMarkups));
         foreach ($applicable as $index => $page) {
             $rows = $candidates[$index] ?? array();
             if (1 !== count($rows)) { $excluded[$index] = count($rows) > 1 ? 'multiple' : 'missing'; continue; }
-            $candidate = $rows[0];
-            $candidateIdentity = hash('sha256', $area . "\0" . $clusterIdentities[$index]);
-            if (!isset($clusters[$candidateIdentity]['candidate']) || (!empty($page['entrypoint']) && !empty($candidate['wordmark_route_state'])) || self::prefersScrollStateCarrier($candidate, $clusters[$candidateIdentity]['candidate'])) $clusters[$candidateIdentity]['candidate'] = $candidate;
-            $clusters[$candidateIdentity]['indexes'][] = $index;
+            $clusters[hash('sha256', $area . "\0" . $clusterIdentities[$index])]['indexes'][] = $index;
         }
+        foreach ($clusters as &$cluster) {
+            $common = ChromeIdentity::commonRuleMatchCopies(array_map(static fn(int $index): string => (string) ($candidates[$index][0]['markup'] ?? ''), array_combine($cluster['indexes'], $cluster['indexes'])));
+            foreach ($common as $index) {
+                $candidate = $candidates[$index][0];
+                if (!isset($cluster['candidate']) || (!empty($pages[$index]['entrypoint']) && !empty($candidate['wordmark_route_state'])) || self::prefersScrollStateCarrier($candidate, $cluster['candidate'])) $cluster['candidate'] = $candidate;
+            }
+        }
+        unset($cluster);
         uasort($clusters, static fn(array $left, array $right): int => count($right['indexes']) <=> count($left['indexes']) ?: strcmp($left['candidate']['source_path'], $right['candidate']['source_path']));
         return array($candidates, $clusterIdentities, $clusters, $excluded);
     }
@@ -1542,7 +1649,7 @@ final class ShellExtraction
             if (empty($candidates[$index][0]['nested_shell']) || array() !== ($candidates[$index][0]['additional_ranges'] ?? array())) continue;
             $ranges = $this->nestedShellRanges($pages[$index]['canonical_block_markup'], $candidates[$index][0], $area);
             if (1 !== count($ranges)) continue;
-            $wrapper = self::soleChromeWrapper($pages[$index]['canonical_block_markup'], $ranges[0]);
+            $wrapper = ShellCandidateDiscovery::soleChromeWrapper($pages[$index]['canonical_block_markup'], $ranges[0]);
             if (null === $wrapper) continue;
             $slug = TemplateSlugs::forPage($pages[$index]);
             $templateWrappers[$slug] = array('opening' => $wrapper['opening'], 'closing' => $wrapper['closing']);
@@ -1666,13 +1773,28 @@ final class ShellExtraction
      * @param array<int,array<string,mixed>> $pages
      * @param array<int,array<string,mixed>> $parts
      * @param array<int,array<string,mixed>> $runtimeDeclarations
+     * @param array<int,array<string,mixed>> $assets Stylesheets that prove an entry route's out-of-flow blocks can leave the view.
      * @return array{pages:array<int,array<string,mixed>>,frames:array<string,array{opening:string,closing:string,shells:array<int,string>}>,generic_source:?string}
      */
-    public function hoistInlineShellFrames(array $pages, array $parts, array $runtimeDeclarations): array
+    public function hoistInlineShellFrames(array $pages, array $parts, array $runtimeDeclarations, array $assets = array()): array
     {
         $areas = array();
         foreach ($parts as $part) if ('inline_shared_shell' === ($part['placement']['kind'] ?? null) && in_array($part['area'] ?? null, array('header', 'footer'), true)) $areas[(string) $part['slug']] = (string) $part['area'];
         if (array() === $areas) return array('pages' => $pages, 'frames' => array(), 'generic_source' => null);
+        $lift = new NestedFooterLift($assets, array_column($parts, 'canonical_block_markup', 'slug'));
+        foreach ($pages as $index => $page) {
+            if (!empty($page['synthetic'])) continue;
+            $markup = (string) ($page['canonical_block_markup'] ?? '');
+            $frame = $this->shellFrame($markup, $areas);
+            $lifted = null === $frame ? null : $lift->lift($markup, strlen($markup) - strlen($frame['closing']), $areas, $page);
+            // The lift is kept when the page still has a frame, and no binding
+            // is anchored on the wrappers whose range it changes.
+            if (null === $lifted || null === $this->shellFrame($lifted['markup'], $areas)) continue;
+            $found = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array($lifted['wrapper']));
+            if ($found['blocked'] || array() !== $found['refs']) continue;
+            $pages[$index]['canonical_block_markup'] = $lifted['markup'];
+            $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($lifted['markup']);
+        }
         // Without a heading/main landmark, repeated wrapper structure can
         // still prove the content boundary. Require the exact frame on every
         // captured route; a route-specific chain retains in-place transport.
@@ -1780,7 +1902,14 @@ final class ShellExtraction
         // incomplete entry frame. Preserve a distinct entry cluster (for
         // example another language) when it owns different shared parts.
         $fallback = $frames['front-page'] ?? $frames['page'] ?? null;
-        if (isset($frames['page']) && array() === array_diff($fallback['shells'] ?? array(), $frames['page']['shells'])) {
+        // The entry frame is a distinct cluster (another language) only when
+        // another route renders the same parts; with its own header variant
+        // or footer it is the entry route's alone.
+        $entryCluster = false;
+        foreach ($frames as $slug => $frame) {
+            if ('front-page' !== $slug && isset($frames['front-page']) && array() === array_diff($frame['shells'], $frames['front-page']['shells']) && array() === array_diff($frames['front-page']['shells'], $frame['shells'])) $entryCluster = true;
+        }
+        if (isset($frames['page']) && (!$entryCluster || array() === array_diff($fallback['shells'] ?? array(), $frames['page']['shells']))) {
             $fallback = $frames['page'];
         }
         // The entry route's own variant of an area that a shared part already
@@ -1789,6 +1918,26 @@ final class ShellExtraction
         foreach ($parts as $part) if ('shared_shell' === ($part['placement']['kind'] ?? null) && in_array('index', $part['placement']['template_slugs'] ?? array(), true)) $fallbackBound[(string) ($part['area'] ?? '')] = true;
         foreach ($fallback['shells'] ?? array() as $slug) {
             if (isset($areas[$slug], $fallbackBound[$areas[$slug]])) { $fallback = $fallback === ($frames['page'] ?? null) ? null : ($frames['page'] ?? null); break; }
+        }
+        // An entry route whose frame cannot move keeps its chrome in its own
+        // content. When the frame holds both shells in one body-level view
+        // beside blocks of the route's own (an app view with forms, dialogs),
+        // that view alone is still the site frame of every other template.
+        $entry = null;
+        foreach ($pages as $index => $page) if (!empty($page['entrypoint']) && empty($page['synthetic']) && !isset($split[$index])) $entry = $index;
+        // The entry route renders that frame too when its own blocks beside
+        // the view render the same from inside the view's content gap.
+        if (null === $fallback && null !== $entry && null !== ($view = $this->viewFrame($pages[$entry], $areas, $runtimeDeclarations, $parts))) {
+            $fallback = array_diff_key($view, array('segments' => true));
+            $frames['front-page'] = array('opening' => '', 'closing' => '', 'shells' => array());
+            $partMarkup = array();
+            foreach ($parts as $part) $partMarkup[(string) ($part['slug'] ?? '')] = (string) ($part['canonical_block_markup'] ?? '');
+            if (OutOfFlowSiblings::movable($view['segments'], $partMarkup, $assets, $pages[$entry])) {
+                $content = $view['segments']['leading'] . $view['segments']['content'] . $view['segments']['trailing'];
+                $frames['front-page'] = $fallback;
+                $pages[$entry]['canonical_block_markup'] = $content;
+                $pages[$entry]['content_hash'] = WordPressSitePlan::contentHash($content);
+            }
         }
         if (null !== $fallback) {
             $hasCapturedPosts = (bool) array_filter($pages, static fn(array $page): bool => 'post' === ($page['post_type'] ?? null));
@@ -1799,13 +1948,47 @@ final class ShellExtraction
             }
             if (!isset($frames['page']) && 1 === count(array_filter($pages, static fn(array $page): bool => empty($page['synthetic'])))) {
                 $frames['page'] = $fallback;
-                $genericSource = (string) $pages[array_key_first($split)]['source_path'];
+                $genericSource = (string) $pages[array_key_first($split) ?? $entry]['source_path'];
             }
         }
         // A page that keeps its chrome in its own content must not also get the
         // generic frame, so it renders through a plain route template.
         if (isset($frames['page'])) foreach ($inner as $index => $page) if (!isset($split[$index])) $frames[TemplateSlugs::forPage($page)] = array('opening' => '', 'closing' => '', 'shells' => array());
         return array('pages' => $pages, 'frames' => $frames, 'generic_source' => $genericSource, 'route_aliases' => $routeAliases);
+    }
+
+    /**
+     * The frame of the one body-level block that holds a page's header and
+     * footer references, without the page's other body-level blocks.
+     *
+     * @param array<string,mixed> $page
+     * @param array<string,string> $areas Inline shell part slug to its area.
+     * @param array<int,array<string,mixed>> $runtimeDeclarations
+     * @param array<int,array<string,mixed>> $parts
+     * @return array{opening:string,closing:string,shells:array<int,string>,segments:array{leading:string,opening:string,content:string,closing:string,trailing:string}}|null
+     */
+    private function viewFrame(array $page, array $areas, array $runtimeDeclarations, array $parts): ?array
+    {
+        $markup = (string) ($page['canonical_block_markup'] ?? '');
+        $nodes = ShellCandidateDiscovery::blockNodes(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup));
+        $views = array();
+        foreach ($nodes as $id => $node) {
+            if ('template-part' !== $node['name'] || !preg_match('/"slug":"([^"]+)"/', $node['attributes'], $match) || !isset($areas[$match[1]])) continue;
+            for ($top = $id; null !== $nodes[$top]['parent']; $top = $nodes[$top]['parent']);
+            $views[$areas[$match[1]]][$top] = true;
+        }
+        if (2 !== count($views) || array_keys($views['header']) !== array_keys($views['footer']) || 1 !== count($views['header'])) return null;
+        $view = $nodes[array_key_first($views['header'])];
+        if ('template-part' === $view['name']) return null;
+        $frame = $this->shellFrame(substr($markup, $view['offset'], $view['end'] - $view['offset']), $areas);
+        if (null === $frame) return null;
+        $ranges = array(array('offset' => $view['offset'], 'length' => strlen($frame['opening'])), array('offset' => $view['end'] - strlen($frame['closing']), 'length' => strlen($frame['closing'])));
+        $found = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, $ranges);
+        if ($found['blocked'] || array() !== $found['refs']) return null;
+        $segments = array('leading' => substr($markup, 0, $view['offset']), 'opening' => $frame['opening'], 'content' => $frame['content'], 'closing' => $frame['closing'], 'trailing' => substr($markup, $view['end']));
+        $frame = self::withSharedDialogId($frame, $parts);
+        preg_match_all('/<!--\s*wp:template-part\s+\{[^}]*"slug":"([^"]+)"/', $frame['opening'] . $frame['closing'], $slugs);
+        return array('opening' => $frame['opening'], 'closing' => $frame['closing'], 'shells' => array_values(array_unique($slugs[1])), 'segments' => $segments);
     }
 
     /**
@@ -1816,8 +1999,9 @@ final class ShellExtraction
      * floating cart, the header, `main` and the footer. Everything before the
      * header becomes the template frame opening, where no runtime binding can
      * anchor, so a bound cart link there kept the whole frame (and both shell
-     * references) in page content. When every route that renders the inline
-     * header repeats the same leading run, and that run carries the bindings,
+     * references) in page content. When every route that renders an inline
+     * header (the shared one or a route's own variant of it) repeats the same
+     * leading run, and that run carries the bindings,
      * the run joins the header part, as `foldFrameTrailingChrome()` does for
      * the footer side, and its bindings re-anchor on the part. Sibling order
      * is unchanged: the run still renders immediately before the header.
@@ -1832,39 +2016,69 @@ final class ShellExtraction
     {
         $unchanged = array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $declarations);
         $headers = array_keys(array_filter($parts, static fn(array $part): bool => 'header' === ($part['area'] ?? null) && 'inline_shared_shell' === ($part['placement']['kind'] ?? null)));
-        if (1 !== count($headers)) return $unchanged;
-        $partIndex = $headers[0];
-        $partSource = (string) $parts[$partIndex]['source_path'];
-        $slug = preg_quote((string) $parts[$partIndex]['slug'], '/');
+        if (array() === $headers) return $unchanged;
         $assetKeys = array();
         foreach ($assets as $asset) if (is_string($asset['token'] ?? null) && is_string($asset['content'] ?? null)) $assetKeys[WordPressSitePlan::TOKEN_PREFIX . $asset['token'] . '}}'] = 'asset:' . hash('sha256', (string) preg_replace('/\s' . preg_quote(BoxTree::NODE_ATTRIBUTE, '/') . '="[^"]*"/', '', $asset['content']));
-        $runs = array();
-        $bindings = array();
-        foreach ($pages as $index => $page) {
-            if (!empty($page['synthetic'])) continue;
-            $markup = (string) ($page['canonical_block_markup'] ?? '');
-            $nodes = ShellCandidateDiscovery::blockNodes(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup));
-            $refs = array_keys(array_filter($nodes, static fn(array $node): bool => 'template-part' === $node['name'] && 1 === preg_match('/"slug":"' . $slug . '"/', $node['attributes'])));
-            if (array() === $refs) continue;
-            if (1 !== count($refs)) return $unchanged;
-            $parent = $nodes[$refs[0]]['parent'];
-            $siblings = null === $parent ? ShellCandidateDiscovery::topLevelNodeIds($nodes) : $nodes[$parent]['children'];
-            if ($siblings[0] === $refs[0]) return $unchanged;
-            $start = $nodes[$siblings[0]]['offset'];
-            $length = $nodes[$refs[0]]['offset'] - $start;
-            $run = substr($markup, $start, $length);
-            if (str_contains($run, 'wp:template-part') || ShellCandidateDiscovery::containsMainLandmark($run)) return $unchanged;
-            $found = $this->bindings->runtimeBindingsInRanges($declarations, $page, array(array('offset' => $start, 'length' => $length)));
-            if ($found['blocked'] || array() === $found['refs']) return $unchanged;
-            $runs[$index] = array('start' => $start, 'length' => $length, 'run' => $run, 'identity' => strtr(ChromeIdentity::markup($run), $assetKeys));
-            $bindings[$index] = $found['refs'];
+        // A route-local header variant (a home page whose header differs) is
+        // still led by the same run: every inline header reference must be.
+        $folds = array();
+        foreach ($headers as $partIndex) {
+            $slug = preg_quote((string) $parts[$partIndex]['slug'], '/');
+            $runs = array();
+            foreach ($pages as $index => $page) {
+                if (!empty($page['synthetic'])) continue;
+                $markup = (string) ($page['canonical_block_markup'] ?? '');
+                $nodes = ShellCandidateDiscovery::blockNodes(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup));
+                $refs = array_keys(array_filter($nodes, static fn(array $node): bool => 'template-part' === $node['name'] && 1 === preg_match('/"slug":"' . $slug . '"/', $node['attributes'])));
+                if (array() === $refs) continue;
+                if (1 !== count($refs)) return $unchanged;
+                $parent = $nodes[$refs[0]]['parent'];
+                $siblings = null === $parent ? ShellCandidateDiscovery::topLevelNodeIds($nodes) : $nodes[$parent]['children'];
+                if ($siblings[0] === $refs[0]) return $unchanged;
+                $start = $nodes[$siblings[0]]['offset'];
+                $length = $nodes[$refs[0]]['offset'] - $start;
+                $run = substr($markup, $start, $length);
+                if (str_contains($run, 'wp:template-part') || ShellCandidateDiscovery::containsMainLandmark($run)) return $unchanged;
+                $runs[$index] = array('start' => $start, 'length' => $length, 'run' => $run, 'identity' => strtr(ChromeIdentity::markup($run), $assetKeys));
+            }
+            if (array() !== $runs) $folds[$partIndex] = $runs;
         }
-        if (count($runs) < 2 || 1 !== count(array_unique(array_column($runs, 'identity')))) return $unchanged;
-        $canonical = array_key_first($runs);
-        $leading = $runs[$canonical]['run'];
+        $identities = array();
+        foreach ($folds as $runs) foreach ($runs as $run) $identities[] = $run['identity'];
+        if (count($identities) < 2 || 1 !== count(array_unique($identities))) return $unchanged;
+        foreach ($folds as $partIndex => $runs) {
+            // The run must carry the bindings. Read them after any earlier
+            // fold, which re-anchored and dropped entities.
+            $bindings = array();
+            foreach ($runs as $index => $run) {
+                $found = $this->bindings->runtimeBindingsInRanges($declarations, $pages[$index], array(array('offset' => $run['start'], 'length' => $run['length'])));
+                if ($found['blocked'] || array() === $found['refs']) return $unchanged;
+                $bindings[$index] = $found['refs'];
+            }
+            $canonical = array_key_first($runs);
+            $partMarkup = $runs[$canonical]['run'] . $parts[$partIndex]['canonical_block_markup'];
+            $hoist = $this->bindings->sharedShellBindingHoist($declarations, $pages, array_keys($runs), $bindings, array('source_path' => $pages[$canonical]['source_path'], 'template_part_markup' => $partMarkup), 'header');
+            if (null === $hoist) return $unchanged;
+            [$pages, $parts, $declarations] = $this->foldLeadingRun($pages, $parts, $declarations, $partIndex, $runs, $hoist);
+        }
+        return array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => RuntimeDeclarations::normalizeForComposition($declarations));
+    }
+
+    /**
+     * Move one header part's leading runs out of its routes and into the part.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<int,array<string,mixed>> $parts
+     * @param array<int,array<string,mixed>> $declarations
+     * @param array<int,array{start:int,length:int,run:string,identity:string}> $runs
+     * @param array<string,mixed> $hoist
+     * @return array{0:array<int,array<string,mixed>>,1:array<int,array<string,mixed>>,2:array<int,array<string,mixed>>}
+     */
+    private function foldLeadingRun(array $pages, array $parts, array $declarations, int $partIndex, array $runs, array $hoist): array
+    {
+        $partSource = (string) $parts[$partIndex]['source_path'];
+        $leading = $runs[array_key_first($runs)]['run'];
         $partMarkup = $leading . $parts[$partIndex]['canonical_block_markup'];
-        $hoist = $this->bindings->sharedShellBindingHoist($declarations, $pages, array_keys($runs), $bindings, array('source_path' => $pages[$canonical]['source_path'], 'template_part_markup' => $partMarkup), 'header');
-        if (null === $hoist) return $unchanged;
         // Bindings already on the part, and page bindings after each run, keep
         // their anchors across the moved blocks.
         $leadingBlocks = count((new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($leading))->ranges());
@@ -1900,7 +2114,7 @@ final class ShellExtraction
         }
         $parts[$partIndex]['canonical_block_markup'] = $partMarkup;
         $parts[$partIndex]['content_hash'] = WordPressSitePlan::contentHash($partMarkup);
-        return array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => RuntimeDeclarations::normalizeForComposition($declarations));
+        return array($pages, $parts, $declarations);
     }
 
     /**
@@ -2195,10 +2409,18 @@ final class ShellExtraction
     {
         $markup = $index->markup;
         if (empty($candidate['nested_shell'])) return false;
-        $roots = array();
-        foreach ($index->topLevel() as $range) $roots[$range['offset'] . ':' . $range['length']] = true;
+        $roots = array(); $starts = array(); $ends = array();
+        foreach ($index->topLevel() as $range) {
+            $roots[$range['offset'] . ':' . $range['length']] = true;
+            $starts[$range['offset']] = true;
+            $ends[$range['offset'] + $range['length']] = true;
+        }
         if (isset($candidate['shared_leading'])) return !isset($roots[$candidate['offset'] . ':' . $candidate['length']]);
         foreach ($this->nestedShellRanges($markup, $candidate, $area) as $range) {
+            // Device copies of a masthead (a desktop bar and a mobile bar)
+            // that are whole top-level siblings sit at document level, as
+            // one top-level bar does.
+            if (!empty($candidate['device_copies']) && isset($starts[$range['offset']], $ends[$range['offset'] + $range['length']])) continue;
             if (!isset($roots[$range['offset'] . ':' . $range['length']])) return true;
         }
         return false;
@@ -2544,29 +2766,6 @@ final class ShellExtraction
         return '' === trim($markup) ? null : $markup;
     }
 
-    /**
-     * The group block whose only content is the chrome at `$range`, and the
-     * page with that group and the chrome both removed.
-     *
-     * @param array{offset:int,length:int} $range
-     * @return array{opening:string,closing:string,page:string}|null
-     */
-    private static function soleChromeWrapper(string $markup, array $range): ?array
-    {
-        $before = substr($markup, 0, $range['offset']);
-        $after = substr($markup, $range['offset'] + $range['length']);
-        if (!preg_match('/(<!--\s*wp:group\s+\{[^>]*?\}\s*-->\s*<(div|section)\b[^>]*>)\s*$/s', $before, $open)) return null;
-        if (!preg_match('/^\s*(<\/' . $open[2] . '>\s*<!--\s*\/wp:group\s*-->)/s', $after, $close)) return null;
-        // A wrapper nested in another group's opening is still only a wrapper;
-        // its comment must open exactly one block.
-        if (1 !== preg_match_all('/<!--\s*wp:/', $open[1])) return null;
-        return array(
-            'opening' => trim($open[1]),
-            'closing' => trim($close[1]),
-            'page' => substr($before, 0, strlen($before) - strlen($open[0])) . substr($after, strlen($close[0])),
-        );
-    }
-
     /** @param array<string,mixed> $page @param array<int,array<string,mixed>> $runtimeDeclarations */
     private function variantLandmarksContainRuntimeBinding(array $page, string $area, array $runtimeDeclarations): bool
     {
@@ -2647,6 +2846,25 @@ final class ShellExtraction
             $ranges = $this->nestedShellRanges($markup, $candidate, $area);
             if (array() === $ranges) return null;
             $matches = $ranges;
+            $rows = array_merge(array($candidate), $candidate['additional_ranges'] ?? array());
+        } else {
+            $rows = $matches;
+        }
+        // A part that leaves the page takes the spacers above its chrome; one
+        // referenced in place leaves them where they are. Each spacer keeps
+        // its distance to its own chrome, which may have moved since discovery.
+        if ('' === $replacement) {
+            foreach ($rows as $row) {
+                if (!is_array($row) || array() === ($row['leading_spacers'] ?? array())) continue;
+                $range = $this->nestedShellRange($markup, (string) ($row['markup'] ?? ''), isset($row['offset']) && is_int($row['offset']) ? $row['offset'] : null);
+                // Chrome that cannot be located stays, and so do its spacers.
+                if (null === $range) continue;
+                foreach ($row['leading_spacers'] as $spacer) {
+                    $offset = $range['offset'] - ($row['offset'] - $spacer['offset']);
+                    if ($offset < 0 || $spacer['markup'] !== substr($markup, $offset, $spacer['length'])) return null;
+                    $matches[] = array('offset' => $offset, 'length' => $spacer['length']);
+                }
+            }
         }
         usort($matches, static fn(array $left, array $right): int => $right['offset'] <=> $left['offset']);
         foreach ($matches as $row) $markup = substr($markup, 0, $row['offset']) . $replacement . substr($markup, $row['offset'] + $row['length']);
@@ -2710,6 +2928,34 @@ final class ShellExtraction
     {
         $range = $this->discovery->topLevelShellRange(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup), $area, $candidateMarkup, $offset);
         return is_array($range) ? substr($markup, 0, $range['offset']) . $replacement . substr($markup, $range['offset'] + $range['length']) : null;
+    }
+
+    /**
+     * The member whose copy a shared part keeps. Members' captures can differ
+     * in which viewport entrances they observed (an element already visible
+     * when the observer attached records only its settled state), and the
+     * rest of each copy's state settled the same race, so the part keeps one
+     * whole member copy rather than combining evidence across members: the
+     * member that observed the most entrances among those the cluster's own
+     * preferences (the entry route's wordmark, scroll state) treat alike.
+     * Ties keep the cluster's copy, then the earliest member.
+     *
+     * @param array<int,array<string,mixed>> $pages @param array<string,mixed> $first @param list<int> $indexes @param array<int,array<int,array<string,mixed>>> $candidates
+     * @return array<string,mixed>
+     */
+    private static function entranceRepresentative(array $pages, array $first, array $indexes, array $candidates): array
+    {
+        foreach ($indexes as $index) if (!empty($first['wordmark_route_state']) && !empty($pages[$index]['entrypoint']) && ($pages[$index]['source_path'] ?? null) === ($first['source_path'] ?? null)) return $first;
+        $entrances = static fn(array $row): int => substr_count((string) ($row['template_part_markup'] ?? ''), CaptureEvidence::VIEWPORT_ENTRANCE);
+        $best = $first;
+        $most = $entrances($first);
+        foreach ($indexes as $index) {
+            $candidate = $candidates[$index][0] ?? null;
+            if (!is_array($candidate) || $entrances($candidate) <= $most || self::prefersScrollStateCarrier($first, $candidate) || self::prefersScrollStateCarrier($candidate, $first)) continue;
+            $best = $candidate;
+            $most = $entrances($candidate);
+        }
+        return $best;
     }
 
     /** @param array<string,mixed> $candidate @param array<string,mixed> $current */

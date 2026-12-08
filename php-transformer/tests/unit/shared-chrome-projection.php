@@ -296,6 +296,47 @@ foreach (array(
     );
 }
 
+// A detached header's menu box carries rules each route declares differently
+// (`#menu`), so its hooks stay on the route. A rule reaching the inner nav
+// through the ancestor the header was hoisted out of names that route-kept
+// `.menu` and the still-shared `.navbar`. It supplies the nav's gap, so a
+// re-anchored copy must follow the part to every route rendering it.
+$markup = '<!-- wp:group {"anchor":"top","tagName":"header"} --><header id="top" class="wp-block-group"><!-- wp:group {"anchor":"menu","className":"menu"} --><div id="menu" class="wp-block-group menu">'
+    . '<!-- wp:group {"tagName":"nav","className":"navbar"} --><nav class="wp-block-group navbar"><!-- wp:paragraph --><p>Home</p><!-- /wp:paragraph --></nav><!-- /wp:group --></div><!-- /wp:group --></header><!-- /wp:group -->';
+$parts = array(array(
+    'slug' => 'header',
+    'area' => 'header',
+    'placement' => array('kind' => 'shared_shell', 'source_paths' => array('about.html', 'privacy.html')),
+    'canonical_block_markup' => $markup,
+    'ancestor_context' => array('ids' => array('frame'), 'classes' => array()),
+));
+$routeSheet = static fn(string $route, string $height): array => array(
+    'kind' => 'css',
+    'content' => '#frame .menu .navbar{--gap:20px}.navbar{display:flex;column-gap:var(--gap)}#menu{min-height:' . $height . '}',
+    'source_path' => $route . '.css',
+    'path' => $route . '.css',
+    'target_path' => 'assets/' . $route . '.css',
+    'scopes' => array(array('kind' => 'page', 'source_path' => $route . '.html')),
+);
+$pages = array(
+    $page('about.html', 'be-r-aaaaaaaa', '<!-- wp:paragraph --><p>About</p><!-- /wp:paragraph -->'),
+    $page('privacy.html', 'be-r-bbbbbbbb', '<!-- wp:paragraph --><p>Privacy</p><!-- /wp:paragraph -->'),
+);
+$cases['ancestor rule naming route-kept and shared chrome hooks follows the detached part'] = array(
+    'input' => array($routeSheet('about', '10px'), $routeSheet('privacy', '20px')),
+    'options' => array($parts, $pages),
+    'actual' => $project,
+    'expected' => static function (array $projected, Closure $assert): void {
+        $shared = implode('', array_map(static fn(array $asset): string => (string) $asset['content'], array_filter($projected, static fn(array $asset): bool => str_ends_with((string) ($asset['source_path'] ?? ''), '.shared-chrome'))));
+        foreach (array('about' => 'be-r-aaaaaaaa', 'privacy' => 'be-r-bbbbbbbb') as $route => $class) {
+            $assert(str_contains($shared, ':where(:root:is(.' . $class . ')) :is(#frame,:where(:has(> #top),:has(> .blocks-engine-editor-anchor-top))) .menu .navbar{--gap:20px}'), 'The ' . $route . ' rule reaches the detached nav through a re-anchored copy gated to its route: ' . $shared);
+        }
+        foreach (array_filter($projected, static fn(array $asset): bool => !str_ends_with((string) ($asset['source_path'] ?? ''), '.shared-chrome')) as $route) {
+            $assert(str_contains((string) $route['content'], '#frame .menu .navbar{--gap:20px}'), 'The route keeps its rule for content still carrying the hooks inline: ' . $route['content']);
+        }
+    },
+);
+
 // Exercise the canonical capture through the library, and the two smaller
 // captures through the real CLI. The CLI sets its own memory limit, so keep
 // those invocations in subprocesses rather than requiring the CLI script here.

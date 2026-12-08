@@ -98,6 +98,7 @@ final class CapturedDialogProjector
             foreach (array_slice($page['components'] ?? array(), 0, self::MAX_GALLERY_STATES_PER_PAGE) as $component) {
                 if ('carousel' === ($component['kind'] ?? null) && 'slideshow' === ($component['function'] ?? null)) {
                     if (!in_array($component['status'] ?? null, array('captured', 'partial'), true) || !is_array($component['slideshow'] ?? null)) continue;
+                    if ($this->showsEveryFrame($component['slideshow'])) continue;
                     foreach ($this->documentScopes($document) as $scope) {
                         $selector = (string) ($component['selector'] ?? '');
                         $roots = str_starts_with($selector, '#') ? $this->identityMatches($scope, array('selector' => $selector)) : $this->selectorMatches($scope, array('selector' => $selector));
@@ -109,7 +110,7 @@ final class CapturedDialogProjector
                         $missing = array();
                         $initial = 0;
                         foreach ($show['frames'] ?? array() as $index => $frame) {
-                            if (!empty($frame['clone']) || !empty($frame['loopClone']) || preg_match('/(?:data-clone(?:d)?=|slick-cloned|swiper-slide-duplicate|aria-roledescription=["\']clone)/', (string) ($frame['html'] ?? ''))) continue;
+                            if ($this->isCloneFrame($frame)) continue;
                             $item = $document->createElement('div');
                             $paths = array();
                             foreach ($frame['media'] ?? array() as $media) {
@@ -119,14 +120,15 @@ final class CapturedDialogProjector
                             }
                             if (count($paths) < count($frame['media'] ?? array()) || !$paths) $missing[] = $show['slots'][$index] ?? $frame['id'] ?? (string) $index;
                             if (!$paths) continue;
-                            // Preserve editable captions and other frame content, but not the
-                            // capture's translated/hidden geometry or source media URLs.
+                            // Preserve editable captions and other frame content with the
+                            // source's presentation (classes, author custom properties), but
+                            // not the capture's translated/hidden geometry or source media URLs.
                             $snapshot = HtmlSerialization::parseDocument('<html><body>' . SourceDom::safeFallbackHtmlString(substr((string) ($frame['html'] ?? ''), 0, 524288)) . '</body></html>');
+                            $slot = is_string($show['slots'][$index] ?? null) ? $this->selectorMatches($scope, array('selector' => $show['slots'][$index])) : array();
+                            if (1 === count($slot)) $this->takeSettledClasses($snapshot, $slot[0]);
                             $used = 0;
                             foreach (iterator_to_array($snapshot->getElementsByTagName('*')) as $node) {
-                                foreach (iterator_to_array($node->attributes) as $attribute) {
-                                    if (!in_array($attribute->name, array('alt', 'title', 'href'), true)) $node->removeAttribute($attribute->name);
-                                }
+                                $this->keepFramePresentation($node);
                                 if (in_array(strtolower($node->tagName), array('script', 'style', 'iframe', 'source', 'video', 'audio'), true)) {
                                     $node->parentNode?->removeChild($node);
                                 } elseif ('img' === strtolower($node->tagName)) {
@@ -216,6 +218,85 @@ final class CapturedDialogProjector
         }
         $proofs = CapturedComponentStates::omitScripts($files, $retired);
         return array('files' => $files, 'diagnostics' => $diagnostics, 'projected_count' => $count, 'native_runtime_replacements' => $proofs);
+    }
+
+    /**
+     * A captured frame keeps what styles it as authored: its classes, its
+     * accessible names and the inline declarations that are not the slider
+     * runtime's paging geometry or a source media URL. Author CSS keyed on the
+     * frame's classes and custom properties (`--rating`) then still applies.
+     */
+    private function keepFramePresentation(DOMElement $node): void
+    {
+        foreach (iterator_to_array($node->attributes) as $attribute) {
+            $name = strtolower($attribute->name);
+            if ('style' === $name) {
+                $kept = array();
+                foreach (SourceDeclarations::verbatim($attribute->value) as $property => $value) {
+                    if (self::isFramePagingDeclaration(strtolower($property), $value)) continue;
+                    $kept[] = $property . ':' . $value;
+                }
+                if ($kept) $node->setAttribute('style', SourceDeclarations::attributeText(implode(';', $kept)));
+                else $node->removeAttribute('style');
+                continue;
+            }
+            if (!in_array($name, array('alt', 'title', 'href', 'class', 'role', 'aria-label', 'width', 'height'), true)) $node->removeAttribute($attribute->name);
+        }
+    }
+
+    /**
+     * A frame can be recorded before the page's own scripts settle, such as a
+     * caption still carrying a load-time class that hides it until a reveal
+     * script swaps it for another. When the frame's slot in the resting page
+     * has the same element structure, the content inside the frame takes the
+     * classes the settled page gave it. The frame root keeps its own classes:
+     * they carry the slider's per-frame state.
+     */
+    private function takeSettledClasses(DOMDocument $snapshot, DOMElement $slot): void
+    {
+        $frame = iterator_to_array($snapshot->getElementsByTagName('body')->item(0)?->getElementsByTagName('*') ?? array());
+        $settled = array_merge(array($slot), iterator_to_array($slot->getElementsByTagName('*')));
+        if (count($frame) !== count($settled)) return;
+        foreach ($frame as $index => $node) if (strtolower($node->tagName) !== strtolower($settled[$index]->tagName)) return;
+        foreach (array_slice($frame, 1, null, true) as $index => $node) {
+            if ($settled[$index]->hasAttribute('class')) $node->setAttribute('class', $settled[$index]->getAttribute('class'));
+            else $node->removeAttribute('class');
+        }
+    }
+
+    /**
+     * Paging state the slider runtime wrote on a captured frame: its offset,
+     * its visibility, its sized position in the track, and any source media URL.
+     */
+    private static function isFramePagingDeclaration(string $property, string $value): bool
+    {
+        if (str_starts_with($property, '--')) return 1 === preg_match('/\burl\s*\(/i', $value);
+        return 1 === preg_match('/\burl\s*\(/i', $value)
+            || 1 === preg_match('/^(?:transform|translate|rotate|scale|position|inset|top|right|bottom|left|z-index|display|visibility|opacity|transition(?:-[a-z]+)?|(?:min-|max-)?(?:width|height)|margin(?:-[a-z]+)*|flex(?:-basis)?)$/', $property);
+    }
+
+    /** @param array<string, mixed> $frame */
+    private function isCloneFrame(array $frame): bool
+    {
+        return !empty($frame['clone']) || !empty($frame['loopClone'])
+            || 1 === preg_match('/(?:data-clone(?:d)?=|slick-cloned|swiper-slide-duplicate|aria-roledescription=["\']clone)/', (string) ($frame['html'] ?? ''));
+    }
+
+    /**
+     * A collection whose every captured view shows all of its frames at once
+     * never pages: it is a static grid, so the source markup stays as content.
+     *
+     * @param array<string, mixed> $show
+     */
+    private function showsEveryFrame(array $show): bool
+    {
+        $frames = count(array_filter(is_array($show['frames'] ?? null) ? $show['frames'] : array(), fn (mixed $frame): bool => is_array($frame) && !$this->isCloneFrame($frame)));
+        $views = is_array($show['views'] ?? null) ? $show['views'] : array();
+        if ($frames < 2 || array() === $views) return false;
+        foreach ($views as $view) {
+            if (!is_array($view) || !is_int($view['framesPerView'] ?? null) || $view['framesPerView'] < $frames) return false;
+        }
+        return true;
     }
 
     private function projectCapturedStates(array $files): array

@@ -14,7 +14,9 @@ use Closure;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DisclosureControlPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 
 final class PatternContext
@@ -31,6 +33,7 @@ final class PatternContext
      * @param LogoPatternContext|null $logoContext
      * @param ImageLowering|null $images
      * @param Closure(DOMElement): string|null $richTextContent
+     * @param TabTriggerPresentation|null $tabTriggers
      */
     public function __construct(
         private readonly ElementPresentationResolver $presentation,
@@ -48,8 +51,20 @@ final class PatternContext
         private readonly ?DisclosureControlPresentation $disclosure = null,
         private readonly ?StyleResolver $styles = null,
         private readonly ?HtmlTransformerSession $session = null,
-        private readonly ?Closure $richTextContent = null
+        private readonly ?Closure $richTextContent = null,
+        private readonly ?TabTriggerPresentation $tabTriggers = null
     ) {
+    }
+
+    /**
+     * Class carrying the source tab triggers' look onto core/tab-list, which
+     * saves bare buttons. `$activeIndex` is the trigger selected at rest.
+     *
+     * @param list<DOMElement> $triggers
+     */
+    public function tabTriggerClass(array $triggers, int $activeIndex): string
+    {
+        return $this->tabTriggers?->className($triggers, $activeIndex) ?? '';
     }
 
     /**
@@ -175,6 +190,12 @@ final class PatternContext
             fn (string $value): string => $this->styles->customProperties->resolve($value, $element)
         );
         return array_merge($mapped['attrs'] ?? array(), array('style' => $mapped['style'] ?? array()));
+    }
+
+    /** How the source element takes part in its parent's formatting context. */
+    public function layoutParticipation(DOMElement $element): ?LayoutParticipation
+    {
+        return null === $this->styles ? null : LayoutParticipation::resolve($element, $this->styles);
     }
 
     /** @return array<string, string> Resolved source CSS for social row layout and sizing. */
