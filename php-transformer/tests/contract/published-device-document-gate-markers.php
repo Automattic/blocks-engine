@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\DeviceGateRender;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 $assert = static function (bool $condition, string $message): void {
@@ -32,7 +33,8 @@ foreach ($plan['writes'] as $write) {
     if (str_ends_with((string) $write['target_path'], '.css')) $css .= (string) ($write['payload']['data'] ?? '');
 }
 
-$assert(1 === substr_count($markup, 'data-be-d="desktop"') && 1 === substr_count($markup, 'data-be-d="mobile"'), 'Both device documents keep their gate. Got: ' . $markup);
+$rendered = DeviceGateRender::markup($markup);
+$assert(1 === substr_count($rendered, 'data-be-d="desktop"') && 1 === substr_count($rendered, 'data-be-d="mobile"'), 'Both device documents keep their gate. Got: ' . $markup);
 $assert(2 === preg_match_all('/<p class="sep blocks-engine-synthetic-paragraph"> \/ <\/p>/', $markup), 'Separators carry no gate-only attribute marker. Got: ' . $markup);
 $assert(! str_contains($markup, 'blocks-engine-attribute-'), 'No subject carries a gate-only attribute marker. Got: ' . $markup);
 $assert(1 === preg_match('/:where\(\[data-be-d="desktop"\]\) \.nav [^{]*\.sep[^{]*\{color:rgba\(var\(--c\)\)/', $css), 'The projected rule keeps the live gate and the authored classes. Got: ' . $css);
