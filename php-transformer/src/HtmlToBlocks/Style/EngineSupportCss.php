@@ -391,7 +391,12 @@ final class EngineSupportCss
             // font, so text the source sized smaller than its surroundings is
             // measured against that instead of its own line height. A stacked
             // brand lockup grew by the difference on every line.
-            $parts[] = ':where(p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . '>a){display:contents}';
+            // A text-only link's anchor carrier holds the source link itself,
+            // with the author's presentation, and the carrier already has a
+            // box (above). Its link keeps its own inline box: text decoration
+            // paints only from a box, so a boxless link dropped the author's
+            // underline.
+            $parts[] = ':where(p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . ':not(.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . ')>a){display:contents}';
             if ( str_contains($serializedBlocks, 'blocks-engine-addressable-inline-block') ) {
                 $parts[] = ':where(p.blocks-engine-addressable-inline-block){display:inline-block!important}';
             }
