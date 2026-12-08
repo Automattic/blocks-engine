@@ -403,7 +403,10 @@ final class DesignUsageCollector
             $contextFamily = is_string($parent['family']) ? $parent['family'] : '';
             $this->buttonContextFamilies[$contextFamily] = ($this->buttonContextFamilies[$contextFamily] ?? 0) + 1;
         }
-        if ($this->buttonElements->offsetExists($element) && isset($declarations['border-radius'], $declarations['font-size'])) {
+        // A button look is a styled control: an authored corner. Its size
+        // joins the look only when the button states one; an inherited size
+        // belongs to the surrounding text, not to the button.
+        if ($this->buttonElements->offsetExists($element) && isset($declarations['border-radius'])) {
             $lookDeclarations = array_map(self::clean(...), $declarations);
             $padding = $this->paddingObservations($lookDeclarations, (float) $context['size']);
             if (array() === array_filter($padding, static fn(string $value): bool => '' === $value || str_starts_with($value, '!'))) $lookDeclarations['padding'] = ($padding['padding-top'] === $padding['padding-bottom'] && $padding['padding-right'] === $padding['padding-left'])
@@ -413,6 +416,7 @@ final class DesignUsageCollector
             $look = array();
             foreach (array('font-family' => 'font_family', 'font-size' => 'font_size', 'font-weight' => 'font_weight', 'text-transform' => 'text_transform', 'letter-spacing' => 'letter_spacing', 'border-radius' => 'radius', 'padding' => 'padding', 'background-color' => 'background', 'color' => 'color') as $property => $field) {
                 $value = 'background' === $field ? $background : ($lookDeclarations[$property] ?? null);
+                if ('font_size' === $field && !isset($declarations['font-size'])) continue;
                 $family = 'background' === $field ? 'background' : $property;
                 $color = in_array($field, array('background', 'color'), true);
                 $conditional = in_array($family, $context['conditional'], true) || ($color && self::schemeDependent((string) $value)) || $this->resolver->conditionalStyle()->hasConditionalStyleFamily($element, $family)
