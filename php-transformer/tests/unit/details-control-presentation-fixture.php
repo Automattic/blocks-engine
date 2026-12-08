@@ -28,7 +28,25 @@ $native = '<style>.t{font-family:serif;cursor:pointer}</style><details><summary 
 $nativeResult = (new HtmlTransformer())->transform($native)->toArray();
 $nativeCss = implode('', array_map(static fn(array $asset): string => 'css' === ($asset['kind'] ?? '') ? (string) ($asset['content'] ?? '') : '', $nativeResult['assets'] ?? array()));
 
+// A flex summary whose source hooks move onto the content carrier: the
+// carrier holds the toggle box, so the box the source only states inside a
+// media condition (padding, border) has to reach the carrier too.
+$conditionalBox = <<<'HTML'
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px/24px Arial,sans-serif}
+.bar{display:flex;align-items:center;justify-content:space-between;padding:0 15px;min-height:66px}
+.toggle>summary{display:flex;align-items:center;gap:6px;min-height:44px;font-weight:700;cursor:pointer;list-style:none}
+@media (max-width:760px){.toggle>summary{padding:3px 10px;border:1px solid #ccc;border-radius:7px;min-height:42px}}
+</style>
+<header class="bar"><a href="/">Home</a><details class="toggle"><summary data-node="1"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor"/></svg> Menu</summary><p>Panel</p></details></header>
+HTML;
+$conditionalBoxResult = (new HtmlTransformer())->transform($conditionalBox)->toArray();
+$conditionalBoxCss = implode('', array_map(static fn(array $asset): string => 'css' === ($asset['kind'] ?? '') ? (string) ($asset['content'] ?? '') : '', $conditionalBoxResult['assets'] ?? array()));
+
 echo json_encode(array(
+    'conditionalBoxSource' => $conditionalBox,
+    'conditionalBoxCandidate' => '<style>' . $conditionalBoxCss . '</style>' . $conditionalBoxResult['serialized_blocks'],
+    'conditionalBoxValidity' => $conditionalBoxResult['source_reports']['wp_block_validity'] ?? null,
     'nativeSource' => $native,
     'nativeCandidate' => '<style>' . $nativeCss . '</style>' . $nativeResult['serialized_blocks'],
     'source' => $html,
