@@ -33,6 +33,35 @@ try {
     assert.deepEqual(await pose('#rounded'), { visibility: 'visible', enter: 'done', loss: null }, 'length rounding is not a changed binding');
     assert.deepEqual(await pose('#moved'), { visibility: 'visible', enter: 'done', loss: 'authored paused CSS animation binding changed' }, 'a changed binding settles on the after pose');
     await page.close();
+
+    // A device document's stylesheet a head script inserts (as the device
+    // selection script does) blocks neither scripts nor DOMContentLoaded: the
+    // entrance's binding is judged once it loads, not while it is in flight.
+    const late = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    await late.route('http://entrance.test/**', async route => {
+        const url = new URL(route.request().url());
+        if (url.pathname === '/device.css') {
+            await held;
+            return route.fulfill({ contentType: 'text/css', body: '#late:not([data-interact-enter=done]){animation:glide .3s linear backwards paused}' });
+        }
+        return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head><style>
+@keyframes glide{from{transform:translate(var(--motion-left))}to{transform:translate(0)}}
+.entrance{--motion-left:177.14px;height:80px}
+.entrance:not([data-interact-enter]){visibility:hidden}
+</style><script>const link=document.createElement('link');link.rel='stylesheet';link.href='/device.css';document.head.append(link);</script></head><body>
+<div id="late" class="entrance" data-blocks-engine-capture-viewport-entrance='${evidence}'>Late</div>
+<script>${runtime}</script></body></html>` });
+    });
+    const loaded = late.goto('http://entrance.test/', { waitUntil: 'load' });
+    await late.waitForFunction(() => document.readyState === 'interactive' || document.readyState === 'complete');
+    await late.waitForTimeout(200);
+    release();
+    await loaded;
+    await late.waitForTimeout(900);
+    assert.deepEqual(await late.locator('#late').evaluate(node => ({ visibility: getComputedStyle(node).visibility, enter: node.getAttribute('data-interact-enter'), loss: node.getAttribute('data-blocks-engine-capture-viewport-entrance-loss') })), { visibility: 'visible', enter: 'done', loss: null }, 'a binding still loading is judged after it loads');
+    await late.close();
 } finally { await browser.close(); }
 console.log('Viewport entrance binding loss browser contract passed.');
 
