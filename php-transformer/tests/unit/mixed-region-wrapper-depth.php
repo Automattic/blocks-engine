@@ -35,4 +35,19 @@ foreach (array('section', 'div') as $tag) {
         }
     }
 }
+// A semantic-only region chain stays native groups even when the content it
+// holds is deeper than the nesting budget: depth is diagnostic, and folding
+// the regions into a layout shell would only hide their landmarks.
+$html = '<p>Text</p>';
+for ($i = 0; $i < 16; ++$i) {
+    $html = '<div class="level"><p>Text</p>' . $html . '</div>';
+}
+$html = '<main class="page"><article class="regions"><section class="region"><section class="band" style="min-height:33vh">' . $html . '</section></section></article></main>';
+$cursor = (new HtmlTransformer())->transform($html)->toArray()['blocks'][0];
+foreach (array('main' => 'page', 'article' => 'regions', 'section' => 'region') as $tag => $class) {
+    if ('core/group' !== ($cursor['blockName'] ?? '') || $tag !== ($cursor['attrs']['tagName'] ?? '') || $class !== ($cursor['attrs']['className'] ?? '')) {
+        throw new RuntimeException('A semantic region chain over deep content must stay native core/group blocks, got ' . ($cursor['blockName'] ?? 'nothing') . '.');
+    }
+    $cursor = $cursor['innerBlocks'][0];
+}
 echo "Mixed region wrapper depth passed\n";

@@ -493,13 +493,18 @@ final class WrapperDecision
      * Returns a `fold` when the chain folds and a `preserve` naming the
      * exemption otherwise.
      *
+     * A chain of only semantic region Groups (`main`, `article`, `section`,
+     * `aside`) stays native: each is an editable core/group with its tag, and
+     * nesting depth is diagnostic, not a reason to hide landmarks in a shell.
+     *
      * @param Closure(): bool $exceedsDepthBudget
      */
-    public static function ancestorChainCompression(bool $nativeNavigationChain, int $chainLength, Closure $exceedsDepthBudget): WrapperDisposition
+    public static function ancestorChainCompression(bool $nativeNavigationChain, bool $semanticRegionChain, int $chainLength, Closure $exceedsDepthBudget): WrapperDisposition
     {
         return self::firstMatch(array(
             array(self::STAGE_IDENTITY, 'native_navigation_chain', fn (): bool => $nativeNavigationChain),
             array(self::STAGE_RESTATEMENT, 'single_wrapper_ancestry', fn (): bool => 2 > $chainLength),
+            array(self::STAGE_IDENTITY, 'semantic_region_chain', fn (): bool => $semanticRegionChain),
         ), WrapperDisposition::preserve(...))
             ?? self::firstMatch(array(
                 array(self::STAGE_RESTATEMENT, 'saved_depth_exceeds_nesting_budget', $exceedsDepthBudget),
@@ -1148,6 +1153,7 @@ final class WrapperDecision
             'ancestor_chain_compression' => array(
                 'native_navigation_chain' => self::STAGE_IDENTITY,
                 'single_wrapper_ancestry' => self::STAGE_RESTATEMENT,
+                'semantic_region_chain' => self::STAGE_IDENTITY,
                 'saved_depth_exceeds_nesting_budget' => self::STAGE_RESTATEMENT,
             ),
             'projected_chain_fold' => array(

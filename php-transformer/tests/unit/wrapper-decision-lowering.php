@@ -56,13 +56,15 @@ foreach ( $tables as $table => $guards ) {
 $never = static fn (): bool => throw new LogicException('guard evaluated after an earlier match');
 
 // Ancestor-chain compression: exemptions short-circuit the budget guard.
-$d = WrapperDecision::ancestorChainCompression(true, 5, $never);
+$d = WrapperDecision::ancestorChainCompression(true, false, 5, $never);
 $assert($d->isPreserve() && 'native_navigation_chain' === $d->reason, 'ancestor-native-navigation', $d->reason);
-$d = WrapperDecision::ancestorChainCompression(false, 1, $never);
+$d = WrapperDecision::ancestorChainCompression(false, false, 1, $never);
 $assert($d->isPreserve() && 'single_wrapper_ancestry' === $d->reason, 'ancestor-single', $d->reason);
-$d = WrapperDecision::ancestorChainCompression(false, 3, static fn (): bool => true);
+$d = WrapperDecision::ancestorChainCompression(false, false, 3, static fn (): bool => true);
 $assert($d->isFold() && 'saved_depth_exceeds_nesting_budget' === $d->reason && WrapperDecision::STAGE_RESTATEMENT === $d->stage, 'ancestor-fold', $d->reason);
-$assert(! WrapperDecision::ancestorChainCompression(false, 3, static fn (): bool => false)->isFold(), 'ancestor-within-budget');
+$assert(! WrapperDecision::ancestorChainCompression(false, false, 3, static fn (): bool => false)->isFold(), 'ancestor-within-budget');
+$d = WrapperDecision::ancestorChainCompression(false, true, 3, $never);
+$assert($d->isPreserve() && 'semantic_region_chain' === $d->reason, 'ancestor-semantic-region', $d->reason);
 
 // Projected chain fold mirrors `!native && (count >= 2 || (count && shell))`.
 foreach ( array(
