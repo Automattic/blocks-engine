@@ -82,12 +82,22 @@ final class EntityEquivalence
      * sibling elements on different pages. A form's source contract losses
      * report what its page's whole stylesheet set could not express; they
      * describe that capture, not the form.
+     * A capture's device-document gate names which captured documents a rule
+     * was written for, not what it selects: the entity is already bound to
+     * an element in one document. A route whose page-only overrides keep its
+     * stylesheet inline writes a shared rule once per document
+     * (`:where([…="desktop"]) .a`), where the other routes' shared sheet gates
+     * both documents at once; the selected element and declaration agree.
      * Normalize grid area shorthand to the equivalent row/column longhands.
      */
     private static function withoutSourcePaths(array $value): array
     {
         unset($value['source_path'], $value['provenance'], $value['source_order'], $value['diagnostics'], $value['source_contract_losses']);
-        foreach (array('selector', 'source_selector') as $key) if (is_string($value[$key] ?? null) && self::isStructuralSelector($value[$key])) unset($value[$key]);
+        foreach (array('selector', 'source_selector') as $key) {
+            if (!is_string($value[$key] ?? null)) continue;
+            if (self::isStructuralSelector($value[$key])) unset($value[$key]);
+            else $value[$key] = EngineMarker::withoutDeviceDocumentGate($value[$key]);
+        }
         if (is_string($value['area'] ?? null) && 4 === count($lines = array_map('trim', explode('/', $value['area'])))) {
             unset($value['area']);
             $value['row'] = $lines[0] . ' / ' . $lines[2];
