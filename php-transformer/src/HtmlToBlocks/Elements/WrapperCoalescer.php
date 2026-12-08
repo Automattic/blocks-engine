@@ -671,6 +671,9 @@ final class WrapperCoalescer
         $this->restatedFoldDecisions[] = array('reason' => $disposition->reason, 'stage' => $disposition->stage, 'detail' => $disposition->detail);
         $sourceChild = $decision['source_child'];
         if (! $disposition->isFold() || ! $sourceChild instanceof DOMElement) return null;
+        // Nothing to restate: the wrapper drops and the child stays as built,
+        // so a binding that replaces it still finds its own markup.
+        if ($decision['restates_nothing']) return $childBlock;
 
         $projections = $this->session->authorSelectorProjectionState();
         // A projected attribute becomes an engine-owned class on the child;

@@ -831,11 +831,14 @@ final class WrapperDecision
      * attribute through the wrapper gains the arm naming that class. A
      * child block converted from a deeper element is accepted when the
      * elements between it and the wrapper form a sole-child chain that
-     * already folded into it; the proof runs against that element.
+     * already folded into it; the proof runs against that element. A
+     * wrapper with no class, no id and only dropped attributes restates
+     * nothing (`restates_nothing`), so it folds into a child that cannot take
+     * a class or that a binding replaces, which comes back unchanged.
      *
      * @param Closure(DOMElement, DOMElement, string, array<string, string>, array<string, string>, array{elements: list<DOMElement>, classes: list<string>, anchor: string}): array{failure: ?string, detail: string, arms: array<string, list<string>>} $prove
      * @param Closure(DOMElement): bool $isDocumentEdge
-     * @return array{disposition: WrapperDisposition, source_child: ?DOMElement, moved_id: string, moved_attributes: array<string, string>, projected_attributes: array<string, string>, folded_chain: list<DOMElement>, attrs: array<string, mixed>, arms: array<string, list<string>>}
+     * @return array{disposition: WrapperDisposition, source_child: ?DOMElement, moved_id: string, moved_attributes: array<string, string>, projected_attributes: array<string, string>, folded_chain: list<DOMElement>, attrs: array<string, mixed>, arms: array<string, list<string>>, restates_nothing: bool}
      */
     public function restatedWrapperFold(DOMElement $wrapper, array $childBlock, BoxTreeWrapperEvidence $evidence, RestatedWrapperIdentity $identity, Closure $prove, Closure $isDocumentEdge): array
     {
@@ -861,17 +864,38 @@ final class WrapperDecision
             $detail = $proven()['detail'];
             return true;
         };
+        // A wrapper with no class, no id and only attributes the fold drops
+        // restates nothing on its child. A child that cannot take a class, or
+        // that a provider replaces wholesale, then loses nothing by the fold:
+        // the child block comes back unchanged.
+        $restatesNothing = false;
+        $carriesNothing = null;
+        $carriesNothingOnChild = static function () use ($wrapper, $wrapperId, $identity, &$carriesNothing): bool {
+            if (null !== $carriesNothing) return $carriesNothing;
+            if ('' !== $wrapperId || array() !== SourceDom::classNames($wrapper)) return $carriesNothing = false;
+            foreach (\Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::authoredAttributes($wrapper) as $attribute) {
+                $name = strtolower($attribute->nodeName);
+                if (in_array($name, array('class', 'id'), true)) continue;
+                if (RestatedWrapperIdentity::DROP !== $identity->attributeUse($wrapper, $name)[0]) return $carriesNothing = false;
+            }
+            return $carriesNothing = true;
+        };
         $guards = array(
             array(self::STAGE_GEOMETRY, 'no_box_tree_evidence', fn (): bool => ! $evidence->hasEvidence()),
             array(self::STAGE_RESTATEMENT, 'wrapper_is_not_div', fn (): bool => 'div' !== strtolower($wrapper->tagName)),
             // Any child block whose saved root takes a class can carry the wrapper's.
-            array(self::STAGE_RESTATEMENT, 'child_block_cannot_take_class', static function () use ($identity, $blockName, &$detail): bool {
+            array(self::STAGE_RESTATEMENT, 'child_block_cannot_take_class', static function () use ($identity, $blockName, $carriesNothingOnChild, &$restatesNothing, &$detail): bool {
                 if ($identity->childBlockTakesIdentity($blockName, false)) return false;
+                if ($carriesNothingOnChild()) return ! ($restatesNothing = true);
                 $detail = $blockName;
                 return true;
             }),
             array(self::STAGE_IDENTITY, 'saved_group_boundary', fn (): bool => SourceDom::hasClass($wrapper, 'wp-block-group')),
-            array(self::STAGE_IDENTITY, 'child_is_binding_anchor', fn (): bool => $this->signals->isBindingAnchor($childBlock)),
+            array(self::STAGE_IDENTITY, 'child_is_binding_anchor', function () use ($childBlock, $carriesNothingOnChild, &$restatesNothing): bool {
+                if (! $this->signals->isBindingAnchor($childBlock)) return false;
+                if ($carriesNothingOnChild()) return ! ($restatesNothing = true);
+                return true;
+            }),
             array(self::STAGE_IDENTITY, 'runtime_dom_target', fn (): bool => $this->runtimeIslands->isRuntimeDomTarget($wrapper)),
             array(self::STAGE_IDENTITY, 'has_motion_structure_token', fn (): bool => $this->sourceElementClassifier->hasMotionStructureToken($wrapper)),
             array(self::STAGE_IDENTITY, 'has_interactive_attributes', fn (): bool => array() !== $this->signals->interactiveAttributes($wrapper)),
@@ -992,7 +1016,7 @@ final class WrapperDecision
             $guards[] = array(self::STAGE_RESTATEMENT, $failure, fn (): bool => $proofFails($failure));
         }
         $kept = static function (WrapperDisposition $disposition) use (&$sourceChild, &$attrs): array {
-            return array('disposition' => $disposition, 'source_child' => $sourceChild, 'moved_id' => '', 'moved_attributes' => array(), 'projected_attributes' => array(), 'folded_chain' => array(), 'attrs' => $attrs, 'arms' => array());
+            return array('disposition' => $disposition, 'source_child' => $sourceChild, 'moved_id' => '', 'moved_attributes' => array(), 'projected_attributes' => array(), 'folded_chain' => array(), 'attrs' => $attrs, 'arms' => array(), 'restates_nothing' => false);
         };
         foreach ($guards as [$stage, $reason, $matches]) {
             $detail = '';
@@ -1009,6 +1033,11 @@ final class WrapperDecision
         if (null !== $proven()['failure']) {
             return $kept(WrapperDisposition::preserve('restatement_not_proven', self::STAGE_RESTATEMENT)->withDetail((string) $proven()['failure']));
         }
+        // Restating nothing leaves no carrier for wrapper geometry or for the
+        // selector arms that would name the child.
+        if ($restatesNothing && (isset($attrs['style']) || array() !== $proven()['arms'])) {
+            return $kept(WrapperDisposition::preserve('child_block_cannot_take_class', self::STAGE_RESTATEMENT)->withDetail(isset($attrs['style']) ? 'style' : 'selector_arms'));
+        }
 
         return array(
             'disposition' => WrapperDisposition::fold(self::RESTATED_WRAPPER_FOLD, self::STAGE_RESTATEMENT),
@@ -1019,6 +1048,7 @@ final class WrapperDecision
             'folded_chain' => $chain['elements'],
             'attrs' => $attrs,
             'arms' => $proven()['arms'],
+            'restates_nothing' => $restatesNothing,
         );
     }
 
