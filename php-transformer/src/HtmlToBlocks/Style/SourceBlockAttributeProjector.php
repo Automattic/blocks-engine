@@ -562,7 +562,7 @@ final class SourceBlockAttributeProjector
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::CSS_OWNED_INLINE_FLOW_CLASS);
         }
         if ( 'core/group' === $name && 'grid' === (string) ($attrs['layout']['type'] ?? '') ) {
-            $gapCarrier = $this->styleResolver->inlineStyle()->inlineGeometryClassName($sourceElement, array(), array( 'gap' ));
+            $gapCarrier = $this->styleResolver->inlineStyle()->inlineGeometryClassName($sourceElement, array(), array( 'gap', 'row-gap', 'column-gap' ));
             if ( '' !== $gapCarrier ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $gapCarrier);
             }
