@@ -75,16 +75,41 @@ $cases += array(
         },
     ),
 
-    'ambiguous near-match headers' => array(
+    // Two routes with different headers always tie 1:1. The entry route's
+    // header becomes the site header; the other route keeps its own.
+    'near-match headers on two routes' => array(
         array('entrypoint' => 'index.html', 'files' => array(
             'index.html' => '<header class="site-header"><nav><a href="index.html">Home</a></nav></header><main>Home</main>',
             'about.html' => '<header class="site-header"><nav><a href="index.html">Home</a></nav><a href="#contact">Contact us</a></header><main>About</main>',
         )),
-        static function (TransformerResult $result, Closure $assert) use ($pages): void {
+        static function (TransformerResult $result, Closure $assert) use ($rawPages): void {
             $nearMatch = $result->toArray()['source_reports']['wordpress_site_plan'];
-            $nearPages = $pages($nearMatch);
-            $nearDiagnostic = current(array_filter($nearMatch['diagnostics'], static fn(array $diagnostic): bool => 'wordpress_site_plan_shell_retained_ambiguous' === ($diagnostic['code'] ?? null) && 'header' === ($diagnostic['area'] ?? null)));
-            $assert(str_contains($nearPages['index.html']['canonical_block_markup'] ?? '', 'Home') && str_contains($nearPages['about.html']['canonical_block_markup'] ?? '', 'Contact us') && 1 === substr_count($nearPages['index.html']['canonical_block_markup'] ?? '', '"tagName":"header"') && 1 === substr_count($nearPages['about.html']['canonical_block_markup'] ?? '', '"tagName":"header"') && !array_filter($nearMatch['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)) && 'retained' === ($nearDiagnostic['provenance']['decision'] ?? null) && 'non_equivalent' === ($nearDiagnostic['provenance']['reason'] ?? null) && array('about.html', 'index.html') === array_keys($nearDiagnostic['provenance']['sources'] ?? array()), 'Ambiguous multipage headers remain exactly once per page with generic retained-extraction provenance.');
+            $nearPages = $rawPages($nearMatch);
+            $headers = array_column(array_filter($nearMatch['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)), null, 'slug');
+            $assert(array('index.html') === array_keys($headers['header']['provenance']['sources'] ?? array()) && !str_contains($headers['header']['canonical_block_markup'], 'Contact us'), 'The entry route establishes the shared header.', array_keys($headers));
+            $assert(!str_contains($nearPages['index.html']['canonical_block_markup'], '"tagName":"header"') && 1 === substr_count($nearPages['about.html']['canonical_block_markup'], '"tagName":"header"') && str_contains($nearPages['about.html']['canonical_block_markup'], 'Contact us'), 'The other route keeps its own header exactly once.');
+            $assert(!str_contains(ThemeTemplates::rendered($nearMatch)['page-about'] ?? '', '"slug":"header"'), 'The other route does not also render the shared header.');
+        },
+    ),
+
+    // #8059: a landing page masthead and a compact article masthead.
+    'distinct shells on two routes' => array(
+        array('files' => array(
+            'website/index.html' => '<!DOCTYPE html><html><head><title>Brand</title><link rel="stylesheet" href="/styles.css"></head><body><header class="masthead"><a href="/" class="brand">BRAND</a><nav><a href="/#one">One</a><a href="/#two">Two</a></nav></header><main><h1>Home</h1><p>Welcome home.</p><a href="/story/">Read the story</a></main><footer class="footer"><a href="/" class="brand">BRAND</a><nav><a href="/#one">One</a></nav><small>© 2026 Brand</small></footer></body></html>',
+            'website/story/index.html' => '<!DOCTYPE html><html><head><title>Story · Brand</title><link rel="stylesheet" href="/styles.css"></head><body><header class="masthead"><a href="/" class="brand">BRAND</a><a href="/#explore">Explore</a></header><main><h1>Story</h1><p>A story.</p></main><footer class="footer"><a href="/">Brand</a><a href="mailto:a@example.com">Write to us</a></footer></body></html>',
+            'website/styles.css' => '.masthead{display:flex;justify-content:space-between;border-bottom:1px solid #ccc}.footer{display:flex;background:#111;color:#fff}',
+        )),
+        static function (TransformerResult $result, Closure $assert): void {
+            $plan = $result->toArray()['source_reports']['wordpress_site_plan'];
+            $templates = ThemeTemplates::rendered($plan);
+            foreach (array('header', 'footer') as $area) {
+                $parts = array_column(array_filter($plan['template_parts'], static fn(array $part): bool => $area === $part['area']), null, 'slug');
+                $sources = array_map(static fn(array $part): array => array_keys($part['provenance']['sources'] ?? array()), $parts);
+                $variant = (string) array_key_last($parts);
+                $assert(2 === count($parts) && array('website/index.html') === ($sources[$area] ?? null) && array('website/story/index.html') === $sources[$variant], "The entry {$area} is the site {$area} and the story route has its own variant.", $sources);
+                $assert(str_contains($templates['page'], '"slug":"' . $area . '"') && str_contains($templates['page-story'] ?? '', '"slug":"' . $variant . '"') && !str_contains($templates['page-story'] ?? '', '"slug":"' . $area . '"'), "Generic templates bind the site {$area}; the story template binds its variant.");
+            }
+            foreach ($plan['pages'] as $page) $assert(!preg_match('/"tagName":"(?:header|footer)"/', $page['canonical_block_markup']), "{$page['source_path']} keeps no header or footer landmark in content.");
         },
     ),
 );

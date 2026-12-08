@@ -228,7 +228,8 @@ $cases['grouped control selector alternatives'] = array(
 
 // The phone frame is nested in the desktop document, not a sibling document.
 $fixture = (string) file_get_contents(__DIR__ . '/fixtures/nested-device-only-shared-chrome.html');
-$head = '';
+// The capture's selection script chooses the device at runtime.
+$head = '<script ' . CaptureEvidence::DEVICE_SELECTION . '=""></script>';
 foreach (array('mobile', 'desktop') as $device) {
     $head .= '<link rel="stylesheet" href="/' . $device . '.css" media="not all" '
         . CaptureEvidence::DEVICE_STYLE . '="' . $device . '" ' . CaptureEvidence::SOURCE_MEDIA . '="all">';
@@ -285,7 +286,7 @@ $cases['linked and inline device selection'] = array(
 
 // Per-device stylesheets share a document gate; only the link's capture device
 // style keeps the mobile rule off desktop. Their chrome slices must stay apart.
-$head = '';
+$head = '<script data-blocks-engine-capture-device-selection=""></script>';
 $files = array();
 foreach (array('desktop' => 980, 'mobile' => 320) as $device => $width) {
     $head .= '<link rel="stylesheet" href="' . $device . '.css" media="not all" data-blocks-engine-capture-source-media="all" data-blocks-engine-capture-device-style="' . $device . '">';
@@ -478,7 +479,7 @@ $cases['dead rich-text markers after extraction'] = array(
 
         // The marked header label keeps its hidden-text rule, and `.sr-only` still
         // reaches any other element carrying the class.
-        $assert(str_contains($chromeCss, 'span[data-blocks-engine-richtext-marker="' . $headerMarkers[0] . '"]'), 'The live header marker keeps its projected rule.');
+        $assert(str_contains($chromeCss, '[data-blocks-engine-richtext-marker="' . $headerMarkers[0] . '"]'), 'The live header marker keeps its projected rule.');
         $assert(1 === preg_match('/(?:^|}|,)header \.sr-only\{position:absolute/', $chromeCss), 'A rule whose only marker was dead keeps its plain class selector.');
         $assert(str_contains($chromeCss, '.cta{border:1px solid}'), 'Authored chrome rules are unchanged.');
     },
@@ -593,10 +594,10 @@ $reanchor = new ReflectionMethod(SharedChromeStylesheets::class, 'reanchoredDeta
 $context = array('class' => array(), 'id' => array('page-root' => true));
 
 $selectors = array(
-    'editor alias for detached ancestor' => array(':where(.blocks-engine-editor-anchor-page-root):not(#be-i-0) :where(.menu) .item', ':is(:where(.blocks-engine-editor-anchor-page-root):not(#be-i-0),:where(:has(> #site-chrome))) :where(.menu) .item'),
+    'editor alias for detached ancestor' => array(':where(.blocks-engine-editor-anchor-page-root):not(#be-i-0) :where(.menu) .item', ':is(:where(.blocks-engine-editor-anchor-page-root):not(#be-i-0),:where(:has(> #site-chrome),:has(> .blocks-engine-editor-anchor-site-chrome))) :where(.menu) .item'),
     'unrelated ancestor' => array('.page-only .item', '.page-only .item'),
     'chrome root selector' => array('#site-chrome .item', '#site-chrome .item'),
-    'source ID for detached ancestor' => array('#page-root .item', ':is(#page-root,:where(:has(> #site-chrome))) .item'),
+    'source ID for detached ancestor' => array('#page-root .item', ':is(#page-root,:where(:has(> #site-chrome),:has(> .blocks-engine-editor-anchor-site-chrome))) .item'),
     'utility ancestor' => array('.wp-site-blocks .item', '.wp-site-blocks .item'),
 );
 foreach ($selectors as $name => [$selector, $expected]) {

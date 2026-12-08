@@ -301,7 +301,8 @@ final class NavigationPattern implements PatternRecognizerInterface
         // `mobile` matches the core default: WP renders the responsive overlay
         // container and enqueues the `navigation/view` Interactivity module so the
         // hamburger menu functions on the rendered site (#native-interactivity).
-        $commonTextAttrs = $this->responsive->commonNavigationLinkTextAttributes($links);
+        $linkStyles = $navigationContext->session()->generatedSupportStylesheetState();
+        $commonTextAttrs = $this->responsive->commonNavigationLinkTextAttributes($links, $linkStyles);
         if ( $listSource instanceof DOMElement ) {
             unset($commonTextAttrs['style']['typography']);
             if ( ! $splitLandmarkOwnership ) {
@@ -349,7 +350,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         // Presentation recovery and container resets must target the created
         // block's importer identity when the source carries only core classes.
         $scopedClasses = $this->responsive->scopedNavigationClasses($authorClasses, $navigation);
-        $navigationContext->recordInheritedPresentation($navigationSource, $scopedClasses, ! $this->discovery->hasDirectListItemCorrespondence($listSource));
+        $navigationContext->recordInheritedPresentation($navigationSource, $scopedClasses, ! $this->discovery->hasDirectListItemCorrespondence($listSource), isset($navigationAttrs['customTextColor']));
         // WordPress copies the emitted block's classes onto its inner list.
         $navigationContext->recordNavigationContainerReset(
             $navigationSource,
@@ -709,6 +710,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             // list's flow axis.
             $navigationAttrs['layout'] = array( 'type' => 'flex', 'orientation' => 'vertical' );
         }
+        $navigationAttrs = $this->responsive->withNoWrapNavigationRow($navigationAttrs, $cluster, $listSource, $navigationContext);
         if ( $listSource instanceof DOMElement ) {
             $clusterSpacing = $this->responsive->resolvedNavigationSpacing($navigationContext->resolvedStyle($cluster));
             $blockGap = trim((string) ($clusterSpacing['blockGap'] ?? ''));
@@ -771,7 +773,8 @@ final class NavigationPattern implements PatternRecognizerInterface
                 }
             }
         }
-        $commonTextAttrs = $this->responsive->commonNavigationLinkTextAttributes($links);
+        $linkStyles = $navigationContext->session()->generatedSupportStylesheetState();
+        $commonTextAttrs = $this->responsive->commonNavigationLinkTextAttributes($links, $linkStyles);
         if ( $this->discovery->isListNavigationSource($cluster) ) {
             unset($commonTextAttrs['style']['typography']);
         }
@@ -1005,6 +1008,8 @@ final class NavigationPattern implements PatternRecognizerInterface
                 $attrs['style']['spacing']['blockGap'] = $gap;
                 $attrs = $navigationContext->withBreakpointNavigationGap($attrs, $row);
             }
+            // The items are the row's own children, so the row decides whether they wrap.
+            $attrs = $this->responsive->withNoWrapNavigationRow($attrs, $row, null, $navigationContext);
             if ( $fold instanceof CapturedMenuDialogFold ) {
                 $overlay = $this->responsive->foldedOverlayAttributes($row, $fold, $attrs, $itemLinks, $converter, $createBlock, $navigationContext, $fallbacks);
                 if ( null === $overlay ) {
@@ -1014,7 +1019,8 @@ final class NavigationPattern implements PatternRecognizerInterface
             }
             // Shared link text settings are read from the menu's own items; the
             // overlay-only extras are not items and must not dilute them.
-            $attrs = array_replace_recursive($attrs, $this->responsive->commonNavigationLinkTextAttributes($links));
+            $linkStyles = $navigationContext->session()->generatedSupportStylesheetState();
+            $attrs = array_replace_recursive($attrs, $this->responsive->commonNavigationLinkTextAttributes($links, $linkStyles));
             $attrs = $this->responsive->withNavigationLinkColorClasses($attrs, $links);
             $linkSets[] = $links;
             $attrs = $this->responsive->withSourceSubmenuIndicator($attrs, $row, $navigationContext);
@@ -1022,7 +1028,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             if ( $trailingControl ) {
                 // The landmark's classes stay on the row group, so the link
                 // presentation the items inherit is scoped to this block.
-                $navigationContext->recordInheritedPresentation($row, $this->responsive->scopedNavigationClasses(array(), $navigation));
+                $navigationContext->recordInheritedPresentation($row, $this->responsive->scopedNavigationClasses(array(), $navigation), true, isset($attrs['customTextColor']));
             }
             $children[] = $navigation;
         }

@@ -55,6 +55,16 @@ final class EngineSupportCss
 
     private const CSS_OWNED_GRID_CLASS = AuthorLayoutOwnership::CSS_OWNED_GRID_CLASS;
 
+    /**
+     * Non-inherited properties that paint an image box, relayed from a
+     * box-less synthetic figure ({@see self::boxlessImageFigurePaintRelay()}).
+     * `mask` and `animation` are shorthands: `inherit` reaches every longhand.
+     */
+    private const BOXLESS_FIGURE_RELAYED_PAINT = array(
+        'opacity', 'filter', 'backdrop-filter', 'mix-blend-mode', 'isolation',
+        'clip-path', 'mask', 'box-shadow', 'animation', 'transform-origin',
+    );
+
 
     /**
      * Synthesized boxes whose zero-margin reset ({@see self::coreDefaultResetCss()})
@@ -131,7 +141,19 @@ final class EngineSupportCss
                 // SourceBlockAttributeProjector::sourceAnchorResolvesToBlockDisplay()).
                 // Leave hidden links to the UA stylesheet, including when script
                 // toggles the attribute after compilation.
-                . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS . ')>a:not([hidden]){display:block}';
+                . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS . ')>a:not([hidden]){display:block}'
+                // When that link paints and sizes no box of its own, the
+                // carrier takes the item's block box so the editor can focus
+                // it; the link then fills it, and takes no margin a second time.
+                // A hidden link leaves the carrier boxless, so it adds no item.
+                . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS . '.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . '){display:contents}'
+                . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS . '.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . ':has(>a:not([hidden]))){display:block}'
+                . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS . '.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . ')>a{margin:0}'
+                // Likewise any other inline element a flex/grid parent
+                // blockified: as a block its own font sets the line box, and
+                // the carrier's strut no longer adds height around it
+                // (InlineContentElementConverter::isBlockifiedInlineItem()).
+                . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS . ')>:not([hidden]){display:block}';
         }
         if (str_contains($serializedBlocks, SourceBlockAttributeProjector::RETAINED_ITEM_CARRIER_CLASS)) {
             // The carrier and the item it keeps share the source classes, so
@@ -162,13 +184,8 @@ final class EngineSupportCss
                 // Gutenberg selects the block root, not its img. A transparent
                 // root has no hit-test box and cannot expose the image toolbar.
                 . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS . '.wp-block-image{display:block}';
-            // With no figure box there is nothing for the image to fit, so the
-            // `max-width:100%` that core and the base support rule put on
-            // a core/image <img> is not the source's: its percentage zeroes the
-            // replaced element's min-content contribution and lets the flex
-            // item shrink below its own width. Do not reset an authored
-            // max-width: a projected type selector cannot outrank this rule.
-            $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS . ':not(.' . SourceBlockAttributeProjector::AUTHOR_MAX_WIDTH_IMAGE_CLASS . ')).wp-block-image>img{max-width:none}';
+            // The image's `max-width:none` competes with core's unlayered
+            // image cap, so it is a core default reset (see coreDefaultResetCss()).
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS) ) {
             // The source image fills both axes of its parent. Its core/image
@@ -319,6 +336,13 @@ final class EngineSupportCss
                 // At the author image bridge's weight, a source alignment still wins.
                 . 'figure.wp-block-image:where(.' . $strutFigure . ') img{vertical-align:baseline}';
         }
+        $boxlessFigures = array_values(array_filter(
+            array( SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS, SourceBlockAttributeProjector::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS ),
+            static fn (string $figure): bool => str_contains($serializedBlocks, $figure)
+        ));
+        if ( array() !== $boxlessFigures ) {
+            $parts[] = self::boxlessImageFigurePaintRelay($boxlessFigures, str_contains($serializedBlocks, 'authored-carousel'), str_contains($serializedBlocks, 'wp-block-gallery'));
+        }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS) ) {
             // The figure stands in for the paragraph that wrapped this image.
             // Keep the image on the figure's line, as it sat on the paragraph's,
@@ -352,13 +376,27 @@ final class EngineSupportCss
         }
         if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS) ) {
             $parts[] = self::inlineLayoutCarrierBoxCss(AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS);
+            if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . ' ' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS) ) {
+                // A text-only link's carrier keeps an inline box, which a flex
+                // or grid parent blockifies into the same item, and which,
+                // unlike display:contents, can take focus: the editor's links
+                // are click-through, so a boxless carrier left a click on the
+                // text to select the group around it (ElementConversionPrelude).
+                // A carrier the block's own controls styled keeps its box.
+                $parts[] = ':where(p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . '.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . ':not([style*=margin],[style*=padding],[style*=border])){display:inline}';
+            }
             // An anchor inside the carrier exists only because a content-wrapping
             // link was pushed down onto it. It has no presentation of its own,
             // but as a block box it establishes a line box from the inherited
             // font, so text the source sized smaller than its surroundings is
             // measured against that instead of its own line height. A stacked
             // brand lockup grew by the difference on every line.
-            $parts[] = ':where(p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . '>a){display:contents}';
+            // A text-only link's anchor carrier holds the source link itself,
+            // with the author's presentation, and the carrier already has a
+            // box (above). Its link keeps its own inline box: text decoration
+            // paints only from a box, so a boxless link dropped the author's
+            // underline.
+            $parts[] = ':where(p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . ':not(.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . ')>a){display:contents}';
             if ( str_contains($serializedBlocks, 'blocks-engine-addressable-inline-block') ) {
                 $parts[] = ':where(p.blocks-engine-addressable-inline-block){display:inline-block!important}';
             }
@@ -520,6 +558,39 @@ final class EngineSupportCss
     }
 
     /**
+     * The inline and strut synthetic image figures render as
+     * `display:contents`, yet the author's class rule, inline-style carriers
+     * and state rules all land on them. Inherited properties still reach the
+     * image, but a box-less figure paints nothing, so its non-inherited paint
+     * (filter, blending, clipping, masks, shadows, isolation, opacity, and an
+     * animation with its transform origin) would never reach the page.
+     * The image is the box that renders in the source's place: relay these
+     * from the figure at zero weight, so a rule the author wrote for the
+     * image itself still wins. Inheriting the figure's computed value
+     * follows every rule that reaches the figure (conditional, `:hover`,
+     * transitions) without replaying each one on the leaf.
+     *
+     * Where the figure keeps a box it paints these itself, and the image
+     * must not apply them a second time: Gutenberg's selectable figure, an
+     * authored-carousel slide, whose figure the carousel restores to a block
+     * box, and an image in a core gallery, whose figure core lays out as a
+     * flex box. (An authored display stays off these figures:
+     * {@see AuthorStylesheetProjector}.)
+     *
+     * @param list<string> $figures
+     */
+    private static function boxlessImageFigurePaintRelay(array $figures, bool $carousel, bool $gallery): string
+    {
+        $exclusions = ':not(.editor-styles-wrapper *)'
+            . ( $carousel ? ':not(.blocks-engine-authored-carousel__track>*)' : '' )
+            . ( $gallery ? ':not(.wp-block-gallery *)' : '' );
+        $selectors = array_map(static fn (string $figure): string => '.' . $figure . $exclusions, $figures);
+        $declarations = array_map(static fn (string $property): string => $property . ':inherit', self::BOXLESS_FIGURE_RELAYED_PAINT);
+
+        return ':where(' . implode(',', $selectors) . ')>img{' . implode(';', $declarations) . '}';
+    }
+
+    /**
      * The inline layout carrier paragraph is boxless, so its inline content
      * lays out in the source's own box, and its box resets outrank theme and
      * layout spacing. A carrier the editor's spacing or border controls have
@@ -579,6 +650,17 @@ final class EngineSupportCss
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS) ) {
             $parts[] = '.' . SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS . '{margin:0}';
+        }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS) ) {
+            // A transparent flex figure leaves the image nothing to fit, so the
+            // `max-width:100%` that core and the base support rule put on a
+            // core/image <img> is not the source's: its percentage zeroes the
+            // replaced element's min-content contribution and lets the flex
+            // item shrink below its own width. Do not reset an authored
+            // max-width: a projected type selector cannot outrank this rule.
+            // Core's cap is unlayered, so with author layers this reset needs
+            // the unlayered bridge too; a layered copy alone always loses.
+            $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_FLEX_IMAGE_FIGURE_CLASS . ':not(.' . SourceBlockAttributeProjector::AUTHOR_MAX_WIDTH_IMAGE_CLASS . ')).wp-block-image>img{max-width:none}';
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::SYNTHETIC_FILL_VIDEO_FIGURE_CLASS) ) {
             $parts[] = ':root :where(figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_VIDEO_FIGURE_CLASS . '){margin:0}';

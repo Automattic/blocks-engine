@@ -1001,7 +1001,10 @@ final class ButtonsPattern
         // reference viewport, media-conditional rules included. The static
         // view alone can miss a fill authored behind a width query and would
         // then force a transparent background over the author's paint.
-        $isOutline     = $this->hasOutlineSignal($element, $buttons->controlSurfaceStyle($element), $native);
+        // A control painting the user-agent chrome has the `buttonface` fill
+        // and native frame on screen, whatever its class names suggest.
+        $isOutline     = ! $buttons->paintsUserAgentChrome($element)
+            && $this->hasOutlineSignal($element, $buttons->controlSurfaceStyle($element), $native);
         if ( $isOutline ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), 'is-style-outline');
         }

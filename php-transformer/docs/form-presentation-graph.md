@@ -58,6 +58,28 @@ array{
 
 A radio or checkbox control role (and its `control` variants) may also report the paint-visibility facts of the input's own element: `opacity`, `visibility`, `clip`, and `clip_path`. A source that hides the native dot or box this way and lets its label paint the choice (a star rating, a styled consent box) is reported as such, next to the label role's carried typography and the group's `control_rows` entry. No other role or control type carries these facts.
 
+When such a choice input hides its own paint and its next element sibling is a text-free visual proxy with a size (`width`, `height`, `min-width` or `min-height`), the row also carries a `control_proxy` role. That role holds the resolved box the proxy draws in the input's place: size, border, radius, background, margin, `flex`, `box-sizing` and `color`, with provenance. A provider can draw its own native input as that box (for example with `appearance: none`) and needs no source CSS.
+
+The proxy's `input:checked + proxy` and `input:checked ~ proxy` rules are reported as one `control_proxy` variant with the condition `{"kind": "state", "state": "checked"}`. Its `style_patch` holds only the properties a checked rule wins in the proxy's own cascade. Its specificity counts `:checked` as a pseudo-class, so a stronger base declaration (for example `!important`) still wins. This state condition is valid only on a `control_proxy` variant whose row reports the proxy; no other role carries it. A graph that reports a proxy uses the v2 envelope or later.
+
+When the proxy's only element child is a drawable inline SVG (a checkmark), the `control_proxy` role also carries a `glyph`:
+
+```json
+"glyph": {
+  "markup": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\">…</svg>",
+  "width": "14px", "height": "14px",
+  "rest": { "visible": false, "color": "#0000" },
+  "checked": { "visible": true, "color": "#121210" }
+}
+```
+
+- `markup` is the SVG rebuilt by the passive SVG sanitizer as a standalone image document. It has the SVG namespace, no scripts or external references, and is at most 4 KiB.
+- `width` and `height` are the SVG's own CSS size, or its `width`/`height` attributes in px.
+- `rest` and `checked` say whether the glyph shows in each state. A glyph is hidden when its own resolved paint hides it (`opacity:0`, `visibility:hidden`, a clip, or `display:none`, including `input:checked + proxy svg` rules). A `currentColor` glyph is also hidden when the proxy's colour in that state is transparent.
+- A `currentColor` glyph keeps that keyword in `markup` and reports each state's resolved proxy colour as `color`. A glyph without `currentColor` reports no colour.
+
+No glyph is reported if a `currentColor` glyph's colour is inherited and unknown, or if the glyph is visible in neither state. A provider paints the glyph, for example as a centred `background-image`, in the states where it is visible.
+
 `required_marker` is emitted only for the existing explicit required marker identity: an `aria-hidden="true"` span containing one to four asterisks on a required control's associated label. It records the marker's own matched CSS and variants; when it inherits the label unchanged, it safely has empty `styles` and `provenance` rather than invented source facts. Existing v1 graphs remain valid. Graphs without visual parts or an explicit required marker retain the v1 envelope; graphs with either emit v2. This contract describes source appearance, not interaction-state semantics or provider destinations.
 
 The unshipped v2 envelope also includes `visual_groups`. Each group records the source selector of the SVG parts' lowest common ancestor, a stable `id`, ordered `part_ids`, and `source_css` using the same base-fact shape as visual parts. Group responsive variants use `role: visual_group` and `group_id` rather than a control index. Consumers preserve those authored container facts independently of each SVG's intrinsic dimensions and keep provider visibility state outside that layout container.

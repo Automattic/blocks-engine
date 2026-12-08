@@ -258,7 +258,9 @@ final class PresetCascade
             // A rule projected onto a control outranks the theme's
             // `:root :where(.wp-element-button)` look, so that look cannot
             // stand in for the control's own inline value of these families.
-            if (array() !== $boxFamilies && 1 !== preg_match(self::STATE_PSEUDO, $selector)) {
+            // An arm weaker than that look (a zero-specificity reset scoped
+            // through `:where()`) loses to it and does not count.
+            if (array() !== $boxFamilies && 1 !== preg_match(self::STATE_PSEUDO, $selector) && !self::losesToElementButtonLook($selector)) {
                 foreach (EngineMarker::all($selector) as $marker) {
                     if ('control' !== EngineMarker::markerKind($marker)) continue;
                     foreach ($boxFamilies as $family => $declarations) $this->controlBoxRules[$family][$marker] = array_merge($this->controlBoxRules[$family][$marker] ?? array(), $declarations);
@@ -450,6 +452,20 @@ final class PresetCascade
         if (!$parsed['supported']) return false;
         $weight = CssSelectorMatcher::specificityCounts($parsed);
         return array($weight['ids'], $weight['classes'], $weight['types']) > array(0, 1, 0);
+    }
+
+    /**
+     * Whether a selector is strictly less specific than the theme's
+     * `:root :where(.wp-element-button)` look (one class), so it loses to that
+     * look whatever its source order. A selector the matcher cannot read is
+     * not known to lose.
+     */
+    private static function losesToElementButtonLook(string $selector): bool
+    {
+        $parsed = CssSelectorMatcher::parse(trim($selector));
+        if (!$parsed['supported']) return false;
+        $weight = CssSelectorMatcher::specificityCounts($parsed);
+        return array($weight['ids'], $weight['classes'], $weight['types']) < array(0, 1, 0);
     }
 
     /** The selector's last compound, after its final combinator. */

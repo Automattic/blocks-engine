@@ -170,6 +170,7 @@ final class AuthoredButtonBlockGenerator
             'viewScript' => 'file:./view.js',
             'attributes' => array(
                 'tagName' => array( 'type' => 'string', 'default' => 'button' ),
+                'href' => array( 'type' => 'string', 'default' => '' ),
                 'type' => array( 'type' => 'string', 'default' => 'submit' ),
                 'id' => array( 'type' => 'string', 'default' => '' ),
                 'name' => array( 'type' => 'string', 'default' => '' ),
@@ -236,6 +237,10 @@ JS;
         $isRoleButton = (bool) array_filter($source, static fn(array $attribute): bool => 'role' === $attribute['name'] && 'button' === strtolower($attribute['value']));
         if (!in_array($rootTag, array('div', 'span', 'a'), true) || !$isRoleButton) $rootTag = 'button';
         $markup = '<' . $rootTag . ('button' === $rootTag ? ' type="' . $escape($type) . '"' : '');
+        $href = 'a' === $rootTag ? self::safeHref((string) ($attrs['href'] ?? '')) : '';
+        if ( '' !== $href ) {
+            $markup .= ' href="' . $escape($href) . '"';
+        }
         foreach ( array( 'id', 'name', 'ariaLabel' ) as $key ) {
             $value = (string) ($attrs[$key] ?? '');
             if ( '' !== $value ) {
@@ -282,26 +287,21 @@ JS;
         return $markup . '>' . $this->safeIconSvg((string) ($attrs['iconSvg'] ?? '')) . $label . '</' . $rootTag . '>';
     }
 
-    /** @param array<string, mixed> $attrs @return list<array{name: string, value: string}> */
+    /**
+     * The control's link is its `href` attribute, a key the site plan's route
+     * resolution rewrites; the pairs carry every other source attribute.
+     *
+     * @param array<string, mixed> $attrs @return list<array{name: string, value: string}>
+     */
     private function sourceAttributes(array $attrs): array
     {
         $attributes = array();
         foreach ( ArrayField::array($attrs, 'sourceAttributes') as $attribute ) {
             $name = strtolower((string) ($attribute['name'] ?? ''));
-            if ( ! self::isSourceAttributeName($name) ) {
+            if ( 'href' === $name || ! self::isSourceAttributeName($name) ) {
                 continue;
             }
-            $value = (string) ($attribute['value'] ?? '');
-            if ( 'href' === $name ) {
-                if ( 'a' !== strtolower((string) ($attrs['tagName'] ?? 'button')) ) {
-                    continue;
-                }
-                $value = self::safeHref($value);
-                if ( '' === $value ) {
-                    continue;
-                }
-            }
-            $attributes[$name] = $value;
+            $attributes[$name] = (string) ($attribute['value'] ?? '');
         }
         ksort($attributes);
         $sorted = array();

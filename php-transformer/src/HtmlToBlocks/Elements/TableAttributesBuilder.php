@@ -27,7 +27,8 @@ final class TableAttributesBuilder
     public function __construct(
         private readonly StyleResolver $styleResolver,
         private readonly NavigationToggleSuppressor $navigationToggleSuppressor,
-        private readonly HtmlTransformerSession $session
+        private readonly HtmlTransformerSession $session,
+        private readonly ?\Closure $ownedTextColorMarkup = null
     ) {
     }
 
@@ -453,7 +454,7 @@ final class TableAttributesBuilder
                 }
             }
             $entry = array(
-                'content' => SourceDom::innerHtml($cell),
+                'content' => $this->cellContent($cell),
                 'tag'     => strtolower($cell->tagName),
             );
             // core/table cells carry their own spans, so merged and ragged
@@ -470,6 +471,20 @@ final class TableAttributesBuilder
             $this->onSourceMarkupMutated();
         }
         return $cells;
+    }
+
+    /**
+     * A cell is RichText, and core/table has no cell colour support. As for an
+     * image caption, the colour an author rule paints on the cell or on its
+     * inline elements moves to an inline colour mark, so the cell's text
+     * colour has a native owner instead of a stylesheet rule that silently
+     * overrides the colour control of the block around the table.
+     */
+    private function cellContent(DOMElement $cell): string
+    {
+        return null === $this->ownedTextColorMarkup
+            ? SourceDom::innerHtml($cell)
+            : (string) ($this->ownedTextColorMarkup)($cell, false, true);
     }
 
     private function layoutGeometry(): LayoutGeometryState

@@ -10,6 +10,9 @@ use DOMElement;
 
 final class ImageUrlResolver
 {
+    /** Asset metadata key: the base64 `data:` URI of a raster an SVG `<image>` paints. */
+    public const SVG_RASTER_DATA_URI = 'svg_raster_data_uri';
+
     public function __construct(private readonly HtmlTransformerSession $session)
     {
     }
@@ -77,6 +80,33 @@ final class ImageUrlResolver
             if ( '' !== $source && ! str_starts_with(strtolower($source), 'data:') && SourceDom::safeFallbackUrl($source, 'src', 'img') ) {
                 foreach ( array( 'data-src', 'data-lazy-src', 'data-original', 'data-image-src', 'data-srcset', 'data-lazy-srcset' ) as $attribute ) {
                     $image->removeAttribute($attribute);
+                }
+            }
+        }
+    }
+
+    /**
+     * Embed each SVG raster the artifact supplied bytes for (#8023).
+     *
+     * An SVG lowered to a native image renders as its own image document,
+     * which never fetches an `<image href>`; a base64 raster is part of that
+     * document, so the artwork stays self-contained wherever it is uploaded.
+     */
+    public function embedSvgRasterImages(DOMElement $root): void
+    {
+        $query = './/*[translate(local-name(), "IMAGEF", "imagef")="image" or translate(local-name(), "IMAGEF", "imagef")="feimage"][ancestor::*[local-name()="svg"]]';
+        foreach ( (new \DOMXPath($root->ownerDocument))->query($query, $root) as $image ) {
+            if ( ! $image instanceof DOMElement ) {
+                continue;
+            }
+            foreach ( array( 'href', 'xlink:href' ) as $attribute ) {
+                $href = trim(SourceDom::attr($image, $attribute));
+                if ( '' === $href || str_starts_with($href, '#') || str_starts_with(strtolower($href), 'data:') ) {
+                    continue;
+                }
+                $dataUri = $this->assetMetadata($href)[self::SVG_RASTER_DATA_URI] ?? null;
+                if ( is_string($dataUri) && \Automattic\BlocksEngine\PhpTransformer\Support\CarriedAsset::embeddedSvgRaster($dataUri, 'image') ) {
+                    $image->setAttribute($attribute, $dataUri);
                 }
             }
         }

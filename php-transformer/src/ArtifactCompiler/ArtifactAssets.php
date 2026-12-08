@@ -37,6 +37,9 @@ final class ArtifactAssets
     /** Counts actual image inspections, not memo lookups. */
     private int $glyphColorInspectionCount = 0;
 
+    /** Rasters larger than this keep their reference instead of embedding in an SVG image. */
+    private const SVG_RASTER_EMBED_MAX_BYTES = 524288;
+
     public ?PayloadReader $glyphPayloadReader = null;
 
     public function __construct(
@@ -434,6 +437,7 @@ final class ArtifactAssets
         $capturedGlyphPaths = $this->capturedGlyphAssetPaths($html, $sourcePath, $files);
         $candidates = $this->fileIndex->isIndexed() ? $this->fileIndex->imageFiles() : $files;
         $boxFillOriginals = $this->capturedBoxFillOriginals($files, $candidates);
+        $svgRasterPaths = $this->svgImageRasterPaths($html, $sourcePath, $files);
         foreach ( $candidates as $file ) {
             if ( ArtifactFileIndex::isMaterializedHtmlDocument($file) ) {
                 continue;
@@ -464,6 +468,12 @@ final class ArtifactAssets
             if ( isset($boxFillOriginals[$path]) ) {
                 $asset['box_fill_original'] = $boxFillOriginals[$path];
             }
+            if ( isset($svgRasterPaths[$path]) ) {
+                $dataUri = $this->svgRasterDataUri($file, $mimeType);
+                if ( '' !== $dataUri ) {
+                    $asset[ImageUrlResolver::SVG_RASTER_DATA_URI] = $dataUri;
+                }
+            }
 
             foreach ( $this->assetLookupKeysForSource($path, $sourcePath) as $key ) {
                 $metadata[$key] = $asset;
@@ -471,6 +481,54 @@ final class ArtifactAssets
         }
 
         return $metadata;
+    }
+
+    /**
+     * Artifact paths of the rasters an SVG `<image>` or `<feImage>` on the page
+     * paints. An SVG lowered to a standalone image document cannot fetch them,
+     * so their bytes travel with the metadata to be embedded (#8023).
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @return array<string, true>
+     */
+    private function svgImageRasterPaths(string $html, string $sourcePath, array $files): array
+    {
+        if ( 1 !== preg_match('/<(?:image|feImage)\b/i', $html) ) {
+            return array();
+        }
+
+        $paths = array();
+        foreach ( array( 'image', 'feImage' ) as $tagName ) {
+            foreach ( HtmlTagScanner::scan($html, $tagName) as $image ) {
+                $attributes = HtmlTagScanner::attributes($image['tag']);
+                $asset = $this->fileIndex->findAssetByHtmlReference((string) ($attributes['href'] ?? $attributes['xlink:href'] ?? ''), $sourcePath, $files);
+                $path = is_array($asset) ? (string) ($asset['path'] ?? '') : '';
+                if ( '' !== $path ) {
+                    $paths[$path] = true;
+                }
+            }
+        }
+
+        return $paths;
+    }
+
+    /**
+     * A bounded base64 `data:` URI for a raster an SVG embeds, or ''.
+     *
+     * @param array<string, mixed> $file
+     */
+    private function svgRasterDataUri(array $file, string $mimeType): string
+    {
+        $type = strtolower(trim(explode(';', $mimeType, 2)[0]));
+        if ( ! in_array($type, array( 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif' ), true) ) {
+            return '';
+        }
+        $bytes = $this->embeddedFileBytes($file);
+        if ( '' === $bytes || strlen($bytes) > self::SVG_RASTER_EMBED_MAX_BYTES ) {
+            return '';
+        }
+
+        return 'data:' . $type . ';base64,' . base64_encode($bytes);
     }
 
     /**

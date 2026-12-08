@@ -14,6 +14,7 @@ require_once __DIR__ . '/../../vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactFileIndex;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactStylesheets;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\ButtonElementStyles;
 use Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticCssCascade;
 use Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticStyleParityRunner;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
@@ -189,9 +190,20 @@ $assert(strlen(implode('', $tenAssets)) < 2 * strlen(implode('', $twoAssets)), '
 $assert(! preg_match('/blocks-engine-(?:control|semantic)-[a-f0-9]{12}-\d+/', implode('', $tenAssets)), 'no arm of the shared stylesheet names a per-element marker', (string) (preg_match('/[^{}]*blocks-engine-(?:control|semantic)-[a-f0-9]{12}-\d+[^{}]*/', implode('', $tenAssets), $named) ? $named[0] : ''));
 
 $variedAssetsByTarget = array_column($variedTen['assets'] ?? array(), null, 'target_path');
+// The bare link colour is the link element default: it renders from Global
+// Styles, which WordPress prints before the theme stylesheets.
+$variedTheme = array();
+foreach ( $variedTen['writes'] ?? array() as $write ) {
+    if ( 'theme.json' === $write['target_path'] ) {
+        $variedTheme = json_decode($write['payload']['data'], true);
+    }
+}
+$variedLink = (string) ($variedTheme['styles']['elements']['link']['color']['text'] ?? '');
+$variedLink = array_column($variedTheme['settings']['color']['palette'] ?? array(), 'color', 'slug')[str_replace('var:preset|color|', '', $variedLink)] ?? $variedLink;
+$assert('#0a7c45' === strtolower($variedLink), 'the bare link colour is the link element default', (string) json_encode($variedTheme['styles']['elements']['link'] ?? null));
 $variedResolved = array();
 foreach ( $variedTen['pages'] ?? array() as $planPage ) {
-    $sheet = '';
+    $sheet = '' === $variedLink ? '' : 'a:where(:not(.wp-element-button)){color:' . $variedLink . '}';
     foreach ( ThemeBootstrap::documentStylesheets($variedTen, (string) $planPage['source_path']) as $stylesheet ) {
         $sheet .= "\n" . (string) ($variedAssetsByTarget[$stylesheet['target_path']]['content'] ?? '');
     }
@@ -555,7 +567,8 @@ $assert(!str_contains($markerText, 'blocks-engine-control-') && str_contains($ma
 $assert($markerSizes[10] < 1.2 * $markerSizes[2] && $markerSizes[10] - $markerSizes[6] < 1.2 * ($markerSizes[6] - $markerSizes[2]) + 512, 'site-wide sheet bytes stay roughly constant in the page count', json_encode($markerSizes));
 $markerProbe = static function (array $plan, array $row): array {
     $assets = array_column($plan['assets'], null, 'target_path');
-    $css = '';
+    // The shared button look may be the theme's button element.
+    $css = ButtonElementStyles::css($plan);
     foreach (ThemeBootstrap::documentStylesheets($plan, $row['source_path']) as $sheet) $css .= "\n" . ($assets[$sheet['target_path']]['content'] ?? '');
     $dom = new DOMDocument();
     @$dom->loadHTML('<html><body>' . StaticStyleParityRunner::candidateHtmlFromSerializedBlocks($row['canonical_block_markup']) . '</body></html>');
@@ -635,7 +648,7 @@ $assert($armSizes[30] < 1.4 * $armSizes[2], 'mixed-arm site-wide bytes stay roug
 // still need positive scope when absent from the virtual base projection.
 $richOne = 'blocks-engine-richtext-dddddddddddd-0';
 $richTwo = 'blocks-engine-richtext-eeeeeeeeeeee-0';
-$richList = static fn (string $marker): string => ':where(mark[style*="--blocks-engine-richtext-marker:' . $marker . ';"],mark[style$="--blocks-engine-richtext-marker:' . $marker . '"],span[data-blocks-engine-richtext-marker="' . $marker . '"])';
+$richList = static fn (string $marker): string => ':where(mark[style*="--blocks-engine-richtext-marker:' . $marker . ';"],mark[style$="--blocks-engine-richtext-marker:' . $marker . '"],[data-blocks-engine-richtext-marker="' . $marker . '"])';
 $richPages = array('one' => array($richList($richOne) . '{color:red}'), 'two' => array($richList($richTwo) . '{color:red}'));
 $richMarkup = array('one' => '<mark style="--blocks-engine-richtext-marker:' . $richOne . ';">One</mark>', 'two' => '<span data-blocks-engine-richtext-marker="' . $richTwo . '">Two</span>');
 $privateRich = $transformer->scopeRouteVariants($richPages['one'], $richPages, array(), null, $richMarkup);

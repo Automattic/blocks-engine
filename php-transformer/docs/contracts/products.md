@@ -63,6 +63,18 @@ price, plus its own name, image and detail link. Such a row omits
 qualifies a grid on its own. A later price (for example from JSON-LD) wins and
 consumers ignore the label.
 
+A caller catalog is also product evidence for card recognition. A grid card
+that shows a product image and whose name links to a declared product (the
+link's route equals a row's `source_route` or `url` path, case-insensitively
+and ignoring a trailing `/`, `/index.html` or `.html`; a document-relative
+link, or a row without a route, matches the row's slug as its last segment) is
+a product card with or without a price or purchase control. Such a card is
+strong evidence: a one-card grid qualifies, as with schema.org or a cart
+control. Its finding carries `catalog_product: true`, a priceless detected
+row omits `regular_price`, and the merged catalog row supplies it. The item
+template has slots only for what the card shows. Without a caller catalog,
+card recognition is unchanged.
+
 Rows and variant rows may optionally carry `currency`, an uppercase ISO 4217
 code matching `/^[A-Z]{3}$/` (for example `PEN`). JSON-LD product and variant
 `offers.priceCurrency` maps to this field. Missing currency stays absent; no
@@ -70,7 +82,11 @@ currency is inferred from price symbols. Malformed values are dropped with a
 `product_currency_invalid` warning diagnostic, leaving the rest of the row intact.
 
 Caller catalogs declared as `entity_collection:products` with schema
-`generic/products/v1` merge with detected products by `slug`. Caller rows own
+`generic/products/v1` merge with detected products that share their source
+route (`source_route` or `url` path, case-insensitive, ignoring a trailing `/`
+or `/index.html`), falling back to `slug`; the detected row keeps its slug.
+Detected rows sharing one source route collapse into one product, keeping the
+slug not named from the route's last segment. Caller rows own
 `name`, `regular_price`, `sale_price`, `currency`, `description`, `sku`, `image`, `images`, `tags`,
 `variants`, `stock_status`, `category`, `categories`, `category_paths`, and `brands` when supplied; detection retains
 bindings, compiled detail-page `source_path`/`url`, `whole_page_candidate`,

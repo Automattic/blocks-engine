@@ -19,7 +19,7 @@
     { "path": "blocks.0", "name": "core/group", "attrs": { "className": "site-header" } },
     { "path": "blocks.0.innerBlocks.0", "name": "core/navigation", "attrs": { "className": "main-nav blocks-engine-list-navigation", "style": { "spacing": { "blockGap": "0px" } }, "overlayMenu": "never" } },
     { "path": "blocks.0.innerBlocks.1", "name": "core/buttons" },
-    { "path": "blocks.0.innerBlocks.1.innerBlocks.0", "name": "core/button", "attrs": { "className": "cta", "tagName": "button", "text": "Get Started" } }
+    { "path": "blocks.0.innerBlocks.1.innerBlocks.0", "name": "core/button", "attrs": { "className": "cta blocks-engine-native-button-939bbed0727f-0", "tagName": "button", "text": "Get Started" } }
   ],
   "expected_fallbacks": [],
   "expect": [

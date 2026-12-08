@@ -157,13 +157,16 @@ foreach ( array(
     'adjacent-text' => '<div><span>Hi <button type="button">Label</button></span></div>',
     'multiple' => '<div><span><button type="button">A</button><button type="button">B</button></span></div>',
     'share-bar' => '<div><span class="share"><button type="button" title="Share"><span><svg viewBox="0 0 10 10"><path d="M0 0h10v10z"></path></svg></span><em>Network</em></button></span></div>',
+    // RichText cannot carry a button holding flow content (an icon div), so
+    // the inline wrapper becomes a box and the button lowers natively.
+    'block-content-button' => '<div class="popover relative"><span class="inline-flex"><button type="button" class="header-pill-button"><div class="r-icon flex" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg></div> Compartir</button></span></div>',
 ) as $label => $html ) {
     $wrapped = $transform($html);
     $markup = (string) ($wrapped['serialized_blocks'] ?? '');
     $assert(! str_contains($markup, 'wp:html'), $label . '-no-html-fallback');
     $assert('passed' === $editabilityStatus($wrapped), $label . '-editable');
-    if (in_array($label, array('direct', 'paragraph'), true)) {
-        $assert(str_contains($markup, 'wp:buttons') && str_contains($markup, 'wp:button '), $label . '-native-buttons');
+    if (in_array($label, array('direct', 'paragraph', 'block-content-button'), true)) {
+        $assert(str_contains($markup, 'wp:buttons') && str_contains($markup, 'wp:button '), $label . '-native-buttons', $markup);
     } else {
         $assert(str_contains($markup, 'role="button"') && str_contains($markup, 'tabindex="0"'), $label . '-inline-lowered');
         $assert(! str_contains($markup, '<button'), $label . '-no-literal-button');
@@ -172,6 +175,10 @@ foreach ( array(
         $assert(str_contains($markup, 'share'), $label . '-wrapper-class');
         $assert(str_contains($markup, '<em>Network</em>'), $label . '-formatted-label');
         $assert(str_contains($markup, '<img ') && str_contains($markup, 'materialized-svg/'), $label . '-svg-icon');
+    } elseif ('block-content-button' === $label) {
+        $assert(1 === preg_match('/<!-- wp:button [^>]*-->.*Compartir.*<!-- \/wp:button -->/s', $markup), $label . '-label-in-button', $markup);
+        $assert(str_contains($markup, 'inline-flex') && str_contains($markup, 'r-icon'), $label . '-wrapper-and-icon-classes', $markup);
+        $assert(str_contains($markup, '<img ') && str_contains($markup, 'materialized-svg/'), $label . '-svg-icon', $markup);
     } elseif ('multiple' === $label) {
         $assert(str_contains($markup, '>A</mark>') && str_contains($markup, '>B</mark>'), $label . '-labels');
     } else {

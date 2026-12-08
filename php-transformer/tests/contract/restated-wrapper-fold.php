@@ -16,9 +16,9 @@ declare(strict_types=1);
  *   each refusal names its condition.
  * - The node-id carrier never reaches an emitted artifact, and a route
  *   whose wrappers do not fold emits what it emits without evidence.
- * - A non-group child takes the class; an inert data attribute and an
- *   unreferenced id are dropped; a full-width float is neutral; only two
- *   referenced ids keep the wrapper.
+ * - A non-group child takes the class; an inert data attribute, and an
+ *   unreferenced id the child cannot take, are dropped; a full-width float
+ *   is neutral; only two referenced ids keep the wrapper.
  * - A data attribute only author CSS reads projects to an engine-owned
  *   class on the child, and each rule reading it gains the arm naming it.
  * - A child block converted from a deeper element folds when the elements
@@ -121,7 +121,7 @@ $read = $compile($page(' data-tone="dark"', ''), $css . '[data-tone] .inner{colo
 rwf_assert($folded($read['markup']) && ! str_contains($read['markup'], 'data-tone'), 'a data attribute only CSS reads should be projected, not keep the wrapper: ' . $read['markup']);
 rwf_assert(1 === preg_match('/class="[^"]*\binner\b[^"]*\b(blocks-engine-attribute-[a-f0-9]+-\d+)\b/', $read['markup'], $projected) && 1 === preg_match('/\.' . preg_quote($projected[1], '/') . '\.inner\b/', $read['styles']), 'the projected class should carry the descendant rule: ' . $read['markup'] . $read['styles']);
 
-// 9. An unreferenced wrapper id is dropped, even when the child has its own id.
+// 9. An unreferenced wrapper id is dropped when the child has its own id.
 $unreferenced = $compile($page(' id="a"', ' id="b"'), $css, $neutral);
 rwf_assert($folded($unreferenced['markup']) && ! str_contains($unreferenced['markup'], '"anchor":"a"'), 'an unreferenced wrapper id should be dropped: ' . $unreferenced['markup']);
 // A referenced wrapper id replaces an unreferenced child id; two referenced ids keep the wrapper.
@@ -148,7 +148,9 @@ preg_match_all('/blocks-engine-attribute-[a-f0-9]+-\d+/', $both['markup'], $clas
 $armed = array_values(array_filter(array_unique($classes[0]), static fn (string $class): bool => 1 === preg_match('/\.' . preg_quote($class, '/') . '\.inner\b/', $both['styles'])));
 rwf_assert(1 === count($armed) && 1 === preg_match('/\.' . preg_quote($armed[0], '/') . '(?![\w-])(?!\.inner)[^{,]*\{margin-top:0/', $both['styles']), 'the subject rule and the child rule should gain the projected class arm: ' . $both['styles']);
 // A projected attribute read inside a functional pseudo-class is not proven.
-rwf_assert($wrapperKept($compile($page(' data-tone="dark"', ''), $css . '.col:not([data-tone="light"]) .inner{color:red}', $neutral)['markup']), 'an attribute read inside :not() should keep the wrapper');
+// (A comparison with a value the wrapper lacks never reads it, so the
+// selector compares the value the wrapper carries.)
+rwf_assert($wrapperKept($compile($page(' data-tone="dark"', ''), $css . '.col:not([data-tone="dark"]) .inner{color:red}', $neutral)['markup']), 'an attribute read inside :not() should keep the wrapper');
 
 // 13. A child block converted from a deeper element folds when the elements
 //     between are a sole-child chain already folded into it; the proof runs
@@ -163,8 +165,9 @@ rwf_assert(1 === preg_match('/class="wp-block-group a"/', $chainKept['markup']),
 $chain = $compile($chainPage, $chainCss, $chainNodes);
 rwf_assert(1 === preg_match('/<div[^>]*class="(?=[^"]*\ba\b)(?=[^"]*\bb\b)(?=[^"]*\binner\b)[^"]*"/', $chain['markup']) && ! str_contains($chain['markup'], 'class="wp-block-group a"'), 'the outer wrapper should fold into the block its folded chain produced: ' . $chain['markup']);
 rwf_assert(str_contains($chain['styles'], '.a.inner'), 'the outer wrapper rule should gain its compound arm against the deeper element: ' . $chain['styles']);
-// The chain proof still refuses what the deeper element cannot take.
-rwf_assert(str_contains($compile($chainPage, $chainCss . '.a{margin-bottom:4px}', $chainNodes)['markup'], 'class="wp-block-group a"'), 'a declaration contested by the folded chain should keep the outer wrapper');
+// The chain proof still refuses what the deeper element cannot take: a
+// margin the folded chain declares later, and so would keep.
+rwf_assert(str_contains($compile($chainPage, '.a{margin-bottom:4px}' . $chainCss, $chainNodes)['markup'], 'class="wp-block-group a"'), 'a declaration contested by the folded chain should keep the outer wrapper');
 
 // 14. Every refusal is a named, staged reason.
 $stages = WrapperDecision::loweringGuardStages()['restated_wrapper_fold'] ?? array();

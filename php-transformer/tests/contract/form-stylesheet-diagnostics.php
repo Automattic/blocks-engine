@@ -67,6 +67,6 @@ $hash = hash('sha256', json_encode($withoutDiagnostics($result), JSON_THROW_ON_E
 // and the generated layout-shell editor script (its anchors cancel canvas
 // navigation, its inner-blocks carrier is marked) with its carrier rule.
 // Also includes the shared helpers in the input, textarea and button scripts.
-$assert('ea29fdcd00f9883b91b05e13ddc78694dd766b4d92b485992a8e25b4284e7c5b' === $hash, 'non-diagnostic transform output retains the control-row presentation baseline: ' . $hash);
+$assert('152fd8514e24672fac77c501a63cf7b903707c3bee95c0cd0e2faf2619ea969f' === $hash, 'non-diagnostic transform output retains the control-row presentation baseline: ' . $hash);
 fwrite(STDOUT, 'fixture layout graph bytes: ' . strlen(json_encode($layout, JSON_THROW_ON_ERROR)) . PHP_EOL);
 exit($failures ? 1 : 0);

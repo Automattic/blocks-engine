@@ -215,6 +215,14 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/inline-layout-carrier-box-controls-browser.mjs
 
+      - name: Verify a click on a text-only link carrier reaches its paragraph in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/text-link-layout-carrier-click-browser.mjs
+
+      - name: Verify a click on a blockified text link carrier reaches its paragraph in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/blockified-link-carrier-click-browser.mjs
+
       - name: Verify standalone line breaks keep source line spacing
         working-directory: php-transformer
         run: php tests/unit/standalone-break-spacing.php
@@ -222,6 +230,10 @@ jobs:
       - name: Verify block-anchor control bars stay stacked and sized
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/php-transformer/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/icon-anchor-bar-browser.mjs
+
+      - name: Verify an image caption keeps its inline icon and flex layout
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/php-transformer/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/image-caption-inline-svg-icon-browser.mjs
 
       - name: Verify form label required markers and flex gaps
         working-directory: php-transformer
@@ -242,6 +254,13 @@ jobs:
       - name: Verify standalone break run geometry
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/standalone-break-runs-browser.mjs
+
+      - name: Verify a core copy button copies its payload
+        working-directory: php-transformer
+        run: |
+          export COPY_BUTTON_CORE_ARTIFACT_DIR="$RUNNER_TEMP"
+          php tests/unit/copy-button-core.php
+          PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/copy-button-core-browser.mjs
 
       - name: Verify unreferenced SVG definition carrier footprints
         working-directory: php-transformer
@@ -360,6 +379,12 @@ jobs:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/linked-grid-item-image-strut-browser.mjs
 
+      - name: Verify a positioned logo keeps its container box
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/positioned-logo-container-image-browser.mjs
+
       - name: Verify hidden control labels stay inside a scrolling rail
         working-directory: php-transformer
         env:
@@ -406,6 +431,12 @@ jobs:
         env:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/blockified-richtext-item-browser.mjs
+
+      - name: Verify a blockified inline item keeps its own line box in a paragraph carrier
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/blockified-inline-item-carrier-browser.mjs
 
       - name: Verify native disclosure paint and label wrapping
         working-directory: php-transformer

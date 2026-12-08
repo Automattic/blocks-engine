@@ -10,4 +10,10 @@ final class RenderMetadataVocabulary
 
     /** Text-entry types whose only editable content is a single line of text. */
     public const NATIVE_TEXT_INPUT_TYPES = array('text', 'email', 'search', 'tel', 'url', 'password', 'number');
+
+    /** Paragraph metadata naming the control id a core paragraph labels: the theme publishes it as `<label for>`. */
+    public const LABEL_FOR = 'blocksEngineLabelFor';
+
+    /** Button metadata holding a copy control's payload, feedback and authored name: the theme publishes the copy contract on the button. */
+    public const COPY_TO_CLIPBOARD = 'blocksEngineCopyToClipboard';
 }

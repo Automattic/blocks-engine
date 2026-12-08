@@ -338,8 +338,12 @@ selector or paint-order compensation. Later article-template projection retains
 these occurrence-owned regions. Top-level shells can still bind through templates;
 heterogeneous responsive bundles retain their explicit viewport-partition contract.
 
-Generated templates can share byte-identical empty visual boxes from their
-captured frames via an uncategorized `shared_template_content` part. This
+Generated templates can share chrome their captured frames repeat byte for
+byte (empty visual boxes as `frame-decoration`, other subtrees such as scroll
+markers or skip controls as `frame-chrome`) via an uncategorized
+`shared_template_content` part. The largest repeated subtree is shared first,
+and a subtree holding a template part, the content slot, a main, header,
+footer or navigation landmark, or an inert holder stays in its template. This
 happens after stylesheet delivery and selector pruning, so those passes still
 see each box in its original template context. Each reference stays in the
 original box position, and `unwrap_frontend` tells the generated bootstrap to

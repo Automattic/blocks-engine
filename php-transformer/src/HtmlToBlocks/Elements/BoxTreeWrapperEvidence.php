@@ -281,13 +281,23 @@ final class BoxTreeWrapperEvidence
      */
     public function sizeTransfersTo(DOMElement $leaf): bool
     {
-        $node = $this->node($leaf);
+        return $this->bordersAndPaddingAreZero($leaf, true);
+    }
+
+    /**
+     * Whether `$element` has no padding or border at any captured viewport,
+     * so its content and border boxes coincide and `box-sizing` selects
+     * nothing. With `$borderBoxSuffices`, a border-box viewport also passes.
+     */
+    public function bordersAndPaddingAreZero(DOMElement $element, bool $borderBoxSuffices = false): bool
+    {
+        $node = $this->node($element);
         if (null === $node) return false;
         foreach ($this->viewports as $viewport) {
             $observation = self::observation($node, $viewport);
             if (null === $observation) return false;
             $styles = $observation['used_styles'];
-            if ('border-box' === self::style($styles, 'box-sizing')) continue;
+            if ($borderBoxSuffices && 'border-box' === self::style($styles, 'box-sizing')) continue;
             foreach (array('padding-top', 'padding-right', 'padding-bottom', 'padding-left') as $property) {
                 if (! self::zeroLength(self::style($styles, $property))) return false;
             }

@@ -80,6 +80,23 @@ final class CarriedAsset
         return '' === $type ? null : $type;
     }
 
+    /**
+     * The href a standalone SVG may keep: a local fragment reference, or an
+     * embedded raster image. Nothing that loads a document, script or another
+     * SVG (`data:image/svg+xml`, `javascript:`, external or relative URLs).
+     */
+    public static function passiveSvgHref(string $value, string $tag): bool
+    {
+        return str_starts_with(trim($value), '#') || self::embeddedSvgRaster($value, $tag);
+    }
+
+    /** A raster base64 `data:` image on an SVG element that only paints it as an image. */
+    public static function embeddedSvgRaster(string $value, string $tag): bool
+    {
+        return in_array($tag, array('image', 'feImage'), true)
+            && (bool) preg_match('~^data:image/(?:png|jpeg|gif|webp|avif);base64,[a-z0-9+/=\s]+$~iD', trim($value));
+    }
+
     /** Check standalone SVG in its own XML context, not as an HTML fragment. */
     public static function passiveSvg(string $content): bool
     {
@@ -107,7 +124,7 @@ final class CarriedAsset
                 }
                 foreach ($node->attributes as $attribute) {
                     $name = strtolower($attribute->localName);
-                    if (str_starts_with($name, 'on') || ('href' === $name && !str_starts_with(trim($attribute->value), '#'))) {
+                    if (str_starts_with($name, 'on') || ('href' === $name && !self::passiveSvgHref($attribute->value, $node->localName))) {
                         return false;
                     }
                 }

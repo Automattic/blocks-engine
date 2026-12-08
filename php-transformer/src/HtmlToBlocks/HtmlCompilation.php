@@ -120,6 +120,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonPatternCo
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CodeWindowPatternContext;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\DetailsPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ColumnsPatternContext;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\SchemaProductEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\LogoPatternContext;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\MarkupPatternContext;
@@ -384,7 +385,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->imageUrls,
             $this->imageDimensions,
             $this->sourceElementClassifier,
-            $this->richTextMaterializer->markupWithOwnedTextColors(...)
+            $this->richTextMaterializer
         );
         $this->emptyElementFootprint = new EmptyElementFootprint($this->styleResolver, $this->sourceElementClassifier,
             new HostBlockGapEncoder($this->styleResolver, $this->blockFactory, $this->session),
@@ -435,7 +436,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->styleResolver,
             $this->navigationToggleRecognizer
         );
-        $this->tableAttributesBuilder = new TableAttributesBuilder($this->styleResolver, $this->navigationToggleSuppressor, $this->session);
+        $this->tableAttributesBuilder = new TableAttributesBuilder($this->styleResolver, $this->navigationToggleSuppressor, $this->session, $this->richTextMaterializer->markupWithOwnedTextColors(...));
         $formControlMetadataBuilder = new FormControlMetadataBuilder(
             $this->styleResolver,
             $this->session,
@@ -613,7 +614,11 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $inlineSvgTextGroups->fromElement(...),
             $this->authorLayoutOwnership->ownsPositioningGeometry(...),
             $inlineTextWrappers->positionedInlineCarrierBlock(...),
-            fn (DOMElement $element): bool => $this->session->authorSelectorProjectionState()->hasSemanticMarker($element),
+            // A span marked only through the device-document gate keeps its
+            // RichText marker rather than becoming a group of its own.
+            fn (DOMElement $element): bool => $this->session->authorSelectorProjectionState()->hasSemanticMarker($element)
+                && ! ('' !== $this->authorLayoutOwnership->richTextMarker($element)
+                    && $this->session->authorSelectorProjectionState()->marksOnlyThroughDeviceGate(SourceDom::sourceElementIdentity($element))),
             $this->authorLayoutOwnership->richTextMarker(...),
             $listStructure,
             $this->emptyVisualRetention->shouldPreserveEmptyVisualElement(...),
@@ -923,7 +928,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this->session,
                 $this->styleResolver
             ),
-            new CopyToClipboardConverter($this->session),
+            new CopyToClipboardConverter($this->session, $this),
             $formDispatcher,
             $searchBlockConverter,
             $this->runtimeIslands,
@@ -1228,7 +1233,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // Read capture node identity into the evidence and remove the carrier
         // before any stage reads or serializes the source document.
         $this->session->boxTreeWrapperEvidence()->bindSourceDocument($document, $html);
-        CommerceStructureRecognizer::registerSourceDocument($document, (string) ($options['declarative_state_html'] ?? $html));
+        // Product JSON-LD may arrive as document metadata after an inert script policy removed its tag.
+        $hasSingleProduct = SchemaProductEvidence::hasSingleProduct((string) ($options['declarative_state_html'] ?? $html), is_array($options['structured_data'] ?? null) ? $options['structured_data'] : array());
+        CommerceStructureRecognizer::registerSourceDocument($document, $hasSingleProduct, Patterns\CatalogProductEvidence::fromOption($options['catalog_products'] ?? null));
         if ( Support\SourceDocumentEnvelope::isDocument($html) ) {
             Classification\FormControlClassifier::registerWholeDocument($document);
         }
@@ -1248,6 +1255,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // Resolve before dispatch: controls, rich text, and preserved markup
         // serialize source images without passing through native image lowering.
         $this->imageUrls->resolveSourceImages($body);
+        $this->imageUrls->embedSvgRasterImages($body);
         \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgDefinitionClips::rewriteInlineStyles($body, $this->styleResolver);
         CapturedNavigationPanels::restoreNative($body);
         CapturedNavigationPanels::restoreRestingStates($body);
@@ -1344,7 +1352,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->runtimeIslands->recordRuntimeIslandsForPreservedHtmlBlocks($blocks);
         $this->interactionFallbackReporter->appendInteractiveControlBehaviorLossFallbacks($body, $fallbacks);
         $this->commerceReporter->appendProductGridFallbacks($body, $fallbacks, $blocks, $options['source_has_purchase_affordance'] ?? null);
-        $this->commerceReporter->appendCommerceControlsFallbacks($body, $fallbacks, (string) ($options['declarative_state_html'] ?? $html));
+        $this->commerceReporter->appendCommerceControlsFallbacks($body, $fallbacks, $hasSingleProduct);
         $this->commerceReporter->appendCartViewFallbacks($body, $fallbacks);
         $this->commerceReporter->appendCheckoutViewFallbacks($body, $fallbacks);
         // Inserted into a theme the engine does not own, core's flow layout
@@ -2159,7 +2167,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // Forms must also keep their core/group identity for provider substitution;
         // their hidden state travels through the generic runtime attributes.
         if ( 'core/group' === $name && ! str_contains((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::HIDDEN_RICH_TEXT_MARKER_CLASS) && 'form' !== ($attrs['tagName'] ?? '') && ! isset($attrs['metadata']['blocksEngineControlBox']) && $sourceElement instanceof DOMElement && $this->emptyVisualRetention->scriptStateNeedsLayoutShell($sourceElement) ) {
-            return $this->layoutShells->blockForElements(array( $sourceElement ), $innerBlocks, $sourceElement);
+            return $this->layoutShells->scriptStateBlock($sourceElement, $innerBlocks);
         }
         if ( 'core/heading' === $name ) {
             $attrs['content'] = $this->richTextMaterializer->headingPhrasingContent((string) ($attrs['content'] ?? ''));
@@ -2433,16 +2441,16 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     }
 
     /**
-     * Preserve a flow-content button as one control container: the source
-     * `<button>` saved as a layout-shell wrapper (its type/ARIA attributes and
-     * authored classes intact) around the editable inner blocks its children
-     * convert to. core/button stores its label as phrasing RichText, so a
-     * heading inside the control is erased to plain text — its block
-     * semantics, level and authored typography and color are lost. Mirroring
-     * the flow-content anchor path keeps the heading a heading while the
-     * wrapper keeps the control's semantics, selectors and hitbox. Bare div
-     * boundaries inside the control are retained where coalescing would
-     * change inline media line boxes, as for anchors.
+     * Preserve a block-content button as one native control container: a
+     * core/group around the editable inner blocks its children convert to,
+     * whose metadata publishes the source `<button>` (its type/ARIA attributes
+     * and authored classes intact) on the front end. core/button stores its
+     * label as phrasing RichText, so a heading, an icon or a photo inside the
+     * control would be erased to plain text or alt text; this keeps them
+     * editable core blocks while the published box keeps the control's
+     * semantics, selectors and hitbox. Every block-content button takes this
+     * one path, so sibling controls of one source shape lower to one core
+     * structure however deep their artwork sits (#7952).
      *
      * @param array<int, array<string, mixed>> $fallbacks
      * @return array<string, mixed>|null
@@ -2454,20 +2462,16 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             return null;
         }
 
-        if ( '' === trim($button->textContent) && $button->getElementsByTagName('img')->length > 0 ) {
-            $attributes = array();
-            foreach ($button->attributes as $attribute) {
-                $attributes[strtolower($attribute->nodeName)] = $attribute->nodeValue ?? '';
-            }
-            if (!isset($attributes['type'])) $attributes['type'] = 'submit';
-            return $this->createBlock('core/group', array(
-                'tagName' => 'button',
-                'className' => SourceDom::attr($button, 'class'),
-                'metadata' => array('blocksEngineControlBox' => $attributes, 'blocksEngineControlTagName' => 'button'),
-            ), $children, $button);
+        $attributes = array();
+        foreach ($button->attributes as $attribute) {
+            $attributes[strtolower($attribute->nodeName)] = $attribute->nodeValue ?? '';
         }
-
-        return $this->layoutShells->blockForElements(array($button), $children, $button);
+        if (!isset($attributes['type'])) $attributes['type'] = 'submit';
+        return $this->createBlock('core/group', array(
+            'tagName' => 'button',
+            'className' => SourceDom::attr($button, 'class'),
+            'metadata' => array('blocksEngineControlBox' => $attributes, 'blocksEngineControlTagName' => 'button'),
+        ), $children, $button);
     }
 
     /**

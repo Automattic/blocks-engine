@@ -966,7 +966,11 @@ final class TypographyResolver implements TypographyPresentation
                 ($this->applyMediaTextCascadeDeclaration)($cascade, (string) $property, (string) $value, $inline, $specificity, ++$sequence, $layer);
             }
         };
-        foreach ($this->session->sourceStyleResolutionState()->matchingRules($element, $navigationEditor ? 'static-conditional' : 'static') as $rule) {
+        // `$sequence` breaks specificity ties, so rules must arrive in source
+        // order: the conditional collection lists media rules after static
+        // ones, which let an overridden breakpoint value beat a later
+        // unconditional rule and be restated on the navigation instance.
+        foreach ($this->session->sourceStyleResolutionState()->matchingRulesInCascadeOrder($element, $navigationEditor ? 'static-conditional' : 'static') as $rule) {
             $declarations = $rule['declarations'];
             $font = $rule['pendingFont'] ?? null;
             $ruleConditions = $rule['conditions'] ?? array();

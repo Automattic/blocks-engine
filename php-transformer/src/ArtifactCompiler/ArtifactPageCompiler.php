@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CoreHtmlFallbackEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BlockCompilationOutput;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformerAnalysisCache;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CatalogProductEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Css\AuthorCascadeLayerOrder;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache;
@@ -182,7 +183,10 @@ final class ArtifactPageCompiler
             'native_document_context'   => true,
             'site_selector_pruner'      => preg_match('/<html\b/i', $html) ? $this->stylesheets->siteSelectorPruner($files) : null,
             'source_has_purchase_affordance' => $this->sourceHasPurchaseAffordance($files),
+            // Product evidence for card recognition: the caller's declared catalog.
+            'catalog_products'          => CatalogProductEvidence::optionFromRuntimeDeclarations($runtimeDeclarations),
             'declarative_state_html'    => $html,
+            'structured_data'           => $this->documentStructuredData($sourcePath, $files),
             'static_css'                => trim(implode("\n", array_column($stylesheetPayloads, 'content'))),
             'stylesheet_payloads'       => $stylesheetPayloads,
             // Rule analysis reads each occurrence with its imports expanded in
@@ -260,7 +264,10 @@ final class ArtifactPageCompiler
      * projector re-serializes the document ({@see BoxTree::INTAKE_HASH_FIELD});
      * the bytes compiled here may differ, but node ids are attributes and
      * survive, and an element a projector creates has no id and stays
-     * load-bearing. v2 and v3 sidecars read through {@see BoxTree::read()}.
+     * load-bearing. A sidecar whose `scriptless_source_hash` matches the
+     * intake bytes' {@see BoxTree::scriptlessHash()} binds too: a host's
+     * client-script policy removed only markup that has no box. v2 and v3
+     * sidecars read through {@see BoxTree::read()}.
      * Missing, stale, ambiguous or malformed evidence yields none, and the
      * route converts as without it.
      *
@@ -269,20 +276,29 @@ final class ArtifactPageCompiler
      */
     private static function boxTreeForSource(array $files, string $sourcePath): array
     {
-        $intakeHash = null;
+        $digests = array(BoxTree::INTAKE_HASH_FIELD => 'source_hash', BoxTree::INTAKE_SCRIPTLESS_HASH_FIELD => BoxTree::SCRIPTLESS_HASH_KEY);
+        $intake = array();
         foreach ($files as $file) {
-            if ($sourcePath === ($file['path'] ?? null) && 'html' === ($file['kind'] ?? null)) $intakeHash = $file[BoxTree::INTAKE_HASH_FIELD] ?? null;
+            if ($sourcePath !== ($file['path'] ?? null) || 'html' !== ($file['kind'] ?? null)) continue;
+            foreach ($digests as $field => $key) {
+                if (is_string($file[$field] ?? null) && '' !== $file[$field]) $intake[$key] = $file[$field];
+            }
         }
-        if (!is_string($intakeHash) || '' === $intakeHash) return array();
+        if (array() === $intake) return array();
         $found = array();
         foreach ($files as $file) {
             if (!BoxTree::isSidecarPath((string) ($file['path'] ?? '')) || !is_string($file['content'] ?? null)) continue;
             if (strlen($file['content']) > BoxTree::MAX_BYTES) continue;
             // Read the binding before decoding the whole tree.
-            if (!str_contains($file['content'], $intakeHash) && !str_contains($file['content'], strtoupper($intakeHash))) continue;
+            $named = array_filter($intake, static fn (string $hash): bool => str_contains($file['content'], $hash) || str_contains($file['content'], strtoupper($hash)));
+            if (array() === $named) continue;
             $tree = BoxTree::read(json_decode($file['content'], true));
             if (null === $tree || $sourcePath !== ($tree['source_path'] ?? null)) continue;
-            if (!is_string($tree['source_hash'] ?? null) || !hash_equals($intakeHash, strtolower($tree['source_hash']))) continue;
+            $bound = false;
+            foreach ($named as $key => $hash) {
+                if (is_string($tree[$key] ?? null) && hash_equals($hash, strtolower($tree[$key]))) $bound = true;
+            }
+            if (!$bound) continue;
             $found[] = $tree;
         }
         return 1 === count($found) ? $found[0] : array();
@@ -305,6 +321,15 @@ final class ArtifactPageCompiler
     /**
      * @param array<int, array<string, mixed>> $files
      */
+    /** @return array<int,mixed> JSON-LD records an inert script policy moved into document metadata. */
+    private function documentStructuredData(string $sourcePath, array $files): array
+    {
+        foreach ($files as $file) {
+            if ($sourcePath === ($file['path'] ?? null) && is_array($file['metadata']['structured_data'] ?? null)) return $file['metadata']['structured_data'];
+        }
+        return array();
+    }
+
     private function safeHtmlDocumentHtml(string $html, string $entryPath, array $files): string
     {
         $html = $this->withoutMaterializedScriptTags($html, $entryPath, $files);

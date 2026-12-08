@@ -92,12 +92,13 @@ $rules = static function (string $css, string $selectorPattern, array $declarati
 $dead = $rules($frontEnd, '/img\.(?:pic|other)\b|img#photo\b/', array());
 $assert(array() === $dead, 'no emitted rule keeps an img.class or img#id subject the markup cannot match', implode(' | ', $dead));
 
-// 2. The float and box reach the figure; fixed placement margins belong
-// only to the image leaf, even when its source identity moved to the figure.
+// 2. The float, the box and its margin reach the figure that carries the
+// class. That figure is the sized, bordered box being placed, so the margin
+// stays outside its border rather than moving inside it onto the leaf (#7879).
 $figure = '/^#hero\s+:where\(figure\)[^{,]*\.pic\.wp-block-image(?::not\([^)]*\))*$/';
 $assert(array() !== $rules($frontEnd, $figure, array( 'float:left', 'width:250px', 'height:200px', 'border:1pxsolid#ccc', 'padding:3px', 'background:#eee' )), 'the box and paint of the class rule land on the figure that carries the class', $frontEnd);
-$assert(array() === $rules($frontEnd, $figure, array( 'margin:2.3em' )), 'the fixed margin is not replayed on the synthetic figure');
-$assert(array() !== $rules($frontEnd, '/^:where\(\s*#hero\s+:where\(figure\).*\.pic\.wp-block-image\s*>\s*img\s*\)/', array( 'margin:2.3em' )), 'the fixed margin follows the source class onto the image leaf', $frontEnd);
+$assert(array() !== $rules($frontEnd, '/^#hero\s+:where\(figure\)[^{,]*\.pic\.wp-block-image(?::not\(\.[\w-]+\))*$/', array( 'margin:2.3em' )), 'the margin of the class rule lands on the figure', $frontEnd);
+$assert(array() === $rules($frontEnd, '/^:where\(\s*#hero\s+:where\(figure\).*\.pic\.wp-block-image\s*>\s*img\s*\)/', array( 'margin:2.3em' )), 'the margin is not replayed inside the figure on the image leaf', $frontEnd);
 // …and the <img> inside keeps filling that box through the existing bridge.
 // The fill is scoped away from box-less inline figures, which this page also has.
 $assert(array() !== $rules($frontEnd, '/^#hero\s+:where\(figure\)[^{,]*\.pic\.wp-block-image\s*>\s*img/', array( 'display:block' )), 'the image bridge still reaches the <img> in the figure box');
@@ -109,9 +110,14 @@ $assert(array() !== $rules($frontEnd, '/^#linked\s+:where\(figure\)[^{,]*\.pic\.
 // A bare `a >` right before the subject named the link the figure absorbed; it is dropped.
 $assert(array() !== $rules($frontEnd, '/^#linked\s+:where\(figure\)[^{,]*\.pic\.wp-block-image/', array( 'opacity:.8' )), 'a bare link compound above the subject is dropped once the figure absorbs the link');
 
-// 4. A selector list is handled per selector.
-$assert(array() !== $rules($frontEnd, '/^#pair\s+:where\(figure\)\S*\.pic\.wp-block-image$/', array( 'display:inline-block' ))
-    && array() !== $rules($frontEnd, '/^#pair\s+:where\(figure\)\S*\.other\.wp-block-image$/', array( 'display:inline-block' )), 'each selector of a list follows its class to the figure', implode(' | ', $rules($frontEnd, '/#pair/', array())));
+// 4. A selector list is handled per selector. These inline images get
+// box-less line figures, so the display reaches each image leaf, and stays
+// on any other figure the class reaches (#7963).
+$lineFigures = '\.blocks-engine-synthetic-image-figure-inline,\.blocks-engine-synthetic-image-figure-strut';
+$assert(array() !== $rules($frontEnd, '/^#pair\s+:where\(figure\)\S*\.pic\.wp-block-image:not\(:where\(' . $lineFigures . '\)\)$/', array( 'display:inline-block' ))
+    && array() !== $rules($frontEnd, '/^#pair\s+:where\(figure\)\S*\.other\.wp-block-image:not\(:where\(' . $lineFigures . '\)\)$/', array( 'display:inline-block' )), 'each selector of a list follows its class to the figure', implode(' | ', $rules($frontEnd, '/#pair/', array())));
+$assert(array() !== $rules($frontEnd, '/^#pair\s+:where\(figure\)\S*\.pic\.wp-block-image:where\(' . $lineFigures . '\) > img$/', array( 'display:inline-block' ))
+    && array() !== $rules($frontEnd, '/^#pair\s+:where\(figure\)\S*\.other\.wp-block-image:where\(' . $lineFigures . '\) > img$/', array( 'display:inline-block' )), 'each selector of a list carries its display to the image leaf', implode(' | ', $rules($frontEnd, '/#pair/', array())));
 
 // 5. An id on the image becomes the figure anchor, so `img#photo` follows it too.
 $assert(array() !== $rules($frontEnd, '/^#named\s+:where\(figure\)[^{,]*#photo[^{,]*\.wp-block-image/', array( 'float:left' )), 'an id-qualified image subject follows the anchor to the figure', implode(' | ', $rules($frontEnd, '/#named/', array())));
