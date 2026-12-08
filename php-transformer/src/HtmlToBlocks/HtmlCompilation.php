@@ -1761,7 +1761,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 return array() === $styled ? null : $this->layoutShells->blockForElements($styled, array(), $styled[0], true);
             },
             $this->session,
-            $this
+            $this,
+            $this->renderNeutral
         );
         $formCompositionPlanner = new FormCompositionPlanner(
             $this->session,
