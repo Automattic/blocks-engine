@@ -416,6 +416,10 @@ final class SitePlanRun
         // Template-group lifting settles post bodies and can add featured images.
         $pages = $this->listings->materialize($pages, $runtimeDeclarations, $taxonomyProjection['entities'], true, $foldedListingRoutes, $foldedListingMarkup);
         $pages = ListingFieldProjection::resolveFeaturedImageTargets($pages, $tokens);
+        // Chrome is placed: device documents no longer pair by their shells.
+        $pages = DeviceDocumentGroups::documents($pages);
+        $parts = DeviceDocumentGroups::documents($parts);
+        $templates = DeviceDocumentGroups::documents($templates);
         // Article chrome moves shared post chrome out of each post body, which
         // shifts the page-owned blocks after it. Rebase their runtime anchors.
         // Taxonomy archive sources now live in template units, not pages;

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require getenv('BLOCKS_ENGINE_AUTOLOAD') ?: dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\DeviceGateRender;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
@@ -26,7 +27,7 @@ $deviceCopies = $fixture('device-copies');
 // template renders the part: beside post content, outside the route's own
 // device document.
 $paintsDetachedPart = static function (array $plan, array $part, string $landmark, string $shadow): bool {
-    $document = HtmlSerialization::parseDocument('<html><body><div class="wp-site-blocks"><div class="wp-block-template-part">' . $part['canonical_block_markup'] . '</div><main class="wp-block-post-content"></main></div></body></html>');
+    $document = HtmlSerialization::parseDocument('<html><body><div class="wp-site-blocks"><div class="wp-block-template-part">' . DeviceGateRender::markup((string) $part['canonical_block_markup']) . '</div><main class="wp-block-post-content"></main></div></body></html>');
     $element = $document->getElementById($landmark);
     if (!$element instanceof DOMElement) return false;
     $matched = false;
@@ -66,7 +67,7 @@ foreach (array('one-copy routes dominate' => array('one-copy', 'one-copy', 'one-
     // The routes with device copies share one header part that keeps both copies.
     $deviceParts = array_values(array_filter($plan['template_parts'], static fn(array $part): bool => 'header' === $part['area'] && str_contains((string) $part['canonical_block_markup'], 'SITE_HEADER--data-blocks-engine-capture-mobile')));
     $assert(1 === count($deviceParts), "{$case}: routes with the same device header copies share one header part.");
-    $assert(str_contains((string) $deviceParts[0]['canonical_block_markup'], 'data-blocks-engine-capture-device-document="desktop"'), "{$case}: the device header part keeps the desktop copy.");
+    $assert(str_contains(DeviceGateRender::markup((string) $deviceParts[0]['canonical_block_markup']), 'data-blocks-engine-capture-device-document="desktop"'), "{$case}: the device header part keeps the desktop copy.");
     // Every template-bound part, including the one-copy routes', still renders
     // with its device document's rules.
     $bound = array_filter($plan['template_parts'], static fn(array $part): bool => 'shared_shell' === ($part['placement']['kind'] ?? null));
@@ -79,7 +80,7 @@ foreach (array('one-copy routes dominate' => array('one-copy', 'one-copy', 'one-
         // renders before post content, so it must not name the document
         // itself, or it takes those classes from the route's own document.
         if (str_contains((string) $part['canonical_block_markup'], '--data-blocks-engine-capture-mobile')) continue;
-        $assert(!str_contains((string) $part['canonical_block_markup'], 'data-blocks-engine-capture-device-document='), "{$case}: one-copy part {$part['slug']} names a device document ahead of the route's own.");
+        $assert(!str_contains(DeviceGateRender::markup((string) $part['canonical_block_markup']), 'data-blocks-engine-capture-device-document='), "{$case}: one-copy part {$part['slug']} names a device document ahead of the route's own.");
     }
 }
 fwrite(STDOUT, "mixed device-document shared chrome contract passed\n");

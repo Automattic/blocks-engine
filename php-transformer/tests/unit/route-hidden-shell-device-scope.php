@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\DeviceGateRender;
 
 // A splash home page hides the shared header and footer with a rule on a
 // route-only ancestor class, scoped to each captured device document. The
@@ -63,6 +64,8 @@ foreach ($plan['pages'] as $route) {
     // Render the route as WordPress does: parts in place, content in post-content.
     $markup = preg_replace_callback('/<!-- wp:template-part (\{.*?\}) \/-->/', static fn (array $m): string => '<div class="wp-block-template-part">' . ($parts[json_decode($m[1], true)['slug']] ?? '') . '</div>', $template);
     $markup = preg_replace('/<!-- wp:post-content\b[^>]*\/-->/', '<div class="wp-block-post-content">' . str_replace('$', '\$', $route['canonical_block_markup']) . '</div>', (string) $markup);
+    // A device document's group renders its runtime gate on its element.
+    $markup = DeviceGateRender::markup((string) $markup);
     if ($editor) $markup = (string) preg_replace('/\sid="[^"]*"/', '', $anchor((string) $markup));
     $dom = HtmlSerialization::parseDocument('<html class="' . ($route['document_metadata']['root_attributes']['class'] ?? '') . '"><body>' . $markup . '</body></html>');
     $hiding = array();

@@ -15,7 +15,10 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
  *  - core/image renders its link without the saved anchor class
  *    (`linkClass`), so author rules keyed on that class miss the image, and
  *    writes an inline `height:auto` the saved image does not carry, which
- *    overrides the author's image height.
+ *    overrides the author's image height;
+ *  - a captured device document group keeps its document gate
+ *    ({@see DeviceDocumentGroups}) in the same runtime metadata, and every
+ *    rule scoped to that document names the gate.
  *
  * The editor module restates that resting state on the editor's block
  * elements. A hidden block shows again while it or a descendant is selected,
@@ -33,7 +36,7 @@ final class EditorRestingStateRuntime
 
     public static function script(): string
     {
-        return <<<'JS'
+        return str_replace('__DEVICE_GATE__', (string) json_encode(DeviceDocumentGroups::GATE_ATTRIBUTES), <<<'JS'
 ( function( hooks, element, data, compose ) {
     if ( ! hooks || ! element || ! data || ! compose ) return;
     var createElement = element.createElement;
@@ -47,6 +50,12 @@ final class EditorRestingStateRuntime
         if ( 'open' in shell ) return false;
         if ( 'dialog' === dialog.tagName && ! dialog.adopt ) return true;
         return 'dropdown' === shell[ 'data-blocks-engine-presentation' ] && !! shell[ 'data-blocks-engine-triggers' ] && 'authored' !== shell[ 'data-blocks-engine-resting' ];
+    }
+    function deviceGate( attributes ) {
+        var runtime = attributes && attributes.metadata && attributes.metadata.blocksEngineRuntimeAttributes || {};
+        var gate = {};
+        __DEVICE_GATE__.forEach( function( name ) { if ( 'string' === typeof runtime[ name ] ) gate[ name ] = runtime[ name ]; } );
+        return gate;
     }
     function blockElement( clientId ) {
         var id = 'block-' + clientId;
@@ -82,11 +91,13 @@ final class EditorRestingStateRuntime
                 observer.observe( node, { childList: true, subtree: true, attributes: true, attributeFilter: [ 'style' ] } );
                 return function() { observer.disconnect(); };
             } );
-            if ( ! hidden || editing ) return createElement( BlockListBlock, props );
-            return createElement( BlockListBlock, Object.assign( {}, props, { wrapperProps: Object.assign( {}, props.wrapperProps, { hidden: true } ) } ) );
+            var gate = deviceGate( attributes );
+            var resting = hidden && ! editing;
+            if ( ! resting && ! Object.keys( gate ).length ) return createElement( BlockListBlock, props );
+            return createElement( BlockListBlock, Object.assign( {}, props, { wrapperProps: Object.assign( {}, props.wrapperProps, gate, resting ? { hidden: true } : {} ) } ) );
         };
     }, 'withBlocksEngineRestingState' ) );
 } )( window.wp && window.wp.hooks, window.wp && window.wp.element, window.wp && window.wp.data, window.wp && window.wp.compose );
-JS;
+JS);
     }
 }

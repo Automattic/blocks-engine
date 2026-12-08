@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\DeviceGateRender;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
@@ -34,6 +35,7 @@ $rendered = preg_replace_callback('/<!--\s*wp:navigation\s+(\{.*?\})\s*\/-->/s',
     $attrs = json_decode($match[1], true);
     return '<nav class="wp-block-navigation ' . htmlspecialchars((string) ($attrs['className'] ?? ''), ENT_QUOTES) . '"></nav>';
 }, $markup) ?? $markup;
+$rendered = DeviceGateRender::markup($rendered);
 $document = new DOMDocument();
 $document->loadHTML('<?xml encoding="utf-8"?><html><body><div class="wp-site-blocks"><div class="wp-block-template-part">' . $rendered . '</div></div></body></html>', LIBXML_NOERROR | LIBXML_NOWARNING);
 $xpath = new DOMXPath($document);
