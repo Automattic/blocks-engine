@@ -49,11 +49,11 @@ try {
         assert.equal(await page.locator('.fixed-backdrop').filter({ visible: true }).evaluate(el => getComputedStyle(el).position), 'fixed');
 
         await page.setContent(`<style>${layeredCss}</style><div class="editor-styles-wrapper">${layeredMarkup}</div>`);
-        for (const device of ['desktop', 'mobile']) {
-            await page.locator('figure.wp-block-image').filter({ has: page.getByAltText(`${device} background`) }).click({ timeout: 2000 });
-            await page.locator('figure.wp-block-image').filter({ has: page.getByAltText(`${device} landscape`) }).click({ timeout: 2000 });
-            await page.getByRole('heading', { name: `${device} trail guide` }).click({ timeout: 2000 });
-        }
+        assert.equal(await page.getByAltText(`${other} landscape`).isVisible(), false, 'the editor preserves the current device document gate');
+        assert.equal(await page.getByRole('heading', { name: `${other} trail guide` }).isVisible(), false);
+        await page.locator('figure.wp-block-image').filter({ has: page.getByAltText(`${current} background`) }).click({ timeout: 2000 });
+        await page.locator('figure.wp-block-image').filter({ has: page.getByAltText(`${current} landscape`) }).click({ timeout: 2000 });
+        await page.getByRole('heading', { name: `${current} trail guide` }).click({ timeout: 2000 });
     }
     console.log('device image editor selection passed');
 } finally {

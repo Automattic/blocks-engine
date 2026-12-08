@@ -224,8 +224,7 @@ final class EngineSupportCss
             $scope = ':root .editor-styles-wrapper ';
             $figure = 'figure.wp-block-image';
             $parts[] = $scope . ':is(' . $backdrop . ',' . $backdrop . ' .wp-block-group):has(' . $figure . '){position:relative!important;inset:auto!important;height:auto!important;min-height:0!important;overflow:visible!important;transform:none!important;z-index:auto!important}'
-                . $scope . $backdrop . ' ' . $figure . ',' . $scope . $backdrop . ' ' . $figure . ' img{display:block!important;position:relative!important;inset:auto!important;height:auto!important;width:100%!important;max-width:100%!important}'
-                . $scope . ':is(.' . CaptureEvidence::DESKTOP_DOCUMENT_CLASS . ',.' . CaptureEvidence::MOBILE_DOCUMENT_CLASS . ',[' . EngineMarker::DEVICE_SCOPE_ATTRIBUTE . '][' . CaptureEvidence::DOCUMENT_SCOPE . ']):has(' . $backdrop . '){display:block!important;position:relative!important;inset:auto!important}';
+                . $scope . $backdrop . ' ' . $figure . ',' . $scope . $backdrop . ' ' . $figure . ' img{display:block!important;position:relative!important;inset:auto!important;height:auto!important;width:100%!important;max-width:100%!important}';
         }
         if ( str_contains($serializedBlocks, RichTextElementConverter::EMPTY_SOURCE_PARAGRAPH_CLASS) ) {
             // Saved, an empty source text block is an empty element with no line
