@@ -198,6 +198,12 @@ final class AuthorLayoutOwnership
         return false;
     }
 
+    /** {@see StyleResolver::emitsCoreGridLayout()} */
+    public function emitsCoreGridLayout(DOMElement $element): bool
+    {
+        return $this->styleResolver->emitsCoreGridLayout($element);
+    }
+
     public function isDirectChildOfAuthorOwnedLayout(DOMElement $element): bool
     {
         return $element->parentNode instanceof DOMElement && $this->isAuthorOwnedLayout($element->parentNode);

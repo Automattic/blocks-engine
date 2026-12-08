@@ -15,6 +15,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButto
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwnership;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Closure;
@@ -546,7 +547,9 @@ final class ReadableFormBlockBuilder
      * restores on the Group's root, so the published element keeps exactly
      * the attributes the shell would have saved. An inline style is
      * presentation the Group's own attributes project, as they do for any
-     * other styled container (a field's grid placement, a row's grid). An
+     * other styled container (a field's grid placement, a row's grid),
+     * unless it would hand a grid to core's grid layout
+     * ({@see inlineStyleHandsLayoutToCoreGrid()}). An
      * empty `dir` is in no state, so it is dropped when no author selector
      * tells it apart ({@see UnobservedAttribute}). A script target, an
      * engine hook or any other attribute keeps the shell.
@@ -561,6 +564,9 @@ final class ReadableFormBlockBuilder
             if (in_array($name, array('class', 'id', BoxTree::NODE_ATTRIBUTE, ...BlockMaterializer::RESTORED_CAPTURE_ATTRIBUTES), true)
                 || ('style' === $name && '' === trim($attribute->value))) {
                 continue;
+            }
+            if ('style' === $name && $this->inlineStyleHandsLayoutToCoreGrid($element)) {
+                return null;
             }
             // A script may rewrite a scripted wrapper's inline style or
             // direction; only a static one is the Group's presentation.
@@ -580,6 +586,35 @@ final class ReadableFormBlockBuilder
             $rendered[$name] = $attribute->value;
         }
         return $rendered;
+    }
+
+    /** Inline grid declarations core's native grid layout does not keep. */
+    private const CORE_GRID_DROPPED_INLINE_PROPERTIES = array(
+        'grid', 'grid-template', 'grid-template-columns', 'gap', 'row-gap', 'column-gap', 'grid-gap', 'grid-row-gap', 'grid-column-gap',
+    );
+
+    /**
+     * Whether a styled wrapper lowered to a Group would hand an inline grid to
+     * core's grid layout: the wrapper is, or is an item of, a grid WordPress
+     * expresses natively (`columnCount` or `minimumColumnWidth`) whose track
+     * list or gaps are declared in its own `style` attribute. Core keeps only
+     * the column count: it spaces items with the block gap on both axes, not
+     * the source's row and column gaps, and renders each item's placement
+     * through layout support. A class-owned grid keeps its author rule on the
+     * Group's class; an inline one has no other carrier, so the form frame
+     * keeps the authored inline grid in its shell.
+     */
+    private function inlineStyleHandsLayoutToCoreGrid(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        return $this->dropsInlineGridToCore($element)
+            || ($parent instanceof DOMElement && $this->dropsInlineGridToCore($parent));
+    }
+
+    private function dropsInlineGridToCore(DOMElement $grid): bool
+    {
+        return array() !== array_intersect(self::CORE_GRID_DROPPED_INLINE_PROPERTIES, array_keys(SourceDeclarations::inline($grid)))
+            && $this->authorLayoutOwnership->emitsCoreGridLayout($grid);
     }
 
     /** @var WeakMap<DOMElement, array<string, bool>>|null */
