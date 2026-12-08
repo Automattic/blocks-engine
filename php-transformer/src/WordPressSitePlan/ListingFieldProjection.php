@@ -63,13 +63,18 @@ final class ListingFieldProjection
      * A card paragraph made of separate inline parts that each repeat a whole
      * line of the post (its date, reading time or byline), joined only by
      * separators. Its whole text never equals a single post line, so an
-     * excerpt or body paragraph does not qualify.
+     * excerpt or body paragraph does not qualify. A part may also be the
+     * post's own: text the post shows as part of a line (the author in its
+     * "Written by" byline), links the post itself shows with the same
+     * address and words (the term archives it files under), or its date.
      *
-     * @param array<string,true> $postTexts Visible texts of the post's leaf blocks.
+     * @param array<string,true> $postTexts Visible texts of the post's leaf blocks, and of the inline parts in them.
+     * @param \Closure(string,string):bool|null $isPostLink Whether the post links this address with these words.
+     * @param \Closure(string):bool|null $isPostDate Whether the text is the post's date as the card prints it.
      */
-    public static function isPostMetadataLine(string $markup, array $postTexts): bool
+    public static function isPostMetadataLine(string $markup, array $postTexts, ?\Closure $isPostLink = null, ?\Closure $isPostDate = null): bool
     {
-        if (str_contains($markup, WordPressSitePlan::TOKEN_PREFIX) || preg_match('/<(?:a|img|svg|video|audio|iframe|input|button|select|textarea)\b/i', $markup)) return false;
+        if (str_contains($markup, WordPressSitePlan::TOKEN_PREFIX) || preg_match('/<(?:img|svg|video|audio|iframe|input|button|select|textarea)\b/i', $markup)) return false;
         $document = HtmlSerialization::parseDocument('<body>' . $markup . '</body>');
         $paragraph = $document->getElementsByTagName('p')->item(0);
         if (null === $paragraph) return false;
@@ -81,7 +86,19 @@ final class ListingFieldProjection
                 continue;
             }
             if ('' === $text || preg_match('/^[·|,\/;•—–]+$/u', $text)) continue;
-            if (!isset($postTexts[$text])) return false;
+            $links = 'a' === strtolower($child->tagName) ? array($child) : iterator_to_array($child->getElementsByTagName('a'));
+            if (array() !== $links) {
+                // A term list ("Notes, News") is the post's own links joined by separators.
+                $rest = $text;
+                foreach ($links as $link) {
+                    $words = ListingExcerptProjection::text((string) $link->textContent);
+                    if (null === $isPostLink || '' === $words || !$isPostLink($link->getAttribute('href'), $words)) return false;
+                    $rest = str_replace($words, '', $rest);
+                }
+                if (!preg_match('/^[\s·|,\/;•—–]*$/u', $rest)) return false;
+            } elseif (!isset($postTexts[$text]) && !(null !== $isPostDate && $isPostDate($text))) {
+                return false;
+            }
             ++$parts;
         }
         return $parts > 1 && !isset($postTexts[ListingExcerptProjection::text($markup)]);

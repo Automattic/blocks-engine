@@ -782,7 +782,14 @@ final class ListingQueryLoops
                     continue 2;
                 }
                 $metadataLine = str_contains($match[2], '<');
-                if ($metadataLine && !ListingFieldProjection::isPostMetadataLine($leaf, self::leafTexts($postIndex))) {
+                $post = $cards[$cardIndex]['post'];
+                $route = $cards[$cardIndex]['route'];
+                if ($metadataLine && !ListingFieldProjection::isPostMetadataLine(
+                    $leaf,
+                    self::leafTexts($postIndex, true),
+                    fn(string $href, string $words): bool => array() !== array_filter(self::routeKeys($href), fn(string $key): bool => in_array(array('href' => $key, 'text' => $words), $this->postLinks($postIndex), true)),
+                    fn(string $text): bool => 'date' === $this->classifyCardBlock('<!-- wp:paragraph --><p>' . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . '</p><!-- /wp:paragraph -->', $post, $route, $postIndex),
+                )) {
                     if ($optional) return null;
                     continue 2;
                 }
@@ -1189,18 +1196,39 @@ final class ListingQueryLoops
     }
 
     /**
-     * Visible texts of the post's leaf blocks.
+     * Visible texts of the post's leaf blocks and, when asked, of the inline
+     * elements inside them.
      *
      * @return array<string,true>
      */
-    private static function leafTexts(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $postIndex): array
+    private static function leafTexts(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $postIndex, bool $inlineParts = false): array
     {
         $texts = array();
         foreach ($postIndex->ranges() as $range) {
-            if (array() === $postIndex->children($range)) $texts[ListingExcerptProjection::text(substr($postIndex->markup, $range['offset'], $range['length']))] = true;
+            if (array() !== $postIndex->children($range)) continue;
+            $leaf = substr($postIndex->markup, $range['offset'], $range['length']);
+            $texts[ListingExcerptProjection::text($leaf)] = true;
+            if (!$inlineParts) continue;
+            foreach (HtmlMarkupParser::htmlMarkupNodes($leaf) as $node) {
+                if ('tag' === ($node['kind'] ?? null) && is_int($node['inner_offset'] ?? null) && !in_array($node['name'] ?? '', array('p', 'div', 'li', 'figure', 'figcaption'), true)) $texts[ListingExcerptProjection::text(HtmlMarkupParser::innerText($leaf, (string) $node['name'], $node['inner_offset']))] = true;
+            }
         }
         unset($texts['']);
         return $texts;
+    }
+
+    /**
+     * The links a post's leaf blocks show, each with its route and words.
+     *
+     * @return list<array{href:string,text:string}>
+     */
+    private function postLinks(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $postIndex): array
+    {
+        $links = array();
+        foreach ($this->anchors($postIndex->markup) as $anchor) {
+            foreach (self::routeKeys($anchor['href']) as $route) $links[] = array('href' => $route, 'text' => ListingExcerptProjection::text($anchor['text']));
+        }
+        return $links;
     }
 
     /** Visible text identifies a card leaf; a textless leaf is identified by its markup. */

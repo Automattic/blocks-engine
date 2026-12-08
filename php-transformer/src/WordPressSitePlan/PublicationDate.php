@@ -66,13 +66,15 @@ final class PublicationDate
         $value = $date;
         $iso = self::normalize($value);
         if (null !== $iso) return array($iso, preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) ? $weekday . 'Y-m-d' : null);
-        if (preg_match('/^(\d{1,2})([\/\-])(\d{1,2})([\/\-])(\d{4})$/', $value, $match)) {
+        // A two-digit year ("12/2/26") is a short numeric date, as card bylines print it.
+        if (preg_match('/^(\d{1,2})([\/\-])(\d{1,2})([\/\-])(\d{4}|\d{2})$/', $value, $match)) {
             $first = (int) $match[1];
             $second = (int) $match[3];
             if ($first > 31 || $second > 31 || $first < 1 || $second < 1) return null;
             $dayFirst = $first > 12 && $second <= 12;
-            $parsed = self::utcFromFormat($dayFirst ? '!j/n/Y' : '!n/j/Y', $first . '/' . $second . '/' . $match[5]);
-            return null === $parsed ? null : array($parsed, $weekday . self::numericFormat($match[1], $match[3], $dayFirst, $match[2], $match[4]));
+            $year = 2 === strlen($match[5]) ? 'y' : 'Y';
+            $parsed = self::utcFromFormat($dayFirst ? '!j/n/' . $year : '!n/j/' . $year, $first . '/' . $second . '/' . $match[5]);
+            return null === $parsed ? null : array($parsed, $weekday . self::numericFormat($match[1], $match[3], $dayFirst, $match[2], $match[4], $year));
         }
         // A dotted numeric date is day-first wherever it is written (de, ru, pl, cs, fi, tr).
         if (preg_match('/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/', $value, $match)) {
@@ -125,10 +127,10 @@ final class PublicationDate
     }
 
     /** Numeric day and month tokens keep the source's zero padding and separators. */
-    private static function numericFormat(string $first, string $second, bool $dayFirst, string $separator, string $yearSeparator): string
+    private static function numericFormat(string $first, string $second, bool $dayFirst, string $separator, string $yearSeparator, string $year = 'Y'): string
     {
         [$day, $month] = '0' === $first[0] || '0' === $second[0] ? array('d', 'm') : array('j', 'n');
-        return ($dayFirst ? $day . $separator . $month : $month . $separator . $day) . $yearSeparator . 'Y';
+        return ($dayFirst ? $day . $separator . $month : $month . $separator . $day) . $yearSeparator . $year;
     }
 
     private static function utcFromFormat(string $format, string $input): ?string
