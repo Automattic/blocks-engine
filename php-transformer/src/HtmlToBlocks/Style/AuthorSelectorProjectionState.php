@@ -1038,6 +1038,13 @@ final class AuthorSelectorProjectionState
         return $this->semanticMarkers[$path] ?? '';
     }
 
+    /** The source element a semantic marker was allocated for, if still addressable. */
+    public function semanticSourceElement(string $marker): ?DOMElement
+    {
+        $path = array_search($marker, $this->semanticMarkers, true);
+        return false === $path ? null : $this->authorStyles?->sourceElementAtPath((string) $path);
+    }
+
     public function ensureRichTextMarker(string $path): string
     {
         return $this->richTextMarkers[$path] ??= $this->allocatePathMarker('richtext', $path);
