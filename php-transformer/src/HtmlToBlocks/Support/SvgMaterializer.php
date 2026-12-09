@@ -2393,7 +2393,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             'height', 'id', 'image-rendering', 'lengthadjust', 'letter-spacing', 'marker-end', 'marker-mid', 'marker-start',
             'intercept', 'k1', 'k2', 'k3', 'k4', 'kernelmatrix', 'kernelunitlength',
             'lighting-color', 'limitingconeangle', 'markerheight', 'markerunits', 'markerwidth', 'mask',
-            'maskcontentunits', 'maskunits', 'mode',
+            'mask-type', 'maskcontentunits', 'maskunits', 'mode',
             'numoctaves', 'offset', 'opacity', 'operator', 'order', 'orient', 'overflow', 'paint-order',
             'href', 'patterncontentunits', 'patterntransform', 'patternunits', 'pathlength', 'points',
             'pointsatx', 'pointsaty', 'pointsatz',
