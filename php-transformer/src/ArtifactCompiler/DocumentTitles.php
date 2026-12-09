@@ -3,10 +3,6 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
-use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
-use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceCascade;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceStyleResolutionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
@@ -472,19 +468,16 @@ final class DocumentTitles
         if ( array() === $stacks ) {
             return $html;
         }
-        // Only rules whose subject an element could match are matched against it.
-        $index = CssSubjectIndex::buildForSelectorLists($rules, static fn (array $rule): array => array_map(CssSelectorMatcher::parse(...), $rule['selectors']));
+        $resolve = AuthorStyleRules::resolver($rules);
         $dom = HtmlSerialization::parseDocument($html);
         $inline = 'self::span or self::a or self::em or self::strong or self::b or self::i or self::small or self::mark or self::label';
         $elements = (new DOMXPath($dom))->query('//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6]//*[' . $inline . ']');
-        $cascade = new SourceCascade(new SourceStyleResolutionState());
         $padded = false;
         foreach ( $elements ?: array() as $element ) {
             if ( ! $element instanceof DOMElement || null === $element->parentNode ) {
                 continue;
             }
-            $candidates = array_column(CssSubjectIndex::entries($element, $index), 'rule');
-            $display = AuthorStyleRules::resolve($cascade, $element, array('display'), $candidates, StyleResolver::DESKTOP_REFERENCE_WIDTH)['display'] ?? '';
+            $display = $resolve($element, array('display'), StyleResolver::DESKTOP_REFERENCE_WIDTH)['display'] ?? '';
             if ( 1 === preg_match(self::BLOCK_LINE_DISPLAY, trim($display)) ) {
                 $element->parentNode->insertBefore($dom->createTextNode(' '), $element);
                 $element->parentNode->insertBefore($dom->createTextNode(' '), $element->nextSibling);
