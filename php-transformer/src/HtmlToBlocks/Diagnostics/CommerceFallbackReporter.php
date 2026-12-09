@@ -1437,7 +1437,16 @@ final class CommerceFallbackReporter
             // Share the form builders and their source-order enumeration. The
             // recognized cart control may be a non-native role=button element.
             $additionalControls = null !== $control ? array($control) : array();
-            $controls = $this->metadataBuilder->controls($element, $additionalControls);
+            $emitted = array();
+            $controls = $this->metadataBuilder->controls($element, $additionalControls, null, $emitted);
+            // Without a form owner no control submits, so its type attribute
+            // cannot say which one adds to the cart. Name the recognized cart
+            // action, so a consumer tells it apart from quantity steppers and
+            // secondary actions in the same region.
+            $purchaseAction = null === $control ? false : array_search($control, $emitted, true);
+            if ( is_int($purchaseAction) && isset($controls[$purchaseAction]) ) {
+                $controls[$purchaseAction]['purchase_action'] = true;
+            }
             $presentationGraph = (new FormPresentationGraphBuilder(
                 fn (DOMElement $control, string $value): string => $this->formFallbackContext->resolvePresentationValue($control, $value),
                 fn (DOMElement $element): string => $this->formFallbackContext->sanitizeInlineSvgMarkup($element),
