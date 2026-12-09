@@ -1931,6 +1931,13 @@ final class AuthorSelectorProjector
             if ( '' === $marker ) {
                 return null;
             }
+            if ( 'img' === strtolower($element->tagName)
+                && in_array($marker, $context->selectorProjections->imageFigure($path)['classes'] ?? array(), true) ) {
+                // core/image saves the marker on its figure; the matched
+                // subject is still the image, not that carrier box.
+                $projected[] = NativeImageLeafPresentation::selectors(':where(.' . $marker . $attributeTarget . ')', $this->selectorSpecificityShims($parsed, $context));
+                continue;
+            }
             // Native navigation subjects carry a shared four-class baseline on
             // every other projection path; keep it here, or a class rule this
             // selector beat in the source would outrank it.
