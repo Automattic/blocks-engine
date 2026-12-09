@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\ChromeJournal\ChromeJour
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\ChromeJournal\ChromeJournalStore;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssNestingFlattener;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CaptureReplayScripts;
@@ -1175,7 +1176,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $styles = StyleTagScanner::scan($html);
         foreach ( array_reverse($styles) as $style ) {
             $content = $style['content'];
-            $flat = CssNestingFlattener::flatten($content);
+            $flat = self::flatStylesheet($content);
             if ( $flat === $content ) {
                 continue;
             }
@@ -1186,7 +1187,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $html = substr_replace($html, $flat, $contentEnd - strlen($content), strlen($content));
         }
         if ( is_string($options['static_css'] ?? null) ) {
-            $options['static_css'] = CssNestingFlattener::flatten($options['static_css']);
+            $options['static_css'] = self::flatStylesheet($options['static_css']);
         }
         foreach ( array( 'stylesheet_payloads', 'author_stylesheet_assets' ) as $key ) {
             if ( ! is_array($options[$key] ?? null) ) {
@@ -1195,12 +1196,22 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             foreach ( $options[$key] as $index => $asset ) {
                 foreach ( array( 'content', 'cascade_content' ) as $field ) {
                     if ( is_array($asset) && is_string($asset[$field] ?? null) ) {
-                        $options[$key][$index][$field] = CssNestingFlattener::flatten($asset[$field]);
+                        $options[$key][$index][$field] = self::flatStylesheet($asset[$field]);
                     }
                 }
             }
         }
         return array( $html, $options );
+    }
+
+    /**
+     * The flat rules the browser applies: nesting desugared and the
+     * statements it ignores for their position dropped
+     * ({@see CssStylesheetTransformer::withoutIgnoredStatements()}).
+     */
+    private static function flatStylesheet(string $css): string
+    {
+        return CssNestingFlattener::flatten(( new CssStylesheetTransformer() )->withoutIgnoredStatements($css));
     }
 
     /**

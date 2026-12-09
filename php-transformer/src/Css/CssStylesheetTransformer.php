@@ -2042,6 +2042,60 @@ final class CssStylesheetTransformer
     }
 
     /**
+     * Drop the top-level `@import` and `@namespace` statements a browser
+     * ignores because of where they stand.
+     *
+     * `@import` is valid only before every rule other than `@charset` and
+     * `@layer` statements; `@namespace` only after those and before every
+     * other rule (CSS Cascade 5 §6.1, CSS Namespaces 3 §2). A misplaced one
+     * is not part of the source cascade. Kept, it becomes valid as soon as
+     * pruning removes the rules before it or a split moves it into another
+     * sheet's preamble: an `@import` would then load a stylesheet the source
+     * never applied, and a default `@namespace` would stop every untyped
+     * selector in the sheet from matching HTML elements.
+     */
+    public function withoutIgnoredStatements(string $stylesheet): string
+    {
+        if ( ! str_contains($stylesheet, '@') || ! preg_match('/@(?:import|namespace)\b/i', $stylesheet) ) {
+            return $stylesheet;
+        }
+        $tree = $this->tree($stylesheet);
+        if ( ! $tree->recoverable ) {
+            return $stylesheet;
+        }
+        // 0: @import allowed, 1: @namespace allowed, 2: neither.
+        $phase = 0;
+        $ignored = array();
+        foreach ( $tree->rules() as $rule ) {
+            ['start' => $start, 'boundary' => $boundary, 'end' => $end] = $rule;
+            $prelude = substr($stylesheet, $start, $boundary - $start);
+            $name = $this->isAtRule($prelude) ? self::atRuleName($prelude) : '';
+            $statement = ';' === $stylesheet[ $boundary ];
+            if ( $statement && 'import' === $name ) {
+                if ( 0 !== $phase ) $ignored[] = array( $start, $end );
+                continue;
+            }
+            if ( $statement && 'namespace' === $name ) {
+                if ( 2 === $phase ) $ignored[] = array( $start, $end );
+                else $phase = 1;
+                continue;
+            }
+            if ( $statement && 'charset' === $name ) {
+                continue;
+            }
+            if ( $statement && 'layer' === $name && 0 === $phase ) {
+                continue;
+            }
+            $phase = 2;
+        }
+        foreach ( array_reverse($ignored) as [ $start, $end ] ) {
+            $stylesheet = substr($stylesheet, 0, $start) . substr($stylesheet, $end + 1);
+        }
+
+        return $stylesheet;
+    }
+
+    /**
      * @return array{preamble: string, stylesheet: string, statements: list<string>}
      */
     public function splitLeadingAtRulePreamble(string $stylesheet): array
