@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\CarriedAsset;
+use Automattic\BlocksEngine\PhpTransformer\Support\SvgDocument;
 use DOMDocument;
 use DOMElement;
 
@@ -16,31 +17,14 @@ final class SvgSanitizer
     private const XML = 'http://www.w3.org/XML/1998/namespace';
 
     private const ELEMENTS = 'svg a g defs symbol use image path circle ellipse rect line polyline polygon text tspan textPath title desc linearGradient radialGradient stop clipPath mask pattern marker filter feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix feDiffuseLighting feDisplacementMap feDistantLight feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feImage feMerge feMergeNode feMorphology feOffset fePointLight feSpecularLighting feSpotLight feTile feTurbulence animateTransform';
-    private const ATTRIBUTES = 'id class style role focusable tabindex title alt lang dir hidden width height x y x1 x2 y1 y2 cx cy r rx ry d points pathLength viewBox preserveAspectRatio version baseProfile zoomAndPan transform transform-origin color color-interpolation color-interpolation-filters color-rendering fill fill-rule fillrule cliprule fill-opacity opacity stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset paint-order vector-effect clip-path clip-rule clipPathUnits mask maskUnits maskContentUnits patternUnits patternContentUnits patternTransform marker-start marker-mid marker-end markerUnits markerWidth markerHeight refX refY orient gradientUnits gradientTransform spreadMethod fx fy fr offset stop-color stop-opacity filter filterUnits primitiveUnits in in2 result mode type values operator k1 k2 k3 k4 stdDeviation dx dy flood-color flood-opacity numOctaves baseFrequency seed stitchTiles amplitude exponent slope intercept tableValues kernelMatrix kernelUnitLength targetX targetY order edgeMode divisor bias preserveAlpha surfaceScale diffuseConstant specularConstant specularExponent lighting-color azimuth elevation pointsAtX pointsAtY pointsAtZ limitingConeAngle xChannelSelector yChannelSelector scale radius enable-background text-anchor text-rendering lengthAdjust textLength startOffset rotate font-family font-weight font-size font-style letter-spacing dominant-baseline alignment-baseline baseline-shift whitespace white-space image-rendering shape-rendering overflow display visibility pointer-events href target rel download hreflang weight attributeName attributeType from to by dur repeatCount repeatDur calcMode keyTimes keySplines additive accumulate';
+    private const ATTRIBUTES = 'id class style role focusable tabindex title alt lang dir hidden width height x y x1 x2 y1 y2 cx cy r rx ry d points pathLength viewBox preserveAspectRatio version baseProfile zoomAndPan transform transform-origin color color-interpolation color-interpolation-filters color-rendering fill fill-rule fillrule cliprule fill-opacity opacity stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset paint-order vector-effect clip-path clip-rule clipPathUnits mask mask-type maskUnits maskContentUnits patternUnits patternContentUnits patternTransform marker-start marker-mid marker-end markerUnits markerWidth markerHeight refX refY orient gradientUnits gradientTransform spreadMethod fx fy fr offset stop-color stop-opacity filter filterUnits primitiveUnits in in2 result mode type values operator k1 k2 k3 k4 stdDeviation dx dy flood-color flood-opacity numOctaves baseFrequency seed stitchTiles amplitude exponent slope intercept tableValues kernelMatrix kernelUnitLength targetX targetY order edgeMode divisor bias preserveAlpha surfaceScale diffuseConstant specularConstant specularExponent lighting-color azimuth elevation pointsAtX pointsAtY pointsAtZ limitingConeAngle xChannelSelector yChannelSelector scale radius enable-background text-anchor text-rendering lengthAdjust textLength startOffset rotate font-family font-weight font-size font-style letter-spacing dominant-baseline alignment-baseline baseline-shift whitespace white-space image-rendering shape-rendering overflow display visibility pointer-events href target rel download hreflang weight attributeName attributeType from to by dur repeatCount repeatDur calcMode keyTimes keySplines additive accumulate';
 
     public static function parse(string $bytes): ?DOMDocument
     {
-        if ( '' === trim($bytes) ) {
-            return null;
-        }
-        $document = new DOMDocument();
-        $previous = libxml_use_internal_errors(true);
-        libxml_clear_errors();
-        try {
-            $loaded = $document->loadXML($bytes, LIBXML_NONET | LIBXML_COMPACT);
-            foreach ( libxml_get_errors() as $error ) {
-                if ( LIBXML_ERR_ERROR <= $error->level ) {
-                    return null;
-                }
-            }
-        } finally {
-            libxml_clear_errors();
-            libxml_use_internal_errors($previous);
-        }
-        return $loaded && null === $document->doctype && $document->documentElement instanceof DOMElement && 'svg' === strtolower($document->documentElement->localName) ? $document : null;
+        return SvgDocument::parse($bytes);
     }
 
-    /** Validate retained bytes (e.g. digest-addressed files or a read-only contract). */
+    /** Validate a parsed SVG (e.g. to retain digest-addressed source bytes). */
     public static function accepts(DOMDocument $document, bool $standalone = true, bool $localReferencesOnly = false): bool
     {
         if ( null !== $document->doctype || ! $document->documentElement instanceof DOMElement ) {

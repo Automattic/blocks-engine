@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 
@@ -40,6 +41,32 @@ foreach ( array( '[data-value]', '[DATA-VALUE="alpha beta"]', '[DaTa-VaLuE~=beta
 }
 $result = $match('[\\44 ATA-VALUE="alpha beta"]', $byId('one'));
 $assert($result['supported'] && $result['matches'], 'decodes and normalizes escaped HTML attribute names');
+
+$byId('target')->setAttribute('class', 'final final blocks-engine-editor-anchor-one');
+$indexedElements = iterator_to_array($dom->getElementsByTagName('*'));
+$candidateIndex = new CssElementCandidateIndex($indexedElements);
+foreach (array('P', '#one', '.outer > .item.a', '.outer > :is(.final,.a)', ':is(.final,*)', ':not(.item)', '[data-value]', '.item:hover', '.absent') as $selector) {
+    $parsed = CssSelectorMatcher::parse($selector);
+    $assert(CssSelectorMatcher::filterMatching($indexedElements, $parsed, true) === $candidateIndex->matching($parsed, true), "indexed matching preserves elements and order for {$selector}");
+}
+foreach (array(
+    ':where(p[data-value*=beta])' => array('one'),
+    ':is(span.final)' => array('target'),
+    ':where(p[data-value*=beta],input[type=text])' => array('one', 'control'),
+    ':is(:where(.final, #one), section > p):not(.unused)' => array('one', 'two', 'target'),
+    ':is(.final, [data-language-missing], *)' => array_map(static fn (DOMElement $element): string => $element->getAttribute('id'), $indexedElements),
+) as $selector => $expected) {
+    $parsed = CssSelectorMatcher::parse($selector);
+    $candidates = $candidateIndex->candidates($parsed);
+    $assert($expected === array_map(static fn (DOMElement $element): string => $element->getAttribute('id'), $candidates), "candidate buckets for {$selector}");
+    $assert(CssSelectorMatcher::filterMatching($indexedElements, $parsed, true) === $candidateIndex->matching($parsed, true), "indexed matching preserves elements and order for {$selector}");
+}
+$byId('target')->setAttribute('class', 'final');
+
+$xml = new DOMDocument();
+$xml->loadXML('<!DOCTYPE item [<!ATTLIST item status CDATA "ready">]><item/>');
+$xmlIndex = new CssElementCandidateIndex($xml->getElementsByTagName('*'));
+$assert(array($xml->documentElement) === $xmlIndex->matching(CssSelectorMatcher::parse('[status=ready]')), 'attribute buckets do not hide DTD defaults');
 
 $result = $match('div section > p + p', $byId('two'));
 $assert($result['supported'] && $result['matches'], 'matches adjacent sibling through a comment');

@@ -82,7 +82,7 @@ $assert(
 );
 $assert(
     str_contains($rowCss, ':where(.' . $neutralButton . ')>.wp-block-button__link{' . LayoutParticipation::transferredItemDeclarations() . '}')
-        && str_contains($rowCss, ':where(.' . $neutralButtons . ')>.wp-block-button:not(.' . $neutralButton . ')>.wp-block-button__link{display:block;word-break:normal}'),
+        && str_contains($rowCss, ':where(.' . $neutralButtons . ')>.wp-block-button:not(.' . $neutralButton . ')>.wp-block-button__link{display:block;word-break:normal;overflow-wrap:inherit}'),
     'neutralizing the inner wrapper transfers shrink-to-fit onto the control that becomes the flex item, without min-content collapse',
     $rowCss
 );

@@ -20,6 +20,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceStyleResolut
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\SourceElementDescription;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\BoxTreeWrapperEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperRefusalLedger;
 use DOMElement;
 
 /**
@@ -55,6 +56,7 @@ final class HtmlTransformerSession
     private readonly SourceStyleResolutionState $sourceStyleResolutionState;
     private ?LayoutGeometryState $layoutGeometryState = null;
     private ?BoxTreeWrapperEvidence $boxTreeWrapperEvidence = null;
+    private readonly WrapperRefusalLedger $wrapperRefusalLedger;
     private readonly FallbackEmitter $fallbackEmitter;
 
     public function __construct(Runtime $runtime, SourceElementDescription $sourceElementDescription)
@@ -72,6 +74,7 @@ final class HtmlTransformerSession
         $this->navigationProjectionState = new NavigationProjectionState();
         $this->sourceTargetProjectionState = new SourceTargetProjectionState();
         $this->runtimeSelectorState = new RuntimeSelectorState(array(), array(), array());
+        $this->wrapperRefusalLedger = new WrapperRefusalLedger();
     }
 
     public function installAuthorStyleAnalysis(AuthorStyleAnalysis $analysis): void
@@ -108,6 +111,12 @@ final class HtmlTransformerSession
     public function boxTreeWrapperEvidence(): BoxTreeWrapperEvidence
     {
         return $this->boxTreeWrapperEvidence ??= new BoxTreeWrapperEvidence();
+    }
+
+    /** Why each single-child wrapper of this route was kept (#8239). */
+    public function wrapperRefusalLedger(): WrapperRefusalLedger
+    {
+        return $this->wrapperRefusalLedger;
     }
 
     public function installGeneratedBlockRegistry(GeneratedBlockRegistry $registry): void
@@ -362,6 +371,7 @@ final class HtmlTransformerSession
             TransformOptions::runtimeSelectorsFromOptions($options, 'runtime_canvas_selectors')
         ));
         $this->boxTreeWrapperEvidence = new BoxTreeWrapperEvidence(ArrayField::array($options, 'box_tree'));
+        $this->wrapperRefusalLedger->reset();
         $this->installLayoutGeometryState(new LayoutGeometryState(
             is_array($options['layout_geometry_proof']['reductions'] ?? null) ? $options['layout_geometry_proof']['reductions'] : array()
         ));

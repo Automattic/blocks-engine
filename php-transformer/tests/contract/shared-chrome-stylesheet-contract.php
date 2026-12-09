@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\TransformerResult;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssCascade;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\BootstrapStyles;
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\SharedChromeCases;
 use Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticCssCascade;
@@ -16,6 +17,7 @@ use Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticStyleParityRunner;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DeadElementMarkers;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentRootContext;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\SharedChromeStylesheets;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 $orderedCss = static function (array $plan, string $route, bool $wrapLinkMedia = false): array {
@@ -86,6 +88,68 @@ $cases['attribute marker cascade'] = array(
             $flush = strrpos($effective, 'padding-top:0}');
             $assert($base > 0 && false !== $flush, 'On ' . $route . ' both the base and the flush rules are enqueued: ' . json_encode($enqueued));
             $assert($flush > $base, 'On ' . $route . ' the flush override follows the base attribute rules in enqueue order: ' . json_encode($enqueued));
+        }
+    },
+);
+
+// #8519: feed delivery the two already-projected arms of `.item-view .Header`.
+// Only the posts carry the minted arm; their headers stay in post content.
+$variant = 'be-rs-12345678';
+$files = array('site.css' => '.page_body .widget{margin-bottom:16px}'
+    . '.item-view .Header:where(:root:not(.' . $variant . ') *),.header-m-5:not(.x-c0):where(:root.' . $variant . ' *){margin-bottom:5px}');
+// Keep a non-conflicting shared-chrome lift and enough off-route CSS to
+// exercise route delivery as well as the initial shared-chrome split.
+$files['site.css'] .= '.page_body .widget{outline-width:2px}';
+for ($i = 0; $i < 150; ++$i) {
+    $files['site.css'] .= '@media(min-width:' . (2000 + $i) . 'px){.page_body .widget:where(:root:not(.' . $variant . ') *){outline-offset:' . $i . 'px}}';
+}
+foreach (array('index.html', 'about.html', 'contact.html', 'posts/first.html', 'posts/second.html') as $i => $path) {
+    $post = $i >= 3;
+    $body = '<div id="layout" class="page_body" style="position:relative"><div class="backdrop" style="position:absolute;inset:0"></div>'
+        . '<header id="site-top" class="site-top"><div id="Header1" class="widget Header' . ($post ? ' header-m-5' : '') . '"><p>'
+        . ($post ? 'Post header ' . $i : 'Shared site name') . '</p></div></header>'
+        . '<main><h1>Title ' . $i . '</h1><div class="widget"><p>Widget ' . $i . '</p></div></main></div>';
+    if (!$post) {
+        // Device document partition detaches the shared header from `.page_body`.
+        $body = '<div class="data-blocks-engine-capture-desktop-document" data-blocks-engine-capture-document-scope="">' . $body . '</div>'
+            . '<div class="data-blocks-engine-capture-mobile-document" data-blocks-engine-capture-document-scope="">'
+            . preg_replace('/id="([^"]+)"/', 'id="$1--data-blocks-engine-capture-mobile"', $body) . '</div>';
+    }
+    $files[$path] = '<!doctype html><html' . ($post ? ' class="' . $variant . '"' : '') . '><head><link rel="stylesheet" href="/site.css">'
+        . ($post ? '<meta property="article:published_time" content="2024-03-02T10:30:00Z">' : '')
+        . '</head><body class="' . ($post ? 'item-view' : 'index-view') . '">' . $body . '</body></html>';
+}
+$cases['route-variant header margin survives detached chrome projection'] = array(
+    'input' => array('entrypoint' => 'index.html', 'files' => $files),
+    'expected' => static function (TransformerResult $result, Closure $assert): void {
+        $plan = $result->toWordPressSitePlanView()['wordpress_site_plan'];
+        $header = array_column($plan['template_parts'], null, 'area')['header'] ?? array();
+        $assert('shared_shell' === ($header['placement']['kind'] ?? null), 'The ordinary pages hoist their header.');
+        $assets = array_column($plan['assets'], 'content', 'target_path');
+        $posts = array_filter($plan['pages'], static fn (array $page): bool => 'post' === $page['post_type']);
+        $assert(2 === count($posts), 'Both minted-arm routes are posts.');
+        foreach ($posts as $page) {
+            $route = $page['source_path'];
+            $dom = HtmlSerialization::parseDocument('<html><body>' . StaticStyleParityRunner::candidateHtmlFromSerializedBlocks($page['canonical_block_markup']) . '</body></html>');
+            foreach ($page['document_metadata']['root_attributes'] as $name => $value) $dom->documentElement->setAttribute($name, $value);
+            $widget = $dom->getElementById('Header1');
+            $assert($widget instanceof DOMElement && str_contains($widget->getAttribute('class'), 'header-m-5'), $route . ' keeps the minted header in content.');
+            $css = '';
+            $routeCopy = $sharedLift = false;
+            foreach (ThemeBootstrap::documentStylesheets($plan, $route) as $sheet) {
+                if ('editor' === $sheet['stylesheet_target']) continue;
+                $target = $sheet['target_path'];
+                $content = $assets[$target] ?? '';
+                $css .= "\n" . $content;
+                $routeCopy = $routeCopy || str_contains($target, '/site.route-');
+                $sharedLift = $sharedLift || (str_contains($target, '/shared-chrome-') && str_contains($content, 'outline-width:2px'));
+            }
+            $cascade = new StaticCssCascade($dom, $css);
+            $resolved = $cascade->resolve($widget, array('margin-bottom'), array());
+            $assert('5px' === ($resolved['margin-bottom'] ?? null), $route . ' header must resolve to 5px, got ' . json_encode($resolved));
+            $otherWidget = (new DOMXPath($dom))->query('//main//*[contains(concat(" ", @class, " "), " widget ")]')->item(0);
+            $assert($otherWidget instanceof DOMElement && array('margin-bottom' => '16px') === $cascade->resolve($otherWidget, array('margin-bottom'), array()), $route . ' keeps the base margin on the content widget.');
+            $assert($routeCopy && $sharedLift, $route . ' loads the source route copy and the non-conflicting shared lift.');
         }
     },
 );

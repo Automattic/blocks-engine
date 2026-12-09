@@ -54,7 +54,6 @@ final class SitePlanRun
     private readonly array $initialRuntimeDeclarations;
     private readonly array $initialRuntimeRecords;
     private readonly array $initialTaxonomyProjection;
-    private readonly array $dateArchives;
 
     /**
      * Post-chrome matching normalizes every nested range of every post, and
@@ -102,7 +101,9 @@ final class SitePlanRun
         $runtimeDeclarations = RuntimeDeclarations::materialize($runtimeDeclarations, $runtimeRecords);
         $this->timer?->start('compose.site_plan.documents');
         $runtimeScriptOwnership = DocumentScripts::runtimeOwnership($input->runtimeIslandPackage, $compiled['pages'] ?? array(), $runtimeDeclarations);
-        $documents = DocumentScripts::withoutOwned(ContentDecisions::documents($compiled['pages'] ?? null), $runtimeScriptOwnership['documents']);
+        $this->entryRoot = PageRoute::entryRoot($compiled['pages']);
+        ['content' => $contentDocuments, 'captures' => $dateDocuments, 'entities' => $dateArchives] = DateArchives::partition($compiled['pages'], $this->entryRoot);
+        $documents = DocumentScripts::withoutOwned(array_merge(ContentDecisions::documents($contentDocuments), array_values($dateDocuments)), $runtimeScriptOwnership['documents']);
         $documentScriptAssets = DocumentScripts::assets($documents);
         $assets = array_values(array_filter(
             CompiledAssets::rows($compiled['assets'] ?? null, $this->unitFindings->record(...)),
@@ -122,18 +123,21 @@ final class SitePlanRun
         $markups = array_values(array_filter(array_column($documents, 'block_markup'), 'is_string'));
         $stylesheets = array_values(array_filter(array_map(static fn(array $asset): ?string => 'css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null) ? $asset['content'] : null, $assets), 'is_string'));
         $usageBySource = DesignSystem::usageBySource($documents);
-        $this->designSystem = DesignSystem::fromUsage($usageBySource, RootStyleOwnership::collect($assets, $usageBySource))?->withButtonElementsOwnedBy($markups, $stylesheets)->withBlockTypography($markups)->withBlockColors($markups)->withBlockNearShades($markups, $usageBySource, $stylesheets);
-        $this->presetBinding = null === $this->designSystem ? null : new PresetBinding($this->designSystem, $assets, $usageBySource, $markups);
+        $this->designSystem = DesignSystem::fromUsage($usageBySource, RootStyleOwnership::collect($assets, $usageBySource))?->withButtonElementsOwnedBy($markups, $stylesheets)->withBlockTypography($markups)->withBlockColors($markups)->withBlockNearShades($markups, $usageBySource)->withBlockGradients($markups);
+        $this->presetBinding = null === $this->designSystem ? null : new PresetBinding($this->designSystem, $assets, $usageBySource, $markups, array_values(array_unique(array_merge(array(), ...array_map(DocumentRootContext::bodyClasses(...), $documents)))));
         $this->timer?->start('compose.site_plan.routes');
         $tokens = $this->tokens($assets);
         $this->surfaces = TemplateSurfaces::select($documents);
         $documents = array_values(array_filter($documents, static fn(array $document): bool => !isset($document['template_surface'])));
         $this->routeTable = new RouteTable();
         $this->routeMap = $this->routeTable->canonical($documents, $input->routes);
-        // Both native archive kinds use the same listing, template and resource pipeline.
-        $taxonomyProjection = TaxonomyProjection::project($documents, $this->routeMap, $this->sourceOrigin);
-        $authorProjection = AuthorProjection::project($documents, $this->routeMap, $this->sourceOrigin);
+        // All native archives share the listing, template and resource pipeline.
+        $termAndAuthorDocuments = array_values(array_filter($documents, static fn(array $document): bool => !isset($dateDocuments[$document['source_path']])));
+        $termAndAuthorRoutes = array_values(array_filter($this->routeMap, static fn(array $route): bool => !isset($dateDocuments[$route['source_path']])));
+        $taxonomyProjection = TaxonomyProjection::project($termAndAuthorDocuments, $termAndAuthorRoutes, $this->sourceOrigin);
+        $authorProjection = AuthorProjection::project($termAndAuthorDocuments, $termAndAuthorRoutes, $this->sourceOrigin);
         foreach (array('entities', 'diagnostics') as $key) $taxonomyProjection[$key] = array_merge($taxonomyProjection[$key], $authorProjection[$key]);
+        $taxonomyProjection['entities'] = array_merge($taxonomyProjection['entities'], $dateArchives);
         $taxonomyProjection['pagination_source_paths_by_archive'] += $authorProjection['pagination_source_paths_by_archive'];
         $routeSources = array();
         $routeTargets = array();
@@ -143,20 +147,10 @@ final class SitePlanRun
             if ('' !== $sourcePath && '' !== $targetPath) $routeSources[$sourcePath] = $targetPath;
             if ('' !== $targetPath) $routeTargets['/' === $targetPath ? '/' : '/' . trim($targetPath, '/')] = $targetPath;
         }
-        // Native date archives are document roots, not materialized pages, but
-        // their captured file paths still participate in link resolution.
-        $this->entryRoot = PageRoute::entryRoot($compiled['pages']);
-        $dateArchives = array();
-        foreach ($compiled['pages'] as $document) {
-            if (!ContentDecisions::isDateArchive($document)) continue;
-            $path = $document['metadata']['route_path'] ?? PageRoute::fromSource($document['source_path'], $this->entryRoot);
-            $entity = DateArchives::entity($document['source_path'], $path);
-            if (null !== $entity) $dateArchives[] = $entity;
-            $target = '/' . trim($path, '/') . '/';
-            $routeSources[$document['source_path']] = $target;
-            $routeTargets['/' . trim($path, '/')] = $target;
+        foreach ($dateArchives as $entity) {
+            $archive = $entity['archive'];
+            $routeSources[$archive['source_path']] = $routeTargets[$archive['source_route']] = $archive['source_route'] . '/';
         }
-        $this->dateArchives = $dateArchives;
         $this->timer?->start('compose.site_plan.pages');
         $this->links = new RouteLinks($sourceUrl, $this->sourceOrigin, $routeSources, $routeTargets, $this->presetBinding, $documents, $this->routeMap);
         $this->shellExtraction = new ShellExtraction($this->links);
@@ -180,9 +174,12 @@ final class SitePlanRun
      * entry page renders through front-page.html, leaving page.html to new
      * pages, so its column is theirs. Otherwise new pages need a separate
      * template: they render in the column most captured non-entry pages
-     * share, else in the entry document's. A captured page that renders
+     * carry, else in the entry document's. A captured page that renders
      * through its own route template (its frame differs only in captured
-     * identity, say) is still a page beside them, so it counts as well.
+     * identity, say) is still a page beside them, so it counts as well. A
+     * whole-page candidate (a product detail page) does not: a consumer
+     * materializes it as its entity, so its column is the entity's, not one
+     * a new page joins.
      *
      * @param array<int,array<string,mixed>> $pages
      * @return array<string,mixed>
@@ -197,21 +194,52 @@ final class SitePlanRun
         $lone = 1 === count($this->initialDocuments) && !empty($pages[0]['entrypoint']);
         if (!$lone) {
             $siblings = array();
-            foreach ($pages as $page) if ('page' === ($page['post_type'] ?? 'page') && empty($page['entrypoint']) && isset($page['source_path'])) $siblings[$page['source_path']] = true;
+            foreach ($pages as $page) if ('page' === ($page['post_type'] ?? 'page') && empty($page['entrypoint']) && empty($page['whole_page_candidates']) && isset($page['source_path'])) $siblings[$page['source_path']] = true;
             $shared = array();
+            $carried = array();
             foreach ($this->initialDocuments as $document) {
                 if (!isset($siblings[$document['source_path'] ?? '']) || null === ($observed = $column($document))) continue;
                 $key = json_encode($observed);
-                $shared[$key] ??= array('column' => $observed, 'pages' => 0);
+                $shared[$key] ??= array('column' => $observed, 'pages' => 0, 'carried' => 0);
                 ++$shared[$key]['pages'];
+                $carried[] = ArrayField::array(ArrayField::array($document, 'design_usage'), 'prose_column_candidates');
             }
+            // Text boxes may each carry their own width, so siblings can
+            // disagree on their widest paragraph while every one of them sets
+            // body text in a narrower column they share. Prefer the column the
+            // most siblings carry anywhere, then the one most show widest.
+            foreach ($shared as &$candidate) {
+                foreach ($carried as $paragraphs) if (self::carriesColumn($paragraphs, $candidate['column']['prose_columns'])) ++$candidate['carried'];
+                $candidate['carried'] = max($candidate['carried'], $candidate['pages']);
+            }
+            unset($candidate);
             $best = null;
-            foreach ($shared as $candidate) if (null === $best || $candidate['pages'] > $best['pages']) $best = $candidate;
+            foreach ($shared as $candidate) if (null === $best || array($candidate['carried'], $candidate['pages']) > array($best['carried'], $best['pages'])) $best = $candidate;
             if (null !== $best) return $best['column'] + array('separate' => true);
         }
         $entry = $lone ? $this->initialDocuments[0] : (array_values(array_filter($this->initialDocuments, static fn(array $document): bool => !empty($document['entrypoint'])))[0] ?? null);
         if (null === $entry) return array();
         return ($column($entry) ?? array()) + array('separate' => !$lone);
+    }
+
+    /**
+     * Whether a page sets body text in a column at every viewport the column
+     * is resolved at, within the rounding of laid-out boxes.
+     *
+     * @param array<mixed> $paragraphs Every body paragraph's column, per viewport.
+     * @param array<mixed> $column
+     */
+    private static function carriesColumn(array $paragraphs, array $column): bool
+    {
+        if (array() === $column) return false;
+        foreach ($column as $box) {
+            $found = false;
+            foreach ($paragraphs as $paragraph) {
+                if (($paragraph['viewport'] ?? null) === ($box['viewport'] ?? null) && abs((float) ($paragraph['left'] ?? 0) - (float) ($box['left'] ?? 0)) <= 4 && abs((float) ($paragraph['width'] ?? 0) - (float) ($box['width'] ?? 0)) <= 4) { $found = true; break; }
+            }
+            if (!$found) return false;
+        }
+        return true;
     }
 
     /**
@@ -379,14 +407,22 @@ final class SitePlanRun
          BindingAnchors::assertAnchored($runtimeDeclarations, $pages, array_merge($parts, $bindingTemplates), $assets);
         $pages = $this->postChrome->extractCommentForms($pages);
         $blockThemeChrome = $this->postChrome->extractBlockThemeChrome($pages, $runtimeDeclarations, $runtimeEntityRecords);
+        // A post whose article frame becomes its own route template still
+        // renders inside the shell frame of the lifecycle it leaves.
+        foreach ($blockThemeChrome['pages'] as $index => $page) {
+            $slug = TemplateSlugs::forPage($page);
+            $left = $pages[$index]['route_template'] ?? TemplateSlugs::genericForPage($pages[$index], array_keys($shellFrames['frames']));
+            if (isset($blockThemeChrome['microformats'][$slug], $shellFrames['frames'][$left]) && !isset($shellFrames['frames'][$slug])) $shellFrames['frames'][$slug] = $shellFrames['frames'][$left];
+        }
         $pages = $blockThemeChrome['pages'];
-        // Only the block-theme lifecycle can supply the generic single frame.
-        $singleContent = $blockThemeChrome['templates']['single'] ?? null;
           $pages = $this->listings->materialize($pages, $runtimeDeclarations, $taxonomyProjection['entities'], true, $foldedListingRoutes, $foldedListingMarkup);
-         $navigation = NavigationEntityProjection::project($pages, $parts, $this->input->menus, $runtimeDeclarations, $runtimeEntityRecords, $shellFrames['frames']);
+         $navigation = NavigationEntityProjection::project($pages, $parts, $this->input->menus, $runtimeDeclarations, $runtimeEntityRecords, $shellFrames['frames'], $blockThemeChrome['templates']);
          $pages = $navigation['pages'];
          $parts = $navigation['parts'];
          $shellFrames['frames'] = $navigation['frames'];
+         $blockThemeChrome['templates'] = $navigation['templates'];
+         // Only the block-theme lifecycle can supply the generic single frame.
+         $singleContent = $blockThemeChrome['templates']['single'] ?? null;
          $menus = $navigation['menus'];
           $pages = ListingFieldProjection::resolveFeaturedImageTargets($pages, $tokens);
          // Content every panel of one tabs block repeats is declared once.
@@ -414,6 +450,8 @@ final class SitePlanRun
         $pages = $articleChrome['pages'];
         $templates = $articleChrome['templates'];
         $parts = $articleChrome['parts'];
+        $runtimeDeclarations = $articleChrome['runtime_declarations'];
+        $runtimeEntityRecords = $articleChrome['runtime_entity_records'];
         ThemeTemplates::shareAuthoredTitle($templates, $parts, $pages);
         if (array() !== $parts) $themeProjection['theme']['templateParts'] = array_values(array_map(static fn(array $part): array => array('name' => $part['slug'], 'title' => $part['title'], 'area' => $part['area']), $parts));
         // Template-group lifting settles post bodies and can add featured images.
@@ -441,6 +479,9 @@ final class SitePlanRun
         $menus = array_values(array_filter($menus, static fn(array $menu): bool => !isset($menu['token']) || str_contains($emittedMarkup, WordPressSitePlan::NAVIGATION_TOKEN_PREFIX . $menu['token'] . '}}')));
         $operations = PageOperations::plan($pages);
         $navigationMarkup = $emittedMarkup . "\n" . implode("\n", self::markups($menus));
+        // Markup is final: a source link class a dynamic post block renders
+        // on its wrapper reaches the bare link core generates inside it.
+        $assets = DynamicLinkWrapperSelectors::project($assets, $navigationMarkup);
         // Markup is final: an arm requiring a carrier no route has is dead.
         $assets = AbsentCarrierSelectors::prune($assets, $navigationMarkup . "\n" . json_encode(array($runtimeDeclarations, $runtimeEntityRecords), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
         // Delivery is final too: an arm requiring a root class no document
@@ -511,6 +552,8 @@ final class SitePlanRun
         // Factor only the final frame markup, after CSS delivery and pruning
         // have seen each decoration in its original template context.
         ThemeTemplates::shareFrameChrome($templates, $parts, $shellFrames['frames'], $themeProjection['theme'], $pruned['dropped_classes'] ?? array(), $pages);
+        $templates = SharedTagTemplate::fold($templates, $taxonomyProjection['entities'], $pages, $runtimeDeclarations, $runtimeEntityRecords);
+        $taxonomyProjection = TaxonomyProjection::withSharedTagPresentation($taxonomyProjection, $templates);
         $themeProjection = ThemeTemplates::withCustomTemplates($themeProjection, $pages, $sharedTemplateTitles, $templates);
         $routes = RouteTable::forPages($pages);
         foreach ($assets as &$asset) unset($asset['reference_origin']); unset($asset);
@@ -571,7 +614,7 @@ final class SitePlanRun
             'operations' => $operations,
             'routes' => $routes,
             'taxonomy_entities' => array_values(array_filter($taxonomyProjection['entities'], static fn(array $entity): bool => 'taxonomy_term' === $entity['kind'])),
-            'date_archives' => $this->dateArchives,
+            'date_archives' => DateArchives::declarations($taxonomyProjection['entities']),
             'comment_entities' => $commentEntities,
             'author_entities' => array_values(array_filter($taxonomyProjection['entities'], static fn(array $entity): bool => 'author' === $entity['kind'])),
             'navigation_links' => $this->input->navigationLinks,
@@ -584,7 +627,7 @@ final class SitePlanRun
             'diagnostics' => array_merge($data['diagnostics'], $shellDiagnostics, $scriptLoading['diagnostics'], $taxonomyProjection['diagnostics'], $recoveryDiagnostics),
             // A dropped or rewritten unit is a warning on the plan, the same as withFindings().
             'quality' => array('status' => UnitFindings::status($data['status'], $unitFindings), 'pass' => 'failed' !== $data['status'], 'metrics' => array_diff_key($data['metrics'], array('transform_duration_ms' => true, 'step_timings' => true)) + array('empty_asset_count' => EmptyStylesheets::countWrites($assets, $assetWrites)), 'fallbacks' => $data['fallbacks'], 'core_html_fallback_evidence' => $this->input->coreHtmlFallbackEvidence, 'editability_policy' => $this->editabilityPolicy),
-            'reporting' => PlanReporting::summary($pages, $data, $this->input->coreHtmlFallbackEvidence, array_merge($shellDiagnostics, $scriptLoading['diagnostics'], $taxonomyProjection['diagnostics'], $recoveryDiagnostics), array_merge($this->surfaces, array_values(array_column(array_filter($templates, static fn(array $template): bool => isset($archiveSources[$template['source_path'] ?? ''])), null, 'source_path')))),
+            'reporting' => PlanReporting::summary($pages, $data, $this->input->coreHtmlFallbackEvidence, array_merge($shellDiagnostics, $scriptLoading['diagnostics'], $taxonomyProjection['diagnostics'], $recoveryDiagnostics), array_merge($this->surfaces, array_values(array_intersect_key(SharedTagTemplate::reportingSources($templates), $archiveSources)))),
         );
         $plan['reference_semantics']['navigation_entities'] = NavigationEntityProjection::REFERENCE_CONTRACT;
         if (array() !== $syncedPatterns) {
@@ -955,10 +998,10 @@ final class SitePlanRun
         unset($shellPage);
         $inlineAreas = array_fill_keys(array_column($inlineShells['parts'], 'area'), true);
         $shells['diagnostics'] = array_values(array_filter($shells['diagnostics'], static fn(array $diagnostic): bool => !isset($inlineAreas[$diagnostic['area'] ?? '']) || 'wordpress_site_plan_shell_retained_incomplete' !== ($diagnostic['code'] ?? null)));
-        $trailingChrome = $this->shellExtraction->withSharedFooterTrailingChrome($pages, $shells['pages'], $shells['parts'], $shells['runtime_declarations'], $runtimeEntityRecords, $assets, $this->timer);
-        $shells['runtime_declarations'] = $trailingChrome['runtime_declarations'];
-        $shells['pages'] = $trailingChrome['pages'];
-        $shells['parts'] = $trailingChrome['parts'];
+        $adjacentChrome = $this->shellExtraction->withSharedFooterAdjacentChrome($pages, $shells['pages'], $shells['parts'], $shells['runtime_declarations'], $runtimeEntityRecords, $assets, $this->timer);
+        $shells['runtime_declarations'] = $adjacentChrome['runtime_declarations'];
+        $shells['pages'] = $adjacentChrome['pages'];
+        $shells['parts'] = $adjacentChrome['parts'];
         $footerContent = $this->shellExtraction->factorSharedFooterContent($shells['pages'], $shells['parts'], $shells['runtime_declarations'], $runtimeEntityRecords);
         $shells['pages'] = $footerContent['pages'];
         $shells['parts'] = $footerContent['parts'];
@@ -969,7 +1012,7 @@ final class SitePlanRun
         $leadingChrome = $this->shellExtraction->withLeadingBoundChromeInHeader($documentChrome['pages'], $parts, $shells['runtime_declarations'], $assets);
         $parts = $leadingChrome['parts'];
         $shells['runtime_declarations'] = $leadingChrome['runtime_declarations'];
-        $shellFrames = $this->shellExtraction->hoistInlineShellFrames($leadingChrome['pages'], $parts, $shells['runtime_declarations']);
+        $shellFrames = $this->shellExtraction->hoistInlineShellFrames($leadingChrome['pages'], $parts, $shells['runtime_declarations'], $assets);
         $pages = $shellFrames['pages'];
         $folded = $this->shellExtraction->foldFrameTrailingChrome($shellFrames['frames'], $parts, $pages);
         $folded = $this->shellExtraction->foldFrameLeadingChrome($folded['frames'], $folded['parts'], $pages, $shells['runtime_declarations']);

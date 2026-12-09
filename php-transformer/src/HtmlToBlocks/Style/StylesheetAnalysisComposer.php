@@ -103,7 +103,7 @@ final class StylesheetAnalysisComposer
     /** @param list<string> $payloads @return array{static: array, conditional: array, navigation_state: array, reveal_state: array, image_shape: array, pseudo: array, cascaded_values: array, custom_properties: array} */
     public function composedStyleAnalysis(array $payloads): array
     {
-        $composed = array('static' => array(), 'conditional' => array(), 'navigation_state' => array(), 'reveal_state' => array(), 'image_shape' => array(), 'pseudo' => array(), 'cascaded_values' => array(), 'custom_properties' => array(), 'layer_names' => array());
+        $composed = array('static' => array(), 'conditional' => array(), 'navigation_state' => array(), 'reveal_state' => array(), 'image_shape' => array(), 'pseudo' => array(), 'cascaded_values' => array(), 'state_custom_property_readers' => array(), 'custom_properties' => array(), 'layer_names' => array());
         $layers = array();
         $nextCascadeOrder = 0;
         foreach ( $payloads as $payload ) {
@@ -122,6 +122,7 @@ final class StylesheetAnalysisComposer
                     'image_shape' => $style['image_shape'],
                     'pseudo' => $style['pseudo'],
                     'cascaded_values' => $style['cascaded_values'],
+                    'state_custom_property_readers' => $style['state_custom_property_readers'] ?? array(),
                     'layer_names' => $style['layer_names'],
                     'custom_properties' => $this->cssCustomPropertyAnalysis($payload),
                 );
@@ -129,8 +130,8 @@ final class StylesheetAnalysisComposer
             } else {
                 ++$this->analysisCache->styleHits;
             }
-            foreach ( array('navigation_state', 'reveal_state', 'pseudo', 'cascaded_values') as $part ) {
-                $composed[$part] = array_merge($composed[$part], $analysis[$part]);
+            foreach ( array('navigation_state', 'reveal_state', 'pseudo', 'cascaded_values', 'state_custom_property_readers') as $part ) {
+                $composed[$part] = array_merge($composed[$part], $analysis[$part] ?? array());
             }
             $batch = array_merge($analysis['static'], $analysis['conditional']);
             usort($batch, static fn (array $left, array $right): int => ($left['cascadeOrder'] ?? 0) <=> ($right['cascadeOrder'] ?? 0));

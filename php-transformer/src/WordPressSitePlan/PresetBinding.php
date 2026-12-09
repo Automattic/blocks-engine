@@ -19,6 +19,8 @@ use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
  * - Font size becomes `fontSize` (`has-{slug}-font-size`).
  * - Font family becomes `fontFamily` (`has-{slug}-font-family`).
  * - Padding, margin and block gap become `var:preset|spacing|{slug}`.
+ * - A link colour control (`style.elements.link.color.text`) becomes
+ *   `var:preset|color|{slug}`.
  *
  * A value reaches a block in one of two ways, and both are bound:
  *
@@ -145,13 +147,14 @@ final class PresetBinding
      * @param list<string>|null $markups Block markup of every document, when
      *                                   known: tells which phrasing elements with their own font
      *                                   (`code`, `kbd`, ...) the site renders.
+     * @param list<string> $bodyClasses Classes the documents put on `<body>`.
      */
-    public function __construct(private readonly DesignSystem $system, array $assets, array $usageBySource = array(), ?array $markups = null)
+    public function __construct(private readonly DesignSystem $system, array $assets, array $usageBySource = array(), ?array $markups = null, array $bodyClasses = array())
     {
         $this->tally = new PresetBindingTally();
         $this->values = new PresetValues($system, $usageBySource);
         $this->cascade = new PresetCascade($usageBySource);
-        $this->theme = new PresetThemeStyles($this->values, $this->cascade, $usageBySource, $markups, is_array($system->root['raised'] ?? null) ? $system->root['raised'] : array());
+        $this->theme = new PresetThemeStyles($this->values, $this->cascade, $usageBySource, $markups, is_array($system->root['raised'] ?? null) ? $system->root['raised'] : array(), $bodyClasses);
         $buttons = new PresetButtonStyles($system, $this->values, $this->cascade);
         $visitor = new CssStylesheetTransformer();
         foreach ($assets as $asset) {

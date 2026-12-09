@@ -33,4 +33,17 @@ $assert(array('data-gallery-kind' => 'detail') === ($gallery['identity_attribute
 $assert('(max-width: 720px)' === ($gallery['thumbnail_hide_query'] ?? null), 'A source media rule supplies the thumbnail hide query.');
 $assert('600/400' === ($gallery['main_aspect_ratio'] ?? null) && true === ($gallery['reset_outer_margin'] ?? null), 'The gallery describes the main box and its outer spacing reset.');
 
+// A screen-reader label beside the amount is read, not painted: it is no suffix.
+$labelled = '<html><head><title>Desk Lamp</title><link rel="stylesheet" href="/shop.css"><script type="application/ld+json">{"@type":"Product","name":"Desk Lamp","offers":{"price":"40.00","priceCurrency":"GBP"}}</script></head><body><main>'
+    . '<h1>Desk Lamp</h1><div class="price"><span>£40.00</span><span class="a11y">Price</span></div>'
+    . '<div class="purchase"><fieldset><legend>Quantity</legend><button aria-label="Decrement">-</button><input type="number" value="1" min="1"><button aria-label="Increment">+</button></fieldset>'
+    . '<div><button type="button">Add to Cart</button></div></div></main></body></html>';
+$labelledPlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'products/desk-lamp.html', 'files' => array(
+    'products/desk-lamp.html' => $labelled,
+    'shop.css' => '.a11y{clip:rect(0,0,0,0);border:0;height:1px;margin:-1px;overflow:hidden;padding:0;position:absolute;width:1px}',
+)))->toArray()['source_reports']['wordpress_site_plan'];
+$lamp = array_column($labelledPlan['runtime_declarations'], 'payload', 'type')['products']['entities'][0] ?? array();
+$assert('40.00' === ($lamp['regular_price'] ?? null), 'The labelled detail page declares its product: ' . json_encode($lamp));
+$assert(!isset($lamp['price_presentation']), 'A visually hidden label is not a visible price suffix: ' . json_encode($lamp['price_presentation'] ?? null));
+
 echo "product-detail-presentation: ok\n";

@@ -3,12 +3,17 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use DOMElement;
+
 /**
  * The classes and attributes a page's scripts may write after load, read
  * from script text. A write whose name is not a string literal (a variable, a
  * template, a whole `className`) may name anything, so it makes every class
- * (or attribute) runtime-written. Reading is deliberately over-inclusive: a
- * selector that names a written token keeps its authored text.
+ * (or attribute) runtime-written. The capture's own replay state on elements
+ * (viewport-entrance poses, runtime state classes) names further tokens that
+ * change after load. Reading is deliberately over-inclusive: a selector that
+ * names a written token keeps its authored text.
  */
 final class RuntimeWrittenTokens
 {
@@ -22,12 +27,53 @@ final class RuntimeWrittenTokens
     private bool $anyClass = false;
     private bool $anyAttribute = false;
 
-    /** @param list<string> $scripts */
-    public static function fromScripts(array $scripts): self
+    /**
+     * @param list<string> $scripts
+     * @param iterable<DOMElement> $elements Elements whose capture replay state names the tokens the capture's runtimes write.
+     */
+    public static function fromScripts(array $scripts, iterable $elements = array()): self
     {
         $tokens = new self();
         foreach ($scripts as $script) $tokens->read($script);
+        foreach ($elements as $element) $tokens->readReplayState($element);
         return $tokens;
+    }
+
+    /**
+     * The capture's viewport-entrance runtime swaps an element between its
+     * before and after poses, and a script added the runtime state classes
+     * after load. The tokens that differ between poses, the other attributes
+     * a pose writes and the runtime state classes all change after load, so a
+     * selector naming one depends on runtime state, not document structure.
+     */
+    private function readReplayState(DOMElement $element): void
+    {
+        foreach (preg_split('/\s+/', $element->getAttribute(CaptureEvidence::RUNTIME_STATE_CLASSES), -1, PREG_SPLIT_NO_EMPTY) ?: array() as $class) $this->classes[$class] = true;
+        if (! $element->hasAttribute(CaptureEvidence::VIEWPORT_ENTRANCE)) return;
+        $state = json_decode($element->getAttribute(CaptureEvidence::VIEWPORT_ENTRANCE), true);
+        $attributes = is_array($state) && is_array($state['attributes'] ?? null) ? $state['attributes'] : null;
+        if (null === $attributes) {
+            // Unreadable replay state may write anything.
+            $this->anyClass = true;
+            $this->anyAttribute = true;
+            return;
+        }
+        foreach ($attributes as $name => $poses) {
+            $name = strtolower((string) $name);
+            if ('class' !== $name) {
+                $this->attributes[$name] = true;
+                continue;
+            }
+            $before = self::classTokens(is_array($poses) ? $poses['before'] ?? null : null);
+            $after = self::classTokens(is_array($poses) ? $poses['after'] ?? null : null);
+            foreach (array_merge(array_diff($before, $after), array_diff($after, $before)) as $class) $this->classes[$class] = true;
+        }
+    }
+
+    /** @return list<string> */
+    private static function classTokens(mixed $value): array
+    {
+        return is_string($value) ? (preg_split('/\s+/', trim($value), -1, PREG_SPLIT_NO_EMPTY) ?: array()) : array();
     }
 
     /** @param array{classes: list<string>, attributes: list<string>} $tokens */

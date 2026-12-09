@@ -220,7 +220,10 @@ foreach (array('<svg viewBox="0 0 10 10"><g style-width="15"><path d="M0 0h10v10
 $unsafeWeight = (new HtmlTransformer())->transform('<svg viewBox="0 0 10 10"><g weight="javascript:alert(1)"><path d="M0 0h10v10H0z"></path></g></svg>')->toArray();
 $assert(array() === $inlineSvgAssets($unsafeWeight), 'Metadata admission does not bypass unsafe-value checks.');
 $animatedPaint = (new HtmlTransformer())->transform('<style>.icon path{animation:pulse 1s infinite}@keyframes pulse{to{opacity:0}}</style><svg class="icon" color="#123456" viewBox="0 0 10 10"><path d="M0 0h10v10H0z"></path></svg>')->toArray();
-$assert(array() === $inlineSvgAssets($animatedPaint), 'Page-CSS animated descendants still require inline document context.');
+// Page-CSS animated descendants keep inline document context: the front end
+// renders the source vector inline, so the asset is only the editor's frame.
+$animatedInline = $animatedPaint['blocks'][0]['attrs']['metadata']['blocksEngineInlineSvg'] ?? array();
+$assert(str_contains((string) ($animatedInline['svg'] ?? ''), '<path d="M0 0h10v10H0z">') && ($animatedInline['src'] ?? null) === ($animatedPaint['blocks'][0]['attrs']['url'] ?? ''), 'Page-CSS animated descendants still require inline document context.');
 
 $cssFilledIcon = (new HtmlTransformer())->transform('<style>.icon-box{width:30px;height:30px;position:relative}</style><a href="/details"><div><h2>Details</h2><div class="icon-box"><div style="display:contents"><svg color="#123456" viewBox="0 0 10 10" style="width:100%;height:100%;display:inline-block"><g weight="light"><path d="M0 0h10v10H0z"></path></g></svg></div></div></div></a>')->toArray();
 $cssFilledMarkup = (string) ($cssFilledIcon['serialized_blocks'] ?? '');

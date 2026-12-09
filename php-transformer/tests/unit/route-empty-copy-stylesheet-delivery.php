@@ -31,7 +31,7 @@ $documents = array(
     'post/first/index.html' => $document('post/first/index.html', 'post', 'first'),
     'post/second/index.html' => $document('post/second/index.html', 'post', 'second'),
 );
-$variantClasses = 'byline-band byline-band-cta';
+$variantClasses = 'byline-band byline-band-cta be-m-3a1ad7a9b6';
 for ($i = 0; $i < 120; ++$i) $variantClasses .= ' byline-band-cta-' . $i;
 $parts = array(
     array('slug' => 'footer', 'canonical_block_markup' => '<!-- wp:group {"className":"site-footer"} --><div class="wp-block-group site-footer"></div><!-- /wp:group -->'),
@@ -65,6 +65,14 @@ foreach (array('post/first/index.html', 'post/second/index.html') as $source) {
     $assert(in_array($source, $loaded, true), $source . ': a post still loads the sheet');
     $assert(str_contains($byTarget[$sheet[RouteStylesheetDeliveries::FIELD][$source] ?? 'assets/css/chrome.css']['content'], '.byline-band-cta-119{'), $source . ': the post keeps the footer variant rules');
 }
+
+// Trunk also proves absence of compiled selectors carried on another route.
+// Dropping an empty delivery needs no copy, even below the savings threshold.
+$compiledAssets = $assets;
+$compiledAssets[0]['content'] = '.be-m-3a1ad7a9b6{display:flex}';
+$compiled = RouteStylesheetDeliveries::specialize($compiledAssets, $documents, $shared, array(), '', $split['documents']);
+$assert(1 === count($compiled) && $compiledAssets[0]['content'] === $compiled[0]['content'], 'A compiled-only sheet stays whole for routes that load it, without copies');
+$assert(array('post/first/index.html', 'post/second/index.html') === array_column($compiled[0]['stylesheet_instances'], 'source_path'), 'A compiled-only sheet drops its empty page deliveries');
 
 // When no route keeps anything, the sheet keeps its instances: dropping all of
 // them would turn it into a resource every view loads.
