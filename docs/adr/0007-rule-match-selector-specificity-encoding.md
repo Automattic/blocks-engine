@@ -1,6 +1,6 @@
 # Compile captured author selectors to engine classes; restate specificity with repeated classes
 
-**Status: Implemented as described below.** Stage A part 2 of [#8103](https://github.com/Automattic/blocks-engine/issues/8103), [#8159](https://github.com/Automattic/blocks-engine/issues/8159). Builds on the evidence binding in [ADR 0006](0006-box-tree-evidence-for-wrapper-folding.md); wrapper decisions are unchanged.
+**Status: Implemented as described below.** Stage A part 2 of [#8103](https://github.com/Automattic/blocks-engine/issues/8103), [#8159](https://github.com/Automattic/blocks-engine/issues/8159). Builds on the evidence binding in [ADR 0006](0006-box-tree-evidence-for-wrapper-folding.md). Stage B ([#8225](https://github.com/Automattic/blocks-engine/issues/8225)) uses the compiled classes in wrapper decisions; see the last section.
 
 ## Context
 
@@ -48,3 +48,7 @@ An element whose block lowering carries the class on a different box ([#8207](ht
 ## Consequences
 
 Compiled rules keep matching after structural rewrites, so a later stage can take more folds without having to prove each author selector still matches. This stage itself takes no new folds. Each matched element gains one class per compiled selector. On the captured fixture, the shipped CSS went from 10,369 bytes to 10,271 and the serialized blocks from 9,956 bytes to 10,056. `tests/contract/rule-match-selector-compilation-browser.mjs` (`composer test:rule-match-selector-compilation-browser`) checks that the compiled page has identical computed styles on every element, every `::before`/`::after` box and every hover target at each captured viewport.
+
+## Stage B: wrapper folds under compiled rules
+
+[#8225](https://github.com/Automattic/blocks-engine/issues/8225) takes those folds. `RuleMatchSelectorCompilation::isCompiledSelector()` recognizes an arm this compilation wrote: the engine class repeated or under `:where()`, its `:not()` weight shims, and the re-appended state and pseudo-element. A wrapper read by no other selector folds on box-tree geometry and paint evidence alone (ADR 0006, step 4). The selector-survival checks and the document-edge ID guard are skipped. The wrapper's compiled classes, ID and motion move to the child, which the compiled rules then match as they matched the wrapper. Selectors that keep their authored text keep today's checks for every wrapper they can read. On the `repro-8103` corpus (agency, bizcasual, bolt-lumen), single-child groups went from 134 to 129, with every visual cell passing and no route making more requests. `tests/contract/restated-wrapper-fold-compiled-rules.php` pins both sides: a wrapper whose rules are all compiled folds, and one that an authored rule reads does not.

@@ -836,7 +836,7 @@ final class WrapperDecision
      * nothing (`restates_nothing`), so it folds into a child that cannot take
      * a class or that a binding replaces, which comes back unchanged.
      *
-     * @param Closure(DOMElement, DOMElement, string, array<string, string>, array<string, string>, array{elements: list<DOMElement>, classes: list<string>, anchor: string}): array{failure: ?string, detail: string, arms: array<string, list<string>>} $prove
+     * @param Closure(DOMElement, DOMElement, string, array<string, string>, array<string, string>, array{elements: list<DOMElement>, classes: list<string>, anchor: string}, bool): array{failure: ?string, detail: string, arms: array<string, list<string>>} $prove
      * @param Closure(DOMElement): bool $isDocumentEdge
      * @return array{disposition: WrapperDisposition, source_child: ?DOMElement, moved_id: string, moved_attributes: array<string, string>, projected_attributes: array<string, string>, folded_chain: list<DOMElement>, attrs: array<string, mixed>, arms: array<string, list<string>>, restates_nothing: bool}
      */
@@ -856,8 +856,16 @@ final class WrapperDecision
         $projectedAttributes = array();
         /** @var array{elements: list<DOMElement>, classes: list<string>, anchor: string} $chain */
         $chain = array('elements' => array(), 'classes' => array(), 'anchor' => '');
-        $proven = function () use (&$proof, &$sourceChild, &$movedId, &$movedAttributes, &$projectedAttributes, &$chain, $wrapper, $prove): array {
-            return $proof ??= $prove($wrapper, $sourceChild, $movedId, $movedAttributes, $projectedAttributes, $chain);
+        // Every rule that could tell the wrapper is there is compiled (ADR
+        // 0007): no selector's matches depend on it, so the selector-survival
+        // checks are skipped and its box-tree geometry and paint proof, with
+        // the declaration check, decide the fold (#8225).
+        $rulesCompiled = null;
+        $compiled = function () use (&$rulesCompiled, $wrapper): bool {
+            return $rulesCompiled ??= $this->signals->rulesAreCompiled($wrapper);
+        };
+        $proven = function () use (&$proof, &$sourceChild, &$movedId, &$movedAttributes, &$projectedAttributes, &$chain, $wrapper, $prove, $compiled): array {
+            return $proof ??= $prove($wrapper, $sourceChild, $movedId, $movedAttributes, $projectedAttributes, $chain, $compiled());
         };
         $proofFails = function (string $failure) use ($proven, &$detail): bool {
             if ($failure !== $proven()['failure']) return false;
@@ -986,8 +994,10 @@ final class WrapperDecision
                 return true;
             }),
             // Shell extraction reads page chrome from the groups at the
-            // document's edges; an id there names the shell.
-            array(self::STAGE_IDENTITY, 'document_edge_wrapper_id', fn (): bool => '' !== $wrapperId && $isDocumentEdge($wrapper)),
+            // document's edges; an id there names the shell, and authored
+            // selectors read through it. Under compiled rules none does:
+            // the id moves to the survivor, at the same edge.
+            array(self::STAGE_IDENTITY, 'document_edge_wrapper_id', fn (): bool => '' !== $wrapperId && $isDocumentEdge($wrapper) && ! $compiled()),
             array(self::STAGE_GEOMETRY, 'geometry_not_neutral', static function () use ($evidence, $wrapper, &$detail): bool {
                 $answer = $evidence->classify($wrapper, true);
                 if (BoxTreeWrapperEvidence::NEUTRAL === $answer['state']) return false;

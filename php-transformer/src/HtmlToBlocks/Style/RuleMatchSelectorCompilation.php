@@ -309,6 +309,21 @@ final class RuleMatchSelectorCompilation
         return array('class' => $class, 'selector' => $selector, 'authored' => $relocated);
     }
 
+    /**
+     * Whether `$selector` is one arm this compilation wrote: its engine class
+     * (repeated, or under `:where()`), the `:not()` weight shims naming that
+     * class, and the re-appended subject state and pseudo-element. Such a
+     * selector names its elements by class alone, so it keeps matching them
+     * whatever structure surrounds them.
+     */
+    public static function isCompiledSelector(string $selector): bool
+    {
+        $class = preg_quote(self::CLASS_PREFIX, '/') . '[0-9a-f]+';
+        if (1 !== preg_match('/^(?:\.(' . $class . ')(?:\.\1)*|:where\(\.(' . $class . ')\))(.*)$/sD', trim($selector), $match)) return false;
+        $name = preg_quote('' !== $match[1] ? $match[1] : $match[2], '/');
+        return 1 === preg_match('/^(?::not\(#?' . $name . '\))*(?::[a-z-]+)*(?:::?[a-z-]+)?$/D', $match[3]);
+    }
+
     private function className(string $matched): string
     {
         for ($length = 10; ; $length += 6) {

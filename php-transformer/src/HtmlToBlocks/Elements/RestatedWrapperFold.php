@@ -42,6 +42,11 @@ use DOMXPath;
  *    (when a sibling combinator names a moved token) the wrapper's following
  *    siblings refuses the fold.
  *
+ * When every author rule that could tell the wrapper is there is compiled
+ * ({@see WrapperCoalescer::rulesAreCompiled()}, ADR 0007), each names its
+ * elements by engine class, so the first two checks hold by construction:
+ * only the declaration check runs (#8225).
+ *
  * The proof temporarily applies the fold to the source DOM, reads matches
  * through a private selector cache, and restores the DOM before returning.
  * A failure names its condition so refusals can be counted per condition.
@@ -173,17 +178,18 @@ final class RestatedWrapperFold
      * @param array<string, string> $movedAttributes Consumed wrapper attributes the child takes.
      * @param array<string, string> $projectedAttributes Wrapper attributes only author CSS reads, projected to a class.
      * @param array{elements: list<DOMElement>, classes: list<string>, anchor: string} $chain
+     * @param bool $rulesCompiled Every rule that could tell the wrapper is there is compiled: skip the selector-survival checks.
      * @return array{failure: ?string, detail: string, arms: array<string, list<string>>}
      */
-    public function prove(DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, BoxTreeWrapperEvidence $evidence, array $projectedAttributes = array(), array $chain = array('elements' => array(), 'classes' => array(), 'anchor' => '')): array
+    public function prove(DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, BoxTreeWrapperEvidence $evidence, array $projectedAttributes = array(), array $chain = array('elements' => array(), 'classes' => array(), 'anchor' => ''), bool $rulesCompiled = false): array
     {
         $restoreChain = $this->collapsedChain($wrapper, $child, $chain);
         try {
             $this->stateSatisfied = true;
-            $satisfied = $this->proveFold($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, null !== $restoreChain);
+            $satisfied = $this->proveFold($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, null !== $restoreChain, $rulesCompiled);
             if (null !== $satisfied['failure']) return $satisfied;
             $this->stateSatisfied = false;
-            $unsatisfied = $this->proveFold($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, null !== $restoreChain);
+            $unsatisfied = $this->proveFold($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, null !== $restoreChain, $rulesCompiled);
             if (null !== $unsatisfied['failure']) return $unsatisfied;
             foreach ($unsatisfied['arms'] as $selector => $arms) $satisfied['arms'][$selector] = array_values(array_unique(array_merge($satisfied['arms'][$selector] ?? array(), $arms)));
             return $satisfied;
@@ -248,7 +254,7 @@ final class RestatedWrapperFold
      * @param array<string, string> $projectedAttributes
      * @return array{failure: ?string, detail: string, arms: array<string, list<string>>}
      */
-    private function proveFold(DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, BoxTreeWrapperEvidence $evidence, array $projectedAttributes, bool $collapsed): array
+    private function proveFold(DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, BoxTreeWrapperEvidence $evidence, array $projectedAttributes, bool $collapsed, bool $rulesCompiled = false): array
     {
         $this->variants = array();
         $parent = $wrapper->parentNode;
@@ -256,6 +262,18 @@ final class RestatedWrapperFold
         $tokens = array();
         foreach (SourceDom::classNames($wrapper) as $class) $tokens['.' . $class] = true;
         if ('' !== $movedId) $tokens['#' . $movedId] = true;
+        // Compiled rules name their elements by class: what reached the
+        // wrapper reaches the child once it takes the class, and nothing
+        // else reads the structure. Only the declarations it brings remain.
+        if ($rulesCompiled) {
+            $tokenEntries = array();
+            foreach (array_keys($tokens) as $token) {
+                foreach ($this->tokenSelectors()[$token] ?? array() as $entry) $tokenEntries[$entry['key']] = $entry;
+            }
+            $before = $collapsed ? new CssSelectorMatchCache() : $this->session->sourceStyleResolutionState()->selectorMatchCache;
+            return $this->declarationFailure($this->matched($wrapper, $before, $tokenEntries), $this->matched($child, $before, $tokenEntries), $wrapper, $child, $evidence)
+                ?? array('failure' => null, 'detail' => '', 'arms' => array());
+        }
 
         // Every rule that names a moved token, matchable or not.
         $tokenEntries = array();

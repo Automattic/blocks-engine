@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\EditabilityPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Contract\EditabilityReport;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\GeneratedBlockRegistry;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LayoutShellBlockGenerator;
@@ -21,6 +22,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ContextTextPaint;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\RuleMatchSelectorCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleAttributeMapper;
@@ -661,7 +663,7 @@ final class WrapperCoalescer
             $childBlock,
             $evidence,
             $this->restatedIdentity,
-            fn (DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, array $projectedAttributes, array $chain): array => $this->restatementProof->prove($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, $chain),
+            fn (DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, array $projectedAttributes, array $chain, bool $rulesCompiled): array => $this->restatementProof->prove($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, $chain, $rulesCompiled),
             static function (DOMElement $wrapper): bool {
                 $parent = $wrapper->parentNode;
                 return $parent instanceof DOMElement && in_array(strtolower($parent->tagName), array('body', 'html'), true);
@@ -1148,6 +1150,146 @@ final class WrapperCoalescer
         return 'core/image' === ($block['blockName'] ?? null)
             && str_contains($className, SourceBlockAttributeProjector::SYNTHETIC_IMAGE_FIGURE_CLASS)
             && (bool) preg_match('/(?:^|\s)be-inline-geometry-[a-f0-9-]+(?:\s|$)/', $className);
+    }
+
+    /** Elements {@see self::rulesAreCompiled()} reads before it keeps the wrapper unproven. */
+    private const COMPILED_RULES_ELEMENT_BUDGET = 4000;
+
+    /** @var array{tokens: array<string, true>, local: list<array{0: string, 1: array<string, mixed>}>, descendant: list<list<array{0: string, 1: array<string, mixed>}>>, structural: list<array{0: string, 1: array<string, mixed>, 2: bool}>}|null */
+    private ?array $authoredSelectors = null;
+
+    private const USER_ACTION_STATE = '/(?<![:\\\\]):(?:hover|focus-visible|focus-within|focus|visited|active|target)(?![\w-])/i';
+
+    /**
+     * Whether every author rule that can tell the wrapper is there is a
+     * compiled one ({@see RuleMatchSelectorCompilation}, ADR 0007), so no
+     * selector's matches depend on the wrapper and the selector-survival
+     * checks have nothing left to prove (#8225, ADR 0006 stage B). Kept
+     * authored text (replay state, relocated-class elements, refused
+     * selectors) still counts when it: names the wrapper's class or id;
+     * matches the wrapper, unless it is a bare universal selector, which
+     * matches the survivor alike; joins compounds by descendant combinators
+     * only and one of them matches the wrapper; or otherwise depends on
+     * structure (a child or sibling combinator, a combinator inside a
+     * functional pseudo-class, or a positional pseudo-class) and matches the
+     * wrapper, a descendant, a following sibling or its subtree, or, through
+     * `:has()`, an ancestor. A selector of one compound elsewhere reads only
+     * its own element, and a descendant chain none of whose compounds the
+     * wrapper matches reads the same ancestors once it is gone.
+     */
+    public function rulesAreCompiled(DOMElement $wrapper): bool
+    {
+        $authored = $this->authoredSelectors ??= $this->indexAuthoredSelectors();
+        foreach (SourceDom::classNames($wrapper) as $class) {
+            if (isset($authored['tokens']['.' . $class])) return false;
+        }
+        $id = trim(SourceDom::attr($wrapper, 'id'));
+        if ('' !== $id && isset($authored['tokens']['#' . $id])) return false;
+        $reached = array($wrapper);
+        for ($node = $wrapper; $node instanceof DOMElement; $node = $node->nextElementSibling) {
+            if ($node !== $wrapper) $reached[] = $node;
+            foreach ($node->getElementsByTagName('*') as $descendant) {
+                if (count($reached) >= self::COMPILED_RULES_ELEMENT_BUDGET) return false;
+                $reached[] = $descendant;
+            }
+        }
+        $cache = $this->session->sourceStyleResolutionState()->selectorMatchCache;
+        foreach ($authored['local'] as [$selector, $parsed]) {
+            if ($cache->matches($wrapper, $selector, $parsed, true)['matches']) return false;
+        }
+        foreach ($authored['descendant'] as $compounds) {
+            foreach ($compounds as [$selector, $parsed]) {
+                if ($cache->matches($wrapper, $selector, $parsed, true)['matches']) return false;
+            }
+        }
+        foreach ($authored['structural'] as [$selector, $parsed, $has]) {
+            foreach ($reached as $node) {
+                if ($cache->matches($node, $selector, $parsed, true)['matches']) return false;
+            }
+            if (! $has) continue;
+            for ($ancestor = $wrapper->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
+                if ($cache->matches($ancestor, $selector, $parsed, true)['matches']) return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The author selector arms kept as authored text, read once: the class
+     * and id tokens they name, the one-compound arms other than a bare
+     * universal selector, the compounds of descendant-only arms, and the
+     * other arms that depend on structure. Each is
+     * matched without its pseudo-element and pseudo-classes, so it matches
+     * at least where it could; one the matcher cannot read matches anywhere.
+     *
+     * @return array{tokens: array<string, true>, local: list<array{0: string, 1: array<string, mixed>}>, descendant: list<list<array{0: string, 1: array<string, mixed>}>>, structural: list<array{0: string, 1: array<string, mixed>, 2: bool}>}
+     */
+    private function indexAuthoredSelectors(): array
+    {
+        $index = array('tokens' => array(), 'local' => array(), 'descendant' => array(), 'structural' => array());
+        $universal = CssSelectorMatcher::parse('*');
+        foreach ($this->session->authorStyleAnalysis()->styleRules() as $rule) {
+            foreach ($rule['selectors'] as $entry) {
+                $text = trim((string) preg_replace('~/\*.*?\*/~s', '', (string) $entry['selector']));
+                if ('' === $text || RuleMatchSelectorCompilation::isCompiledSelector($text)) continue;
+                $bare = (string) preg_replace('/"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'|\[[^\]]*\]/s', '[]', $text);
+                if (preg_match_all('/([.#])(-?(?:[_a-zA-Z\x80-\xff]|\\\\.)(?:[\w\-\x80-\xff]|\\\\.)*)/', $bare, $tokens, PREG_SET_ORDER)) {
+                    foreach ($tokens as $token) $index['tokens'][$token[1] . stripslashes($token[2])] = true;
+                }
+                // The arm as written, without its pseudo-element, unless a
+                // user-action state or the matcher needs it widened.
+                $element = trim((string) preg_replace('/::?(?:before|after|first-line|first-letter|marker|placeholder|selection|backdrop|file-selector-button|-[a-z]+-[\w-]+)$/i', '', $text));
+                $parsed = '' === $element || 1 === preg_match(self::USER_ACTION_STATE, $bare) ? array() : CssSelectorMatcher::parse($element);
+                if (! ($parsed['supported'] ?? false)) {
+                    $element = self::widenedSelector($text);
+                    if ('' === $element) $element = '*';
+                    $parsed = CssSelectorMatcher::parse($element);
+                }
+                // An arm the matcher cannot read is taken to match everywhere.
+                $unreadable = ! ($parsed['supported'] ?? false);
+                if ($unreadable) {
+                    $element = '*';
+                    $parsed = $universal;
+                }
+                // A combinator, inside a functional pseudo-class too, or a
+                // pseudo-class that reads siblings or children.
+                $combinators = $parsed['combinators'] ?? array();
+                $positional = $unreadable
+                    || 1 === preg_match('/(?<![:\\\\]):(?:has|nth-|first-child|last-child|only-child|first-of-type|last-of-type|only-of-type)/i', $bare)
+                    || 1 === preg_match('/\([^()]*[\s>+~][^()]*\)/', (string) preg_replace('/\s*([(),])\s*/', '$1', $bare));
+                if (! $positional && array() !== $combinators && array(' ') === array_unique($combinators)) {
+                    // Descendant combinators only: dropping an ancestor
+                    // changes no match unless one of its compounds matches
+                    // the wrapper itself.
+                    $compounds = array();
+                    foreach (preg_split('/\s+/', $element) ?: array() as $compound) $compounds[] = array($compound, CssSelectorMatcher::parse($compound));
+                    $index['descendant'][] = $compounds;
+                } elseif ($positional || array() !== $combinators) {
+                    $index['structural'][] = array($element, $parsed, str_contains($bare, ':has('));
+                } elseif ('*' !== $element) {
+                    $index['local'][] = array($element, $parsed);
+                }
+            }
+        }
+        return $index;
+    }
+
+    /**
+     * The selector without its pseudo-element and pseudo-classes: each only
+     * narrows its compound, so this matches at least where the arm can. A
+     * compound left empty becomes `*`.
+     */
+    private static function widenedSelector(string $selector): string
+    {
+        // Read pseudo-classes off a mask of the same length in which strings
+        // and attribute predicates are blanked, so text inside them stays.
+        $mask = (string) preg_replace_callback('/\\\\.|"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'|\[[^\]]*\]/s', static fn (array $match): string => str_repeat('_', strlen($match[0])), $selector);
+        preg_match_all('/(?<!:)::?[\w-]+(\((?:[^()]++|(?1))*\))?/', $mask, $matches, PREG_OFFSET_CAPTURE);
+        foreach (array_reverse($matches[0]) as [$text, $offset]) {
+            $empty = 0 === $offset || 1 === preg_match('/[\s>+~]/', $selector[$offset - 1]);
+            $selector = substr_replace($selector, $empty ? '*' : '', $offset, strlen($text));
+        }
+        return trim($selector);
     }
 
     public function selectorMatchingSurvivesWrapperCoalescing(DOMElement $element, DOMElement $child, bool $exact = false, ?string $restatedTag = null): bool
