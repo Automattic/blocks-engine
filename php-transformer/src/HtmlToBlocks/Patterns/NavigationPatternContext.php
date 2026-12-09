@@ -1314,8 +1314,35 @@ final class NavigationPatternContext
             // against the source ancestor (including retained navigation boxes).
             $this->sourceTargetProjection?->record(SourceDom::elementSelector($anchor), $target, 'height:100%');
             $this->sourceTargetProjection?->record(SourceDom::elementSelector($anchor), $target . '>.wp-block-navigation-item__label', 'display:block;height:100%');
+        } elseif ($this->anchorLaysOutSeveralChildren($anchor)) {
+            // The source anchor's children (`<span>Email</span><small>…</small>`)
+            // were its own grid or flex items. Core folds them into one label
+            // span, which would become the anchor's only item: the columns and
+            // their gap collapse into one inline run. Let the label vanish from
+            // layout so the children stay the anchor's items (#8231).
+            $this->sourceTargetProjection?->record(SourceDom::elementSelector($anchor), $target . '>.wp-block-navigation-item__label', 'display:contents');
         }
         return $marker;
+    }
+
+    /** A grid or flex anchor whose in-flow children are several text-bearing items. */
+    private function anchorLaysOutSeveralChildren(DOMElement $anchor): bool
+    {
+        if ('a' !== strtolower($anchor->tagName)) return false;
+        $display = (string) ($this->styleResolver->authorViewport->reference($anchor, array('display'))['display'] ?? '');
+        if (!in_array(strtolower(trim((string) preg_replace('/\s*!important\s*$/i', '', $display))), array('grid', 'inline-grid', 'flex', 'inline-flex'), true)) return false;
+        $items = 0;
+        foreach ($anchor->childNodes as $child) {
+            if ($child instanceof DOMElement) {
+                $style = $this->styleResolver->authorViewport->reference($child, array('display', 'position'));
+                if ('none' === ($style['display'] ?? '') || in_array($style['position'] ?? 'static', array('absolute', 'fixed'), true)) continue;
+                if ('' === trim($child->textContent)) continue;
+            } elseif (!$child instanceof \DOMText || '' === trim($child->textContent)) {
+                continue;
+            }
+            ++$items;
+        }
+        return 2 <= $items;
     }
 
     /** Carry an out-of-flow label's sizing independently of anchor subject splitting. */
