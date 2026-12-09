@@ -8,8 +8,6 @@ use DOMElement;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormRuntimeRequirementAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceCascade;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceStyleResolutionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\GallerySequence;
@@ -67,18 +65,28 @@ final class ProductDetailPageEvidence
      * Whether the source paints nothing for an element: `hidden`, not displayed,
      * or clipped to a screen-reader box by its author styles.
      *
+     * Price candidates nest (a price box, its wrappers, the purchase column)
+     * and are revisited at every enclosing scope, so each element's verdict
+     * is resolved once and only against the rules its subject could match.
+     *
      * @param list<array<string, mixed>> $stylesheets
      * @return \Closure(DOMElement): bool
      */
     private static function hiddenBoxTest(array $stylesheets): \Closure
     {
         $properties = array('display', 'visibility', 'position', 'overflow', 'width', 'height', 'clip', 'clip-path');
-        $rules = AuthorStyleRules::declaring($stylesheets, $properties);
-        $cascade = new SourceCascade(new SourceStyleResolutionState());
-        return static function (DOMElement $element) use ($properties, $rules, $cascade): bool {
-            if ($element->hasAttribute('hidden')) return true;
-            $style = AuthorStyleRules::resolve($cascade, $element, $properties, $rules, StyleResolver::DESKTOP_REFERENCE_WIDTH);
-            return CssValueInspector::hidesBox($style) || CssValueInspector::isVisuallyClippedBox($style);
+        $resolve = AuthorStyleRules::resolver(AuthorStyleRules::declaring($stylesheets, $properties));
+        // Holding the element keeps its wrapper, and so its identity, alive.
+        $verdicts = new \SplObjectStorage();
+        return static function (DOMElement $element) use ($properties, $resolve, $verdicts): bool {
+            if ($verdicts->offsetExists($element)) return $verdicts[$element];
+            $hidden = $element->hasAttribute('hidden');
+            if (!$hidden) {
+                $style = $resolve($element, $properties, StyleResolver::DESKTOP_REFERENCE_WIDTH);
+                $hidden = CssValueInspector::hidesBox($style) || CssValueInspector::isVisuallyClippedBox($style);
+            }
+            $verdicts[$element] = $hidden;
+            return $hidden;
         };
     }
 

@@ -5,8 +5,10 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceCascade;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceStyleResolutionState;
 use Automattic\BlocksEngine\PhpTransformer\Support\StylesheetActivation;
 use DOMElement;
 
@@ -58,5 +60,30 @@ final class AuthorStyleRules
             $match = CssSelectorMatcher::matches($element, CssSelectorMatcher::parse($selector));
             return ($match['supported'] ?? false) && ($match['matches'] ?? false);
         }, $width);
+    }
+
+    /**
+     * `resolve()` for many elements of one document. Each element is matched
+     * only against the rules its subject could match, and each selector is
+     * parsed once per resolver, so a captured builder stylesheet with
+     * thousands of rules costs a few candidate matches per element rather
+     * than a full rule scan (and selector parse) per element.
+     *
+     * @param list<array<string, mixed>> $rules
+     * @return \Closure(DOMElement, list<string>, float): array<string, string>
+     */
+    public static function resolver(array $rules): \Closure
+    {
+        $index = CssSubjectIndex::buildForSelectorLists($rules, static fn (array $rule): array => array_map(CssSelectorMatcher::parse(...), $rule['selectors']));
+        $cascade = new SourceCascade(new SourceStyleResolutionState());
+        $parsed = new \ArrayObject();
+        return static function (DOMElement $element, array $properties, float $width) use ($index, $cascade, $parsed): array {
+            $candidates = array_values(array_column(CssSubjectIndex::entries($element, $index), 'rule'));
+            return $cascade->declarationsAtViewport($element, $properties, $candidates, static function (string $selector) use ($element, $parsed): bool {
+                if (!isset($parsed[$selector])) $parsed[$selector] = CssSelectorMatcher::parse($selector);
+                $match = CssSelectorMatcher::matches($element, $parsed[$selector]);
+                return ($match['supported'] ?? false) && ($match['matches'] ?? false);
+            }, $width);
+        };
     }
 }
