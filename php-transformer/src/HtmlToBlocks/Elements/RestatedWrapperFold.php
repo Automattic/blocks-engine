@@ -574,6 +574,11 @@ final class RestatedWrapperFold
         if ('position' === $property && 'relative' === $value) return $evidence->positionTransfersTo($wrapper, $child);
         if ('float' === $property) return null !== $evidence->usedValues($wrapper, 'float');
         if ('opacity' === $property) return self::observedEverywhere($evidence, $child, 'opacity', array('1', '1.0'));
+        // An animation and the view timeline it may track act on their own
+        // element's box, which the geometry proof showed the child shares,
+        // and paint the subtree the wrapper's paint-free box only enclosed.
+        // A child running no animation of its own has none to be replaced.
+        if (1 === preg_match('/^(?:animation(?:-[a-z]+)*|view-timeline(?:-[a-z]+)?)$/', $property)) return self::observedEverywhere($evidence, $child, 'animation-name', array('none'));
         if (in_array($property, self::SIZE_PROPERTIES, true)) return $evidence->sizeTransfersTo($child);
         // Without padding or border the content and border boxes coincide: either sizing resolves to the same box.
         if ('box-sizing' === $property) return self::observedEverywhere($evidence, $child, 'box-sizing', array($value)) || $evidence->bordersAndPaddingAreZero($child);

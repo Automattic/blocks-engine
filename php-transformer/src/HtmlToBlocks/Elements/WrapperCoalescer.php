@@ -713,7 +713,10 @@ final class WrapperCoalescer
             return $this->createBlock->createBlock((string) $childBlock['blockName'], $childAttrs, $childBlock['innerBlocks'] ?? array(), $sourceChild);
         }
         // Any other child is already materialized: restate on its saved root.
-        $carried = array_intersect_key($decision['moved_attributes'], $this->runtimeIslands->runtimeAttributesCarriedBy($sourceChild, (string) $childBlock['blockName']));
+        // A moved viewport entrance and its state attributes are restored on
+        // every native block root, as they would have been on the wrapper's.
+        $carried = array_intersect_key($decision['moved_attributes'], $this->runtimeIslands->runtimeAttributesCarriedBy($sourceChild, (string) $childBlock['blockName'])
+            + array_flip(array(CaptureEvidence::VIEWPORT_ENTRANCE)) + BlockMaterializer::viewportEntranceStateAttributes($sourceChild));
         if (array() !== $carried) {
             $runtime = is_array($childAttrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] ?? null) ? $childAttrs['metadata'][BlockMaterializer::RUNTIME_ATTRIBUTES_KEY] : array();
             $runtime = array_merge($carried, $runtime);
