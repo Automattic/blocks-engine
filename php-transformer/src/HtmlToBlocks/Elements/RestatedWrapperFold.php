@@ -79,7 +79,7 @@ final class RestatedWrapperFold
         'hyphens', 'text-rendering', '-webkit-font-smoothing', '-moz-osx-font-smoothing', 'text-align-last', 'text-justify',
         'list-style', 'list-style-type', 'list-style-position', 'list-style-image', 'quotes', 'tab-size', 'caret-color',
         'accent-color', 'text-decoration-skip-ink', 'text-underline-offset', 'text-underline-position', 'font-feature-settings',
-        'font-variant', 'font-kerning', 'font-optical-sizing', 'font-variation-settings',
+        'font-variant', 'font-kerning', 'font-optical-sizing', 'font-variation-settings', 'writing-mode',
     );
 
     /** Sizing the child resolves to the wrapper's box when it sizes its border box or has no padding or border. */
@@ -591,6 +591,9 @@ final class RestatedWrapperFold
      * that descendant already uses: inherited properties set to keywords
      * equal to its captured used value at every viewport. Winning or losing
      * the cascade, it leaves the descendant, and what it passes down, as is.
+     * Line-relative alignment (`vertical-align: top` or `bottom`) also
+     * qualifies where the evidence shows baseline alignment already spans
+     * the line box.
      *
      * @param array<string, mixed> $entry
      */
@@ -600,6 +603,7 @@ final class RestatedWrapperFold
         foreach ($entry['declarations'] as $property => $value) {
             $property = strtolower((string) $property);
             $value = CssValueInspector::comparable(CssValueInspector::withoutImportant((string) $value));
+            if ('vertical-align' === $property && in_array($value, array('top', 'bottom'), true) && $evidence->lineAlignmentIsInert($node)) continue;
             if (str_starts_with($property, '--') || ! $this->isInherited($property) || 1 !== preg_match('/^[a-z]+(?:-[a-z]+)*$/', $value)
                 || in_array($value, array('inherit', 'initial', 'unset', 'revert', 'revert-layer'), true)
                 || ! self::observedEverywhere($evidence, $node, $property, array($value))) return false;

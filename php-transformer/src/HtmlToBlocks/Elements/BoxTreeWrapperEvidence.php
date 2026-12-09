@@ -42,6 +42,14 @@ final class BoxTreeWrapperEvidence
      * The captured text styles a block's inline content takes from it: the
      * inherited text properties and the decoration its parent propagates.
      */
+    /** Used styles that size an inline box and place its baseline. */
+    private const LINE_METRIC_PROPERTIES = array('font-family', 'font-size', 'font-weight', 'font-style', 'line-height');
+
+    /** Elements whose inline box is their replaced content, not their font. */
+    private const REPLACED_ELEMENTS = array(
+        'img', 'svg', 'video', 'audio', 'canvas', 'iframe', 'object', 'embed', 'picture', 'input', 'select', 'textarea', 'button', 'math',
+    );
+
     private const PARENT_TEXT_PROPERTIES = array(
         'color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height',
         'letter-spacing', 'word-spacing', 'text-align', 'text-transform', 'text-indent', 'text-shadow',
@@ -343,6 +351,57 @@ final class BoxTreeWrapperEvidence
             $values[$viewport] = self::style($observation['used_styles'], $property);
         }
         return $values;
+    }
+
+    /**
+     * Whether line-relative alignment (`vertical-align: top` or `bottom`)
+     * leaves `$element` where baseline alignment put it, at every captured
+     * viewport. A box that is not inline-level ignores `vertical-align`. An
+     * inline box sits in lines whose every inline box, and the strut, has
+     * the same font and line height and is baseline-aligned: each inline box
+     * then spans its whole line box, so its top and bottom already meet the
+     * line box's. Replaced or atomic inline content, or any differing
+     * metrics, refuse.
+     */
+    public function lineAlignmentIsInert(DOMElement $element): bool
+    {
+        $node = $this->node($element);
+        if (null === $node) return false;
+        foreach ($this->viewports as $viewport) {
+            $observation = self::observation($node, $viewport);
+            if (null === $observation) return false;
+            $display = self::style($observation['used_styles'], 'display');
+            if ('table-cell' !== $display && ! str_starts_with($display, 'inline')) continue;
+            if ('inline' !== $display) return false;
+            // The nearest block container holds the line boxes.
+            $container = $element->parentNode;
+            $containerStyles = null;
+            while ($container instanceof DOMElement) {
+                $containerNode = $this->node($container);
+                $containerObservation = null === $containerNode ? null : self::observation($containerNode, $viewport);
+                if (null === $containerObservation) return false;
+                if ('inline' !== self::style($containerObservation['used_styles'], 'display')) {
+                    $containerStyles = $containerObservation['used_styles'];
+                    break;
+                }
+                $container = $container->parentNode;
+            }
+            if (! $container instanceof DOMElement || null === $containerStyles) return false;
+            foreach ($container->getElementsByTagName('*') as $descendant) {
+                $tag = strtolower($descendant->tagName);
+                if (in_array($tag, self::REPLACED_ELEMENTS, true)) return false;
+                if ('br' === $tag) continue;
+                $descendantNode = $this->node($descendant);
+                $descendantObservation = null === $descendantNode ? null : self::observation($descendantNode, $viewport);
+                if (null === $descendantObservation) return false;
+                $styles = $descendantObservation['used_styles'];
+                if ('inline' !== self::style($styles, 'display') || 'baseline' !== self::style($styles, 'vertical-align')) return false;
+                foreach (self::LINE_METRIC_PROPERTIES as $property) {
+                    if (! array_key_exists($property, $styles) || self::style($styles, $property) !== self::style($containerStyles, $property)) return false;
+                }
+            }
+        }
+        return true;
     }
 
     /**
