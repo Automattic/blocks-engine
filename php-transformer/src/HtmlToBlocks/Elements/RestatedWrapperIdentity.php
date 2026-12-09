@@ -3,7 +3,9 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -92,6 +94,11 @@ final class RestatedWrapperIdentity
     {
         $name = strtolower($name);
         if ('dir' === $name) return array(self::MOVE, $name);
+        // A viewport entrance plays on the box the runtime observes, which the
+        // geometry proof showed the child shares; the state attributes it sets
+        // go with it, so what reads them reads the child that now takes them.
+        if (CaptureEvidence::VIEWPORT_ENTRANCE === $name) return array(self::MOVE, $name);
+        if (array_key_exists($name, BlockMaterializer::viewportEntranceStateAttributes($wrapper))) return array(self::MOVE, $name);
         if ('style' === $name && $this->inlineStyleIsInherited($wrapper)) return array(self::DROP, $name);
         if (! str_starts_with($name, 'data-') || str_starts_with($name, 'data-blocks-engine-') || str_starts_with($name, 'data-wp-')) {
             return array(self::KEEP, $name);
