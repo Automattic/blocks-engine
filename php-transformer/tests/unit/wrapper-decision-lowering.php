@@ -94,10 +94,6 @@ $spacer = WrapperDisposition::preserve('block_identity_or_box', WrapperDecision:
 $assert($spacer === WrapperDecision::authorLayoutEmptyChild(static fn (): bool => false, static fn (): WrapperDisposition => $spacer), 'empty-child-spacer');
 $assert(null === WrapperDecision::authorLayoutEmptyChild(static fn (): bool => false, static fn (): WrapperDisposition => WrapperDisposition::drop('has_rendered_text')), 'empty-child-continues');
 
-// Inherited-text values guard.
-$assert(! WrapperDecision::inheritedTextValues(array())->isCoalesce(), 'inherited-text-empty');
-$assert(WrapperDecision::inheritedTextValues(array('color' => 'red'))->isCoalesce(), 'inherited-text-restated');
-
 if ( array() !== $failures ) {
     fwrite(STDERR, implode("\n", $failures) . "\n");
     exit(1);

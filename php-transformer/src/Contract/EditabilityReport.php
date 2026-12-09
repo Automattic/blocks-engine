@@ -79,6 +79,7 @@ final class EditabilityReport
         $blockTypes = array();
         $signals = array();
         $signalCount = 0;
+        $keptWrappers = array();
         foreach ($documents as $sourcePath => $document) {
             $report = is_array($document['editability_report'] ?? null) ? $document['editability_report'] : $this->fromBlocks(
                 ArrayField::array($document, 'blocks'),
@@ -100,6 +101,10 @@ final class EditabilityReport
                 'signal_totals' => $report['signal_totals'],
             );
             $index = array_key_last($reports);
+            if (is_array($report['kept_wrappers'] ?? null)) {
+                $reports[$index]['kept_wrappers'] = $report['kept_wrappers'];
+                $keptWrappers[(string) $sourcePath] = $report['kept_wrappers'];
+            }
             if (is_array($document['template_surface'] ?? null)) $reports[$index]['template_surface_declaration'] = $document['template_surface'];
             if (is_array($document['provenance'] ?? null)) $reports[$index]['provenance'] = $document['provenance'];
             foreach ($report['metrics'] as $key => $value) {
@@ -120,7 +125,7 @@ final class EditabilityReport
             : round($policyWrapperCount / $totals['content_block_count'], 4);
         ksort($blockTypes, SORT_STRING);
 
-        return array(
+        return array_merge(array(
             'schema' => self::SCHEMA,
             'metrics' => $totals,
             'block_types' => $blockTypes,
@@ -132,7 +137,103 @@ final class EditabilityReport
                 'omitted' => max(0, $signalCount - self::MAX_REPORTED_SIGNALS),
                 'truncated' => $signalCount > self::MAX_REPORTED_SIGNALS,
             ),
+        ), array() === $keptWrappers ? array() : array('kept_wrappers' => $this->keptWrapperRoutes($keptWrappers)));
+    }
+
+    /**
+     * Why each single-child wrapper of this document was kept (#8239): the
+     * ledger of kept wrappers, each with the refusal every decision path
+     * recorded for it (path, reason, stage and detail), the tally of those
+     * refusals by path and reason, and the tally of the kept wrappers on the
+     * deepest block's ancestry, the chain that sets the document's depth.
+     * A document whose wrappers all folded carries none.
+     *
+     * @param array<string,mixed> $report From fromBlocks().
+     * @param list<array{block_path: string, block_name: string, source_selector: string, refusals: list<array{path: string, reason: string, stage?: string, detail?: string}>}> $keptWrappers
+     * @return array<string,mixed>
+     */
+    public function withKeptWrappers(array $report, array $keptWrappers): array
+    {
+        if (array() === $keptWrappers) return $report;
+        $route = (string) ($report['scope']['source_path'] ?? '');
+        $deepestPath = (string) ($report['deepest_block']['block_path'] ?? '');
+        $deepestChain = array_values(array_filter($keptWrappers, static fn (array $kept): bool => '' !== $deepestPath
+            && ($deepestPath === $kept['block_path'] || str_starts_with($deepestPath, $kept['block_path'] . '.'))));
+        $count = count($keptWrappers);
+        $report['kept_wrappers'] = array(
+            'count' => $count,
+            'by_reason' => self::refusalTally($keptWrappers),
+            'deepest_chain' => array(
+                'block_path' => $deepestPath,
+                'count' => count($deepestChain),
+                'by_reason' => self::refusalTally($deepestChain),
+            ),
+            'ledger' => array_map(static fn (array $kept): array => array_filter(array('route' => $route), static fn (string $value): bool => '' !== $value) + $kept, array_slice($keptWrappers, 0, self::MAX_REPORTED_SIGNALS)),
+            'ledger_totals' => array(
+                'observed' => $count,
+                'reported' => min($count, self::MAX_REPORTED_SIGNALS),
+                'omitted' => max(0, $count - self::MAX_REPORTED_SIGNALS),
+                'truncated' => $count > self::MAX_REPORTED_SIGNALS,
+            ),
         );
+        return $report;
+    }
+
+    /**
+     * Refusal counts by decision path, then reason, most frequent first.
+     *
+     * @param list<array{refusals: list<array{path: string, reason: string}>}> $keptWrappers
+     * @return array<string,array<string,int>>
+     */
+    private static function refusalTally(array $keptWrappers): array
+    {
+        $tally = array();
+        foreach ($keptWrappers as $kept) {
+            foreach ($kept['refusals'] as $refusal) {
+                $tally[$refusal['path']][$refusal['reason']] = ($tally[$refusal['path']][$refusal['reason']] ?? 0) + 1;
+            }
+        }
+        return self::sortedTally($tally);
+    }
+
+    /**
+     * @param array<string,array<string,int>> $tally
+     * @return array<string,array<string,int>>
+     */
+    private static function sortedTally(array $tally): array
+    {
+        ksort($tally, SORT_STRING);
+        foreach ($tally as &$reasons) {
+            uksort($reasons, static fn (string $left, string $right): int => array($reasons[$right], $left) <=> array($reasons[$left], $right));
+        }
+        unset($reasons);
+        return $tally;
+    }
+
+    /**
+     * The site-wide kept-wrapper tally and, per route, its tally and the
+     * reasons that hold its deepest chain.
+     *
+     * @param array<string,array<string,mixed>> $byRoute Each document's `kept_wrappers`, by route.
+     * @return array<string,mixed>
+     */
+    private function keptWrapperRoutes(array $byRoute): array
+    {
+        $count = 0;
+        $tally = array();
+        $routes = array();
+        foreach ($byRoute as $route => $kept) {
+            $count += (int) ($kept['count'] ?? 0);
+            foreach (is_array($kept['by_reason'] ?? null) ? $kept['by_reason'] : array() as $path => $reasons) {
+                foreach ($reasons as $reason => $hits) $tally[$path][$reason] = ($tally[$path][$reason] ?? 0) + $hits;
+            }
+            $routes[$route] = array(
+                'count' => (int) ($kept['count'] ?? 0),
+                'by_reason' => $kept['by_reason'] ?? array(),
+                'deepest_chain' => $kept['deepest_chain'] ?? array(),
+            );
+        }
+        return array('count' => $count, 'by_reason' => self::sortedTally($tally), 'routes' => $routes);
     }
 
     /**

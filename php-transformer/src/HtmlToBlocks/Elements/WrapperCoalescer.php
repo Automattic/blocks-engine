@@ -466,7 +466,8 @@ final class WrapperCoalescer
             $this->sourceElementClassifier,
             $this->runtimeIslands,
             $this->styleResolver,
-            $this->preservesScriptStateWrapper
+            $this->preservesScriptStateWrapper,
+            $this->session->wrapperRefusalLedger()
         );
     }
 
@@ -510,7 +511,7 @@ final class WrapperCoalescer
         if ('core/paragraph' === ($childBlock['blockName'] ?? '') && ! array_key_exists('content', $attrs) && null !== ($content = BlockFactory::paragraphContent($childBlock))) $attrs['content'] = $content;
         $textAlign = $attrs['style']['typography']['textAlign'] ?? $attrs['align'] ?? null;
         if (isset($textAlign, $values['text-align']) && $textAlign === CssValueInspector::comparable($values['text-align'])) unset($values['text-align']);
-        if (! WrapperDecision::inheritedTextValues($values)->isCoalesce()) return null;
+        if (! $this->decision()->inheritedTextValues($element, $values)->isCoalesce()) return null;
         $carrier = $this->styleResolver->inheritedTextCarrier($values);
         $wrapperAttrs = $this->styleResolver->presentationAttributes($element);
         foreach (array('fontSize', 'fontFamily', 'textColor', 'align') as $attribute) {
@@ -626,21 +627,6 @@ final class WrapperCoalescer
 
     private ?RestatedWrapperFold $restatementProof = null;
 
-    /** @var list<array{reason: string, stage: ?string, detail: ?string}> */
-    private array $restatedFoldDecisions = array();
-
-    /**
-     * The decisions {@see self::restatedWrapperFold()} took, in conversion
-     * order: one per single-child wrapper that reached it with box-tree
-     * evidence. Reasons and details are histogram keys.
-     *
-     * @return list<array{reason: string, stage: ?string, detail: ?string}>
-     */
-    public function restatedFoldDecisions(): array
-    {
-        return $this->restatedFoldDecisions;
-    }
-
     /**
      * A wrapper the coalescing guards kept, folded into its only child by
      * restating its consumed class and id there (#7505). The wrapper's
@@ -670,7 +656,6 @@ final class WrapperCoalescer
             }
         );
         $disposition = $decision['disposition'];
-        $this->restatedFoldDecisions[] = array('reason' => $disposition->reason, 'stage' => $disposition->stage, 'detail' => $disposition->detail);
         $sourceChild = $decision['source_child'];
         if (! $disposition->isFold() || ! $sourceChild instanceof DOMElement) return null;
         // Nothing to restate: the wrapper drops and the child stays as built,

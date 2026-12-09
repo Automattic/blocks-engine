@@ -107,6 +107,20 @@ final class WrapperDecision
     public const STAGES = array(self::STAGE_GEOMETRY, self::STAGE_IDENTITY, self::STAGE_RESTATEMENT);
 
     /**
+     * The decision paths a single-child wrapper can fold through. Each
+     * refusal on one of them is recorded in the {@see WrapperRefusalLedger}
+     * under the path's name, once, where the path refuses (#8239).
+     */
+    public const PATH_SINGLE_CHILD_COALESCING = 'single_child_coalescing';
+    public const PATH_PROOF_BACKED_COALESCING = 'proof_backed_coalescing';
+    public const PATH_INHERITED_TEXT_COALESCING = 'inherited_text_coalescing';
+    public const PATH_NEUTRAL_CHILD_ABSORPTION = 'neutral_child_absorption';
+    public const PATH_PADDING_SHELL_ABSORPTION = 'padding_shell_absorption';
+    public const PATH_RESTATED_WRAPPER_FOLD = 'restated_wrapper_fold';
+    /** Not a fold path: why a flow wrapper no path folded keeps its own group ({@see self::singleChildRetention()}). */
+    public const PATH_WRAPPER_RETENTION = 'wrapper_retention';
+
+    /**
      * @param Closure(DOMElement): bool $preservesScriptStateWrapper
      */
     public function __construct(
@@ -114,7 +128,8 @@ final class WrapperDecision
         private readonly SourceElementClassifier $sourceElementClassifier,
         private readonly RuntimeIslandAnalyzer $runtimeIslands,
         private readonly StyleResolver $styleResolver,
-        private readonly Closure $preservesScriptStateWrapper
+        private readonly Closure $preservesScriptStateWrapper,
+        private readonly WrapperRefusalLedger $refusals = new WrapperRefusalLedger()
     ) {
     }
 
@@ -139,7 +154,7 @@ final class WrapperDecision
      */
     public function preflight(DOMElement $wrapper, array $childBlock): ?WrapperDisposition
     {
-        return $this->firstRefusal(array(
+        return $this->firstRefusal(self::PATH_SINGLE_CHILD_COALESCING, $wrapper, array(
             array(self::STAGE_IDENTITY, 'preserves_script_state', fn (): bool => ($this->preservesScriptStateWrapper)($wrapper)),
             array(self::STAGE_IDENTITY, 'child_has_runtime_attributes', fn (): bool => !empty($childBlock['attrs']['metadata']['blocksEngineRuntimeAttributes'])),
             // A published native control replaces its box's tag, class and
@@ -163,19 +178,19 @@ final class WrapperDecision
         $fullWidthTransparentShell = $this->signals->hasOnlyFullWidthTransparentInlineGeometry($wrapper);
         $redundantNestedLayout = $this->signals->isRedundantNestedLayoutWrapper($wrapper, $childBlock);
 
-        $refusal = $this->firstRefusal($this->wrapperGuards($wrapper, $childBlock, $proof, $fullWidthTransparentShell, $redundantNestedLayout));
+        $refusal = $this->firstRefusal(self::PATH_SINGLE_CHILD_COALESCING, $wrapper, $this->wrapperGuards($wrapper, $childBlock, $proof, $fullWidthTransparentShell, $redundantNestedLayout));
         if (null !== $refusal) {
             return array('disposition' => $refusal, 'proof' => $proof, 'attrs' => array(), 'source_child' => null);
         }
 
         $attrs = $this->styleResolver->presentationAttributes($wrapper);
-        $refusal = $this->firstRefusal($this->presentationGuards($attrs, $redundantNestedLayout));
+        $refusal = $this->firstRefusal(self::PATH_SINGLE_CHILD_COALESCING, $wrapper, $this->presentationGuards($attrs, $redundantNestedLayout));
         if (null !== $refusal) {
             return array('disposition' => $refusal, 'proof' => $proof, 'attrs' => $attrs, 'source_child' => null);
         }
 
         $sourceChild = $this->signals->matchingSourceChild($wrapper, $childBlock);
-        $refusal = $this->firstRefusal($this->sourceChildGuards($wrapper, $childBlock, $sourceChild, $proof, $fullWidthTransparentShell, $redundantNestedLayout));
+        $refusal = $this->firstRefusal(self::PATH_SINGLE_CHILD_COALESCING, $wrapper, $this->sourceChildGuards($wrapper, $childBlock, $sourceChild, $proof, $fullWidthTransparentShell, $redundantNestedLayout));
         if (null !== $refusal) {
             return array('disposition' => $refusal, 'proof' => $proof, 'attrs' => $attrs, 'source_child' => $sourceChild);
         }
@@ -288,10 +303,23 @@ final class WrapperDecision
         );
     }
 
-    /** @param array<int, array{0: string, 1: string, 2: Closure(): bool}> $guards */
-    private function firstRefusal(array $guards): ?WrapperDisposition
+    /**
+     * The first guard of `$guards` that refuses to fold `$wrapper` on
+     * decision path `$path`, recorded in the refusal ledger.
+     *
+     * @param array<int, array{0: string, 1: string, 2: Closure(): bool}> $guards
+     */
+    private function firstRefusal(string $path, DOMElement $wrapper, array $guards): ?WrapperDisposition
     {
-        return self::firstMatch($guards, WrapperDisposition::preserve(...));
+        $refusal = self::firstMatch($guards, WrapperDisposition::preserve(...));
+        return null === $refusal ? null : $this->refuse($path, $wrapper, $refusal);
+    }
+
+    /** Record `$refusal` as the reason `$path` kept `$wrapper`, and return it. */
+    private function refuse(string $path, DOMElement $wrapper, WrapperDisposition $refusal): WrapperDisposition
+    {
+        $this->refusals->record($wrapper, $path, $refusal);
+        return $refusal;
     }
 
     /**
@@ -533,7 +561,7 @@ final class WrapperDecision
      */
     public function proofBackedWrapper(DOMElement $element, ?array $proof): ?WrapperDisposition
     {
-        return $this->firstRefusal(array(
+        return $this->firstRefusal(self::PATH_PROOF_BACKED_COALESCING, $element, array(
             array(self::STAGE_GEOMETRY, 'no_layout_geometry_proof', fn (): bool => null === $proof),
             array(self::STAGE_GEOMETRY, 'layout_geometry_corrective_target', fn (): bool => $this->signals->isLayoutGeometryCorrectiveTarget($element)),
             array(self::STAGE_IDENTITY, 'runtime_dom_target', fn (): bool => $this->runtimeIslands->isRuntimeDomTarget($element)),
@@ -555,7 +583,7 @@ final class WrapperDecision
      */
     public function proofBackedChild(DOMElement $element, array $children, array $proof): array
     {
-        $refusal = $this->firstRefusal(array(
+        $refusal = $this->firstRefusal(self::PATH_PROOF_BACKED_COALESCING, $element, array(
             array(self::STAGE_RESTATEMENT, 'not_single_child_block', fn (): bool => 1 !== count($children)),
             array(self::STAGE_RESTATEMENT, 'unsupported_child_block_name', fn (): bool => ! in_array($children[0]['blockName'] ?? null, array('core/group', 'core/image'), true)),
             array(self::STAGE_IDENTITY, 'child_is_binding_anchor', fn (): bool => $this->signals->isBindingAnchor($children[0])),
@@ -564,7 +592,7 @@ final class WrapperDecision
             return array('disposition' => $refusal, 'source_child' => null);
         }
         $sourceChild = $this->signals->soleElementChildOf($element);
-        $refusal = $this->firstRefusal(array(
+        $refusal = $this->firstRefusal(self::PATH_PROOF_BACKED_COALESCING, $element, array(
             array(self::STAGE_RESTATEMENT, 'source_child_is_not_proof_target', fn (): bool => ! $sourceChild instanceof DOMElement || SourceDom::elementSelector($sourceChild) !== ($proof['target_selector'] ?? null)),
         ));
 
@@ -583,7 +611,7 @@ final class WrapperDecision
      */
     public function inheritedTextWrapper(DOMElement $element, array $childBlock): ?WrapperDisposition
     {
-        return $this->firstRefusal(array(
+        return $this->firstRefusal(self::PATH_INHERITED_TEXT_COALESCING, $element, array(
             array(self::STAGE_IDENTITY, 'child_is_binding_anchor', fn (): bool => $this->signals->isBindingAnchor($childBlock)),
             array(self::STAGE_GEOMETRY, 'not_inherited_text_wrapper', fn (): bool => ! $this->signals->isInheritedTextWrapper($element)),
             array(self::STAGE_RESTATEMENT, 'unsupported_child_block_name', fn (): bool => ! in_array($childBlock['blockName'] ?? '', array('core/paragraph', 'core/heading', 'core/group', 'core/image', 'core/quote', 'core/list'), true)),
@@ -598,7 +626,7 @@ final class WrapperDecision
      */
     public function inheritedTextLeaf(DOMElement $element, array $childBlock, ?DOMElement $leaf): ?WrapperDisposition
     {
-        return $this->firstRefusal(array(
+        return $this->firstRefusal(self::PATH_INHERITED_TEXT_COALESCING, $element, array(
             array(self::STAGE_RESTATEMENT, 'missing_inherited_text_leaf', fn (): bool => ! $leaf instanceof DOMElement),
             array(self::STAGE_RESTATEMENT, 'paragraph_leaf_is_not_p', fn (): bool => 'core/paragraph' === ($childBlock['blockName'] ?? '') && 'p' !== strtolower($leaf->tagName)),
             array(self::STAGE_RESTATEMENT, 'selector_matching_does_not_survive_coalescing', fn (): bool => ! $this->signals->selectorMatchingSurvivesWrapperCoalescing($element, $leaf, true)),
@@ -610,11 +638,11 @@ final class WrapperDecision
      *
      * @param array<string, string> $values
      */
-    public static function inheritedTextValues(array $values): WrapperDisposition
+    public function inheritedTextValues(DOMElement $element, array $values): WrapperDisposition
     {
-        return self::firstMatch(array(
+        return $this->firstRefusal(self::PATH_INHERITED_TEXT_COALESCING, $element, array(
             array(self::STAGE_RESTATEMENT, 'no_inherited_text_declarations', fn (): bool => array() === $values),
-        ), WrapperDisposition::preserve(...))
+        ))
             ?? WrapperDisposition::coalesce('inherited_text_restated', self::STAGE_RESTATEMENT);
     }
 
@@ -632,7 +660,7 @@ final class WrapperDecision
     public function neutralChildAbsorption(DOMElement $element, array $childBlock): array
     {
         $name = $childBlock['blockName'] ?? '';
-        $refusal = $this->firstRefusal(array(
+        $refusal = $this->firstRefusal(self::PATH_NEUTRAL_CHILD_ABSORPTION, $element, array(
             array(self::STAGE_RESTATEMENT, 'unsupported_child_block_name', fn (): bool => ! in_array($name, array('core/group', 'core/paragraph'), true)),
             array(self::STAGE_RESTATEMENT, 'wrapper_is_not_div', fn (): bool => 'div' !== strtolower($element->tagName)),
             array(self::STAGE_IDENTITY, 'saved_group_boundary', fn (): bool => SourceDom::hasClass($element, 'wp-block-group')),
@@ -650,7 +678,7 @@ final class WrapperDecision
         }
 
         $parentDeclarations = $this->signals->matchingAuthorDeclarations($element);
-        $refusal = $this->firstRefusal(array(
+        $refusal = $this->firstRefusal(self::PATH_NEUTRAL_CHILD_ABSORPTION, $element, array(
             array(self::STAGE_GEOMETRY, 'wrapper_has_no_padded_box', fn (): bool => ! $this->signals->hasPaddedBox($parentDeclarations)),
             array(self::STAGE_GEOMETRY, 'paragraph_wrapper_paints_no_background', fn (): bool => 'core/paragraph' === $name && ! isset($parentDeclarations['background']) && ! isset($parentDeclarations['background-color'])),
             array(self::STAGE_RESTATEMENT, 'wrapper_declares_inherited_text', fn (): bool => $this->signals->declaresInheritedText($parentDeclarations)),
@@ -660,7 +688,7 @@ final class WrapperDecision
         }
 
         $child = $this->signals->soleElementChildOf($element);
-        $refusal = $this->firstRefusal(array(
+        $refusal = $this->firstRefusal(self::PATH_NEUTRAL_CHILD_ABSORPTION, $element, array(
             array(self::STAGE_RESTATEMENT, 'missing_sole_child', fn (): bool => ! $child instanceof DOMElement),
             // Conversion may already have promoted a deeper styled descendant
             // through this neutral source node. Its declarations, not this
@@ -685,7 +713,7 @@ final class WrapperDecision
         // their selector carriers share a host. Keep these two box owners
         // separate rather than letting carrier specificity choose geometry.
         $childDeclarations = $this->signals->matchingAuthorDeclarations($child);
-        $refusal = $this->firstRefusal(array(
+        $refusal = $this->firstRefusal(self::PATH_NEUTRAL_CHILD_ABSORPTION, $element, array(
             array(self::STAGE_RESTATEMENT, 'child_text_cascade_moves_onto_box', fn (): bool => $this->signals->childTextCascadeMovesOntoBox((string) $name, $parentDeclarations, $childDeclarations)),
             array(self::STAGE_GEOMETRY, 'box_sizing_conflict', fn (): bool => $this->signals->boxSizingConflicts($parentDeclarations, $childDeclarations)),
             array(self::STAGE_GEOMETRY, 'spacing_owners_overlap', fn (): bool => $this->signals->spacingOwnersOverlap($parentDeclarations, $childDeclarations)),
@@ -716,7 +744,7 @@ final class WrapperDecision
     public function paddingShellAbsorption(DOMElement $element, array $childBlock): array
     {
         $tag = strtolower($element->tagName);
-        $refusal = $this->firstRefusal(array(
+        $refusal = $this->firstRefusal(self::PATH_PADDING_SHELL_ABSORPTION, $element, array(
             array(self::STAGE_RESTATEMENT, 'unsupported_child_block_name', fn (): bool => 'core/group' !== ($childBlock['blockName'] ?? '')),
             array(self::STAGE_RESTATEMENT, 'unsupported_wrapper_tag', fn (): bool => ! in_array($tag, array('div', 'section'), true)),
             array(self::STAGE_RESTATEMENT, 'child_group_has_tag', fn (): bool => 'div' !== $tag && ! in_array((string) ($childBlock['attrs']['tagName'] ?? 'div'), array('', 'div'), true)),
@@ -737,7 +765,7 @@ final class WrapperDecision
         }
 
         $parentDeclarations = $this->signals->matchingAuthorDeclarations($element);
-        $refusal = $this->firstRefusal(array(
+        $refusal = $this->firstRefusal(self::PATH_PADDING_SHELL_ABSORPTION, $element, array(
             array(self::STAGE_GEOMETRY, 'wrapper_has_no_vertical_padding', fn (): bool => ! $this->signals->hasVerticalPadding($parentDeclarations)),
             array(self::STAGE_GEOMETRY, 'wrapper_box_beyond_vertical_padding', fn (): bool => ! $this->signals->isVerticalPaddingOnlyBox($parentDeclarations)),
             array(self::STAGE_RESTATEMENT, 'wrapper_declares_inherited_text', fn (): bool => $this->signals->declaresInheritedText($parentDeclarations)),
@@ -748,7 +776,7 @@ final class WrapperDecision
         }
 
         $child = $this->signals->soleElementChildOf($element);
-        $refusal = $this->firstRefusal(array(
+        $refusal = $this->firstRefusal(self::PATH_PADDING_SHELL_ABSORPTION, $element, array(
             array(self::STAGE_RESTATEMENT, 'missing_sole_child', fn (): bool => ! $child instanceof DOMElement),
             array(self::STAGE_RESTATEMENT, 'child_block_not_from_sole_child', fn (): bool => $this->signals->matchingSourceChild($element, $childBlock) !== $child),
             array(self::STAGE_RESTATEMENT, 'child_tag_mismatch', fn (): bool => 'div' !== strtolower($child->tagName)),
@@ -760,7 +788,7 @@ final class WrapperDecision
         }
 
         $childDeclarations = $this->signals->matchingAuthorDeclarations($child);
-        $refusal = $this->firstRefusal(array(
+        $refusal = $this->firstRefusal(self::PATH_PADDING_SHELL_ABSORPTION, $element, array(
             array(self::STAGE_GEOMETRY, 'child_box_grows_with_padding', fn (): bool => $this->signals->boxChangesWithAddedVerticalPadding($childDeclarations)),
             array(self::STAGE_GEOMETRY, 'spacing_owners_overlap', fn (): bool => $this->signals->spacingOwnersOverlap($parentDeclarations, $childDeclarations)),
             array(self::STAGE_RESTATEMENT, 'custom_property_owners_overlap', fn (): bool => $this->signals->customPropertyOwnersOverlap($parentDeclarations, $childDeclarations)),
@@ -1025,8 +1053,8 @@ final class WrapperDecision
         foreach (self::restatementProofFailures() as $failure) {
             $guards[] = array(self::STAGE_RESTATEMENT, $failure, fn (): bool => $proofFails($failure));
         }
-        $kept = static function (WrapperDisposition $disposition) use (&$sourceChild, &$attrs): array {
-            return array('disposition' => $disposition, 'source_child' => $sourceChild, 'moved_id' => '', 'moved_attributes' => array(), 'projected_attributes' => array(), 'folded_chain' => array(), 'attrs' => $attrs, 'arms' => array(), 'restates_nothing' => false);
+        $kept = function (WrapperDisposition $disposition) use ($wrapper, &$sourceChild, &$attrs): array {
+            return array('disposition' => $this->refuse(self::PATH_RESTATED_WRAPPER_FOLD, $wrapper, $disposition), 'source_child' => $sourceChild, 'moved_id' => '', 'moved_attributes' => array(), 'projected_attributes' => array(), 'folded_chain' => array(), 'attrs' => $attrs, 'arms' => array(), 'restates_nothing' => false);
         };
         foreach ($guards as [$stage, $reason, $matches]) {
             $detail = '';
@@ -1195,7 +1223,7 @@ final class WrapperDecision
                 'wrapper_chain' => self::STAGE_RESTATEMENT,
                 'wrapper_around_layout_shell' => self::STAGE_RESTATEMENT,
             ),
-            'proof_backed_coalescing' => array(
+            self::PATH_PROOF_BACKED_COALESCING => array(
                 'no_layout_geometry_proof' => self::STAGE_GEOMETRY,
                 'layout_geometry_corrective_target' => self::STAGE_GEOMETRY,
                 'runtime_dom_target' => self::STAGE_IDENTITY,
@@ -1208,7 +1236,7 @@ final class WrapperDecision
                 'child_is_binding_anchor' => self::STAGE_IDENTITY,
                 'source_child_is_not_proof_target' => self::STAGE_RESTATEMENT,
             ),
-            'inherited_text_coalescing' => array(
+            self::PATH_INHERITED_TEXT_COALESCING => array(
                 'child_is_binding_anchor' => self::STAGE_IDENTITY,
                 'not_inherited_text_wrapper' => self::STAGE_GEOMETRY,
                 'unsupported_child_block_name' => self::STAGE_RESTATEMENT,
@@ -1217,7 +1245,7 @@ final class WrapperDecision
                 'selector_matching_does_not_survive_coalescing' => self::STAGE_RESTATEMENT,
                 'no_inherited_text_declarations' => self::STAGE_RESTATEMENT,
             ),
-            'neutral_child_absorption' => array(
+            self::PATH_NEUTRAL_CHILD_ABSORPTION => array(
                 'unsupported_child_block_name' => self::STAGE_RESTATEMENT,
                 'wrapper_is_not_div' => self::STAGE_RESTATEMENT,
                 'saved_group_boundary' => self::STAGE_IDENTITY,
@@ -1249,7 +1277,7 @@ final class WrapperDecision
                 'border_owners_overlap' => self::STAGE_GEOMETRY,
                 'paragraph_user_agent_margins' => self::STAGE_GEOMETRY,
             ),
-            'padding_shell_absorption' => array(
+            self::PATH_PADDING_SHELL_ABSORPTION => array(
                 'unsupported_child_block_name' => self::STAGE_RESTATEMENT,
                 'unsupported_wrapper_tag' => self::STAGE_RESTATEMENT,
                 'child_group_has_tag' => self::STAGE_RESTATEMENT,
@@ -1278,7 +1306,7 @@ final class WrapperDecision
                 'custom_property_owners_overlap' => self::STAGE_RESTATEMENT,
                 'selector_matching_does_not_survive_coalescing' => self::STAGE_RESTATEMENT,
             ),
-            'restated_wrapper_fold' => array(
+            self::PATH_RESTATED_WRAPPER_FOLD => array(
                 'no_box_tree_evidence' => self::STAGE_GEOMETRY,
                 'wrapper_is_not_div' => self::STAGE_RESTATEMENT,
                 'child_block_cannot_take_class' => self::STAGE_RESTATEMENT,
