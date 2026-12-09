@@ -223,7 +223,11 @@ final class EngineSupportCss
             $backdrop = '.' . SourceBlockAttributeProjector::EDITOR_IMAGE_BACKDROP_CLASS;
             $scope = ':root .editor-styles-wrapper ';
             $figure = 'figure.wp-block-image';
-            $parts[] = $scope . ':is(' . $backdrop . ',' . $backdrop . ' .wp-block-group):has(' . $figure . '){position:relative!important;inset:auto!important;height:auto!important;min-height:0!important;overflow:visible!important;transform:none!important;z-index:auto!important}'
+            // A backdrop box can be a size container (`container-type:size`),
+            // whose block size ignores its content: in flow it collapses to
+            // zero and the image overflows under the foreground again. Drop
+            // the containment so the box grows around the image.
+            $parts[] = $scope . ':is(' . $backdrop . ',' . $backdrop . ' .wp-block-group):has(' . $figure . '){position:relative!important;inset:auto!important;height:auto!important;min-height:0!important;overflow:visible!important;transform:none!important;z-index:auto!important;container-type:normal!important;contain:none!important}'
                 . $scope . $backdrop . ' ' . $figure . ',' . $scope . $backdrop . ' ' . $figure . ' img{display:block!important;position:relative!important;inset:auto!important;height:auto!important;width:100%!important;max-width:100%!important}';
         }
         if ( str_contains($serializedBlocks, RichTextElementConverter::EMPTY_SOURCE_PARAGRAPH_CLASS) ) {
