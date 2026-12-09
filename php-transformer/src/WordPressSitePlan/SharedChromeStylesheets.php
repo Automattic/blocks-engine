@@ -144,11 +144,18 @@ final class SharedChromeStylesheets
      * (`#page-root.landing .menu`). The wrapper arm cannot test it, so it is
      * gated to the routes whose ancestor carried every such class in the run.
      *
+     * A run behind a device-document scope with no route state is re-anchored
+     * only when its subject (the selector after the run) selects an element of
+     * a detached part within that device document, and the arm names only the
+     * roots enclosing such an element. `$subjectRoots` answers that from the
+     * parts' markup; without it such a run is left as written.
+     *
      * @param array{class:array<string,true>,id:array<string,true>} $context
      * @param array<int,string> $roots
      * @param array<string,array<string,true>> $stateRoutes Stamped route classes by route-state ancestor class.
+     * @param (callable(string,list<string>):list<string>)|null $subjectRoots Roots of the detached parts carrying an element the subject selects, within the named device documents.
      */
-    private static function reanchoredDetachedContextSelector(string $selector, array $context, array $roots, bool $inheritedSubject = false, array $stateRoutes = array()): string
+    private static function reanchoredDetachedContextSelector(string $selector, array $context, array $roots, bool $inheritedSubject = false, array $stateRoutes = array(), ?callable $subjectRoots = null): string
     {
         if (array() === $roots) return $selector;
         // Reuse the ancestor-run rewrite for declarations on the ancestor
@@ -181,13 +188,13 @@ final class SharedChromeStylesheets
             $gates = $index + 1;
         }
         $scope = array();
-        $deviceScoped = false;
+        $devices = null;
         foreach ($compounds as $index => $compound) {
             if ($index < $gates) continue;
             if (!isset($compounds[$index + 1]) || in_array($compounds[$index + 1], array('>', '+', '~'), true)) break;
             $variantScope = self::responsiveVariantScope($compound);
             if (null === $variantScope) break;
-            $deviceScoped = $deviceScoped || str_starts_with($variantScope, ':is([');
+            if (str_starts_with($variantScope, ':is([') && preg_match_all('/="([a-z][a-z0-9_-]*)"/', $variantScope, $named)) $devices = null === $devices ? $named[1] : array_values(array_intersect($devices, $named[1]));
             $scope[] = $variantScope;
         }
         $first = $gates + count($scope);
@@ -216,10 +223,16 @@ final class SharedChromeStylesheets
             $run = $index + 1;
             $stateGate = $compoundGate;
         }
-        // A device-document scope is re-anchored for route state only: a route
-        // whose own ancestor class hides or restyles the shell. Every other
-        // device-scoped ancestor run keeps reaching the chrome it did before.
-        if ($first === $run || array() === $stateGate || (null === $stateGate && $deviceScoped)) return $inheritedSubject ? '' : $selector;
+        if ($first === $run || array() === $stateGate) return $inheritedSubject ? '' : $selector;
+        // A device-scoped run without route state still reached the chrome
+        // through ancestors that no longer enclose the part. Re-anchoring every
+        // such rule repeats the arm on rules for elements no part carries, so
+        // only a subject a detached part carries gets one, naming that part.
+        if (null === $stateGate && null !== $devices) {
+            if ($inheritedSubject || null === $subjectRoots) return $inheritedSubject ? '' : $selector;
+            $roots = array_values(array_intersect($roots, $subjectRoots(implode(' ', array_slice($compounds, $run)), $devices)));
+            if (array() === $roots) return $selector;
+        }
         $gate = $gates > 0 ? implode(' ', array_slice($compounds, 0, $gates)) . ' ' : '';
         // The editor canvas renders the part without the root's id; the root
         // keeps it as its editor anchor class, so a wrapper names both.
@@ -1584,6 +1597,7 @@ final class SharedChromeStylesheets
             'hook_routes' => $hookRoutes,
             'detached_hooks' => $detachedHooks,
             'has_shared_navigation' => $hasSharedNavigation,
+            'detached_markup' => $detachedMarkup,
         ] = self::chromeEvidence($parts, $routeClasses);
         // A template frame still surrounds route content. Its hooks are not
         // detached chrome: keep their rules in the authored route cascade,
@@ -1643,12 +1657,21 @@ final class SharedChromeStylesheets
         // Route-state ancestor classes, by the routes that carry them and load
         // the stylesheet being projected (set per stylesheet below).
         $assetStateRoutes = $stateRoutes;
-        $reachesDetachedPart = static function (string $selector) use ($detachedRouteHooks, $context, $detachedRoots, &$assetStateRoutes): bool {
+        // The detached parts' elements, parsed once on first use, and the
+        // roots each subject reaches, memoised: route stylesheets repeat the
+        // same rules.
+        $partElements = null;
+        $subjectRootsMemo = array();
+        $subjectRoots = static function (string $subject, array $devices) use ($detachedMarkup, &$partElements, &$subjectRootsMemo): array {
+            $partElements ??= self::detachedPartElements($detachedMarkup);
+            return $subjectRootsMemo[implode(',', $devices) . "\0" . $subject] ??= self::detachedSubjectRoots($partElements, $subject, $devices);
+        };
+        $reachesDetachedPart = static function (string $selector) use ($detachedRouteHooks, $context, $detachedRoots, &$assetStateRoutes, $subjectRoots): bool {
             return self::selectorTargetsAuthoredChrome($selector, $detachedRouteHooks, $context)
-                && self::reanchoredDetachedContextSelector(trim($selector), $context, array_keys($detachedRoots), false, $assetStateRoutes) !== trim($selector);
+                && self::reanchoredDetachedContextSelector(trim($selector), $context, array_keys($detachedRoots), false, $assetStateRoutes, $subjectRoots) !== trim($selector);
         };
         $liftsToChrome = static fn (string $selector): bool => $targetsChrome($selector) || $reachesDetachedPart($selector);
-        $reanchor = static function (string $selector) use ($context, $detachedRoots, &$assetStateRoutes, $controlRoutes): string {
+        $reanchor = static function (string $selector) use ($context, $detachedRoots, &$assetStateRoutes, $controlRoutes, $subjectRoots): string {
             $routes = array();
             foreach ($controlRoutes as $control => $classes) {
                 if (str_contains($selector, '.' . $control . ')')) $routes += $classes;
@@ -1663,7 +1686,7 @@ final class SharedChromeStylesheets
                 // A subject past a combinator carries only the descendant gate.
                 $selector = preg_replace('/:where\(:root(?:\.be-rs-[a-f0-9]+|:not\(\.be-rs-[a-f0-9]+\)) \*\)/', ':where(' . $root . ' *)', $selector) ?? $selector;
             }
-            return self::reanchoredDetachedContextSelector(trim($selector), $context, array_keys($detachedRoots), false, $assetStateRoutes);
+            return self::reanchoredDetachedContextSelector(trim($selector), $context, array_keys($detachedRoots), false, $assetStateRoutes, $subjectRoots);
         };
 
         // A route-owned chrome control's rules stay on the routes carrying it
@@ -1918,6 +1941,7 @@ final class SharedChromeStylesheets
         $chromeElements = array();
         $hookRoutes = array('class' => array(), 'id' => array(), 'marker' => array());
         $detachedHooks = array('class' => array(), 'id' => array());
+        $detachedMarkup = array();
         $hasSharedNavigation = false;
         foreach ($parts as $part) {
             // A one-page site's entry shell renders from its template too, out
@@ -1987,6 +2011,7 @@ final class SharedChromeStylesheets
                 if (array() !== $roots) {
                     $inheritedContexts[] = array($ancestors, $roots, $partStateRoutes);
                     $detachedHooks = array_merge_recursive($detachedHooks, self::authoredChromeHooks($markup));
+                    $detachedMarkup[] = array($roots, $markup);
                 }
             }
         }
@@ -2002,7 +2027,84 @@ final class SharedChromeStylesheets
             'hook_routes' => $hookRoutes,
             'detached_hooks' => $detachedHooks,
             'has_shared_navigation' => $hasSharedNavigation,
+            'detached_markup' => $detachedMarkup,
         );
+    }
+
+    /**
+     * Each detached part's root elements, the device document each sits in,
+     * and the elements under them, indexed by subject key for
+     * {@see matchingAncestorPositions()}.
+     *
+     * @param list<array{0:list<string>,1:string}> $detachedMarkup Roots and markup of each detached part.
+     * @return list<array{declared:list<string>,roots:array<string,\DOMElement>,devices:array<string,string>,elements:list<array{0:\DOMElement,1:string}>,index:array<string,array<string,array<int,int>>>}>
+     */
+    private static function detachedPartElements(array $detachedMarkup): array
+    {
+        $result = array();
+        foreach ($detachedMarkup as [$roots, $markup]) {
+            $document = HtmlSerialization::parseDocument('<html><body>' . $markup . '</body></html>');
+            $elements = array();
+            foreach ($document->getElementsByTagName('body')->item(0)?->getElementsByTagName('*') ?? array() as $element) if ($element instanceof \DOMElement) $elements[] = array($element, '');
+            $rootElements = $devices = array();
+            foreach ($roots as $root) {
+                $parsed = CssSelectorMatcher::parse($root);
+                foreach ($elements as [$element]) {
+                    if (!CssSelectorMatcher::matches($element, $parsed)['matches']) continue;
+                    $rootElements[$root] = $element;
+                    // The part repeats its root in each device document's copy.
+                    for ($node = $element; $node instanceof \DOMElement && !isset($devices[$root]); $node = $node->parentNode) {
+                        foreach (preg_split('/\s+/', trim($node->getAttribute('class'))) ?: array() as $class) {
+                            $profile = CaptureEvidence::deviceDocumentProfile($class);
+                            if (null !== $profile) $devices[$root] = $profile;
+                        }
+                    }
+                    break;
+                }
+            }
+            $result[] = array('declared' => $roots, 'roots' => $rootElements, 'devices' => $devices, 'elements' => $elements, 'index' => self::ancestorSubjectIndex($elements));
+        }
+        return $result;
+    }
+
+    /**
+     * The detached roots enclosing an element the subject selects, in a part
+     * rendered on its own. A compiler route gate (`:where(:root.be-rs-… *)`)
+     * tests the document root, which encloses the part on every route it
+     * gates, so it is not evidence against the part. A subject the matcher
+     * cannot read reaches every root, as it did before. A root sitting in a
+     * device document the scope does not name is never reached: the wrapper
+     * arm requires the scope around it.
+     *
+     * @param list<string> $devices Device documents the rule is scoped to.
+     * @param list<array{declared:list<string>,roots:array<string,\DOMElement>,devices:array<string,string>,elements:list<array{0:\DOMElement,1:string}>,index:array<string,array<string,array<int,int>>>}> $parts
+     * @return list<string>
+     */
+    private static function detachedSubjectRoots(array $parts, string $subject, array $devices): array
+    {
+        $inScope = static fn (array $part, string $root): bool => !isset($part['devices'][$root]) || in_array($part['devices'][$root], $devices, true);
+        $all = array();
+        foreach ($parts as $part) foreach ($part['declared'] as $root) if ($inScope($part, $root)) $all[$root] = true;
+        $all = array_keys($all);
+        for ($offset = 0; false !== ($start = strpos($subject, ':where(:root', $offset));) {
+            $close = self::closingParenthesis($subject, $start + strlen(':where('));
+            if (null === $close) return $all;
+            $subject = substr($subject, 0, $start) . substr($subject, $close + 1);
+            $offset = $start;
+        }
+        $parsed = CssSelectorMatcher::parse(trim($subject));
+        if (!$parsed['supported'] || str_contains(trim($subject), ':root')) return $all;
+        $reached = array();
+        foreach ($parts as $part) {
+            foreach (self::matchingAncestorPositions($part['elements'], $part['index'], $parsed) as $position) {
+                $root = false;
+                for ($node = $part['elements'][$position][0]; false === $root && $node instanceof \DOMElement; $node = $node->parentNode) $root = array_search($node, $part['roots'], true);
+                // An element outside every root found in the markup still
+                // belongs to the part: name all of its roots.
+                foreach (false === $root ? $part['declared'] : array((string) $root) as $name) if ($inScope($part, $name)) $reached[$name] = true;
+            }
+        }
+        return array_keys($reached);
     }
 
     /**
