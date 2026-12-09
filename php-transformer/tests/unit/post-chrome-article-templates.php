@@ -657,6 +657,44 @@ $wrapperCheck = static function (array $plan, array $expect, string $case, array
     }
 };
 
+// One microformat article among plain posts leaves the shared single frame
+// for its own route template, which still renders the site header and footer
+// parts, and its pager navigation still references a saved menu.
+$microformatFiles = static function (): array {
+    $page = static fn(string $title, string $main, string $head = ''): string => '<!doctype html><html><head><title>' . $title . '</title>' . $head . '</head><body><div class="site"><header class="site-header"><p>Site</p><nav><a href="/">Home</a> <a href="/about/">About</a> <a href="/news/">News</a></nav></header><main>' . $main . '</main><footer class="site-footer"><p>Shared footer</p></footer></div></body></html>';
+    $titles = array('first' => 'First story', 'second' => 'Second story', 'third' => 'Third story');
+    $slugs = array_keys($titles);
+    $files = array(array('path' => 'index.html', 'content' => $page('Home', '<h1>Home</h1><p>Welcome.</p>')), array('path' => 'about/index.html', 'content' => $page('About', '<h1>About</h1><p>About us.</p>')));
+    $listing = '';
+    foreach ($titles as $slug => $title) $listing .= '<article class="hentry"><h2><a href="/news/' . $slug . '/">' . $title . '</a></h2></article>';
+    $files[] = array('path' => 'news/index.html', 'content' => $page('News', '<h1>News</h1>' . $listing));
+    foreach ($slugs as $position => $slug) {
+        $pager = '<nav class="pager">' . (isset($slugs[$position - 1]) ? '<a href="/news/' . $slugs[$position - 1] . '/">Previous</a>' : '') . (isset($slugs[$position + 1]) ? '<a href="/news/' . $slugs[$position + 1] . '/">Next</a>' : '') . '</nav>';
+        $head = '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"' . $titles[$slug] . '","datePublished":"2026-0' . ($position + 1) . '-01"}</script>';
+        $article = '<article' . ('third' === $slug ? ' class="hentry"' : '') . '><h1 class="entry-title">' . $titles[$slug] . '</h1><time datetime="2026-0' . ($position + 1) . '-01">Date</time><div class="entry-content"><p>Body of ' . $slug . '.</p></div></article>';
+        $files[] = array('path' => 'news/' . $slug . '/index.html', 'content' => $page($titles[$slug], $article . $pager, $head));
+    }
+    return $files;
+};
+
+$microformatCheck = static function (array $plan, array $expect, string $case, array &$failures): void {
+    $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
+    foreach ($plan['pages'] as $page) {
+        if ('post' !== ($page['post_type'] ?? null)) continue;
+        $slug = $page['route_template'] ?? 'single';
+        $template = $templates[$slug] ?? '';
+        foreach (array('header', 'footer') as $area) {
+            if (!str_contains($template, '"slug":"' . $area . '"')) $failures[] = $case . ': ' . $page['slug'] . ' template ' . $slug . ' renders the ' . $area . ' part';
+        }
+        if (str_contains($page['canonical_block_markup'], 'Shared footer')) $failures[] = $case . ': ' . $page['slug'] . ' content excludes the footer';
+    }
+    if (!isset($templates[$expect['routeTemplate']])) $failures[] = $case . ': microformat article gets ' . $expect['routeTemplate'];
+    foreach ($templates as $slug => $markup) {
+        preg_match_all('/<!-- wp:navigation (\{.*?\}) \/?-->/', $markup, $navigations);
+        foreach ($navigations[1] as $json) if (!isset(json_decode($json, true)['ref'])) $failures[] = $case . ': ' . $slug . ' navigation references a saved menu';
+    }
+};
+
 $ledes = array('first' => 'Lede for first.', 'second' => '<em>Lede</em> for second.', 'third' => 'Lede for third.');
 $untitledTitles = array('a' => 'Alpha notes', 'b' => 'Beta notes', 'u' => '');
 $variantHeroes = array('alpha' => true, 'beta' => true, 'gamma' => false, 'delta' => false);
@@ -692,6 +730,7 @@ $cases = array(
     'untitled post first' => array(static fn(): array => $untitledFiles(array('u', 'a', 'b')), array(), array('titles' => $untitledTitles), $untitledCheck),
     'wrapped cards with hidden related last' => array(static fn(): array => $wrapperFiles(array('a', 'b', 'c')), $wrapperOptions, $wrapperExpect, $wrapperCheck),
     'wrapped cards with hidden related first' => array(static fn(): array => $wrapperFiles(array('c', 'a', 'b')), $wrapperOptions, $wrapperExpect, $wrapperCheck),
+    'microformat article among plain posts keeps the shell' => array($microformatFiles, array(), array('routeTemplate' => 'single-post-third'), $microformatCheck),
 );
 
 $compiler = new ArtifactCompiler();

@@ -379,14 +379,22 @@ final class SitePlanRun
          BindingAnchors::assertAnchored($runtimeDeclarations, $pages, array_merge($parts, $bindingTemplates), $assets);
         $pages = $this->postChrome->extractCommentForms($pages);
         $blockThemeChrome = $this->postChrome->extractBlockThemeChrome($pages, $runtimeDeclarations, $runtimeEntityRecords);
+        // A post whose article frame becomes its own route template still
+        // renders inside the shell frame of the lifecycle it leaves.
+        foreach ($blockThemeChrome['pages'] as $index => $page) {
+            $slug = TemplateSlugs::forPage($page);
+            $left = $pages[$index]['route_template'] ?? TemplateSlugs::genericForPage($pages[$index], array_keys($shellFrames['frames']));
+            if (isset($blockThemeChrome['microformats'][$slug], $shellFrames['frames'][$left]) && !isset($shellFrames['frames'][$slug])) $shellFrames['frames'][$slug] = $shellFrames['frames'][$left];
+        }
         $pages = $blockThemeChrome['pages'];
-        // Only the block-theme lifecycle can supply the generic single frame.
-        $singleContent = $blockThemeChrome['templates']['single'] ?? null;
           $pages = $this->listings->materialize($pages, $runtimeDeclarations, $taxonomyProjection['entities'], true, $foldedListingRoutes, $foldedListingMarkup);
-         $navigation = NavigationEntityProjection::project($pages, $parts, $this->input->menus, $runtimeDeclarations, $runtimeEntityRecords, $shellFrames['frames']);
+         $navigation = NavigationEntityProjection::project($pages, $parts, $this->input->menus, $runtimeDeclarations, $runtimeEntityRecords, $shellFrames['frames'], $blockThemeChrome['templates']);
          $pages = $navigation['pages'];
          $parts = $navigation['parts'];
          $shellFrames['frames'] = $navigation['frames'];
+         $blockThemeChrome['templates'] = $navigation['templates'];
+         // Only the block-theme lifecycle can supply the generic single frame.
+         $singleContent = $blockThemeChrome['templates']['single'] ?? null;
          $menus = $navigation['menus'];
           $pages = ListingFieldProjection::resolveFeaturedImageTargets($pages, $tokens);
          // Content every panel of one tabs block repeats is declared once.
