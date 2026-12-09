@@ -1829,7 +1829,14 @@ final class ShellExtraction
         // incomplete entry frame. Preserve a distinct entry cluster (for
         // example another language) when it owns different shared parts.
         $fallback = $frames['front-page'] ?? $frames['page'] ?? null;
-        if (isset($frames['page']) && array() === array_diff($fallback['shells'] ?? array(), $frames['page']['shells'])) {
+        // The entry frame is a distinct cluster (another language) only when
+        // another route renders the same parts; with its own header variant
+        // or footer it is the entry route's alone.
+        $entryCluster = false;
+        foreach ($frames as $slug => $frame) {
+            if ('front-page' !== $slug && isset($frames['front-page']) && array() === array_diff($frame['shells'], $frames['front-page']['shells']) && array() === array_diff($frames['front-page']['shells'], $frame['shells'])) $entryCluster = true;
+        }
+        if (isset($frames['page']) && (!$entryCluster || array() === array_diff($fallback['shells'] ?? array(), $frames['page']['shells']))) {
             $fallback = $frames['page'];
         }
         // The entry route's own variant of an area that a shared part already
@@ -1865,8 +1872,9 @@ final class ShellExtraction
      * floating cart, the header, `main` and the footer. Everything before the
      * header becomes the template frame opening, where no runtime binding can
      * anchor, so a bound cart link there kept the whole frame (and both shell
-     * references) in page content. When every route that renders the inline
-     * header repeats the same leading run, and that run carries the bindings,
+     * references) in page content. When every route that renders an inline
+     * header (the shared one or a route's own variant of it) repeats the same
+     * leading run, and that run carries the bindings,
      * the run joins the header part, as `foldFrameTrailingChrome()` does for
      * the footer side, and its bindings re-anchor on the part. Sibling order
      * is unchanged: the run still renders immediately before the header.
@@ -1881,39 +1889,69 @@ final class ShellExtraction
     {
         $unchanged = array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $declarations);
         $headers = array_keys(array_filter($parts, static fn(array $part): bool => 'header' === ($part['area'] ?? null) && 'inline_shared_shell' === ($part['placement']['kind'] ?? null)));
-        if (1 !== count($headers)) return $unchanged;
-        $partIndex = $headers[0];
-        $partSource = (string) $parts[$partIndex]['source_path'];
-        $slug = preg_quote((string) $parts[$partIndex]['slug'], '/');
+        if (array() === $headers) return $unchanged;
         $assetKeys = array();
         foreach ($assets as $asset) if (is_string($asset['token'] ?? null) && is_string($asset['content'] ?? null)) $assetKeys[WordPressSitePlan::TOKEN_PREFIX . $asset['token'] . '}}'] = 'asset:' . hash('sha256', (string) preg_replace('/\s' . preg_quote(BoxTree::NODE_ATTRIBUTE, '/') . '="[^"]*"/', '', $asset['content']));
-        $runs = array();
-        $bindings = array();
-        foreach ($pages as $index => $page) {
-            if (!empty($page['synthetic'])) continue;
-            $markup = (string) ($page['canonical_block_markup'] ?? '');
-            $nodes = ShellCandidateDiscovery::blockNodes(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup));
-            $refs = array_keys(array_filter($nodes, static fn(array $node): bool => 'template-part' === $node['name'] && 1 === preg_match('/"slug":"' . $slug . '"/', $node['attributes'])));
-            if (array() === $refs) continue;
-            if (1 !== count($refs)) return $unchanged;
-            $parent = $nodes[$refs[0]]['parent'];
-            $siblings = null === $parent ? ShellCandidateDiscovery::topLevelNodeIds($nodes) : $nodes[$parent]['children'];
-            if ($siblings[0] === $refs[0]) return $unchanged;
-            $start = $nodes[$siblings[0]]['offset'];
-            $length = $nodes[$refs[0]]['offset'] - $start;
-            $run = substr($markup, $start, $length);
-            if (str_contains($run, 'wp:template-part') || ShellCandidateDiscovery::containsMainLandmark($run)) return $unchanged;
-            $found = $this->bindings->runtimeBindingsInRanges($declarations, $page, array(array('offset' => $start, 'length' => $length)));
-            if ($found['blocked'] || array() === $found['refs']) return $unchanged;
-            $runs[$index] = array('start' => $start, 'length' => $length, 'run' => $run, 'identity' => strtr(ChromeIdentity::markup($run), $assetKeys));
-            $bindings[$index] = $found['refs'];
+        // A route-local header variant (a home page whose header differs) is
+        // still led by the same run: every inline header reference must be.
+        $folds = array();
+        foreach ($headers as $partIndex) {
+            $slug = preg_quote((string) $parts[$partIndex]['slug'], '/');
+            $runs = array();
+            foreach ($pages as $index => $page) {
+                if (!empty($page['synthetic'])) continue;
+                $markup = (string) ($page['canonical_block_markup'] ?? '');
+                $nodes = ShellCandidateDiscovery::blockNodes(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup));
+                $refs = array_keys(array_filter($nodes, static fn(array $node): bool => 'template-part' === $node['name'] && 1 === preg_match('/"slug":"' . $slug . '"/', $node['attributes'])));
+                if (array() === $refs) continue;
+                if (1 !== count($refs)) return $unchanged;
+                $parent = $nodes[$refs[0]]['parent'];
+                $siblings = null === $parent ? ShellCandidateDiscovery::topLevelNodeIds($nodes) : $nodes[$parent]['children'];
+                if ($siblings[0] === $refs[0]) return $unchanged;
+                $start = $nodes[$siblings[0]]['offset'];
+                $length = $nodes[$refs[0]]['offset'] - $start;
+                $run = substr($markup, $start, $length);
+                if (str_contains($run, 'wp:template-part') || ShellCandidateDiscovery::containsMainLandmark($run)) return $unchanged;
+                $runs[$index] = array('start' => $start, 'length' => $length, 'run' => $run, 'identity' => strtr(ChromeIdentity::markup($run), $assetKeys));
+            }
+            if (array() !== $runs) $folds[$partIndex] = $runs;
         }
-        if (count($runs) < 2 || 1 !== count(array_unique(array_column($runs, 'identity')))) return $unchanged;
-        $canonical = array_key_first($runs);
-        $leading = $runs[$canonical]['run'];
+        $identities = array();
+        foreach ($folds as $runs) foreach ($runs as $run) $identities[] = $run['identity'];
+        if (count($identities) < 2 || 1 !== count(array_unique($identities))) return $unchanged;
+        foreach ($folds as $partIndex => $runs) {
+            // The run must carry the bindings. Read them after any earlier
+            // fold, which re-anchored and dropped entities.
+            $bindings = array();
+            foreach ($runs as $index => $run) {
+                $found = $this->bindings->runtimeBindingsInRanges($declarations, $pages[$index], array(array('offset' => $run['start'], 'length' => $run['length'])));
+                if ($found['blocked'] || array() === $found['refs']) return $unchanged;
+                $bindings[$index] = $found['refs'];
+            }
+            $canonical = array_key_first($runs);
+            $partMarkup = $runs[$canonical]['run'] . $parts[$partIndex]['canonical_block_markup'];
+            $hoist = $this->bindings->sharedShellBindingHoist($declarations, $pages, array_keys($runs), $bindings, array('source_path' => $pages[$canonical]['source_path'], 'template_part_markup' => $partMarkup), 'header');
+            if (null === $hoist) return $unchanged;
+            [$pages, $parts, $declarations] = $this->foldLeadingRun($pages, $parts, $declarations, $partIndex, $runs, $hoist);
+        }
+        return array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => RuntimeDeclarations::normalizeForComposition($declarations));
+    }
+
+    /**
+     * Move one header part's leading runs out of its routes and into the part.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<int,array<string,mixed>> $parts
+     * @param array<int,array<string,mixed>> $declarations
+     * @param array<int,array{start:int,length:int,run:string,identity:string}> $runs
+     * @param array<string,mixed> $hoist
+     * @return array{0:array<int,array<string,mixed>>,1:array<int,array<string,mixed>>,2:array<int,array<string,mixed>>}
+     */
+    private function foldLeadingRun(array $pages, array $parts, array $declarations, int $partIndex, array $runs, array $hoist): array
+    {
+        $partSource = (string) $parts[$partIndex]['source_path'];
+        $leading = $runs[array_key_first($runs)]['run'];
         $partMarkup = $leading . $parts[$partIndex]['canonical_block_markup'];
-        $hoist = $this->bindings->sharedShellBindingHoist($declarations, $pages, array_keys($runs), $bindings, array('source_path' => $pages[$canonical]['source_path'], 'template_part_markup' => $partMarkup), 'header');
-        if (null === $hoist) return $unchanged;
         // Bindings already on the part, and page bindings after each run, keep
         // their anchors across the moved blocks.
         $leadingBlocks = count((new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($leading))->ranges());
@@ -1949,7 +1987,7 @@ final class ShellExtraction
         }
         $parts[$partIndex]['canonical_block_markup'] = $partMarkup;
         $parts[$partIndex]['content_hash'] = WordPressSitePlan::contentHash($partMarkup);
-        return array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => RuntimeDeclarations::normalizeForComposition($declarations));
+        return array($pages, $parts, $declarations);
     }
 
     /**
