@@ -22,19 +22,24 @@ $compile = static function (string $pageRule): string {
     return str_replace(array("\n", ' {'), array('', '{'), implode("\n", array_column(array_filter($plan['assets'], static fn(array $asset): bool => 'css' === $asset['kind']), 'content')));
 };
 
-$root = '.wp-site-blocks:has(>.wp-block-post-content #page){overflow-y:clip}';
-$release = static fn(string $selector, bool $x = true): string => '.wp-site-blocks>.wp-block-post-content :is(' . $selector . '){' . ($x ? 'overflow-x:clip;' : '') . 'overflow-y:visible}';
+$hand = static fn(string $declarations, string $hook = '#page'): string => '.wp-site-blocks:has(>.wp-block-template-part):has(>:not(.wp-block-template-part) ' . $hook . '){' . $declarations . '}';
+$root = $hand('overflow-x:clip;overflow-y:clip');
+$release = static fn(string $selector, bool $x = true): string => '.wp-site-blocks:has(>.wp-block-template-part)>:not(.wp-block-template-part) :is(' . $selector . '){' . ($x ? 'overflow-x:clip;' : '') . 'overflow-y:visible}';
 foreach (array(
     'hidden' => array('#page{overflow:hidden}', array($root, $release('#page'))),
     'clip' => array('#page{overflow:clip}', array($root, $release('#page'))),
     'supports-scoped' => array('@supports (overflow:clip){#page{overflow:clip}}', array('@supports (overflow:clip){.wp-site-blocks', $root, $release('#page'))),
-    'vertical only' => array('#page{overflow-y:clip}', array($root, $release('#page', false))),
-    'horizontal only' => array('#page{overflow-x:clip}', null),
-    'scrolls' => array('#page{overflow:hidden auto}', null),
+    'vertical only' => array('#page{overflow-y:clip}', array($hand('overflow-y:clip'), $release('#page', false))),
+    // The horizontal clip moves to the root; the vertical axis stays visible.
+    'horizontal only' => array('#page{overflow-x:clip}', array($hand('overflow-x:clip')), false),
+    // A scroll container keeps clipping both axes: only the horizontal clip
+    // that also contained the chrome moves to the root.
+    'scrolls' => array('#page{overflow:hidden auto}', array($hand('overflow-x:clip')), false),
 ) as $label => $case) {
     [$rule, $expected] = $case;
+    $releases = $case[2] ?? true;
     $css = $compile($rule);
-    $found = null === $expected ? !str_contains($css, $root) && !str_contains($css, '.wp-block-post-content :is(') : array() === array_filter($expected, static fn(string $piece): bool => !str_contains($css, $piece));
+    $found = array() === array_filter($expected, static fn(string $piece): bool => !str_contains($css, $piece)) && ($releases || (!str_contains($css, 'overflow-y:clip}') && !str_contains($css, '>:not(.wp-block-template-part) :is(')));
     if (!$found) throw new RuntimeException('FAIL ' . $label . ': template root takes the vertical clip ' . $css);
 }
 
@@ -50,5 +55,5 @@ $pages = array(array('source_path' => 'index.html', 'canonical_block_markup' => 
 $assets = array(array('kind' => 'css', 'content' => ':where(.frame):not(#x#x.y){overflow:clip}.content{overflow:hidden}'));
 $css = '';
 foreach (array_reverse(SharedChromeStylesheets::projectDetachedPaintOrder($assets, $parts, $pages)) as $asset) if (str_ends_with((string) ($asset['source_path'] ?? ''), '.shared-chrome-context')) $css = (string) $asset['content'];
-if ('.wp-site-blocks:has(>.wp-block-post-content #shell){overflow-y:clip}' . $release(':where(.frame):not(#x#x.y)') !== $css) throw new RuntimeException('FAIL weighted source rule: ' . $css);
+if ($hand('overflow-x:clip;overflow-y:clip', '#shell') . $release(':where(.frame):not(#x#x.y)') !== $css) throw new RuntimeException('FAIL weighted source rule: ' . $css);
 echo "detached-chrome-overflow-clip: ok\n";

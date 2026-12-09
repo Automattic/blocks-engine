@@ -142,6 +142,7 @@
     "tests/contract/descendant-state-color.php": 0.27,
     "tests/contract/detached-auto-inset-backdrop.php": 3.13,
     "tests/contract/detached-backdrop-descendant-guard.php": 0.0,
+    "tests/contract/detached-chrome-horizontal-clip.php": 1.4,
     "tests/contract/detached-chrome-min-width.php": 1.1,
     "tests/contract/detached-chrome-overflow-clip.php": 1.7,
     "tests/contract/detached-chrome-route-ancestor-context.php": 0.4,
