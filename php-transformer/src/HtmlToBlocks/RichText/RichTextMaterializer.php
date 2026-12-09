@@ -71,10 +71,10 @@ final class RichTextMaterializer implements RichTextMaterialization
     }
 
     /**
-     * Format tags RichText keeps by name, with the user-agent styling a bare
-     * tag carries.
+     * Format tags RichText keeps by name only, stripping their class and
+     * style, with the user-agent styling a bare tag carries.
      */
-    private const FORMAT_TAG_DEFAULTS = array(
+    public const FORMAT_TAG_DEFAULTS = array(
         'strong' => array( 'font-weight' => 'bolder' ),
         'b' => array( 'font-weight' => 'bolder' ),
         'em' => array( 'font-style' => 'italic' ),

@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use DOMElement;
@@ -32,8 +33,10 @@ use DOMElement;
  * agrees on its matches; it matched at least one element and only uniquely
  * identified `<body>` descendants; no element it matched at one viewport is
  * observed unmatched at another; its matched selector depends on no class or
- * attribute the page's scripts write and on no state beyond document
- * structure; and no element the table cannot name matches it.
+ * attribute the page's scripts or the capture's replay state write and on no
+ * state beyond document structure; no element it matched is one whose block
+ * carries its class on another box (images, buttons, RichText format tags);
+ * and no element the table cannot name matches it.
  *
  * Without a table the inputs are returned unchanged.
  */
@@ -43,6 +46,12 @@ final class RuleMatchSelectorCompilation
 
     /** At-rules whose content keeps a selector's meaning. `@scope` does not. */
     private const TRANSPARENT_AT_RULES = array('media', 'supports', 'layer', 'container');
+
+    /**
+     * Elements whose lowered block carries their class on a wrapper: an image
+     * block on its figure, a button block on its `wp-block-button` wrapper.
+     */
+    private const RELOCATED_CLASS_TAGS = array('img', 'svg', 'picture', 'button');
 
     /** Pseudo-classes whose truth is fixed by the captured document's structure. */
     private const STRUCTURAL_PSEUDO_CLASSES = array(
@@ -103,12 +112,13 @@ final class RuleMatchSelectorCompilation
                 if (is_array($observation)) $this->observed[(string) $id][(string) $viewport] = true;
             }
         }
-        $this->bindDocument($html);
-        $this->runtime = RuntimeWrittenTokens::fromScripts($this->scripts($html, $options));
+        $all = $this->bindDocument($html);
+        $this->runtime = RuntimeWrittenTokens::fromScripts($this->scripts($html, $options), $all);
         foreach ($rules as $rule) $this->indexRule($rule);
     }
 
-    private function bindDocument(string $html): void
+    /** @return list<DOMElement> Every element of the document. */
+    private function bindDocument(string $html): array
     {
         $document = HtmlSerialization::parseDocument($html);
         $counts = array();
@@ -132,6 +142,7 @@ final class RuleMatchSelectorCompilation
                 $this->unidentified[] = $element;
             }
         }
+        return array_values(array_filter($all, static fn ($element): bool => $element instanceof DOMElement));
     }
 
     private static function contains(DOMElement $ancestor, DOMElement $element): bool
@@ -259,7 +270,7 @@ final class RuleMatchSelectorCompilation
         foreach ($entry['viewports'] as $matched) $ids += $matched;
         if (array() === $ids) return null;
         foreach ($ids as $id => $_) {
-            if (! isset($this->bodyIds[$id])) return null;
+            if (! isset($this->bodyIds[$id]) || self::relocatesClass($this->elements[$id])) return null;
             // Matched at one viewport, observed unmatched at another: the
             // match depends on something a static class cannot carry.
             foreach ($entry['viewports'] as $viewport => $matched) {
@@ -294,6 +305,21 @@ final class RuleMatchSelectorCompilation
                 return $class;
             }
         }
+    }
+
+    /**
+     * Whether block lowering puts the element's class on a different box, so
+     * a class rule would style that box instead: an image's class goes to
+     * its `core/image` figure, a button's to its `core/button` wrapper, and
+     * RichText strips a format tag's class onto a carrier nested inside the
+     * kept tag, where relative values such as `bolder` or `0.875em` compound.
+     * Such a selector keeps its authored text, which still matches the
+     * element itself.
+     */
+    private static function relocatesClass(DOMElement $element): bool
+    {
+        $tag = strtolower($element->tagName);
+        return in_array($tag, self::RELOCATED_CLASS_TAGS, true) || isset(RichTextMaterializer::FORMAT_TAG_DEFAULTS[$tag]);
     }
 
     /** Whether the selector ends in its stripped pseudo-element, so re-appending it restores the selector. */
