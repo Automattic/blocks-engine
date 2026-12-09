@@ -498,7 +498,7 @@ final class AuthorSelectorProjector
             $coverChild = substr($selector, 0, $start)
                 . ':where(.wp-block-cover__inner-container)>:where(.wp-block-group.' . AuthorLayoutOwnership::CSS_OWNED_FLOW_CLASS . '.is-layout-flex)>'
                 . substr($selector, $start);
-            if ( $this->matchesEmittedMarkup($coverChild, $context->emittedMarkup) ) {
+            if ( $this->matchesEmittedMarkup($coverChild, $context) ) {
                 $arms[] = $coverChild;
             }
             // A card link pushed down into a block wraps all of that block's
@@ -507,7 +507,7 @@ final class AuthorSelectorProjector
             $host = rtrim(substr($selector, 0, $start));
             if ( str_ends_with($host, '>') ) {
                 $linkChild = rtrim(substr($host, 0, -1)) . ':where(.' . SourceBlockAttributeProjector::PROPAGATED_LINK_CLASS . ')>:where(a)>' . substr($selector, $start);
-                if ( $this->matchesEmittedMarkup($linkChild, $context->emittedMarkup) ) {
+                if ( $this->matchesEmittedMarkup($linkChild, $context) ) {
                     $arms[] = $linkChild;
                 }
             }
@@ -1258,8 +1258,8 @@ final class AuthorSelectorProjector
         $groupCarrier = false;
         if ( $inlineLayoutCarriers ) {
             $subject = substr($selector, (int) $parsed['rightmost_compound_span']['start']);
-            $groupCarrier = $this->matchesEmittedMarkup($subject . ':where(.wp-block-group)', $context->emittedMarkup);
-            if ( $groupCarrier || $this->matchesEmittedMarkup($selector, $context->emittedMarkup) ) {
+            $groupCarrier = $this->matchesEmittedMarkup($subject . ':where(.wp-block-group)', $context);
+            if ( $groupCarrier || $this->matchesEmittedMarkup($selector, $context) ) {
                 $hasNonProjected = true;
             }
         }
@@ -1346,19 +1346,36 @@ final class AuthorSelectorProjector
             : '';
     }
 
-    /** @param array<string, mixed> $parsed */
-    private function matchesEmittedMarkup(string $selector, string $markup): bool
+    /**
+     * Whether a selector reaches the emitted markup. The emitted blocks are
+     * the source body's content, so the source `<html>` and `<body>`
+     * attributes stand in for their document context: a rule scoped by a body
+     * class still reaches the markup it styles.
+     */
+    private function matchesEmittedMarkup(string $selector, AuthorStylesheetProjectionContext $context): bool
     {
         // Reuse one DOM, match memo and subject index across rules,
         // retaining only the current output. A selector is matched only
         // against the emitted elements carrying its rightmost compound's key.
         static $cachedMarkup = null;
+        static $cachedRoot = null;
         static $cache = null;
         static $index = null;
-        if ( $cachedMarkup !== $markup || null === $cache || null === $index ) {
+        $markup = $context->emittedMarkup;
+        $root = $context->authorStyles->sourceBody();
+        if ( $cachedMarkup !== $markup || $cachedRoot !== $root || null === $cache || null === $index ) {
             $cachedMarkup = $markup;
+            $cachedRoot = $root;
+            $document = HtmlSerialization::parseDocument($markup);
+            foreach ( array( $root, $root->parentNode ) as $source ) {
+                $tag = $source instanceof DOMElement ? strtolower($source->tagName) : '';
+                $emitted = in_array($tag, array( 'html', 'body' ), true) ? $document->getElementsByTagName($tag)->item(0) : null;
+                foreach ( $emitted instanceof DOMElement ? $source->attributes : array() as $attribute ) {
+                    $emitted->setAttribute($attribute->nodeName, $attribute->nodeValue ?? '');
+                }
+            }
             $elements = array();
-            foreach ( HtmlSerialization::parseDocument($markup)->getElementsByTagName('*') as $element ) {
+            foreach ( $document->getElementsByTagName('*') as $element ) {
                 $elements[] = $element;
             }
             $cache = new CssSelectorMatchCache();
@@ -2323,7 +2340,7 @@ final class AuthorSelectorProjector
             $carrier = ':where(.' . $class . ')' . $position;
             $prefix = substr($selector, 0, $start);
             $projected = $prefix . $carrier . '>' . $subject;
-            if ( ! $this->matchesEmittedMarkup($projected, $context->emittedMarkup) ) continue;
+            if ( ! $this->matchesEmittedMarkup($projected, $context) ) continue;
             // The same subject predicate guards the item slot: unrelated
             // synthetic paragraphs must not receive this item's placement.
             $arms[] = $itemSlot ? $prefix . $carrier . ':has(>' . $subject . ')' : $projected;
@@ -2387,7 +2404,7 @@ final class AuthorSelectorProjector
             $start = (int) $span['start'];
             $target = substr($selector, 0, $start) . ':where(.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . ')>' . substr($selector, $start);
             $target = $this->rewriteSourceTagTypes($target, CssSelectorMatcher::parse($target), $context);
-            if ($this->matchesEmittedMarkup($target, $context->emittedMarkup)) $arms[] = $target;
+            if ($this->matchesEmittedMarkup($target, $context)) $arms[] = $target;
         }
         return array() === $arms ? null : implode(',', $arms);
     }
