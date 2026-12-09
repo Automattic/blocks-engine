@@ -72,6 +72,23 @@ foreach (array(
         }
     }
     if (2 === $expected) $assert($anchors[0] !== $anchors[1], $case . ': distinct projected placements.');
+    // A formless region has no submit semantics, so each purchase finding names
+    // the one control that is its cart action, whatever its type attribute.
+    $purchaseActions = array(
+        'issue fixture' => 'Add to cart',
+        'nested wrappers' => 'Add to cart',
+        'qualified lone button' => 'Add to cart',
+        'quantity stepper apart from name and price' => 'Add to Cart',
+    );
+    if (isset($purchaseActions[$case])) {
+        $findings = array_values(array_filter($plan['quality']['fallbacks'] ?? array(), static fn (array $fallback): bool => 'commerce_add_to_cart_form' === ($fallback['binding']['role'] ?? null)));
+        $assert(array() !== $findings, $case . ': purchase finding emitted.');
+        foreach ($findings as $finding) {
+            $marked = array_values(array_filter($finding['controls'] ?? array(), static fn (array $control): bool => true === ($control['purchase_action'] ?? null)));
+            $assert(1 === count($marked), $case . ': exactly one control marked as the purchase action, got ' . count($marked) . '.');
+            $assert($purchaseActions[$case] === ($marked[0]['text'] ?? null), $case . ': purchase action is the cart control, got ' . json_encode($marked[0]['text'] ?? null) . '.');
+        }
+    }
     foreach (array('tray', 'vase') as $slug) {
         $assert(!in_array('commerce_add_to_cart_form', array_column($rows[$slug]['bindings'] ?? array(), 'role'), true), $case . ': related cards retain card ownership.');
     }
