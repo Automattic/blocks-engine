@@ -182,7 +182,10 @@ final class SitePlanRun
      * template: they render in the column most captured non-entry pages
      * share, else in the entry document's. A captured page that renders
      * through its own route template (its frame differs only in captured
-     * identity, say) is still a page beside them, so it counts as well.
+     * identity, say) is still a page beside them, so it counts as well. A
+     * whole-page candidate (a product detail page) does not: a consumer
+     * materializes it as its entity, so its column is the entity's, not one
+     * a new page joins.
      *
      * @param array<int,array<string,mixed>> $pages
      * @return array<string,mixed>
@@ -197,7 +200,7 @@ final class SitePlanRun
         $lone = 1 === count($this->initialDocuments) && !empty($pages[0]['entrypoint']);
         if (!$lone) {
             $siblings = array();
-            foreach ($pages as $page) if ('page' === ($page['post_type'] ?? 'page') && empty($page['entrypoint']) && isset($page['source_path'])) $siblings[$page['source_path']] = true;
+            foreach ($pages as $page) if ('page' === ($page['post_type'] ?? 'page') && empty($page['entrypoint']) && empty($page['whole_page_candidates']) && isset($page['source_path'])) $siblings[$page['source_path']] = true;
             $shared = array();
             foreach ($this->initialDocuments as $document) {
                 if (!isset($siblings[$document['source_path'] ?? '']) || null === ($observed = $column($document))) continue;
