@@ -13,6 +13,11 @@ declare(strict_types=1);
  * - The capture saw the child run an animation of its own (one no rule the
  *   fold reads declares, such as a script's): the wrapper's would replace
  *   it, so the wrapper is kept.
+ * - The wrapper's inline style only sets custom properties the entrance
+ *   lists: they move onto the paragraph with the wrapper's classes, so the
+ *   wrapper still folds.
+ * - The paragraph sets one of them itself, or the style sets one the
+ *   entrance does not list: the wrapper is kept.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -30,7 +35,7 @@ function rwfve_assert(bool $condition, string $message): void
     }
 }
 
-$compile = static function (string $childAnimation): string {
+$compile = static function (string $childAnimation, string $wrapperStyle = '', string $ledeExtra = ''): string {
     $box = array(0, 0, 1440, 40);
     $idle = array('animation-name' => 'none');
     $nodes = array(
@@ -42,13 +47,15 @@ $compile = static function (string $childAnimation): string {
     $entrance = (string) json_encode(array(
         'attributes' => array('data-interact-enter' => array('before' => null, 'after' => 'done')),
         'rootMargin' => '0px', 'threshold' => array(0.15), 'repeat' => false,
-        'cssAnimations' => array(array('name' => 'fade', 'timing' => array('duration' => 1200, 'fill' => 'backwards'), 'frames' => array(array('offset' => 0, 'opacity' => '0'), array('offset' => 1, 'opacity' => '1')))),
+        'cssAnimations' => array(array('name' => 'fade', 'timing' => array('duration' => 1200, 'fill' => 'backwards'), 'frames' => array(array('offset' => 0, 'opacity' => '0', 'translate' => '0px 20px'), array('offset' => 1, 'opacity' => '1', 'translate' => 'none')))),
+        'customProperties' => array('--lift'),
     ));
-    $css = '@keyframes fade{from{opacity:0}to{opacity:1}}@keyframes spin{to{rotate:1turn}}'
-        . '.rich-text{animation:fade 1.2s backwards;view-timeline:--rich-text}.lede{color:red}p{margin:0}';
+    $css = '@keyframes fade{from{opacity:0;translate:0 var(--lift,0)}to{opacity:1;translate:none}}@keyframes spin{to{rotate:1turn}}'
+        . '.rich-text{animation:fade 1.2s backwards;view-timeline:--rich-text}.lede{color:red' . $ledeExtra . '}p{margin:0}';
+    $style = '' === $wrapperStyle ? '' : ' style="' . $wrapperStyle . '"';
     $html = '<!doctype html><html data-blocks-engine-node-id="h"><head data-blocks-engine-node-id="hd"><style data-blocks-engine-node-id="s">' . $css . '</style></head>'
         . '<body data-blocks-engine-node-id="b">'
-        . '<div class="rich-text" data-interact-enter="done" ' . CaptureEvidence::VIEWPORT_ENTRANCE . '="' . htmlspecialchars($entrance, ENT_QUOTES) . '" data-blocks-engine-node-id="w">'
+        . '<div class="rich-text"' . $style . ' data-interact-enter="done" ' . CaptureEvidence::VIEWPORT_ENTRANCE . '="' . htmlspecialchars($entrance, ENT_QUOTES) . '" data-blocks-engine-node-id="w">'
         . '<p class="lede" data-blocks-engine-node-id="p">Animated in</p></div>'
         . '<p data-blocks-engine-node-id="q">After</p></body></html>';
     $sidecar = box_tree_fixture_sidecar('index.html', $html, $nodes);
@@ -65,7 +72,11 @@ $compile = static function (string $childAnimation): string {
         array('path' => 'index.html', 'kind' => 'html', 'content' => $html),
         $sidecar,
     )))->toArray();
-    return (string) $result['serialized_blocks'];
+    $styles = '';
+    array_walk_recursive($result, static function (mixed $value) use (&$styles): void {
+        if (is_string($value) && str_contains($value, '--lift:') && str_contains($value, '{')) $styles .= "\n" . $value;
+    });
+    return '' === $wrapperStyle ? (string) $result['serialized_blocks'] : (string) $result['serialized_blocks'] . "\n/* styles */" . $styles;
 };
 
 // 1. The child runs no animation: the entrance wrapper folds into its paragraph.
@@ -81,5 +92,23 @@ rwfve_assert('done' === ($runtime['data-interact-enter'] ?? null), 'the paragrap
 // 2. The capture saw the child run its own animation: the wrapper's would replace it, so the wrapper is kept.
 $kept = $compile('spin');
 rwfve_assert(1 === preg_match('/<!-- wp:group (\{.*?\}) -->\s*<div[^>]*\brich-text\b/s', $kept), 'a wrapper whose animation would replace the child\'s should be kept: ' . $kept);
+
+// 3. The wrapper's inline style only sets what its entrance reads: it moves
+// onto the paragraph with the wrapper's classes, and the wrapper folds.
+$styled = $compile('none', '--lift: 20px');
+rwfve_assert(! str_contains($styled, '<!-- wp:group'), 'a wrapper whose inline style only feeds its entrance should fold: ' . $styled);
+rwfve_assert(1 === preg_match('/<!-- wp:paragraph (\{.*?\}) -->\s*<p[^>]*class="([^"]*\brich-text\b[^"]*)"/s', $styled, $match), 'the paragraph should take the wrapper class: ' . $styled);
+$attrs = json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
+rwfve_assert(isset($attrs['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::VIEWPORT_ENTRANCE]), 'the paragraph should carry the wrapper entrance: ' . $match[1]);
+$carrier = array_values(array_filter(explode(' ', $match[2]), static fn (string $class): bool => 1 === preg_match('/^\S+$/', $class) && 1 === preg_match('/\.' . preg_quote($class, '/') . '\s*\{[^}]*--lift:\s*20px/', $styled)));
+rwfve_assert(array() !== $carrier, 'a class on the paragraph should set the wrapper custom property: ' . $styled);
+
+// 4. The paragraph sets the custom property itself: the wrapper's would override it, so the wrapper is kept.
+$overridden = $compile('none', '--lift: 20px', ';--lift:4px');
+rwfve_assert(1 === preg_match('/<!-- wp:group (\{.*?\}) -->\s*<div[^>]*\brich-text\b/s', $overridden), 'a wrapper whose custom property the child sets should be kept: ' . $overridden);
+
+// 5. The inline style sets a custom property the entrance does not list: the wrapper is kept.
+$unlisted = $compile('none', '--lift: 20px; --tint: red');
+rwfve_assert(1 === preg_match('/<!-- wp:group (\{.*?\}) -->\s*<div[^>]*\brich-text\b/s', $unlisted), 'a wrapper with a custom property its entrance does not list should be kept: ' . $unlisted);
 
 echo "restated-wrapper-fold-viewport-entrance: ok\n";
