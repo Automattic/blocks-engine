@@ -212,15 +212,23 @@ final class InlineContentElementConverter implements ElementConverter
         // before the empty-inline omission path can discard it.
         if ('' === trim($element->textContent ?? '') && 0 === $element->childElementCount && $this->styleResolver->typography()->hasBeforeFontGlyph($element)) {
             $carrier = $element->cloneNode(true);
-            $declarations = $this->richTextMaterializer->inlineVisualDeclarations($element);
-            // Pseudo typography no longer matches the lowered mark. Carry
-            // only glyph typography, not content or a second pseudo box.
-            $declarations = array_merge($declarations, array_intersect_key(
-                $this->styleResolver->beforePseudoDeclarations($element),
-                array_flip(array( 'font-family', 'font-size', 'font-style', 'font-weight', 'font-variant', 'font-stretch', 'line-height', 'letter-spacing', 'word-spacing', 'text-transform' ))
-            ));
-            $declarations['font-family'] = (string) $this->styleResolver->typography()->beforeFontGlyphFamily($element);
-            $carrier->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
+            $semanticMarkers = $this->context->hasAuthorSemanticMarker($element) ? $this->context->semanticMarkers($element) : array();
+            if ( array() !== $semanticMarkers ) {
+                // Author rules reach this element through its semantic marker,
+                // its box and the glyph pseudo-element included, so the mark
+                // carries that marker and answers the projected cascade.
+                $carrier->setAttribute('class', SourceDom::mergeClassNames($carrier->getAttribute('class'), ...$semanticMarkers));
+            } else {
+                $declarations = $this->richTextMaterializer->inlineVisualDeclarations($element);
+                // Pseudo typography no longer matches the lowered mark. Carry
+                // only glyph typography, not content or a second pseudo box.
+                $declarations = array_merge($declarations, array_intersect_key(
+                    $this->styleResolver->beforePseudoDeclarations($element),
+                    array_flip(array( 'font-family', 'font-size', 'font-style', 'font-weight', 'font-variant', 'font-stretch', 'line-height', 'letter-spacing', 'word-spacing', 'text-transform' ))
+                ));
+                $declarations['font-family'] = (string) $this->styleResolver->typography()->beforeFontGlyphFamily($element);
+                $carrier->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
+            }
             $content = SourceDom::outerHtml($carrier);
             if ($this->richTextMaterializer->requiresHtmlFallbackForElement($element, $content)) {
                 $fallbacks[] = \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\FallbackDiagnostic::build(array(
