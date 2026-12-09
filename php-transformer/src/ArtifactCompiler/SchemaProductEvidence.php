@@ -44,11 +44,23 @@ final class SchemaProductEvidence
      */
     public static function hasSingleProduct(string $html, array $structuredData = array()): bool
     {
-        return 1 === count(self::rows(
+        return null !== self::singleProduct($html, $structuredData);
+    }
+
+    /**
+     * The one product row a document declares, or null when it declares none
+     * or several.
+     *
+     * @return array<string,mixed>|null
+     */
+    public static function singleProduct(string $html, array $structuredData = array()): ?array
+    {
+        $rows = self::rows(
             array(array('path' => 'index.html', 'content' => $html, 'metadata' => array('structured_data' => $structuredData))),
             self::productSlug(...),
             self::productPrice(...)
-        ));
+        );
+        return 1 === count($rows) ? reset($rows) : null;
     }
 
     /**
