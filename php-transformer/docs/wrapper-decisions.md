@@ -93,6 +93,18 @@ emitted blocks before it resolves provenance paths. It reports only a
 single-child block that still comes from a refused wrapper. Recording never
 changes a decision, so block output stays the same.
 
+The first refusal decides, but each record also lists under `refusing` every
+guard of the path that refuses. Once a guard has refused, the rest of its
+table runs for the ledger only, without short-circuiting. Two kinds of guard
+are skipped there. A guard that reads an input an earlier guard vouches for
+(the matched source child, the sole child, the box-tree evidence) names that
+guard and runs only when it passed. A guard with side effects or a fold-only
+cost (presentation attributes on the restated fold, the restatement proof)
+never runs after a refusal. Tables gated behind an earlier table's inputs are
+not reached either, so a path's list covers the tables it evaluated. For
+`wrapper_retention`, the list covers every retention guard and the
+author-owned layout check.
+
 The editability report carries the ledger under `kept_wrappers` on each
 document:
 
@@ -101,9 +113,15 @@ document:
 - `by_reason`: refusal counts by path, then reason.
 - `deepest_chain`: the same tally over the kept wrappers on the ancestry of
   the document's deepest block.
+- `sole_blockers`: by path, then guard, the kept wrappers whose only
+  refusing guard on that path is the guard (`wrappers`), and how many of
+  them are on the deepest chain (`deepest_chain`). Lifting that guard would
+  fold up to that many wrappers. A later, unevaluated table can still refuse,
+  which is why this is an upper bound.
 
-The site report's `kept_wrappers` adds the counts together and lists
-`by_reason` and `deepest_chain` per route. Pinned by
+The site report's `kept_wrappers` adds the counts together, sums the
+sole-blocker wrapper counts, and lists `by_reason`, `deepest_chain` and
+`sole_blockers` per route. Pinned by
 `tests/contract/kept-wrapper-refusal-ledger.php`.
 
 ## Still deciding locally

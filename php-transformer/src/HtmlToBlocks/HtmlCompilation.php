@@ -856,7 +856,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             patternContext: $this->patternContext,
             visualTextWrapperBlock: $inlineTextWrappers->visualTextWrapperBlockFromElement(...),
             coalescedSingleGroupWrapper: $this->wrapperCoalescer->coalescedSingleGroupWrapper(...),
-            wrapperDisposition: $this->emptyVisualRetention->wrapperDisposition(...)
+            wrapperDisposition: $this->emptyVisualRetention->wrapperDisposition(...),
+            wrapperRetentionRefusals: $this->emptyVisualRetention->wrapperRetentionRefusals(...)
         ),
             $emptyFeatureShells,
             $formDispatcher,

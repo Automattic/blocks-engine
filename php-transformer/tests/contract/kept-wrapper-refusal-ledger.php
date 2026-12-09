@@ -50,4 +50,28 @@ kwrl_assert(1 === ($kept['by_reason']['single_child_coalescing']['has_id_attribu
 kwrl_assert(1 === ($kept['deepest_chain']['by_reason']['single_child_coalescing']['has_id_attribute'] ?? null), 'the kept wrapper holds the deepest chain');
 kwrl_assert(1 === ($report['kept_wrappers']['routes']['website/index.html']['by_reason']['single_child_coalescing']['has_id_attribute'] ?? null), 'the site report tallies refusals per route');
 
+// Every refusing guard (#8254): the first wrapper is refused by its id and
+// its role, the second by its id alone. Both guards are listed for the
+// first, and neither counts it as held alone; the id alone holds the second.
+$html = '<!doctype html><html><head><style>.card{padding:12px;border:1px solid #ccc}</style></head><body>'
+    . '<div id="both" role="region"><div class="card"><p>A</p><p>B</p></div></div>'
+    . '<div id="one"><div class="card"><p>C</p><p>D</p></div></div>'
+    . '</body></html>';
+$result = (new ArtifactCompiler())->compile(array(
+    'schema' => ArtifactCompiler::INPUT_SCHEMA,
+    'entrypoint' => 'website/index.html',
+    'files' => array(array('path' => 'website/index.html', 'content' => $html)),
+))->toArray();
+$report = $result['source_reports']['editability_report'] ?? array();
+$kept = $report['documents'][0]['kept_wrappers'] ?? array();
+$ledger = array_column($kept['ledger'] ?? array(), null, 'source_selector');
+$both = array_column($ledger['div:nth-of-type(1)']['refusals'] ?? array(), null, 'path')['single_child_coalescing'] ?? array();
+$one = array_column($ledger['div:nth-of-type(2)']['refusals'] ?? array(), null, 'path')['single_child_coalescing'] ?? array();
+kwrl_assert('has_id_attribute' === ($both['reason'] ?? null) && array('has_id_attribute', 'has_role_attribute') === ($both['refusing'] ?? null), 'a wrapper refused by two guards lists both, and the first still decides');
+kwrl_assert(array('has_id_attribute') === ($one['refusing'] ?? null), 'a wrapper refused by one guard lists it alone');
+$sole = $kept['sole_blockers']['single_child_coalescing'] ?? array();
+kwrl_assert(array('wrappers' => 1, 'deepest_chain' => 0) === ($sole['has_id_attribute'] ?? null) && ! isset($sole['has_role_attribute']), 'only the wrapper the id alone refuses is in its sole-blocker count');
+$route = $report['kept_wrappers']['routes']['website/index.html']['sole_blockers']['single_child_coalescing'] ?? array();
+kwrl_assert(1 === ($route['has_id_attribute']['wrappers'] ?? null), 'the site report carries the sole-blocker tally per route');
+
 fwrite(STDOUT, "Kept wrapper refusal ledger tests passed.\n");

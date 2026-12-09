@@ -17,6 +17,11 @@ use SplObjectStorage;
  * detail. A later evaluation of the same path on the same wrapper replaces
  * the earlier one, so a wrapper carries at most one refusal per path.
  *
+ * Next to that first refusal, which is the one that decided, each record
+ * lists under `refusing` every guard of the path that refuses, evaluated
+ * without short-circuiting (#8254). A guard alone in that list is the
+ * path's sole blocker: lifting it alone lets the evaluated guards pass.
+ *
  * Refusals are recorded before the outcome is known: another path may still
  * fold the wrapper. {@see self::keptWrappers()} therefore reads the ledger
  * against the emitted blocks, so only a wrapper that is still a block of its
@@ -24,7 +29,7 @@ use SplObjectStorage;
  */
 final class WrapperRefusalLedger
 {
-    /** @var SplObjectStorage<DOMElement, array<string, array{reason: string, stage?: string, detail?: string}>> */
+    /** @var SplObjectStorage<DOMElement, array<string, array{reason: string, stage?: string, detail?: string, refusing: list<string>}>> */
     private SplObjectStorage $refusals;
 
     public function __construct()
@@ -38,20 +43,23 @@ final class WrapperRefusalLedger
         $this->refusals = new SplObjectStorage();
     }
 
-    public function record(DOMElement $wrapper, string $path, WrapperDisposition $refusal): void
+    /**
+     * @param list<string> $refusing Every guard of `$path` that refuses, `$refusal`'s first; `$refusal`'s alone when empty.
+     */
+    public function record(DOMElement $wrapper, string $path, WrapperDisposition $refusal, array $refusing = array()): void
     {
         $entries = $this->refusals->contains($wrapper) ? $this->refusals[$wrapper] : array();
         $entries[$path] = array_filter(
             array('reason' => $refusal->reason, 'stage' => $refusal->stage, 'detail' => $refusal->detail),
             static fn (?string $value): bool => null !== $value && '' !== $value
-        );
+        ) + array('refusing' => array_values(array_unique(array_merge(array($refusal->reason), $refusing))));
         $this->refusals[$wrapper] = $entries;
     }
 
     /**
      * The refusals recorded for `$wrapper`, keyed by decision path.
      *
-     * @return array<string, array{reason: string, stage?: string, detail?: string}>
+     * @return array<string, array{reason: string, stage?: string, detail?: string, refusing: list<string>}>
      */
     public function refusalsOf(DOMElement $wrapper): array
     {
@@ -65,7 +73,7 @@ final class WrapperRefusalLedger
      * {@see TransformationProvenanceState::resolveBlockPaths()} consumes them.
      *
      * @param array<int, array<string, mixed>> $blocks
-     * @return list<array{block_path: string, block_name: string, source_selector: string, refusals: list<array{path: string, reason: string, stage?: string, detail?: string}>}>
+     * @return list<array{block_path: string, block_name: string, source_selector: string, refusals: list<array{path: string, reason: string, stage?: string, detail?: string, refusing: list<string>}>}>
      */
     public function keptWrappers(array $blocks, TransformationProvenanceState $provenance): array
     {
@@ -78,7 +86,7 @@ final class WrapperRefusalLedger
     /**
      * @param array<int, mixed> $blocks
      * @param list<int|string> $path
-     * @param list<array{block_path: string, block_name: string, source_selector: string, refusals: list<array{path: string, reason: string, stage?: string, detail?: string}>}> $kept
+     * @param list<array{block_path: string, block_name: string, source_selector: string, refusals: list<array{path: string, reason: string, stage?: string, detail?: string, refusing: list<string>}>}> $kept
      */
     private function collect(array $blocks, array $path, TransformationProvenanceState $provenance, array &$kept): void
     {
