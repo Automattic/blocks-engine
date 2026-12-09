@@ -1206,7 +1206,7 @@
     "tests/unit/form-offscreen-submit-presenter.php": 0.0,
     "tests/unit/form-parent-slot-control-margin.php": 0.17,
     "tests/unit/form-physical-box-ownership.php": 0.13,
-    "tests/unit/form-presentation-border-shorthand-reset.php": 0.0,
+    "tests/unit/form-presentation-shorthand-reset.php": 0.0,
     "tests/unit/form-presentation-button-caption-layer.php": 0.0,
     "tests/unit/form-presentation-control-row.php": 0.0,
     "tests/unit/form-presentation-flex-flow.php": 0.0,
