@@ -243,8 +243,12 @@ final class ProductDetailPageEvidence
             $facts = array();
             foreach ($scope->getElementsByTagName('*') as $field) {
                 if (!in_array($field->tagName, array('p', 'div', 'span', 'ins'), true) || !$recognizer->isPriceElement($field)) continue;
+                $price = (string) ($row['sale_price'] ?? $row['regular_price'] ?? '');
+                $fact = CommerceStructureRecognizer::pricePresentation($field->textContent, $price);
+                if (!$fact) continue;
+                // Only an affix candidate pays for the cascade: drop what the source hides.
                 $hidden ??= self::hiddenBoxTest($sourceStylesheets ? $sourceStylesheets($html, $source) : array());
-                $fact = CommerceStructureRecognizer::pricePresentation(self::paintedText($field, $hidden), (string) ($row['sale_price'] ?? $row['regular_price'] ?? ''));
+                $fact = CommerceStructureRecognizer::pricePresentation(self::paintedText($field, $hidden), $price);
                 if ($fact) $facts[serialize($fact)] = $fact;
             }
             if (!$facts) continue;
