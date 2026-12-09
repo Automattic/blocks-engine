@@ -7,6 +7,10 @@ use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMElement;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormRuntimeRequirementAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceCascade;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceStyleResolutionState;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\GallerySequence;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
@@ -57,6 +61,45 @@ final class ProductDetailPageEvidence
         }
         usort($groups, static fn (array $a, array $b): int => $a['order'] <=> $b['order']);
         return $groups;
+    }
+
+    /**
+     * Whether the source paints nothing for an element: `hidden`, not displayed,
+     * or clipped to a screen-reader box by its author styles.
+     *
+     * @param list<array<string, mixed>> $stylesheets
+     * @return \Closure(DOMElement): bool
+     */
+    private static function hiddenBoxTest(array $stylesheets): \Closure
+    {
+        $properties = array('display', 'visibility', 'position', 'overflow', 'width', 'height', 'clip', 'clip-path');
+        $rules = AuthorStyleRules::declaring($stylesheets, $properties);
+        $cascade = new SourceCascade(new SourceStyleResolutionState());
+        return static function (DOMElement $element) use ($properties, $rules, $cascade): bool {
+            if ($element->hasAttribute('hidden')) return true;
+            $style = AuthorStyleRules::resolve($cascade, $element, $properties, $rules, StyleResolver::DESKTOP_REFERENCE_WIDTH);
+            return CssValueInspector::hidesBox($style) || CssValueInspector::isVisuallyClippedBox($style);
+        };
+    }
+
+    /**
+     * The text a visitor reads in an element, without descendants the source
+     * hides (a screen-reader-only label beside a price is not its suffix).
+     *
+     * @param \Closure(DOMElement): bool $hidden
+     */
+    private static function paintedText(DOMElement $element, \Closure $hidden): string
+    {
+        $text = '';
+        foreach ($element->childNodes as $child) {
+            if (!$child instanceof DOMElement) {
+                if (XML_TEXT_NODE === $child->nodeType || XML_CDATA_SECTION_NODE === $child->nodeType) $text .= $child->textContent;
+                continue;
+            }
+            if (in_array(strtolower($child->tagName), array('script', 'style', 'template'), true) || $hidden($child)) continue;
+            $text .= self::paintedText($child, $hidden);
+        }
+        return $text;
     }
 
     /** Resolve only the caption of this control's own option group. */
@@ -195,11 +238,17 @@ final class ProductDetailPageEvidence
         if (!$owner instanceof DOMElement) return;
         if ('form' === strtolower($owner->tagName) && !array_key_exists('hasVariant', $schema) && !isset($row['variants'])) self::fillPricedChoiceVariants($row, $schema, $owner, $source, $diagnostics, $record);
         $recognizer = new CommerceStructureRecognizer();
+        $hidden = null;
         for ($scope = $owner; $scope instanceof DOMElement && !in_array($scope->tagName, array('body', 'html'), true); $scope = $scope->parentNode) {
             $facts = array();
             foreach ($scope->getElementsByTagName('*') as $field) {
                 if (!in_array($field->tagName, array('p', 'div', 'span', 'ins'), true) || !$recognizer->isPriceElement($field)) continue;
-                $fact = CommerceStructureRecognizer::pricePresentation($field->textContent, (string) ($row['sale_price'] ?? $row['regular_price'] ?? ''));
+                $price = (string) ($row['sale_price'] ?? $row['regular_price'] ?? '');
+                $fact = CommerceStructureRecognizer::pricePresentation($field->textContent, $price);
+                if (!$fact) continue;
+                // Only an affix candidate pays for the cascade: drop what the source hides.
+                $hidden ??= self::hiddenBoxTest($sourceStylesheets ? $sourceStylesheets($html, $source) : array());
+                $fact = CommerceStructureRecognizer::pricePresentation(self::paintedText($field, $hidden), $price);
                 if ($fact) $facts[serialize($fact)] = $fact;
             }
             if (!$facts) continue;
