@@ -184,21 +184,25 @@ final class ShellExtraction
      * Evidence comes from the original block-tree siblings in every contributing
      * route and document scope. Varying siblings or non-equivalent runtime
      * entities stay per-page; equivalent bindings move with their chrome.
+     * Siblings after the footer move by position; siblings before it move only
+     * as the unbroken run that ends at the footer, so the run stops at the
+     * first varying sibling or the main landmark.
      *
      * @return array{pages:array,parts:array,runtime_declarations:array}
      */
-    public function withSharedFooterTrailingChrome(array $originals, array $pages, array $parts, array $declarations, array $records = array(), array $assets = array(), ?StepTimer $timer = null): array
+    public function withSharedFooterAdjacentChrome(array $originals, array $pages, array $parts, array $declarations, array $records = array(), array $assets = array(), ?StepTimer $timer = null): array
     {
         $this->bindings->resolveManifestEntities($declarations, $records);
         // Every footer tail of every source compares its markers against the
         // same stylesheets: index their marker arms once, not per comparison.
         $markerArms = array('assets' => array());
-        $footers = array_filter($parts, static fn (array $part): bool => 'footer' === ($part['area'] ?? null) && 'shared_shell' === ($part['placement']['kind'] ?? null));
+        $footers = array_filter($parts, static fn (array $part): bool => 'footer' === ($part['area'] ?? null) && in_array($part['placement']['kind'] ?? null, array('shared_shell', 'inline_shared_shell'), true));
         $done = 0;
         $total = count($footers);
         if ($total > 0) $timer?->progress('compose.site_plan.shell_extraction.footer_parts', 0, $total);
         foreach ($footers as $partIndex => $part) {
-            $sources = array_keys($part['provenance']['sources'] ?? array());
+            // An inline shell names the routes it serves in its placement.
+            $sources = 'inline_shared_shell' === $part['placement']['kind'] ? array_values((array) ($part['placement']['source_paths'] ?? array())) : array_keys($part['provenance']['sources'] ?? array());
             $evidence = array();
             foreach ($originals as $original) {
                 if (!in_array($original['source_path'], $sources, true)) continue;
@@ -210,16 +214,20 @@ final class ShellExtraction
                     foreach ($nodes as $id => $node) {
                         if ($node['offset'] !== $row['offset'] || $node['end'] !== $row['offset'] + $row['length']) continue;
                         $siblings = null === $node['parent'] ? ShellCandidateDiscovery::topLevelNodeIds($nodes) : $nodes[$node['parent']]['children'];
-                        $position = array_search($id, $siblings, true);
-                        foreach (array_slice($siblings, $position + 1) as $tailPosition => $tailId) {
+                        $position = (int) array_search($id, $siblings, true);
+                        // Leading siblings are read nearest first. Inside the main
+                        // landmark they are the page's own content.
+                        $adjacent = array('leading' => self::withinMainLandmark($nodes, $id, $markup) ? array() : array_reverse(array_slice($siblings, 0, $position)), 'trailing' => array_slice($siblings, $position + 1));
+                        foreach ($adjacent as $side => $sideIds) foreach ($sideIds as $sidePosition => $tailId) {
                             $tail = $nodes[$tailId];
                             $range = array('offset' => $tail['offset'], 'length' => $tail['end'] - $tail['offset']);
+                            $content = substr($markup, $range['offset'], $range['length']);
+                            if ('leading' === $side && ShellCandidateDiscovery::containsMainLandmark($content)) break;
                             $bindings = $this->bindings->runtimeBindingsInRanges($declarations, $original, array($range));
                             if ($bindings['blocked']) continue;
-                            $content = substr($markup, $range['offset'], $range['length']);
                             $identity = ChromeIdentity::document($content, $markup);
                             $identity = ShellCandidateDiscovery::engineMarkerChromeIdentity($identity, $original['source_path'], $assets, $markerArms, substr_replace($markup, '<!--engine-chrome-start-->' . $content . '<!--engine-chrome-end-->', $range['offset'], $range['length']));
-                            $evidence[$scope][$tailPosition][$identity][$original['source_path']] = array('content' => $content, 'refs' => $bindings['refs']);
+                            $evidence[$scope][$side][$sidePosition][$identity][$original['source_path']] = array('content' => $content, 'refs' => $bindings['refs']);
                         }
                     }
                 }
@@ -229,57 +237,22 @@ final class ShellExtraction
             $pendingBindings = array();
             foreach ($this->discovery->nestedLandmarkCandidates(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($partMarkup), '', 'footer', false) as $row) {
                 $scope = ShellCandidateDiscovery::responsiveVariantClass($row) ?? '';
-                $trailing = '';
-                foreach ($evidence[$scope] ?? array() as $identities) {
-                    if (1 !== count($identities)) continue;
-                    $contents = reset($identities);
-                    if (count($contents) !== count($sources) || count($sources) < 2) continue;
-                    // Validate all removals before moving any occurrence. Ambiguous
-                    // copies or a retained footer cannot prove ownership.
-                    $removals = array();
-                    foreach ($pages as $index => $page) {
-                        $content = $contents[$page['source_path']]['content'] ?? null;
-                        if (null === $content) continue;
-                        $current = $page['canonical_block_markup'];
-                        $matches = array();
-                        $currentIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($current);
-                        $currentNodes = ShellCandidateDiscovery::blockNodes($currentIndex);
-                        foreach ($currentNodes as $nodeId => $node) {
-                            if ($content !== substr($current, $node['offset'], $node['end'] - $node['offset'])) continue;
-                            $classes = '';
-                            for ($parent = $node['parent']; null !== $parent; $parent = $currentNodes[$parent]['parent']) {
-                                $ancestor = $currentNodes[$parent];
-                                $openingEnd = $currentNodes[$ancestor['children'][0]]['offset'];
-                                $classes .= substr($current, $ancestor['offset'], $openingEnd - $ancestor['offset']);
-                            }
-                            if ('' !== $scope && !str_contains($classes, $scope)) continue;
-                            $matches[] = $node['offset'];
-                        }
-                        if (1 !== count($matches)) continue;
-                        $retained = false;
-                        foreach ($this->discovery->nestedLandmarkCandidates($currentIndex, '', 'footer', false) as $remaining) {
-                            if ((ShellCandidateDiscovery::responsiveVariantClass($remaining) ?? '') === $scope) $retained = true;
-                        }
-                        if (!$retained) $removals[$index] = array('offset' => $matches[0], 'content' => $content);
-                    }
-                    if (count($removals) !== count($sources)) continue;
-                    $bindingRefs = array();
-                    $originalIndexes = array();
-                    foreach ($originals as $originalIndex => $original) {
-                        if (!isset($contents[$original['source_path']])) continue;
-                        $originalIndexes[] = $originalIndex;
-                        $bindingRefs[$originalIndex] = $contents[$original['source_path']]['refs'];
-                    }
-                    $firstSource = array_key_first($contents);
-                    $first = array('source_path' => $firstSource, 'template_part_markup' => $contents[$firstSource]['content']);
-                    if (null === $this->bindings->sharedShellBindingHoist($declarations, $originals, $originalIndexes, $bindingRefs, $first, 'footer')) continue;
-                    $pendingBindings[] = array($originalIndexes, $bindingRefs, $first);
-                    foreach ($removals as $index => $removal) {
-                        $pages[$index]['canonical_block_markup'] = substr_replace($pages[$index]['canonical_block_markup'], '', $removal['offset'], strlen($removal['content']));
-                        $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($pages[$index]['canonical_block_markup']);
-                    }
-                    $trailing .= $contents[$firstSource]['content'];
+                $leading = '';
+                $positions = $evidence[$scope]['leading'] ?? array();
+                for ($sidePosition = 0; isset($positions[$sidePosition]); ++$sidePosition) {
+                    $moved = $this->movedFooterSibling($positions[$sidePosition], $sources, $scope, $pages, $originals, $declarations);
+                    if (null === $moved) break;
+                    $pendingBindings[] = $moved['binding'];
+                    $leading = $moved['content'] . $leading;
                 }
+                $trailing = '';
+                foreach ($evidence[$scope]['trailing'] ?? array() as $identities) {
+                    $moved = $this->movedFooterSibling($identities, $sources, $scope, $pages, $originals, $declarations);
+                    if (null === $moved) continue;
+                    $pendingBindings[] = $moved['binding'];
+                    $trailing .= $moved['content'];
+                }
+                if ('' !== $leading) $insertions[$row['offset']] = $leading;
                 if ('' !== $trailing) $insertions[$row['offset'] + $row['length']] = $trailing;
             }
             krsort($insertions, SORT_NUMERIC);
@@ -298,6 +271,82 @@ final class ShellExtraction
             $timer?->progress('compose.site_plan.shell_extraction.footer_parts', ++$done, $total);
         }
         return array('pages' => $pages, 'parts' => $parts, 'runtime_declarations' => $declarations);
+    }
+
+    /**
+     * Whether one of the node's ancestor blocks is the main landmark. Only each
+     * ancestor's own markup before its first child is read.
+     *
+     * @param array<int,array<string,mixed>> $nodes
+     */
+    private static function withinMainLandmark(array $nodes, int $id, string $markup): bool
+    {
+        for ($parent = $nodes[$id]['parent']; null !== $parent; $parent = $nodes[$parent]['parent']) {
+            $node = $nodes[$parent];
+            $head = substr($markup, $node['offset'], ($nodes[$node['children'][0] ?? -1]['offset'] ?? $node['end']) - $node['offset']);
+            if (ShellCandidateDiscovery::containsMainLandmark($head)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Remove one footer sibling from every contributing page when all of them
+     * hold the same copy once, beside a footer that already left the page, and
+     * its runtime bindings can follow the part. Pages stay untouched otherwise.
+     *
+     * @param array<string,array<string,array{content:string,refs:array}>> $identities
+     * @param list<string> $sources
+     * @return array{content:string,binding:array}|null
+     */
+    private function movedFooterSibling(array $identities, array $sources, string $scope, array &$pages, array $originals, array $declarations): ?array
+    {
+        if (1 !== count($identities)) return null;
+        $contents = reset($identities);
+        if (count($contents) !== count($sources) || count($sources) < 2) return null;
+        // Validate all removals before moving any occurrence. Ambiguous
+        // copies or a retained footer cannot prove ownership.
+        $removals = array();
+        foreach ($pages as $index => $page) {
+            $content = $contents[$page['source_path']]['content'] ?? null;
+            if (null === $content) continue;
+            $current = $page['canonical_block_markup'];
+            $matches = array();
+            $currentIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($current);
+            $currentNodes = ShellCandidateDiscovery::blockNodes($currentIndex);
+            foreach ($currentNodes as $node) {
+                if ($content !== substr($current, $node['offset'], $node['end'] - $node['offset'])) continue;
+                $classes = '';
+                for ($parent = $node['parent']; null !== $parent; $parent = $currentNodes[$parent]['parent']) {
+                    $ancestor = $currentNodes[$parent];
+                    $openingEnd = $currentNodes[$ancestor['children'][0]]['offset'];
+                    $classes .= substr($current, $ancestor['offset'], $openingEnd - $ancestor['offset']);
+                }
+                if ('' !== $scope && !str_contains($classes, $scope)) continue;
+                $matches[] = $node['offset'];
+            }
+            if (1 !== count($matches)) continue;
+            $retained = false;
+            foreach ($this->discovery->nestedLandmarkCandidates($currentIndex, '', 'footer', false) as $remaining) {
+                if ((ShellCandidateDiscovery::responsiveVariantClass($remaining) ?? '') === $scope) $retained = true;
+            }
+            if (!$retained) $removals[$index] = array('offset' => $matches[0], 'content' => $content);
+        }
+        if (count($removals) !== count($sources)) return null;
+        $bindingRefs = array();
+        $originalIndexes = array();
+        foreach ($originals as $originalIndex => $original) {
+            if (!isset($contents[$original['source_path']])) continue;
+            $originalIndexes[] = $originalIndex;
+            $bindingRefs[$originalIndex] = $contents[$original['source_path']]['refs'];
+        }
+        $firstSource = (string) array_key_first($contents);
+        $first = array('source_path' => $firstSource, 'template_part_markup' => $contents[$firstSource]['content']);
+        if (null === $this->bindings->sharedShellBindingHoist($declarations, $originals, $originalIndexes, $bindingRefs, $first, 'footer')) return null;
+        foreach ($removals as $index => $removal) {
+            $pages[$index]['canonical_block_markup'] = substr_replace($pages[$index]['canonical_block_markup'], '', $removal['offset'], strlen($removal['content']));
+            $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($pages[$index]['canonical_block_markup']);
+        }
+        return array('content' => $contents[$firstSource]['content'], 'binding' => array($originalIndexes, $bindingRefs, $first));
     }
 
     /**
