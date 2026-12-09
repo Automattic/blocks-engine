@@ -1999,7 +1999,10 @@ final class StyleResolver implements ElementPresentationResolver
         // Author #id rules for an id shared across document variants are
         // projected as :is(#id,.anchor-class), so every copy needs the class:
         // the editor wrapper's id is block-<clientId>, not the source id.
-        if ( ! $renamedForVariant && ! in_array(strtolower($element->tagName), array('article', 'aside', 'div', 'footer', 'header', 'main', 'section'), true) ) {
+        // An attribute-ancestry rule that binds its subject by this id is
+        // restated on the class in the editor sheet as well.
+        if ( ! $renamedForVariant && ! in_array(strtolower($element->tagName), array('article', 'aside', 'div', 'footer', 'header', 'main', 'section'), true)
+            && ! $this->session->authorSelectorProjectionState()->isBoundByOwnId($element->getNodePath() ?? '') ) {
             $this->scopedAnchorIdentities ??= ScopedAnchorSelectorProjection::identities($this->session->authorStyleAnalysis());
             if ( ! isset($this->scopedAnchorIdentities[ $anchor ]) ) {
                 return '';

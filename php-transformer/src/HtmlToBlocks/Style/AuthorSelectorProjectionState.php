@@ -94,6 +94,9 @@ final class AuthorSelectorProjectionState
     /** @var array<string, string> */
     private array $attributeMarkers = array();
 
+    /** @var array<string, true> Paths an attribute-ancestry rule binds by their own id. */
+    private array $idBoundPaths = array();
+
     /** @var array<string, array<string, string>> */
     private array $stableAttributeMarkers = array();
 
@@ -1309,6 +1312,24 @@ final class AuthorSelectorProjectionState
         }
 
         return false;
+    }
+
+    /**
+     * Records a subject that an attribute-ancestry rule binds by its own id
+     * (`:where(#id)`) instead of by a marker class. The editor canvas renders
+     * a block's id as `block-<clientId>`, so such a subject needs its editor
+     * anchor class there whatever its tag.
+     */
+    public function bindByOwnId(string $path): void
+    {
+        if ( '' !== $path ) {
+            $this->idBoundPaths[$path] = true;
+        }
+    }
+
+    public function isBoundByOwnId(string $path): bool
+    {
+        return isset($this->idBoundPaths[$path]);
     }
 
     /** Records an author selector whose data predicates stay live in the output. */
