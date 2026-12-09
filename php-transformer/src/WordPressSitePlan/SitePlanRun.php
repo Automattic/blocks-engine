@@ -180,7 +180,7 @@ final class SitePlanRun
      * entry page renders through front-page.html, leaving page.html to new
      * pages, so its column is theirs. Otherwise new pages need a separate
      * template: they render in the column most captured non-entry pages
-     * share, else in the entry document's. A captured page that renders
+     * carry, else in the entry document's. A captured page that renders
      * through its own route template (its frame differs only in captured
      * identity, say) is still a page beside them, so it counts as well. A
      * whole-page candidate (a product detail page) does not: a consumer
@@ -202,19 +202,50 @@ final class SitePlanRun
             $siblings = array();
             foreach ($pages as $page) if ('page' === ($page['post_type'] ?? 'page') && empty($page['entrypoint']) && empty($page['whole_page_candidates']) && isset($page['source_path'])) $siblings[$page['source_path']] = true;
             $shared = array();
+            $carried = array();
             foreach ($this->initialDocuments as $document) {
                 if (!isset($siblings[$document['source_path'] ?? '']) || null === ($observed = $column($document))) continue;
                 $key = json_encode($observed);
-                $shared[$key] ??= array('column' => $observed, 'pages' => 0);
+                $shared[$key] ??= array('column' => $observed, 'pages' => 0, 'carried' => 0);
                 ++$shared[$key]['pages'];
+                $carried[] = ArrayField::array(ArrayField::array($document, 'design_usage'), 'prose_column_candidates');
             }
+            // Text boxes may each carry their own width, so siblings can
+            // disagree on their widest paragraph while every one of them sets
+            // body text in a narrower column they share. Prefer the column the
+            // most siblings carry anywhere, then the one most show widest.
+            foreach ($shared as &$candidate) {
+                foreach ($carried as $paragraphs) if (self::carriesColumn($paragraphs, $candidate['column']['prose_columns'])) ++$candidate['carried'];
+                $candidate['carried'] = max($candidate['carried'], $candidate['pages']);
+            }
+            unset($candidate);
             $best = null;
-            foreach ($shared as $candidate) if (null === $best || $candidate['pages'] > $best['pages']) $best = $candidate;
+            foreach ($shared as $candidate) if (null === $best || array($candidate['carried'], $candidate['pages']) > array($best['carried'], $best['pages'])) $best = $candidate;
             if (null !== $best) return $best['column'] + array('separate' => true);
         }
         $entry = $lone ? $this->initialDocuments[0] : (array_values(array_filter($this->initialDocuments, static fn(array $document): bool => !empty($document['entrypoint'])))[0] ?? null);
         if (null === $entry) return array();
         return ($column($entry) ?? array()) + array('separate' => !$lone);
+    }
+
+    /**
+     * Whether a page sets body text in a column at every viewport the column
+     * is resolved at, within the rounding of laid-out boxes.
+     *
+     * @param array<mixed> $paragraphs Every body paragraph's column, per viewport.
+     * @param array<mixed> $column
+     */
+    private static function carriesColumn(array $paragraphs, array $column): bool
+    {
+        if (array() === $column) return false;
+        foreach ($column as $box) {
+            $found = false;
+            foreach ($paragraphs as $paragraph) {
+                if (($paragraph['viewport'] ?? null) === ($box['viewport'] ?? null) && abs((float) ($paragraph['left'] ?? 0) - (float) ($box['left'] ?? 0)) <= 4 && abs((float) ($paragraph['width'] ?? 0) - (float) ($box['width'] ?? 0)) <= 4) { $found = true; break; }
+            }
+            if (!$found) return false;
+        }
+        return true;
     }
 
     /**

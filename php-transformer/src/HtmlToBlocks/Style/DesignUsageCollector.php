@@ -102,6 +102,8 @@ final class DesignUsageCollector
     private array $prosePadding = array(0.0, 0.0);
     /** @var array<string,array{viewport:int,left:float,width:float}> */
     private array $proseColumns = array();
+    /** @var list<array{viewport:int,left:float,width:float}> Every body paragraph's column, per viewport. */
+    private array $proseColumnCandidates = array();
     /** @var array<string,array<string,array<string,true>>> Class list => property => observations. */
     private array $classStyles = array();
     /** @var list<array<string,mixed>> One observation per rendered heading, never inherited from a text descendant. */
@@ -136,7 +138,7 @@ final class DesignUsageCollector
         $this->elements = 0;
         $this->proseWidth = null;
         $this->prosePadding = array(0.0, 0.0);
-        $this->proseColumns = array();
+        $this->proseColumns = $this->proseColumnCandidates = array();
         // Browser boxes prove columns that max-width alone cannot describe,
         // including prose in a grid. Keep the widest body paragraph per viewport.
         if (null !== $boxEvidence) {
@@ -152,12 +154,15 @@ final class DesignUsageCollector
                     $width = (float) ($box['width'] ?? 0);
                     $left = (float) ($box['x'] ?? 0);
                     $viewport = (int) ($viewports[$name]['width'] ?? 0);
-                    if ($width <= 0 || $left < 0 || $left + $width > $viewport + 1 || $width <= ($this->proseColumns[$name]['width'] ?? 0)) continue;
+                    if ($width <= 0 || $left < 0 || $left + $width > $viewport + 1) continue;
+                    $this->proseColumnCandidates[] = array('viewport' => $viewport, 'left' => $left, 'width' => $width);
+                    if ($width <= ($this->proseColumns[$name]['width'] ?? 0)) continue;
                     $this->proseColumns[$name] = array('viewport' => $viewport, 'left' => $left, 'width' => $width);
                 }
             }
         }
-        if (array() === $viewports) $this->proseColumns = DeclarativeProseColumns::collect($body, $this->resolver);
+        if (array() === $viewports) ['columns' => $this->proseColumns, 'candidates' => $this->proseColumnCandidates] = DeclarativeProseColumns::collect($body, $this->resolver);
+        $this->proseColumnCandidates = array_values(array_unique(array_map(static fn(array $column): array => array('viewport' => $column['viewport'], 'left' => self::number($column['left']), 'width' => self::number($column['width'])), $this->proseColumnCandidates), SORT_REGULAR));
         $this->headingTypography = $this->buttonLooks = $this->buttonContextFamilies = $this->schemeColors = array();
         $resolvedRootPx = $this->resolver->typography()->documentRootFontSize($body);
         $this->rootPx = $resolvedRootPx ?? 16.0;
@@ -238,7 +243,8 @@ final class DesignUsageCollector
             'button_context_families' => $this->buttonContextFamilies,
             'total_mass' => max(1, $mass),
             'element_count' => $this->elements,
-        ) + (array() === $this->proseColumns ? array() : array('prose_columns' => array_values($this->proseColumns)));
+        ) + (array() === $this->proseColumns ? array() : array('prose_columns' => array_values($this->proseColumns)))
+            + (array() === $this->proseColumnCandidates ? array() : array('prose_column_candidates' => $this->proseColumnCandidates));
     }
 
     /**
