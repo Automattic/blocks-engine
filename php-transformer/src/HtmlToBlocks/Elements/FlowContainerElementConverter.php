@@ -460,7 +460,11 @@ final class FlowContainerElementConverter implements ElementConverter
                 $this->context->wrapperDisposition($element, $tagName),
                 fn (): bool => $this->context->authorLayoutOwnership->isDirectChildOfAuthorOwnedLayout($element)
             );
-            return ConversionOutcome::handled($retention->isPreserve() ? $this->group($element, $children) : $children[0]);
+            if ( $retention->isPreserve() ) {
+                $this->session->wrapperRefusalLedger()->record($element, WrapperDecision::PATH_WRAPPER_RETENTION, $retention);
+                return ConversionOutcome::handled($this->group($element, $children));
+            }
+            return ConversionOutcome::handled($children[0]);
         }
         if ( array() !== $children ) {
             return ConversionOutcome::handled($this->group($element, $children));

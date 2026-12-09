@@ -1458,6 +1458,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // Shared-shell compilation can materialize a source control more than
         // once; the collector observes each DOM identity only once.
         $buttonElements = $this->session->transformationProvenanceState()->sourceElementsOfBlockType($blocks, 'core/button');
+        $keptWrappers = $this->session->wrapperRefusalLedger()->keptWrappers($blocks, $this->session->transformationProvenanceState());
         $sourceProvenance = $this->session->transformationProvenanceState()->resolveBlockPaths($blocks);
         $responsiveCounterpartContracts = (new ResponsiveCorrespondence())->declare($blocks, $sourceProvenance);
         $this->session->authorSelectorProjectionState()->confirmRichTextCarriers($serializedBlocks);
@@ -1562,6 +1563,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         }
         $timer->start('transform.validation.editability');
         $editabilityReport = (new EditabilityReport())->fromBlocks($blocks, (string) ($options['source'] ?? ''), $serializedBlocks, $generatedCarrierCss, $ownershipPaths['runtime'], $ownershipPaths['visual'], $sourceProvenance, $this->session->requireGeneratedBlockRegistry()->definitions());
+        $editabilityReport = (new EditabilityReport())->withKeptWrappers($editabilityReport, $keptWrappers);
         $timer->start('transform.result_composition');
         $blockCompilationOutput = new BlockCompilationOutput(
             sourceProvenance: $sourceProvenance,
