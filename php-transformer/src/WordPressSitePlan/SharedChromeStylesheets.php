@@ -829,7 +829,18 @@ final class SharedChromeStylesheets
      * behind the header. Hand the vertical clip to the template root, which
      * again spans the chrome and the content, and keep the horizontal clip on
      * the ancestor as `clip`: `hidden` would turn the visible axis into a
-     * scroll container that still clips it. Media and supports conditions
+     * scroll container that still clips it.
+     *
+     * The ancestor's horizontal clip also contained the chrome: a header child
+     * wider than the viewport widens the document once nothing clips it. Hand
+     * that clip to the template root too, as `clip`, so the root does not
+     * become a scroll container and a sticky header keeps the viewport. The
+     * root is at least as wide as the ancestor.
+     *
+     * The template root is keyed on its part children, not on post-content: a
+     * template that inlines its content (a single-product template) holds the
+     * ancestor in a group. A part nested inside the content is still enclosed
+     * by the ancestor and needs no hand-off. Media and supports conditions
      * survive because the rules are transformed in place.
      *
      * @param array<int,array<string,mixed>> $parts
@@ -854,9 +865,13 @@ final class SharedChromeStylesheets
                     if ('overflow-x' !== $declaration['name']) $axes['y'] = (string) end($values);
                 }
                 $clips = static fn(?string $value): bool => in_array($value, array('hidden', 'clip'), true);
+                $clipsX = $clips($axes['x']);
                 // A scrolling axis keeps the box a scroll container that clips
-                // every edge; nothing can be handed over.
-                if (!$clips($axes['y']) || !in_array($axes['x'], array(null, 'visible', 'hidden', 'clip'), true)) return;
+                // every edge; the vertical clip cannot be released.
+                $clipsY = $clips($axes['y']) && in_array($axes['x'], array(null, 'visible', 'hidden', 'clip'), true);
+                if (!$clipsX && !$clipsY) return;
+                $root = '.wp-site-blocks:has(>.wp-block-template-part)';
+                $content = $root . '>:not(.wp-block-template-part)';
                 $rules = array();
                 foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array($selector) as $candidate) {
                     $candidate = trim($candidate);
@@ -867,10 +882,10 @@ final class SharedChromeStylesheets
                         $hooksBySelector[$candidate] = array_keys($hooks);
                     }
                     if (array() === $hooksBySelector[$candidate]) continue;
-                    foreach ($hooksBySelector[$candidate] as $hook) $rules['root ' . $hook] = '.wp-site-blocks:has(>.wp-block-post-content ' . $hook . '){overflow-y:clip}';
+                    foreach ($hooksBySelector[$candidate] as $hook) $rules['root ' . $hook] = $root . ':has(>:not(.wp-block-template-part) ' . $hook . '){' . implode(';', array_keys(array_filter(array('overflow-x:clip' => $clipsX, 'overflow-y:clip' => $clipsY)))) . '}';
                     // The source selector itself names the ancestor, so the
                     // release outranks it whatever weight it was compiled with.
-                    $rules[$candidate] = '.wp-site-blocks>.wp-block-post-content :is(' . $candidate . '){' . ($clips($axes['x']) ? 'overflow-x:clip;' : '') . 'overflow-y:visible}';
+                    if ($clipsY) $rules[$candidate] = $content . ' :is(' . $candidate . '){' . ($clipsX ? 'overflow-x:clip;' : '') . 'overflow-y:visible}';
                 }
                 $result[self::ruleInContext(implode('', $rules), $context)] = true;
             });
