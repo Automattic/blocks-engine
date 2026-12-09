@@ -1268,7 +1268,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->session->boxTreeWrapperEvidence()->bindSourceDocument($document, $html);
         $this->applyRuleMatchClasses($document);
         // Product JSON-LD may arrive as document metadata after an inert script policy removed its tag.
-        $hasSingleProduct = SchemaProductEvidence::hasSingleProduct((string) ($options['declarative_state_html'] ?? $html), is_array($options['structured_data'] ?? null) ? $options['structured_data'] : array());
+        $singleProduct = SchemaProductEvidence::singleProduct((string) ($options['declarative_state_html'] ?? $html), is_array($options['structured_data'] ?? null) ? $options['structured_data'] : array());
+        $hasSingleProduct = null !== $singleProduct;
+        $singleProductSoldOut = 'outofstock' === ($singleProduct['stock_status'] ?? null);
         CommerceStructureRecognizer::registerSourceDocument($document, $hasSingleProduct, Patterns\CatalogProductEvidence::fromOption($options['catalog_products'] ?? null));
         if ( Support\SourceDocumentEnvelope::isDocument($html) ) {
             Classification\FormControlClassifier::registerWholeDocument($document);
@@ -1386,7 +1388,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->runtimeIslands->recordRuntimeIslandsForPreservedHtmlBlocks($blocks);
         $this->interactionFallbackReporter->appendInteractiveControlBehaviorLossFallbacks($body, $fallbacks);
         $this->commerceReporter->appendProductGridFallbacks($body, $fallbacks, $blocks, $options['source_has_purchase_affordance'] ?? null);
-        $this->commerceReporter->appendCommerceControlsFallbacks($body, $fallbacks, $hasSingleProduct);
+        $this->commerceReporter->appendCommerceControlsFallbacks($body, $fallbacks, $hasSingleProduct, $singleProductSoldOut);
         $this->commerceReporter->appendCartViewFallbacks($body, $fallbacks);
         $this->commerceReporter->appendCheckoutViewFallbacks($body, $fallbacks);
         // Inserted into a theme the engine does not own, core's flow layout
