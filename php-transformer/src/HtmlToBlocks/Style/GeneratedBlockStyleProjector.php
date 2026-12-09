@@ -198,7 +198,7 @@ final class GeneratedBlockStyleProjector
                 $inheritedColor = $this->styleResolver->customProperties->resolve((string) $declarations['color'], $ancestor);
             }
             if ( '' === $inheritedTextAlignment && $anchorTextAlignmentInherits && isset($declarations['text-align']) ) {
-                $inheritedTextAlignment = strtolower(trim((string) $declarations['text-align']));
+                $inheritedTextAlignment = CssValueInspector::declared($declarations, 'text-align');
             }
             if ( '' !== $inheritedColor && '' !== $inheritedTextAlignment ) {
                 break;
@@ -214,7 +214,7 @@ final class GeneratedBlockStyleProjector
 
         $textAlignment = $anchorTextAlignmentInherits
             ? $inheritedTextAlignment
-            : strtolower(trim((string) $anchorDeclarations['text-align']));
+            : CssValueInspector::declared($anchorDeclarations, 'text-align');
         if ( '' === $textAlignment || 'initial' === $textAlignment ) {
             $textAlignment = $useInitialTextAlignment ? 'start' : '';
         } elseif ( ! in_array($textAlignment, array( 'start', 'end', 'left', 'center', 'right' ), true) ) {
@@ -1176,6 +1176,6 @@ final class GeneratedBlockStyleProjector
 
     private static function isInheritedCssWideValue(string $value): bool
     {
-        return in_array(strtolower(trim($value)), array( 'inherit', 'unset' ), true);
+        return in_array(CssValueInspector::comparable($value), array( 'inherit', 'unset' ), true);
     }
 }
