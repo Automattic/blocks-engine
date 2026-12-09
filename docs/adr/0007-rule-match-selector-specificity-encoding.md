@@ -39,8 +39,11 @@ When the table cannot vouch for a selector, it keeps its authored text:
 - an element the table cannot name also matches it;
 - the matched selector depends on state beyond document structure, such as ancestor `:hover` or `:target`;
 - it depends on a class or attribute that the page's inline scripts or shipped runtime scripts write. Scripts are read by `RuntimeWrittenTokens`, and a write whose argument is not a literal counts as a write of every class or attribute.
+- it depends on a class or attribute the capture's replay state says changes after load ([#8207](https://github.com/Automattic/blocks-engine/issues/8207)): the class tokens that differ between an element's viewport-entrance poses, any other attribute a pose writes, and the runtime state classes a script added. A compiled class would bake the captured pose in, so an entrance trigger such as `.reveal.is-visible` would never play.
 
 Scripts that never reach the artifact cannot run in the imported page, so they cannot toggle its classes.
+
+An element whose block lowering carries the class on a different box ([#8207](https://github.com/Automattic/blocks-engine/issues/8207)) never receives the class: an `<img>`, `<svg>` or `<picture>` (the image block's figure), a `<button>` (the button block's wrapper), or a RichText format tag (`strong`, `b`, `em`, `i`, `small`, `sub`, `sup`), whose class RichText strips onto a carrier inside the kept tag. On those, the class would style the wrong box, and a relative value such as `bolder` or `0.875em` would compound. A selector that matched such an element keeps its authored text, which still matches the element itself. If it also matched other elements and otherwise qualifies, the compiled selector is added beside the authored text (`.mx-auto,.be-m-…`), and those elements still receive the class. An element's classes therefore never depend on what else its route contains. Navigation repeated on every route lowers identically and stays in the shared chrome, even when a utility class it uses also lands on one route's images.
 
 ## Consequences
 

@@ -14,6 +14,10 @@ declare(strict_types=1);
  *   nested rules, rules inside `@scope`, ancestor state, classes or
  *   attributes scripts write, matches outside `<body>`, empty matches,
  *   viewport-dependent matches and matches an unidentified element shares.
+ * - #8207: classes the capture's entrance replay or runtime state toggles, and
+ *   matches on images, buttons or RichText format tags (whose block carries
+ *   the class on another box), keep their authored text too; the other
+ *   elements such a selector matched still receive its class.
  * - Through the transformer, the class lands on the converted element and the
  *   rule keeps its `@media` nesting.
  */
@@ -124,6 +128,64 @@ rmc_assert('.a .b{color:red}' === $compiled, 'a class the runtime toggles keeps 
 rmc_assert('.a .b{color:red}' === $compiled, 'a class write the runtime names by variable keeps every class selector: ' . $compiled);
 [$compiled] = rmc_compile(str_replace('<p class="b" data-blocks-engine-node-id="n5">', '<p class="b">', sprintf($html, '.a .b{color:red}')), rmc_tree($ids, array(array('.a .b', array(array('text' => '.a .b')), array('desktop' => array(array('n4')))))));
 rmc_assert('.a .b{color:red}' === $compiled, 'a selector an unidentified element matches keeps its text: ' . $compiled);
+// #8207 entrance motion: the capture's viewport-entrance runtime toggles
+// `is-visible`, so the trigger rule keeps its selector while the resting rule
+// compiles; a script-added runtime state class keeps its selector too.
+$entrance = htmlspecialchars((string) json_encode(array('attributes' => array('class' => array('before' => 'reveal', 'after' => 'reveal is-visible')), 'rootMargin' => '0px', 'threshold' => array(0.15), 'repeat' => false)), ENT_QUOTES);
+$page = '<!doctype html><html data-blocks-engine-node-id="n0"><head><style data-blocks-engine-node-id="n1">%s</style></head><body data-blocks-engine-node-id="n2"><main class="a" data-blocks-engine-node-id="n3"><p class="reveal is-visible" data-blocks-engine-capture-viewport-entrance="' . $entrance . '" data-blocks-engine-node-id="n4">One</p><p class="b open" data-blocks-engine-capture-runtime-state-classes="open" data-blocks-engine-node-id="n5">Two</p></main></body></html>';
+$css = '.reveal{opacity:0;transition:opacity 1s}.reveal.is-visible{opacity:1}.b.open{color:red}';
+[$compiled, $classes] = rmc_compile(sprintf($page, $css), rmc_tree($ids, array(
+    array('.reveal', array(array('text' => '.reveal')), array('desktop' => array(array('n4')))),
+    array('.reveal.is-visible', array(array('text' => '.reveal.is-visible')), array('desktop' => array(array('n4')))),
+    array('.b.open', array(array('text' => '.b.open')), array('desktop' => array(array('n5')))),
+)));
+rmc_assert(str_starts_with($compiled, '.' . $class('.reveal') . '{opacity:0;transition:opacity 1s}.reveal.is-visible{opacity:1}.b.open{color:red}'), 'a class the entrance replay or a runtime script toggles keeps the trigger selector: ' . $compiled);
+rmc_assert(array($class('.reveal')) === ($classes['n4'] ?? null) && ! isset($classes['n5']), 'only the resting rule\'s class lands on the entrance element');
+
+// #8207 typography: RichText strips a format tag's class onto a carrier
+// inside the kept tag, where `bolder` and `0.875em` would compound, so rules
+// matching `<strong>` or `<small>` keep their selectors and the bare tag.
+$page = '<!doctype html><html data-blocks-engine-node-id="n0"><head><style data-blocks-engine-node-id="n1">%s</style></head><body data-blocks-engine-node-id="n2"><p class="address" data-blocks-engine-node-id="n3"><strong data-blocks-engine-node-id="n4">Street</strong> <small data-blocks-engine-node-id="n5">Call</small></p></body></html>';
+$css = 'b,strong{font-weight:bolder}small{font-size:.875em}.address strong{font-size:1.2rem}.address{font-weight:700}';
+[$compiled, $classes] = rmc_compile(sprintf($page, $css), rmc_tree($ids, array(
+    array('b, strong', array(array('text' => 'b'), array('text' => 'strong')), array('desktop' => array(array(), array('n4')))),
+    array('small', array(array('text' => 'small')), array('desktop' => array(array('n5')))),
+    array('.address strong', array(array('text' => '.address strong')), array('desktop' => array(array('n4')))),
+    array('.address', array(array('text' => '.address')), array('desktop' => array(array('n3')))),
+)));
+rmc_assert(str_starts_with($compiled, 'b,strong{font-weight:bolder}small{font-size:.875em}.address strong{font-size:1.2rem}.' . $class('.address') . '{'), 'rules matching format tags keep their selectors: ' . $compiled);
+rmc_assert(array('n3') === array_keys($classes), 'no class lands on a format tag');
+
+// #8207 desktop group: an image block carries its class on the figure and a
+// button block on its wrapper, so rules matching `<img>` or `<button>` keep
+// their selectors and keep styling the element itself.
+$page = '<!doctype html><html data-blocks-engine-node-id="n0"><head><style data-blocks-engine-node-id="n1">%s</style></head><body data-blocks-engine-node-id="n2"><nav class="a" data-blocks-engine-node-id="n3"><img src="logo.svg" alt="" data-blocks-engine-node-id="n4"><button class="b" type="button" data-blocks-engine-node-id="n5">Menu</button></nav></body></html>';
+$css = 'img,svg{vertical-align:middle}.a img{height:2rem}.a .b{padding:0}nav.a{display:flex}';
+[$compiled, $classes] = rmc_compile(sprintf($page, $css), rmc_tree($ids, array(
+    array('img, svg', array(array('text' => 'img'), array('text' => 'svg')), array('desktop' => array(array('n4'), array()))),
+    array('.a img', array(array('text' => '.a img')), array('desktop' => array(array('n4')))),
+    array('.a .b', array(array('text' => '.a .b')), array('desktop' => array(array('n5')))),
+    array('nav.a', array(array('text' => 'nav.a')), array('desktop' => array(array('n3')))),
+)));
+rmc_assert(str_starts_with($compiled, 'img,svg{vertical-align:middle}.a img{height:2rem}.a .b{padding:0}.' . $class('nav.a') . ':not(' . $class('nav.a') . '){'), 'rules matching images or buttons keep their selectors: ' . $compiled);
+rmc_assert(array('n3') === array_keys($classes), 'no class lands on an image or a button');
+
+// #8207 shared chrome: a utility class matched by the navigation list and, on
+// this route only, by an image still puts its class on the list, as on a
+// route without the image, so repeated chrome lowers identically on every
+// route. The image gets no class and keeps the authored selector.
+$page = '<!doctype html><html data-blocks-engine-node-id="n0"><head><style data-blocks-engine-node-id="n1">%s</style></head><body data-blocks-engine-node-id="n2"><ul class="nav mx-auto" data-blocks-engine-node-id="n3"><li data-blocks-engine-node-id="n4">Home</li></ul>%s</body></html>';
+$css = '.mx-auto{margin-left:auto}';
+$withImage = rmc_compile(sprintf($page, $css, '<img class="mx-auto" src="a.jpg" alt="" data-blocks-engine-node-id="n5">'), rmc_tree($ids, array(
+    array('.mx-auto', array(array('text' => '.mx-auto')), array('desktop' => array(array('n3', 'n5')))),
+)));
+$withoutImage = rmc_compile(sprintf($page, $css, ''), rmc_tree($ids, array(
+    array('.mx-auto', array(array('text' => '.mx-auto')), array('desktop' => array(array('n3')))),
+)));
+rmc_assert(str_starts_with($withImage[0], '.mx-auto,.' . $class('.mx-auto') . '{margin-left:auto}'), 'a selector that also matched an image keeps its authored text beside the class: ' . $withImage[0]);
+rmc_assert(str_starts_with($withoutImage[0], '.' . $class('.mx-auto') . '{margin-left:auto}'), 'without the image the selector compiles alone: ' . $withoutImage[0]);
+rmc_assert(array('n3' => array($class('.mx-auto'))) === $withImage[1] && $withImage[1] === $withoutImage[1], 'the list carries the same class on both routes and the image none');
+
 rmc_assert(RuleMatchSelectorCompilation::canonical('*.a  >  .b:nth-child( odd ) , a[href=x]:before') === RuleMatchSelectorCompilation::canonical('.a > .b:nth-child(2n+1), a[href="x"]::before'), 'author and browser spellings agree');
 
 // Through the transformer: the converted element carries the class.
