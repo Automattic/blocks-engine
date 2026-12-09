@@ -16,7 +16,8 @@ declare(strict_types=1);
  *   viewport-dependent matches and matches an unidentified element shares.
  * - #8207: classes the capture's entrance replay or runtime state toggles, and
  *   matches on images, buttons or RichText format tags (whose block carries
- *   the class on another box), keep their authored text too.
+ *   the class on another box), keep their authored text too; the other
+ *   elements such a selector matched still receive its class.
  * - Through the transformer, the class lands on the converted element and the
  *   rule keeps its `@media` nesting.
  */
@@ -168,6 +169,22 @@ $css = 'img,svg{vertical-align:middle}.a img{height:2rem}.a .b{padding:0}nav.a{d
 )));
 rmc_assert(str_starts_with($compiled, 'img,svg{vertical-align:middle}.a img{height:2rem}.a .b{padding:0}.' . $class('nav.a') . ':not(' . $class('nav.a') . '){'), 'rules matching images or buttons keep their selectors: ' . $compiled);
 rmc_assert(array('n3') === array_keys($classes), 'no class lands on an image or a button');
+
+// #8207 shared chrome: a utility class matched by the navigation list and, on
+// this route only, by an image still puts its class on the list, as on a
+// route without the image, so repeated chrome lowers identically on every
+// route. The image gets no class and keeps the authored selector.
+$page = '<!doctype html><html data-blocks-engine-node-id="n0"><head><style data-blocks-engine-node-id="n1">%s</style></head><body data-blocks-engine-node-id="n2"><ul class="nav mx-auto" data-blocks-engine-node-id="n3"><li data-blocks-engine-node-id="n4">Home</li></ul>%s</body></html>';
+$css = '.mx-auto{margin-left:auto}';
+$withImage = rmc_compile(sprintf($page, $css, '<img class="mx-auto" src="a.jpg" alt="" data-blocks-engine-node-id="n5">'), rmc_tree($ids, array(
+    array('.mx-auto', array(array('text' => '.mx-auto')), array('desktop' => array(array('n3', 'n5')))),
+)));
+$withoutImage = rmc_compile(sprintf($page, $css, ''), rmc_tree($ids, array(
+    array('.mx-auto', array(array('text' => '.mx-auto')), array('desktop' => array(array('n3')))),
+)));
+rmc_assert(str_starts_with($withImage[0], '.mx-auto,.' . $class('.mx-auto') . '{margin-left:auto}'), 'a selector that also matched an image keeps its authored text beside the class: ' . $withImage[0]);
+rmc_assert(str_starts_with($withoutImage[0], '.' . $class('.mx-auto') . '{margin-left:auto}'), 'without the image the selector compiles alone: ' . $withoutImage[0]);
+rmc_assert(array('n3' => array($class('.mx-auto'))) === $withImage[1] && $withImage[1] === $withoutImage[1], 'the list carries the same class on both routes and the image none');
 
 rmc_assert(RuleMatchSelectorCompilation::canonical('*.a  >  .b:nth-child( odd ) , a[href=x]:before') === RuleMatchSelectorCompilation::canonical('.a > .b:nth-child(2n+1), a[href="x"]::before'), 'author and browser spellings agree');
 

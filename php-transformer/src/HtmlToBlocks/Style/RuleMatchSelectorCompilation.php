@@ -34,9 +34,16 @@ use DOMElement;
  * identified `<body>` descendants; no element it matched at one viewport is
  * observed unmatched at another; its matched selector depends on no class or
  * attribute the page's scripts or the capture's replay state write and on no
- * state beyond document structure; no element it matched is one whose block
- * carries its class on another box (images, buttons, RichText format tags);
- * and no element the table cannot name matches it.
+ * state beyond document structure; and no element the table cannot name
+ * matches it.
+ *
+ * An element whose block carries its class on another box (images, buttons,
+ * RichText format tags) never receives the class. A selector that also
+ * matched one keeps its authored text beside the compiled class, so the
+ * element keeps its authored styling while every other element receives the
+ * same class it does on any route where the selector matched no such element.
+ * An element's classes therefore never depend on what else the route holds;
+ * chrome repeated across routes lowers identically on each.
  *
  * Without a table the inputs are returned unchanged.
  */
@@ -63,7 +70,7 @@ final class RuleMatchSelectorCompilation
     /** @var array<string, array{matched: string, state: list<string>, pseudo: string|null, ids: array<string, true>, viewports: array<string, array<string, true>>, refused: bool}> */
     private array $index = array();
 
-    /** @var array<string, string|null> Compiled selector per canonical source selector, or null to keep it. */
+    /** @var array<string, array{class: string, selector: string, authored: bool}|null> Compiled selector per canonical source selector, or null to keep it. */
     private array $compiled = array();
 
     /** @var array<string, list<string>> */
@@ -258,10 +265,11 @@ final class RuleMatchSelectorCompilation
         foreach ($this->index[$key]['ids'] as $id => $_) {
             if (! in_array($compiled['class'], $this->classesByNode[$id] ?? array(), true)) $this->classesByNode[$id][] = $compiled['class'];
         }
-        return $compiled['selector'];
+        // A relocated-class element it matched keeps the authored text.
+        return $compiled['authored'] ? trim($selector) . ',' . $compiled['selector'] : $compiled['selector'];
     }
 
-    /** @return array{class: string, selector: string}|null */
+    /** @return array{class: string, selector: string, authored: bool}|null */
     private function compile(string $key): ?array
     {
         $entry = $this->index[$key] ?? null;
@@ -269,15 +277,21 @@ final class RuleMatchSelectorCompilation
         $ids = array();
         foreach ($entry['viewports'] as $matched) $ids += $matched;
         if (array() === $ids) return null;
+        $relocated = false;
         foreach ($ids as $id => $_) {
-            if (! isset($this->bodyIds[$id]) || self::relocatesClass($this->elements[$id])) return null;
+            if (! isset($this->bodyIds[$id])) return null;
+            if (self::relocatesClass($this->elements[$id])) {
+                unset($ids[$id]);
+                $relocated = true;
+                continue;
+            }
             // Matched at one viewport, observed unmatched at another: the
             // match depends on something a static class cannot carry.
             foreach ($entry['viewports'] as $viewport => $matched) {
                 if (! isset($matched[$id]) && isset($this->observed[$id][$viewport])) return null;
             }
         }
-        if ($this->runtime->writesAnyOf(self::tokens($entry['matched'])) || ! self::isStructural($entry['matched'])) return null;
+        if (array() === $ids || $this->runtime->writesAnyOf(self::tokens($entry['matched'])) || ! self::isStructural($entry['matched'])) return null;
         if (! self::pseudoElementTrails($key, $entry['pseudo'])) return null;
         $parsed = CssSelectorMatcher::parse($entry['matched']);
         if (! ($parsed['supported'] ?? false)) return null;
@@ -292,7 +306,7 @@ final class RuleMatchSelectorCompilation
         foreach ($entry['state'] as $state) $selector .= ':' . $state;
         if (null !== $entry['pseudo']) $selector .= '::' . $entry['pseudo'];
         $this->index[$key]['ids'] = $ids;
-        return array('class' => $class, 'selector' => $selector);
+        return array('class' => $class, 'selector' => $selector, 'authored' => $relocated);
     }
 
     private function className(string $matched): string
@@ -313,8 +327,8 @@ final class RuleMatchSelectorCompilation
      * its `core/image` figure, a button's to its `core/button` wrapper, and
      * RichText strips a format tag's class onto a carrier nested inside the
      * kept tag, where relative values such as `bolder` or `0.875em` compound.
-     * Such a selector keeps its authored text, which still matches the
-     * element itself.
+     * Such an element gets no class; the selector keeps its authored text
+     * beside the compiled one, which still matches the element itself.
      */
     private static function relocatesClass(DOMElement $element): bool
     {
