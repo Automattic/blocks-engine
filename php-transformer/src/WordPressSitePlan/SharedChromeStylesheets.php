@@ -1666,8 +1666,12 @@ final class SharedChromeStylesheets
             $partElements ??= self::detachedPartElements($detachedMarkup);
             return $subjectRootsMemo[implode(',', $devices) . "\0" . $subject] ??= self::detachedSubjectRoots($partElements, $subject, $devices);
         };
-        $reachesDetachedPart = static function (string $selector) use ($detachedRouteHooks, $context, $detachedRoots, &$assetStateRoutes, $subjectRoots): bool {
-            return self::selectorTargetsAuthoredChrome($selector, $detachedRouteHooks, $context)
+        // Past the route-kept hook, such a rule may also name the chrome's
+        // shared hooks (`#container .menu .navbar`, where only `.menu` stays on
+        // the route): neither claim alone covers it, yet it reaches the part.
+        $detachedReach = array('class' => $context['class'] + $authored['class'], 'id' => $context['id'] + $authored['id']);
+        $reachesDetachedPart = static function (string $selector) use ($detachedRouteHooks, $detachedReach, $context, $detachedRoots, &$assetStateRoutes, $subjectRoots): bool {
+            return self::selectorTargetsAuthoredChrome($selector, $detachedRouteHooks, $detachedReach)
                 && self::reanchoredDetachedContextSelector(trim($selector), $context, array_keys($detachedRoots), false, $assetStateRoutes, $subjectRoots) !== trim($selector);
         };
         $liftsToChrome = static fn (string $selector): bool => $targetsChrome($selector) || $reachesDetachedPart($selector);
