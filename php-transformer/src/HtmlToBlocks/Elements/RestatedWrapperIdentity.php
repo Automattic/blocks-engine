@@ -99,7 +99,7 @@ final class RestatedWrapperIdentity
         // go with it, so what reads them reads the child that now takes them.
         if (CaptureEvidence::VIEWPORT_ENTRANCE === $name) return array(self::MOVE, $name);
         if (array_key_exists($name, BlockMaterializer::viewportEntranceStateAttributes($wrapper))) return array(self::MOVE, $name);
-        if ('style' === $name && $this->inlineStyleIsInherited($wrapper)) return array(self::DROP, $name);
+        if ('style' === $name && ($this->inlineStyleIsInherited($wrapper) || $this->inlineStyleMovesWithEntrance($wrapper))) return array(self::DROP, $name);
         if (! str_starts_with($name, 'data-') || str_starts_with($name, 'data-blocks-engine-') || str_starts_with($name, 'data-wp-')) {
             return array(self::KEEP, $name);
         }
@@ -153,6 +153,38 @@ final class RestatedWrapperIdentity
             foreach ($between as $node) {
                 if ($this->authorRuleSets($node, array_merge(array($property), $read))) return false;
             }
+        }
+        return true;
+    }
+
+    /**
+     * Whether the wrapper's inline style only sets custom properties its
+     * captured viewport entrance reads (#6107), the capture listing them as
+     * the entrance's `customProperties`. The wrapper's presentation carries
+     * its inline declarations onto the folded child with its classes, and
+     * the entrance moves there too ({@see self::attributeUse()}): every
+     * element that inherited them from the wrapper inherits them from the
+     * child instead, as long as none of them, the child included, sets one
+     * itself, and none is registered (a registered property may not inherit).
+     */
+    private function inlineStyleMovesWithEntrance(DOMElement $wrapper): bool
+    {
+        if (! $wrapper->hasAttribute(CaptureEvidence::VIEWPORT_ENTRANCE)) return false;
+        $entrance = json_decode($wrapper->getAttribute(CaptureEvidence::VIEWPORT_ENTRANCE), true);
+        if (! is_array($entrance) || ! is_array($entrance['customProperties'] ?? null)) return false;
+        $declarations = self::declarations($wrapper);
+        if (null === $declarations || array() === $declarations) return false;
+        $properties = array_map('strval', array_keys($declarations));
+        $css = $this->session->authorStyleAnalysis()->combinedCss();
+        foreach ($properties as $property) {
+            if (! str_starts_with($property, '--') || ! in_array($property, $entrance['customProperties'], true)) return false;
+            if (1 === preg_match('/@property\s+' . preg_quote($property, '/') . '(?![\w-])/', $css)) return false;
+        }
+        foreach ($wrapper->getElementsByTagName('*') as $descendant) {
+            if (! $descendant instanceof DOMElement) continue;
+            $inline = self::declarations($descendant);
+            if (null === $inline || array() !== array_intersect_key($inline, $declarations)) return false;
+            if ($this->authorRuleSets($descendant, $properties)) return false;
         }
         return true;
     }
