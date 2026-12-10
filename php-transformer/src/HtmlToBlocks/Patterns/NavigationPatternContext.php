@@ -1180,7 +1180,10 @@ final class NavigationPatternContext
      * The anchor box a current item's state adds to its resting box: every
      * background and padding declaration whose current winner differs from
      * the resting one, shorthands expanded, with the item padding reset that
-     * {@see self::navigationLinkBoxMarker()} applies to a carried side.
+     * {@see self::navigationLinkBoxMarker()} applies to a carried side. A
+     * router that marks the current link with a weight utility
+     * (`font-semibold`) adds its font weight the same way; weight is not a
+     * box side, so it resets nothing on the item.
      *
      * @param ?DOMElement $sourceItem The source element core's item stands in for.
      * @return array{content: string, item_reset: string}
@@ -1193,7 +1196,7 @@ final class NavigationPatternContext
             if ( isset($declarations['padding']) ) {
                 $declarations += array_combine($sides, CssValueInspector::expandBoxShorthand((string) $declarations['padding']));
             }
-            return array_intersect_key($declarations, array_flip(array_merge(array( 'background-color' ), $sides)));
+            return array_intersect_key($declarations, array_flip(array_merge(array( 'background-color', 'font-weight' ), $sides)));
         };
         $resting = $box($this->restingStyle($anchor));
         $content = array();
@@ -1203,7 +1206,7 @@ final class NavigationPatternContext
             $value = trim((string) $value);
             if ( $value === trim((string) ($resting[$property] ?? '')) || ! $this->safeNavigationBoxValue($property, $value) ) continue;
             $content[] = $property . ':' . $value;
-            if ( 'background-color' === $property || null === $sourceItem ) continue;
+            if ( ! str_starts_with($property, 'padding') || null === $sourceItem ) continue;
             $itemValue = trim((string) ($item[$property] ?? ''));
             $reset[] = $property . ':' . ( $this->safeNavigationBoxValue($property, $itemValue) ? $itemValue : '0' );
         }
