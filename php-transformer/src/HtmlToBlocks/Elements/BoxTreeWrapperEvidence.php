@@ -185,6 +185,9 @@ final class BoxTreeWrapperEvidence
             $paintStyles = $styles;
             if ($restate && '1' === self::style($childObservation['used_styles'], 'opacity')) $paintStyles['opacity'] = '1';
             $paint = self::paintReason($paintStyles);
+            // A clip lands on a child sharing the wrapper's border box, with
+            // no border on either: the same padding box clips the same content.
+            if (null !== $paint && $restate && str_starts_with($paint, 'overflow-') && $this->clipTransfersTo($wrapper, $child)) $paint = self::paintReason($paintStyles, true);
             if (null !== $paint) return self::answer(self::LOAD_BEARING, 'paint:' . $paint);
             // A float that fills its parent's content box, as its child
             // fills it, places nothing beside or after it differently.
@@ -295,6 +298,34 @@ final class BoxTreeWrapperEvidence
         // Observe descendants too: missing evidence must not silently establish a new containing block.
         foreach ($wrapper->getElementsByTagName('*') as $descendant) {
             if (null === $this->usedValues($descendant, 'position')) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether a percentage on the child resolves after the fold as it did
+     * before (#8270): the child's containing block moves from the wrapper's
+     * content box to the wrapper's own containing block, and the two are the
+     * same box at every captured viewport. The wrapper is in flow (static or
+     * relative) in a block container, has no padding or border, fills that
+     * parent's content box, and shares its border box with the child.
+     */
+    public function containingBlockTransfers(DOMElement $wrapper, DOMElement $child): bool
+    {
+        $wrapperNode = $this->node($wrapper);
+        $childNode = $this->node($child);
+        $parent = $wrapper->parentNode;
+        $parentNode = $parent instanceof DOMElement ? $this->node($parent) : null;
+        if (null === $wrapperNode || null === $childNode || null === $parentNode || $child->parentNode !== $wrapper || ! $this->bordersAndPaddingAreZero($wrapper)) return false;
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($wrapperNode, $viewport);
+            $inner = self::observation($childNode, $viewport);
+            $container = self::observation($parentNode, $viewport);
+            if (null === $outer || null === $inner || null === $container) return false;
+            if (! in_array(self::style($outer['used_styles'], 'position'), array('static', 'relative'), true)
+                || ! in_array(self::style($container['used_styles'], 'display'), array('block', 'flow-root', 'list-item'), true)
+                || ! self::sameBox($outer['border_box'], $inner['border_box'])
+                || ! $this->fillsParentContentBox($wrapper, $outer['border_box'], $viewport)) return false;
         }
         return true;
     }
@@ -492,25 +523,58 @@ final class BoxTreeWrapperEvidence
     private function containsOutOfFlowFor(DOMElement $wrapper, string $viewport): bool
     {
         foreach ($wrapper->getElementsByTagName('*') as $descendant) {
-            $node = $this->node($descendant);
-            if (null === $node) return true;
-            $observation = self::observation($node, $viewport);
-            if (null === $observation) return true;
-            if ('absolute' !== self::style($observation['used_styles'], 'position')) continue;
-            // The containing block is the nearest positioned ancestor.
+            // The containing block is the nearest positioned ancestor: under
+            // an observed positioned element below the wrapper, a descendant
+            // cannot rely on the wrapper, observed or not.
             for ($ancestor = $descendant->parentNode; $ancestor instanceof DOMElement && $ancestor !== $wrapper; $ancestor = $ancestor->parentNode) {
                 $ancestorNode = $this->node($ancestor);
                 $ancestorObservation = null === $ancestorNode ? null : self::observation($ancestorNode, $viewport);
-                if (null === $ancestorObservation) return true;
-                if ('static' !== self::style($ancestorObservation['used_styles'], 'position')) continue 2;
+                if (null !== $ancestorObservation && 'static' !== self::style($ancestorObservation['used_styles'], 'position')) continue 2;
             }
-            return true;
+            $node = $this->node($descendant);
+            $observation = null === $node ? null : self::observation($node, $viewport);
+            if (null === $observation) return true;
+            if ('absolute' === self::style($observation['used_styles'], 'position')) return true;
         }
         return false;
     }
 
-    /** The first property that makes the wrapper paint or clip, if any. */
-    private static function paintReason(array $styles): ?string
+    /**
+     * Whether the wrapper's overflow clip, and the corner radii that shape
+     * it, land on its child without changing what either clips (#8270): at
+     * every captured viewport the two border boxes are equal, neither has a
+     * border, so the padding boxes coincide, the wrapper clips with `clip`
+     * (no scroll container, no new formatting context) or not at all, and
+     * the child clips nothing of its own and paints nothing a clip of its
+     * own box would trim (its own background is already trimmed by its
+     * radii). The child's content then meets the same clip edge.
+     */
+    public function clipTransfersTo(DOMElement $wrapper, DOMElement $child): bool
+    {
+        $wrapperNode = $this->node($wrapper);
+        $childNode = $this->node($child);
+        if (null === $wrapperNode || null === $childNode || $child->parentNode !== $wrapper) return false;
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($wrapperNode, $viewport);
+            $inner = self::observation($childNode, $viewport);
+            if (null === $outer || null === $inner || ! self::sameBox($outer['border_box'], $inner['border_box'])) return false;
+            foreach (array('overflow-x', 'overflow-y') as $property) {
+                if (! in_array(self::style($outer['used_styles'], $property), array('visible', 'clip'), true)) return false;
+                if ('visible' !== self::style($inner['used_styles'], $property)) return false;
+            }
+            foreach (array('top', 'right', 'bottom', 'left') as $side) {
+                if (! self::noBorder(self::style($outer['used_styles'], 'border-' . $side)) || ! self::noBorder(self::style($inner['used_styles'], 'border-' . $side))) return false;
+            }
+            foreach (array('box-shadow', 'outline') as $property) {
+                $value = self::style($inner['used_styles'], $property);
+                if ('box-shadow' === $property ? 'none' !== $value : ! preg_match('/(?:^|\s)none(?:\s|$)/', $value)) return false;
+            }
+        }
+        return true;
+    }
+
+    /** The first property that makes the wrapper paint or clip, if any; with `$clipTransfers`, a clip does not count. */
+    private static function paintReason(array $styles, bool $clipTransfers = false): ?string
     {
         $color = self::style($styles, 'background-color');
         if (! in_array($color, array('transparent', 'rgba(0,0,0,0)'), true)) return 'background-color';
@@ -523,7 +587,7 @@ final class BoxTreeWrapperEvidence
         if (! preg_match('/(?:^|\s)none(?:\s|$)/', self::style($styles, 'outline'))) return 'outline';
         if (! in_array(self::style($styles, 'opacity'), array('1', '1.0'), true)) return 'opacity';
         foreach (array('overflow-x', 'overflow-y') as $property) {
-            if ('visible' !== self::style($styles, $property)) return $property;
+            if ('visible' !== self::style($styles, $property) && ! ($clipTransfers && 'clip' === self::style($styles, $property))) return $property;
         }
         return null;
     }
