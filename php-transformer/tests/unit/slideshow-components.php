@@ -31,4 +31,13 @@ if (!str_contains(json_encode($missing['diagnostics']), 'slide-4') || !str_conta
     || !str_contains($missingBlocks, '<!-- wp:custom/authored-carousel ')) {
     throw new RuntimeException('Missing final slideshow asset should diagnose its slot while preserving authored carousel');
 }
+// A captured "slideshow" whose every view shows all frames never pages: it is
+// a static grid, so its source cards stay native content, not a carousel.
+$grid = $compiler->compile(array('entrypoint' => 'website/index.html', 'files' => require dirname(__DIR__) . '/fixtures/static-grid-slideshow.php'))->toArray()['serialized_blocks'];
+foreach (array('First project', 'Second project', 'Third project', 'Description of the third project.') as $text) {
+    if (!str_contains($grid, $text)) throw new RuntimeException('Static grid lost "' . $text . '": ' . $grid);
+}
+if (str_contains($grid, 'authored-carousel') || 3 !== substr_count($grid, '<!-- wp:image ')) {
+    throw new RuntimeException('Captured views showing every frame must keep a static grid, not a carousel: ' . $grid);
+}
 echo "Slideshow components passed\n";
