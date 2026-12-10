@@ -234,9 +234,10 @@ final class StylesheetScopes
      * @param array<int,array<string,mixed>> $assets
      * @param array<string,array<string,mixed>> $documentsBySource
      * @param list<string> $canonicalSources
+     * @param (callable(int):void)|null $observeRelativeChecks Receives the number of relative match candidates visited by the fold.
      * @return array<int,array<string,mixed>>
      */
-    public static function foldSupport(array $assets, array $documentsBySource, array $canonicalSources, string $sharedMarkup = ''): array
+    public static function foldSupport(array $assets, array $documentsBySource, array $canonicalSources, string $sharedMarkup = '', ?callable $observeRelativeChecks = null): array
     {
         $index = null;
         $matchIndex = static function () use (&$index, $documentsBySource, $canonicalSources, $sharedMarkup): RouteSelectorMatchIndex {
@@ -253,7 +254,7 @@ final class StylesheetScopes
                 }
                 $documents[$source] = $dom;
             }
-            return $index = new RouteSelectorMatchIndex($documents);
+            return $index = new RouteSelectorMatchIndex($documents, indexRelativeSelectors: true);
         };
         $transformer = new CssStylesheetTransformer();
         $footprints = array();
@@ -420,6 +421,7 @@ final class StylesheetScopes
             $result[] = 1 === count(array_unique(array_column($members, 'id'))) && $owners === $members[0]['source_owners']
                 ? $members[0]['original'] : $identify($folded[$i], $scopesOf($members));
         }
+        if (null !== $observeRelativeChecks) $observeRelativeChecks($index?->relativeMatchChecks() ?? 0);
         return $result;
     }
 
