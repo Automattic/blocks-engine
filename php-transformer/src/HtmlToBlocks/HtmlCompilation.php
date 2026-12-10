@@ -188,7 +188,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     /** @var array<string, list<string>> Engine classes per capture node id, from the rule match table. */
     private array $ruleMatchClasses = array();
 
-    /** @var array<string, string> Engine class => the selector it stands for, from the rule match table. */
+    /** @var array<string, string> Compiled resting arm => original selector, from the rule match table. */
     private array $ruleMatchSources = array();
 
     /**
@@ -1221,8 +1221,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     /**
      * Put each compiled author selector's engine class on the source elements
      * the capture matched ({@see Style\RuleMatchSelectorCompilation}), before
-     * any stage reads the source document, and record the selector each class
-     * stands for.
+     * any stage reads the source document, and record the original selectors
+     * for compiled resting arms.
      */
     private function applyRuleMatchClasses(\DOMDocument $document): void
     {

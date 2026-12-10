@@ -213,7 +213,7 @@ final class SourceBlockAttributeProjector
         $attrs = $this->withoutDuplicatedButtonLabelColor($name, $attrs, $sourceElement, $logicalSourceElement);
 
         $attrs = $this->withGroupSourceSemantics($name, $attrs, $sourceElement, $context);
-        $attrs = $this->withContainerOwnedStyles($name, $attrs, $sourceElement, $context);
+        $attrs = $this->withContainerOwnedLinkColor($name, $attrs, $sourceElement, $context);
         $attrs = $this->withSocialAnchorIdentity($name, $attrs, $sourceElement, $sourceTagName, $context);
         $attrs = $this->withGlobalZeroBoxes($name, $attrs, $sourceElement, $context);
         // An inline source element's own lang/dir already rides in the
@@ -636,27 +636,20 @@ final class SourceBlockAttributeProjector
     }
 
     /**
-     * A group owns, through its own controls, the link colour one rule paints
-     * through it ({@see ContainerLinkColorOwnership}) and the font its own
-     * component rule sets on it ({@see ContainerTypographyOwnership}).
+     * A group whose links one rule paints through it owns that colour as its
+     * link colour control ({@see ContainerLinkColorOwnership}).
      *
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
      */
-    private function withContainerOwnedStyles(string $name, array $attrs, DOMElement $sourceElement, SourceBlockAttributeProjectionContext $context): array
+    private function withContainerOwnedLinkColor(string $name, array $attrs, DOMElement $sourceElement, SourceBlockAttributeProjectionContext $context): array
     {
-        if ( 'core/group' !== $name ) {
+        if ( 'core/group' !== $name || isset($attrs['style']['elements']['link']['color']['text']) ) {
             return $attrs;
         }
-        if ( ! isset($attrs['style']['elements']['link']['color']['text']) ) {
-            $color = ( new ContainerLinkColorOwnership($this->styleResolver, $context->selectorProjections) )->claim($sourceElement);
-            if ( '' !== $color ) {
-                $attrs['style']['elements']['link']['color']['text'] = $color;
-            }
-        }
-        $typography = is_array($attrs['style']['typography'] ?? null) ? $attrs['style']['typography'] : array();
-        foreach ( ( new ContainerTypographyOwnership($this->styleResolver) )->claim($sourceElement, $typography) as $attribute => $value ) {
-            $attrs['style']['typography'][ $attribute ] = $value;
+        $color = ( new ContainerLinkColorOwnership($this->styleResolver, $context->selectorProjections) )->claim($sourceElement);
+        if ( '' !== $color ) {
+            $attrs['style']['elements']['link']['color']['text'] = $color;
         }
 
         return $attrs;

@@ -72,7 +72,7 @@ final class AuthorSelectorProjectionState
     /** @var array<string, string> Source link paths whose colour, keyed to the declared value, a container block owns. */
     private array $containerOwnedLinkColors = array();
 
-    /** @var array<string, string> Engine class => the selector it stands for ({@see RuleMatchSelectorCompilation}). */
+    /** @var array<string, string> Compiled resting arm => original selector ({@see RuleMatchSelectorCompilation}). */
     private array $compiledSelectorSources = array();
 
     /** @var array<string, true> */
@@ -563,7 +563,7 @@ final class AuthorSelectorProjectionState
         }
     }
 
-    /** @param array<string, string> $sources Engine class => the selector it stands for, for this transform. */
+    /** @param array<string, string> $sources Compiled resting arm => original selector, for this transform. */
     public function installCompiledSelectorSources(array $sources): void
     {
         $this->compiledSelectorSources = $sources;
@@ -576,9 +576,7 @@ final class AuthorSelectorProjectionState
      */
     public function sourceSelector(string $selector): string
     {
-        $class = RuleMatchSelectorCompilation::compiledClass($selector);
-
-        return null === $class ? $selector : ($this->compiledSelectorSources[$class] ?? $selector);
+        return $this->compiledSelectorSources[$selector] ?? $selector;
     }
 
     /** The declared colour a container block owns for the link at `$path`; '' when none. */

@@ -191,12 +191,6 @@ final class CssValueInspector
         return 1 === preg_match('/\s*!\s*important\s*$/i', $value);
     }
 
-    /** Whether `$value` is a CSS-wide keyword, which names no value of its own. */
-    public static function isCssWideKeyword(string $value): bool
-    {
-        return in_array(self::comparable(trim($value)), array( 'inherit', 'initial', 'unset', 'revert', 'revert-layer' ), true);
-    }
-
     /** @see RenderEquivalentMarkup::isZeroLength() */
     public static function isZeroLength(string $value): bool
     {

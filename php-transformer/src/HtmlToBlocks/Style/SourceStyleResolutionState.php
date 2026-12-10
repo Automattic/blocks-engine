@@ -107,9 +107,6 @@ final class SourceStyleResolutionState
     /** @var (Closure(): list<array<string, mixed>>)|null */
     private ?Closure $hiddenStateRules = null;
 
-    /** Whether any static or conditional rule declares a font property, found once per rule set. */
-    private ?bool $declaresFont = null;
-
     private string $formLayoutCss = '';
     private ?ContainerStyleQueries $containerStyleQueries = null;
 
@@ -156,7 +153,6 @@ final class SourceStyleResolutionState
         $this->authoredInheritedDeclarations = array();
         $this->customProperties = $analysis['custom_properties'];
         $this->layerNames = array_values(array_map('strval', $analysis['layer_names'] ?? array()));
-        $this->declaresFont = null;
     }
 
     /**
@@ -171,7 +167,6 @@ final class SourceStyleResolutionState
         $this->conditionalRules = array_filter($this->conditionalRules, $isMatchable);
         $this->functionalConditionalRules = null;
         $this->pseudoElementRules = array_filter($this->pseudoElementRules, $isMatchable);
-        $this->declaresFont = null;
         $this->ruleCandidateIndexes = array();
         $this->matchedRules = array();
         $this->cascadedCustomProperties = array();
@@ -509,27 +504,6 @@ final class SourceStyleResolutionState
     public function conditionalRules(): array
     {
         return $this->conditionalRules;
-    }
-
-    /**
-     * Whether any static or conditional rule declares `font` or one of its
-     * longhands, so per-element font reads can skip documents with none.
-     */
-    public function declaresFont(): bool
-    {
-        if ( null !== $this->declaresFont ) {
-            return $this->declaresFont;
-        }
-        $wanted = array_fill_keys(array( 'font', ...StyleResolver::FONT_SHORTHAND_LONGHANDS ), true);
-        foreach ( array( $this->staticRules, $this->conditionalRules ) as $rules ) {
-            foreach ( $rules as $rule ) {
-                if ( isset($rule['pendingFont']) || array() !== array_intersect_key($rule['declarations'] ?? array(), $wanted) ) {
-                    return $this->declaresFont = true;
-                }
-            }
-        }
-
-        return $this->declaresFont = false;
     }
 
     /**

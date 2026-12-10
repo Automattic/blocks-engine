@@ -595,43 +595,25 @@ final class ConditionalStyleResolver implements ConditionalPresentation
         return DeclaredPresentation::fromEntries($entries);
     }
 
-    /** Whether any static or conditional rule declares a font property. */
-    public function declaresFont(): bool
-    {
-        return $this->session->sourceStyleResolutionState()->declaresFont();
-    }
-
     /**
      * The screen rules that declare `$property` on `$element`, in cascade
      * order (the winner last), each with the selector arm that matched. Print
-     * and speech rules never paint a screen and are left out unless `$print`,
-     * which keeps print rules as one more variant; a caller that needs one
-     * resting value reads `queries` to refuse a viewport variant.
-     *
-     * A font longhand a rule's `font` shorthand decides counts as declared
-     * there, with the shorthand's component as its value, or '' when that
-     * shorthand cannot be read (`font: var(--type)`, a system font).
+     * and speech rules never paint a screen and are left out; a caller that
+     * needs one resting value reads `queries` to refuse a viewport variant.
      *
      * @return list<array{selector: string, value: string, queries: list<string>, important: bool}>
      */
-    public function declaringRules(DOMElement $element, string $property, bool $print = false): array
+    public function declaringRules(DOMElement $element, string $property): array
     {
         $entries = array();
         foreach ( $this->session->sourceStyleResolutionState()->matchingRulesInCascadeOrder($element, 'static-conditional') as $index => $rule ) {
             $declared = trim((string) ($rule['declarations'][ $property ] ?? ''));
-            $important = CssValueInspector::isImportant($declared);
-            $font = $rule['pendingFont'] ?? null;
-            if ( null !== $font && in_array($property, StyleResolver::FONT_SHORTHAND_LONGHANDS, true)
-                && ('' === $declared || ! in_array($property, $rule['pendingFontFollowingProperties'] ?? array(), true)) ) {
-                $declared = (string) (CssFontShorthand::expand((string) $font, true)[ $property ] ?? '');
-                $important = CssValueInspector::isImportant((string) $font);
-            } elseif ( '' === $declared ) {
+            if ( '' === $declared ) {
                 continue;
             }
             $conditions = array_map('trim', $rule['conditions'] ?? array());
             foreach ( $conditions as $condition ) {
-                if ( preg_match('/^@media\s*(.*)$/is', $condition, $media) && ! MediaCondition::targetsScreen($media[1])
-                    && ! ($print && 1 === preg_match('/\bprint\b/i', $media[1])) ) {
+                if ( preg_match('/^@media\s*(.*)$/is', $condition, $media) && ! MediaCondition::targetsScreen($media[1]) ) {
                     continue 2;
                 }
             }
@@ -640,7 +622,7 @@ final class ConditionalStyleResolver implements ConditionalPresentation
                 'selector' => $selector,
                 'value' => CssValueInspector::withoutImportant($declared),
                 'queries' => array_values(array_filter($conditions, static fn (string $condition): bool => 1 !== preg_match('/^@layer\b/i', $condition))),
-                'important' => $important,
+                'important' => CssValueInspector::isImportant($declared),
                 'layer' => $rule['layerRank'] ?? null,
                 'specificity' => $this->cascade->specificity($selector),
                 'order' => (int) ($rule['cascadeOrder'] ?? $index),
