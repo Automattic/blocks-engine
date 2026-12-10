@@ -213,4 +213,24 @@ foreach (array('hover', 'focus', 'focus-visible', 'visited', 'active') as $state
     rwf_assert($folded($compile($html, '.col{margin:0}.col:' . $state . ' .inner{color:blue}', $neutral)['markup']), 'dynamic ancestor selector should be proven: ' . $state);
 }
 
+// #7967: a child sizing itself against a wrapper with no padding or border
+// whose box is its parent's content box resolves those sizes alike after the
+// fold. Padding that moves onto the child, or a wrapper narrower than its
+// parent's content box, keeps the wrapper.
+$sizedHtml = str_replace('<main>', '<main data-blocks-engine-node-id="m">', $html);
+$sizedNodes = $neutral + array('m' => array('box' => $box));
+$narrow = $sizedNodes;
+$narrow['m']['box'] = array(8, 120, 1600, 200);
+foreach (array(
+    'min-height length' => array('.col{margin:0}.col .inner{min-height:36px}', $sizedNodes, true),
+    'percent width' => array('.col{margin:0}.col .inner{width:100%}', $sizedNodes, true),
+    'percent width, narrower wrapper' => array('.col{margin:0}.col .inner{width:100%}', $narrow, false),
+    'percent width, no parent evidence' => array('.col{margin:0}.col .inner{width:100%}', $neutral, false),
+    'percent margin' => array('.col{margin:0}.col .inner{margin-left:10%}', $sizedNodes, false),
+    'min-height under moved padding' => array($insetCss . '.inner{min-height:36px}', $inset + array('m' => array('box' => $box)), false),
+) as $case => [$sizedCss, $nodes, $expectFold]) {
+    $markup = $compile($sizedHtml, $sizedCss, $nodes)['markup'];
+    rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "sized child ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
+}
+
 echo "restated-wrapper-fold: ok\n";
