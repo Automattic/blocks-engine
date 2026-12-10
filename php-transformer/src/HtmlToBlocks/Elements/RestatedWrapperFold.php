@@ -487,7 +487,10 @@ final class RestatedWrapperFold
         // The child's percentages resolve against its containing block, the
         // wrapper before the fold and the wrapper's parent after it.
         $fontSized = false;
-        $inset = $evidence->insetTransfersTo($wrapper, $child);
+        // Sizing the child conflicts only with padding that moves onto it. A
+        // wrapper with no padding or border at any viewport moves none: its
+        // child already has the wrapper's box, and its sizes resolve as before.
+        $inset = ! $evidence->bordersAndPaddingAreZero($wrapper) && $evidence->insetTransfersTo($wrapper, $child);
         $containingBlock = null;
         foreach ($competitors as $other) {
             $property = strtolower($other['property']);
