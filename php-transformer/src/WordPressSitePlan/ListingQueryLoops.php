@@ -1066,6 +1066,13 @@ final class ListingQueryLoops
                     }
                     if (isset($linkedWrappers[$index])) $wrapper['attributes']['class'] = trim((string) ($wrapper['attributes']['class'] ?? '') . ' blocks-engine-listing-card');
                     if (isset($linkedWrappers[$index])) $inner .= '<!-- wp:read-more {"className":"blocks-engine-listing-overlay","content":"<span aria-hidden=\\"true\\"></span>"} /-->';
+                    // The card kept a shell only because a Group cannot save
+                    // its <a>. Unlinked, a class-only <div> is a core Group.
+                    if (isset($linkedWrappers[$index]) && array() === array_diff_key($wrapper['attributes'] ?? array(), array('class' => true))) {
+                        $class = (string) ($wrapper['attributes']['class'] ?? '');
+                        $inner = '<!-- wp:group ' . BlockAttributes::encode(array('className' => $class)) . ' --><div class="wp-block-group ' . htmlspecialchars($class, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '">' . $inner . '</div><!-- /wp:group -->';
+                        continue;
+                    }
                     $tag = $wrapper['tagName'];
                     $inner = '<!-- wp:' . $name[1] . ' ' . BlockAttributes::encode(array('wrappers' => array($wrapper))) . ' --><' . $tag . self::wrapperAttributes(array('wrappers' => array($wrapper))) . '>' . $inner . '</' . $tag . '><!-- /wp:' . $name[1] . ' -->';
                 }
