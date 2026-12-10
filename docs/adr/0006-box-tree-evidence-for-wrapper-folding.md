@@ -26,4 +26,6 @@ For the guard inventory see [Wrapper decisions](../../php-transformer/docs/wrapp
 
 ## Separate use of the same evidence
 
+`SolidFillLayerLowering` uses the same evidence to drop an empty solid-fill child into a paint-free layer it exactly covers at every captured viewport: the layer takes the fill's one captured background colour inline and keeps its classes. This is the only place a captured value is written into output. Anything the fold cannot prove (other paint, attributes, references, state rules, or selectors that could read the fill) keeps both elements; see `BoxTreeWrapperEvidence::solidFillColor()` and `tests/contract/solid-fill-layer-lowering.php`.
+
 The compiler also passes the bound sidecar to `CommerceStructureRecognizer` when looking for source purchase affordances. That scan excludes elements (and their subtrees) proven `display: none` at every captured viewport; it does not remove them from the document being compiled. It does not use this evidence to prove a store exists. There is no general-purpose restyle or source-pruning pass driven by box trees.

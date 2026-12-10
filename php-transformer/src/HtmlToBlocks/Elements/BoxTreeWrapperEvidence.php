@@ -469,6 +469,95 @@ final class BoxTreeWrapperEvidence
     }
 
     /**
+     * The one solid colour `$fill` paints over the whole box of `$layer`, its
+     * parent, at every captured viewport, or null.
+     *
+     * The layer must be visible and paint nothing a covering child would
+     * hide: no background, inset-capable shadow or border. Its clip, radius,
+     * opacity, transform and filter apply to its own background exactly as
+     * they applied to the fill's, so they are not inspected. The fill's
+     * border box must equal the layer's, and the fill must paint only a
+     * background colour: no image, border, radius, shadow, outline, effect,
+     * blend, stacking, animation or generated box that paints or has text.
+     * The colour must be the same at every viewport.
+     */
+    public function solidFillColor(DOMElement $layer, DOMElement $fill): ?string
+    {
+        $layerNode = $this->node($layer);
+        $fillNode = $this->node($fill);
+        if (null === $layerNode || null === $fillNode || $fill->parentNode !== $layer) return null;
+        $colors = array();
+        foreach ($this->viewports as $viewport) {
+            $observation = self::observation($layerNode, $viewport);
+            $fillObservation = self::observation($fillNode, $viewport);
+            if (null === $observation || null === $fillObservation) return null;
+            $styles = $observation['used_styles'];
+            $own = $fillObservation['used_styles'];
+            if ('none' === self::style($styles, 'display') || $observation['border_box']['width'] <= 0.0) return null;
+            if (! self::transparent(self::style($styles, 'background-color'))) return null;
+            foreach (array('background-image', 'box-shadow', 'backdrop-filter') as $property) {
+                if ('none' !== self::style($styles, $property)) return null;
+            }
+            foreach (array('border-top', 'border-right', 'border-bottom', 'border-left') as $property) {
+                if (! self::noBorder(self::style($styles, $property)) || ! self::noBorder(self::style($own, $property))) return null;
+            }
+            if (! self::sameBox($observation['border_box'], $fillObservation['border_box'])) return null;
+            if (in_array(self::style($own, 'display'), array('', 'none', 'contents'), true) || 'visible' !== self::style($own, 'visibility')) return null;
+            foreach (array('background-image' => 'none', 'box-shadow' => 'none', 'transform' => 'none', 'filter' => 'none', 'backdrop-filter' => 'none', 'mask-image' => 'none', 'clip-path' => 'none', 'mix-blend-mode' => 'normal', 'z-index' => 'auto', 'animation-name' => 'none', 'border-radius' => '0px') as $property => $neutral) {
+                if ($neutral !== self::style($own + array('animation-name' => 'none'), $property)) return null;
+            }
+            if (! in_array(self::style($own, 'opacity'), array('1', '1.0'), true) || ! preg_match('/(?:^|\s)none(?:\s|$)/', self::style($own, 'outline'))) return null;
+            $pseudo = $fillNode['viewports'][$viewport]['pseudo'] ?? array();
+            if (! is_array($pseudo)) return null;
+            foreach ($pseudo as $box) {
+                $pseudoStyles = is_array($box) && is_array($box['used_styles'] ?? null) ? $box['used_styles'] : null;
+                if (null === $pseudoStyles || '' !== trim((string) ($box['content'] ?? ''), " \"'")
+                    || ! self::transparent(self::style($pseudoStyles, 'background-color'))
+                    || 'none' !== self::style($pseudoStyles, 'background-image') || 'none' !== self::style($pseudoStyles, 'box-shadow')
+                    || ! preg_match('/(?:^|\s)none(?:\s|$)/', self::style($pseudoStyles, 'outline'))) return null;
+                foreach (array('border-top', 'border-right', 'border-bottom', 'border-left') as $property) {
+                    if (! self::noBorder(self::style($pseudoStyles, $property))) return null;
+                }
+            }
+            $color = self::solidColor(self::style($own, 'background-color'));
+            if (null === $color) return null;
+            $colors[$color] = true;
+        }
+        return 1 === count($colors) ? (string) array_key_first($colors) : null;
+    }
+
+    private static function transparent(string $color): bool
+    {
+        return in_array($color, array('transparent', 'rgba(0,0,0,0)', 'color(srgb 0 0 0 / 0)'), true);
+    }
+
+    /** A captured opaque or translucent colour as `rgb()`/`rgba()`, or null for transparent or unreadable values. */
+    private static function solidColor(string $value): ?string
+    {
+        if (1 === preg_match('/^rgba?\((\d{1,3}),(\d{1,3}),(\d{1,3})(?:,(0?\.\d+|1|0|1\.0))?\)$/', $value, $parts)) {
+            $channels = array((int) $parts[1], (int) $parts[2], (int) $parts[3]);
+            $alpha = isset($parts[4]) && '' !== $parts[4] ? (float) $parts[4] : 1.0;
+        } elseif (1 === preg_match('/^color\(srgb\s+([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)(?:\s*\/\s*([0-9.]+))?\s*\)$/', $value, $parts)) {
+            $channels = array();
+            foreach (array(1, 2, 3) as $index) {
+                $channel = (float) $parts[$index];
+                if ($channel > 1.0) return null;
+                $channels[] = (int) round($channel * 255);
+            }
+            $alpha = isset($parts[4]) && '' !== $parts[4] ? (float) $parts[4] : 1.0;
+        } else {
+            return null;
+        }
+        foreach ($channels as $channel) {
+            if ($channel > 255) return null;
+        }
+        if ($alpha <= 0.0 || $alpha > 1.0) return null;
+        return $alpha < 1.0
+            ? sprintf('rgba(%d, %d, %d, %s)', $channels[0], $channels[1], $channels[2], rtrim(rtrim(sprintf('%.3F', $alpha), '0'), '.'))
+            : sprintf('rgb(%d, %d, %d)', ...$channels);
+    }
+
+    /**
      * Whether `$box` equals the content box of the element's parent at the
      * viewport: the parent's border box less its borders and padding.
      *
@@ -518,7 +607,9 @@ final class BoxTreeWrapperEvidence
     /**
      * Whether an observed descendant is absolutely positioned against this
      * wrapper at the viewport. An unobserved descendant cannot be proven
-     * otherwise, so it counts.
+     * otherwise, so it counts, unless an observed positioned element inside
+     * the wrapper encloses it: whatever its position, its containing block is
+     * then that element or one nearer, never the wrapper.
      */
     private function containsOutOfFlowFor(DOMElement $wrapper, string $viewport): bool
     {
