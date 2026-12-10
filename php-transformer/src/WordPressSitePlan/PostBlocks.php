@@ -37,17 +37,17 @@ final class PostBlocks
         return '<!-- wp:post-title' . (array() === $attrs ? '' : ' ' . BlockAttributes::encode($attrs)) . ' /-->';
     }
 
-    public static function date(string $slice): string
+    public static function date(string $slice, bool $listingCard = false): string
     {
         // A date-bearing leaf can also carry an authored label and icon. Split
         // only the date (including its link), never discard the surrounding copy.
-        $labelled = self::labelledDate($slice);
+        $labelled = self::labelledDate($slice, $listingCard);
         if (null !== $labelled) return $labelled;
         $attrs = array();
         $blockAttrs = self::sourceAttributes($slice);
         if (true === ($blockAttrs['isLink'] ?? false)) $attrs['isLink'] = true;
         if (is_array($blockAttrs['style'] ?? null)) $attrs['style'] = $blockAttrs['style'];
-        self::keepDateTextColor($attrs, $blockAttrs, $slice);
+        if ($listingCard) self::keepDateTextColor($attrs, $blockAttrs, $slice);
         $format = PublicationDate::visibleFormat(trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($slice), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? ''));
         if (null !== $format) {
             $attrs['format'] = $format;
@@ -80,7 +80,7 @@ final class PostBlocks
      * Keep inline ancestors balanced on either side of the dynamic date. The
      * outer paragraph becomes a row, so post-date is never nested in RichText.
      */
-    private static function labelledDate(string $slice): ?string
+    private static function labelledDate(string $slice, bool $listingCard): ?string
     {
         if (!preg_match('/<time\b[^>]*datetime=/i', $slice)) return null;
         $document = self::document($slice);
@@ -97,7 +97,7 @@ final class PostBlocks
             if ($element->hasAttribute('class')) $dateClasses[] = $element->getAttribute('class');
         }
         $dateSource = array('className' => implode(' ', array_unique($dateClasses)), 'isLink' => 'a' === $target->tagName);
-        $date = self::date('<!-- wp:paragraph ' . BlockAttributes::encode($dateSource) . ' -->' . self::serializer($slice, $document)($target) . '<!-- /wp:paragraph -->');
+        $date = self::date('<!-- wp:paragraph ' . BlockAttributes::encode($dateSource) . ' -->' . self::serializer($slice, $document)($target) . '<!-- /wp:paragraph -->', $listingCard);
         return self::splitAround($slice, $document, $target, $date);
     }
 
@@ -328,7 +328,7 @@ final class PostBlocks
      * source's date element would survive only through author classes and
      * leave the owner without a colour control. Carry it as the block's
      * native text colour: the source block's preset, else the inline colour
-     * of the element that holds the whole date.
+     * of the sole <time> that holds the whole date.
      *
      * @param array<string,mixed> $attrs
      * @param array<string,mixed> $source
@@ -346,11 +346,10 @@ final class PostBlocks
         $whole = $text(html_entity_decode(strip_tags($slice), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
         if ('' === $whole) return;
         $found = null;
-        foreach ($document->getElementsByTagName('*') as $element) {
-            if (!$element instanceof \DOMElement || $text($element->textContent) !== $whole) continue;
-            // The innermost element and its last declaration win, as in the cascade.
-            foreach (CssRuleAnalyzer::declarations($element->getAttribute('style'), array('color')) as ['value' => $color]) $found = $color;
-        }
+        $times = $document->getElementsByTagName('time');
+        $time = 1 === $times->length ? $times->item(0) : null;
+        if (!$time instanceof \DOMElement || $text($time->textContent) !== $whole) return;
+        foreach (CssRuleAnalyzer::declarations($time->getAttribute('style'), array('color')) as ['value' => $color]) $found = $color;
         // WordPress keeps only hex and var() colours through safecss_filter_attr():
         // a literal oklch() or rgb() renders `has-text-color` with no colour.
         $hex = null === $found ? null : CssColor::hex(trim($found));

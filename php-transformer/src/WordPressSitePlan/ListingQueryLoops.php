@@ -613,7 +613,7 @@ final class ListingQueryLoops
                 $slice = substr($markup, $range['offset'], $range['length']);
                 $classes = self::blockClasses($slice);
                 if (in_array('entry-title', $classes, true) && 'title' === $this->classifyCardBlock($slice, $card['post'], $card['route'], $postIndex)) $title = PostBlocks::title($slice);
-                if (in_array('date-header', $classes, true) && 'date' === $this->classifyCardBlock($slice, $card['post'], $card['route'], $postIndex)) $date = PostBlocks::date($slice);
+                if (in_array('date-header', $classes, true) && 'date' === $this->classifyCardBlock($slice, $card['post'], $card['route'], $postIndex)) $date = PostBlocks::date($slice, listingCard: true);
             }
             if (null === $title || null === $date) return null;
             $template ??= $date . $title . '<!-- wp:post-content /-->';
@@ -984,7 +984,7 @@ final class ListingQueryLoops
                 return array('markup' => PostBlocks::title($slice), 'title' => true, 'content' => false);
             }
             if ('date' === $kind) {
-                return array('markup' => PostBlocks::date($slice), 'title' => false, 'content' => false);
+                return array('markup' => PostBlocks::date($slice, listingCard: true), 'title' => false, 'content' => false);
             }
             if ('featured-image' === $kind) {
                 return array('markup' => PostBlocks::featuredImage($slice), 'title' => false, 'content' => false);
