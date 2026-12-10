@@ -576,24 +576,24 @@ final class BoxTreeWrapperEvidence
     /**
      * Whether an observed descendant is absolutely positioned against this
      * wrapper at the viewport. An unobserved descendant cannot be proven
-     * otherwise, so it counts.
+     * otherwise, so it counts, unless an observed positioned element inside
+     * the wrapper encloses it: whatever its position, its containing block is
+     * then that element or one nearer, never the wrapper.
      */
     private function containsOutOfFlowFor(DOMElement $wrapper, string $viewport): bool
     {
         foreach ($wrapper->getElementsByTagName('*') as $descendant) {
-            $node = $this->node($descendant);
-            if (null === $node) return true;
-            $observation = self::observation($node, $viewport);
-            if (null === $observation) return true;
-            if ('absolute' !== self::style($observation['used_styles'], 'position')) continue;
             // The containing block is the nearest positioned ancestor.
             for ($ancestor = $descendant->parentNode; $ancestor instanceof DOMElement && $ancestor !== $wrapper; $ancestor = $ancestor->parentNode) {
                 $ancestorNode = $this->node($ancestor);
                 $ancestorObservation = null === $ancestorNode ? null : self::observation($ancestorNode, $viewport);
-                if (null === $ancestorObservation) return true;
+                if (null === $ancestorObservation) continue;
                 if ('static' !== self::style($ancestorObservation['used_styles'], 'position')) continue 2;
             }
-            return true;
+            $node = $this->node($descendant);
+            $observation = null === $node ? null : self::observation($node, $viewport);
+            if (null === $observation) return true;
+            if ('absolute' === self::style($observation['used_styles'], 'position')) return true;
         }
         return false;
     }
