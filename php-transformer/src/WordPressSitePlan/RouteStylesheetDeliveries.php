@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorListCompactor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSpecificityShimCompactor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
 
@@ -36,10 +37,14 @@ use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
  * script names. Those arms style other routes' content: on this route they
  * match nothing, yet each visitor downloaded them. An engine class minted
  * from a content hash for the elements it styles counts as authored: it is
- * spelled only in those elements' markup. A runtime entity one document
- * owns (a form whose bindings all anchor in that document's blocks) renders
- * only there, so the classes it names (its controls' minted carrier classes)
- * count as that document's markup, not as something every route renders.
+ * spelled only in those elements' markup. Compiled selector classes are a
+ * separate absence proof: if another document carries one but this document
+ * cannot, drop the arms requiring it without using it to infer which classes
+ * share an element or which guards can be simplified. A runtime entity one
+ * document owns (a form whose bindings all anchor in that document's blocks)
+ * renders only there, so its classes (including its controls' minted
+ * carrier classes) count as that document's markup, not as something every
+ * route renders.
  * A source class conversion consumed (moved into block attributes, presets
  * or engine classes) is named by no emitted markup at all, yet the source
  * sheet's rules for it stay live wherever source evidence names it: no route
@@ -79,10 +84,11 @@ final class RouteStylesheetDeliveries
      * Engine classes the compiler mints from a content hash for the elements
      * it styles (`blocks-engine-subject-class-<hash>`,
      * `blocks-engine-control-<hash>-0`): spelled only in the markup of those
-     * elements, never added at render, so they are pruned by absence exactly
-     * like an authored class.
+     * elements, never added at render, so they count as authored classes.
      */
     private const MINTED_CLASS = 'blocks-engine-(?:[a-z-]+-[0-9a-f]{12}-\d+|subject-class-[0-9a-f]{12})$';
+    /** Rule-match compilation uses ten hash digits, extending on collision. */
+    private const COMPILED_CLASS = '/^be-m-[0-9a-f]{10}(?:[0-9a-f]{6}){0,9}$/D';
     /**
      * Classes core's dynamic blocks and template tags render that no block
      * markup spells (post content, image lightbox, navigation overlay,
@@ -135,7 +141,7 @@ final class RouteStylesheetDeliveries
             foreach ($asset['stylesheet_parts'] ?? array() as $path) $partTargets[(string) $path] = true;
             if ('css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null)) $stylesheets[$index] = $asset['content'];
         }
-        $sheets = array();
+        $sheets = $compiledBySheet = array();
         foreach ($assets as $index => $asset) {
             if (!isset($stylesheets[$index]) || isset($asset['payload_reference']) || 'editor' === ($asset['stylesheet_target'] ?? 'both')
                 || empty($asset['stylesheet_instances']) || isset($asset['stylesheet_parts']) || isset($asset['stylesheet_replays']) || isset($asset[self::FIELD])
@@ -143,14 +149,16 @@ final class RouteStylesheetDeliveries
                 || !str_ends_with(strtolower((string) ($asset['target_path'] ?? '')), '.css') || self::imported($asset, $stylesheets, $index)) continue;
             preg_match_all('/(?<!\\\\)\.(be-rs?-[0-9a-f]+)(?![\w\\\\-])/', $asset['content'], $matches);
             $named = array_values(array_filter(array_unique($matches[1]), static fn(string $class): bool => isset($routeClasses[$class])));
-            $authored = null === $carried ? array() : self::authoredClasses($asset['content'], $carried);
+            [$authored, $compiled] = null === $carried ? array(array(), array()) : self::routeClassCandidates($asset['content'], $carried);
             if (array() !== $named || array() !== $authored) $sheets[$index] = array($named, $authored);
+            if (array() !== $compiled) $compiledBySheet[$index] = $compiled;
         }
         $guarded = null === $carried || null === $sharedRecords || !str_ends_with((string) $shared, $sharedRecords) ? array() : self::excludedGuardArms($assets, $sheets, $documentsBySource, $carried, substr((string) $shared, 0, strlen((string) $shared) - strlen($sharedRecords)), $sharedRecords, $entities, $templateParts, $timer);
         $copies = array();
         foreach ($assets as $index => &$asset) {
-            if (!isset($sheets[$index])) continue;
-            [$named, $authored] = $sheets[$index];
+            if (!isset($sheets[$index]) && !isset($compiledBySheet[$index])) continue;
+            [$named, $authored] = $sheets[$index] ?? array(array(), array());
+            $compiled = $compiledBySheet[$index] ?? array();
             $deliveries = $byAbsent = array();
             $requirements = $spelled = null;
             foreach ($asset['stylesheet_instances'] as $instance) {
@@ -161,26 +169,31 @@ final class RouteStylesheetDeliveries
                 // A document whose markup is not known (an archive root) keeps every authored arm.
                 $tokens = $carried['documents'][$source] ?? null;
                 $uncarried = null === $tokens ? array() : array_keys(array_filter($authored, static fn(string $class): bool => !isset($tokens[$class])));
-                $apart = isset($elements[$source]) ? self::apartRequirements($requirements ??= self::compoundRequirements($asset['content'], $spelled = self::spelledClasses($asset['content'], $authored, $carried)), $elements[$source]) : array();
+                $apart = array() !== $authored && isset($elements[$source]) ? self::apartRequirements($requirements ??= self::compoundRequirements($asset['content'], $spelled = self::spelledClasses($asset['content'], $authored, $carried)), $elements[$source]) : array();
                 $excluded = $guarded[$index][$source] ?? array();
-                $key = implode(' ', $absent) . "\n" . implode(' ', $uncarried) . "\n" . implode(',', array_keys($apart)) . "\n" . hash('sha256', implode("\n", array_keys($excluded)));
+                $unmatched = null === $tokens ? array() : array_diff_key($compiled, $tokens);
+                $key = implode(' ', $absent) . "\n" . implode(' ', $uncarried) . "\n" . implode(',', array_keys($apart)) . "\n" . hash('sha256', implode("\n", array_keys($excluded))) . "\n" . implode(' ', array_keys($unmatched));
                 if (!array_key_exists($key, $byAbsent)) {
                     $required = array_merge($absent, $uncarried);
-                    // A set lookup, not an alternation: a framework sheet's
-                    // uncarried classes outgrow PCRE's pattern size.
-                    $set = array_fill_keys($required, true);
-                    $content = array() === $required ? $asset['content'] : AbsentCarrierSelectors::withoutArmsRequiring($asset['content'], static fn(string $text): bool => preg_match_all(self::CLASS_SPELLING, $text, $found) > 0 && array() !== array_intersect_key(array_flip($found[1]), $set), true);
-                    $content = self::withoutArmsRequiringApart($content, $apart, $spelled ?? array());
-                    $content = self::withoutArms($content, $excluded);
-                    $content = self::withoutSatisfiedRootGuards(self::withoutDecidedRootGates(self::withoutArmsExcludingRoot($content, $present), $present, $absent), $rootTokens);
-                    // Extra selector compaction belongs to the route copy, not
-                    // to shared assets such as the navigation compatibility sheet.
-                    $content = CssSpecificityShimCompactor::stylesheet($content, mixedArms: true);
-                    // Written-out gates can leave two route variants of one
-                    // source rule spelling the same arm: ship it once.
-                    $content = (new CssStylesheetTransformer())->withoutRestatedArms(CssSelectorListCompactor::withoutSubsumedArmsInStylesheet($content));
-                    $content = CssSelectorListCompactor::mergeClassWhereListsInStylesheet($content);
-                    $byAbsent[$key] = strlen($asset['content']) - strlen($content) < self::MIN_SAVED_BYTES || '' === trim($content) ? null : self::copy($asset, $content, $targets, $copies);
+                    $content = self::withoutRequiredClasses($asset['content'], array_fill_keys($required, true), true);
+                    if (isset($sheets[$index])) {
+                        $content = self::withoutArmsRequiringApart($content, $apart, $spelled ?? array());
+                        $content = self::withoutArms($content, $excluded);
+                        $content = self::withoutSatisfiedRootGuards(self::withoutDecidedRootGates(self::withoutArmsExcludingRoot($content, $present), $present, $absent), $rootTokens);
+                        // Extra selector compaction belongs to the route copy, not
+                        // to shared assets such as the navigation compatibility sheet.
+                        $content = CssSpecificityShimCompactor::stylesheet($content, mixedArms: true);
+                        // Written-out gates can leave two route variants of one
+                        // source rule spelling the same arm: ship it once.
+                        $content = (new CssStylesheetTransformer())->withoutRestatedArms(CssSelectorListCompactor::withoutSubsumedArmsInStylesheet($content));
+                        $content = CssSelectorListCompactor::mergeClassWhereListsInStylesheet($content);
+                    }
+                    // Apply the compiled-class proof to the CSS this route
+                    // would otherwise receive, not to an undelivered copy.
+                    if (!self::worthCopying($asset['content'], $content)) $content = $asset['content'];
+                    $pruned = self::withoutRequiredClasses($content, $unmatched, false);
+                    if ('' !== trim($pruned)) $content = $pruned;
+                    $byAbsent[$key] = self::worthCopying($asset['content'], $content) ? self::copy($asset, $content, $targets, $copies) : null;
                 }
                 if (null === $byAbsent[$key]) continue;
                 $deliveries[$source] = $byAbsent[$key];
@@ -193,6 +206,22 @@ final class RouteStylesheetDeliveries
         }
         unset($asset);
         return array_merge(array_values($assets), array_values($copies));
+    }
+
+    private static function worthCopying(string $original, string $content): bool
+    {
+        return strlen($original) - strlen($content) >= self::MIN_SAVED_BYTES && '' !== trim($content);
+    }
+
+    /** @param array<string,true> $set */
+    private static function withoutRequiredClasses(string $css, array $set, bool $compactGuards): string
+    {
+        if (array() === $set) return $css;
+        // A framework sheet's uncarried classes can outgrow a regex alternation.
+        return AbsentCarrierSelectors::withoutArmsRequiring($css, static function (string $text) use ($set, $compactGuards): bool {
+            if (!$compactGuards) $text = CssSyntaxScanner::withoutComments($text);
+            return preg_match_all(self::CLASS_SPELLING, $text, $found) > 0 && array() !== array_intersect_key(array_flip($found[1]), $set);
+        }, $compactGuards);
     }
 
     /**
@@ -703,27 +732,33 @@ final class RouteStylesheetDeliveries
      * The sheet's class selectors (as spelled in it) naming an authored class
      * some document carries, or one conversion consumed (no emitted markup
      * names it, and WordPress does not render it), but nothing every route
-     * renders and no script.
+     * renders and no script. Compiled classes need positive document evidence
+     * and are returned separately so they never enter the authored proofs.
      *
      * @param array{documents:array<string,array<string,true>>,elsewhere:array<string,true>,shared:array<string,true>,scripts:string} $carried
-     * @return array<string,string> Spelling => class.
+     * @return array{array<string,string>,array<string,true>} Authored spellings to classes, then compiled class set.
      */
-    private static function authoredClasses(string $css, array $carried): array
+    private static function routeClassCandidates(string $css, array $carried): array
     {
         $preludes = '';
         (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $prelude) use (&$preludes): void {
             $preludes .= $prelude . "\n";
         });
         preg_match_all(self::CLASS_SPELLING, $preludes, $matches);
-        $classes = array();
+        $classes = $compiled = array();
         foreach (array_unique($matches[1]) as $spelling) {
             $class = (string) preg_replace('/\\\\(.)/s', '$1', $spelling);
-            if (1 === preg_match('/^-?\d/', $class) || (1 === preg_match(self::GENERATED_CLASS, $class) && !EngineMarker::isSelectorHook($class)) || isset($carried['shared'][$class]) || str_contains($carried['scripts'], $class)) continue;
+            if (isset($carried['shared'][$class]) || str_contains($carried['scripts'], $class)) continue;
+            if ($spelling === $class && isset($carried['elsewhere'][$class]) && 1 === preg_match(self::COMPILED_CLASS, $class)) {
+                $compiled[$class] = true;
+                continue;
+            }
+            if (1 === preg_match('/^-?\d/', $class) || (1 === preg_match(self::GENERATED_CLASS, $class) && !EngineMarker::isSelectorHook($class))) continue;
             // Named by no document: consumed by conversion, unless WordPress renders it.
             if (!isset($carried['elsewhere'][$class]) && 1 === preg_match(self::RENDERED_CLASS, $class)) continue;
             $classes[$spelling] = $class;
         }
-        return $classes;
+        return array($classes, $compiled);
     }
 
     /**
