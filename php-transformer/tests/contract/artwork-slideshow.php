@@ -55,7 +55,7 @@ $assert(str_contains($definition['view_js'], 'context.count = slidesOf( ref ).le
 // Exercise real layout without a WordPress or JS-package dependency. The DOM
 // check runs after layout in headless Chrome, against actual projected CSS and
 // the saved block markup, at both issue viewport widths.
-$chrome = getenv('CHROME_PATH') ?: '/usr/bin/google-chrome';
+$chrome = HeadlessChrome::binary();
 $assert(is_executable($chrome), 'Chrome is required for the slideshow layout contract.');
 $directory = '/tmp/artwork-slideshow-' . bin2hex(random_bytes(6));
 mkdir($directory);
@@ -88,10 +88,10 @@ document.body.innerHTML = "<pre id=measurement>" + JSON.stringify(result) + "</p
         file_put_contents($directory . '/fixture.html', $document);
         $command = HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --no-proxy-server --user-data-dir=' . escapeshellarg($directory . '/profile')
             . ' --window-size=' . $width . ',800 --dump-dom ' . escapeshellarg('file://' . $directory . '/fixture.html') . ' 2>/dev/null';
-        exec($command, $lines, $exitCode);
+        exec($command, $lines); // macOS Chrome can exit non-zero on teardown after dumping the DOM.
         $dom = implode("\n", $lines);
         $lines = array();
-        $assert(0 === $exitCode && 1 === preg_match('/<pre id="measurement">(.*?)<\/pre>/s', $dom, $matches), 'Browser emits layout measurements.');
+        $assert(1 === preg_match('/<pre id="measurement">(.*?)<\/pre>/s', $dom, $matches), 'Browser emits layout measurements.');
         $measure = json_decode(html_entity_decode($matches[1]), true, 512, JSON_THROW_ON_ERROR);
         $assert('1' === $measure['column'], $width . ': overlay stage spans the grid columns: ' . json_encode($measure));
         $assert('absolute' === $measure['trackPosition'] && '1 / 1 / 1 / 1' === $measure['trackArea'], $width . ': track retains source absolute positioning and grid placement.');

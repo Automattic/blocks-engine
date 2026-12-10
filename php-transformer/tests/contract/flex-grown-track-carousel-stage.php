@@ -52,12 +52,12 @@ try {
         $measures = array();
         foreach ($pages as $name => $page) {
             file_put_contents($directory . '/' . $name . '.html', str_replace('</body></html>', '', $page) . $probe);
-            $chrome = getenv('CHROME_PATH') ?: '/usr/bin/google-chrome';
+            $chrome = HeadlessChrome::binary();
             $command = HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --no-proxy-server --user-data-dir=' . escapeshellarg($directory . '/profile')
                 . ' --window-size=' . $width . ',' . $height . ' --dump-dom ' . escapeshellarg('file://' . $directory . '/' . $name . '.html') . ' 2>/dev/null';
             $lines = array();
-            exec($command, $lines, $exitCode);
-            if (0 !== $exitCode || 1 !== preg_match('/<pre id="measurement">(.*?)<\/pre>/s', implode("\n", $lines), $matches)) {
+            exec($command, $lines); // macOS Chrome can exit non-zero on teardown after dumping the DOM.
+            if (1 !== preg_match('/<pre id="measurement">(.*?)<\/pre>/s', implode("\n", $lines), $matches)) {
                 throw new RuntimeException('Browser must emit slide image geometry.');
             }
             $measures[$name] = json_decode(html_entity_decode($matches[1]), true, 512, JSON_THROW_ON_ERROR);

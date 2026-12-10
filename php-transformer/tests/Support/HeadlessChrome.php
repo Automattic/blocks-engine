@@ -18,4 +18,12 @@ final class HeadlessChrome
 
         return 'TMPDIR=' . escapeshellarg(strlen($tmp) <= 50 ? $tmp : '/tmp') . ' ';
     }
+
+    /** Chrome binary: CHROME_PATH, else macOS Chrome, else chromium/google-chrome on PATH. */
+    public static function binary(): string
+    {
+        $mac = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+
+        return getenv('CHROME_PATH') ?: (is_executable($mac) ? $mac : (trim((string) shell_exec('command -v chromium || command -v google-chrome || true')) ?: '/usr/bin/google-chrome'));
+    }
 }

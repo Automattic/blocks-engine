@@ -45,12 +45,12 @@ const box = el => ({width: el.getBoundingClientRect().width, height: el.getBound
 document.body.innerHTML = "<pre id=measurement>" + JSON.stringify({root:box(root),track:box(track),image:box(image)}) + "</pre>";
 </script>';
             file_put_contents($directory . '/fixture.html', $document);
-            $chrome = getenv('CHROME_PATH') ?: '/usr/bin/google-chrome';
+            $chrome = HeadlessChrome::binary();
             $command = HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --no-proxy-server --user-data-dir=' . escapeshellarg($directory . '/profile')
                 . ' --window-size=' . $width . ',800 --dump-dom ' . escapeshellarg('file://' . $directory . '/fixture.html') . ' 2>/dev/null';
             $lines = array();
-            exec($command, $lines, $exitCode);
-            if (0 !== $exitCode || 1 !== preg_match('/<pre id="measurement">(.*?)<\/pre>/s', implode("\n", $lines), $matches)) {
+            exec($command, $lines); // macOS Chrome can exit non-zero on teardown after dumping the DOM.
+            if (1 !== preg_match('/<pre id="measurement">(.*?)<\/pre>/s', implode("\n", $lines), $matches)) {
                 throw new RuntimeException('Browser must emit carousel geometry.');
             }
             $measure = json_decode(html_entity_decode($matches[1]), true, 512, JSON_THROW_ON_ERROR);
