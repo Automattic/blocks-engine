@@ -773,6 +773,9 @@ final class EngineSupportCss
             // inline line box from Core's 24px social-link font. Outrank Core's
             // three-class inline-block item rule, including when it loads later.
             $parts[] = 'ul.blocks-engine-social-source-non-list.wp-block-social-links > li.wp-block-social-link{display:flex}';
+            // Inline source items in a block-flow row share a line, spaced by
+            // the row's word spacing; flex items blockify inline-flex anyway.
+            $parts[] = 'ul.blocks-engine-social-source-non-list.' . \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\SocialLinksPattern::INLINE_ITEMS_CLASS . '.wp-block-social-links > li.wp-block-social-link{display:inline-flex}';
         }
         if ( str_contains($serializedBlocks, self::SLIDESHOW_GALLERY_CLASS) ) {
             $gap = '16px';
