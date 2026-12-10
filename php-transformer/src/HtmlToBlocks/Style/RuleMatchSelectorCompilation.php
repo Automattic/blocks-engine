@@ -79,6 +79,9 @@ final class RuleMatchSelectorCompilation
     /** @var array<string, string> Engine class => canonical matched selector. */
     private array $classOwners = array();
 
+    /** @var array<string, string> Compiled resting arm => authored selector. */
+    private array $restingSelectorSources = array();
+
     /** @var array<string, DOMElement> Uniquely identified elements. */
     private array $elements = array();
 
@@ -99,11 +102,27 @@ final class RuleMatchSelectorCompilation
      */
     public static function apply(string $html, array $options): array
     {
+        [$html, $options, $classes] = self::applyWithSources($html, $options);
+        return array($html, $options, $classes);
+    }
+
+    /**
+     * {@see self::apply()}, plus the original selector for each compiled
+     * resting arm, so ownership can recover the container the arm names.
+     * Stateful and pseudo-element arms are not interchangeable with resting
+     * arms even when they share the same engine class.
+     *
+     * @param array<string, mixed> $options
+     * @return array{0: string, 1: array<string, mixed>, 2: array<string, list<string>>, 3: array<string, string>}
+     */
+    public static function applyWithSources(string $html, array $options): array
+    {
         $tree = BoxTree::read($options['box_tree'] ?? null);
         $rules = BoxTree::ruleMatches($tree);
-        if (null === $tree || null === $rules || ! is_array($tree['nodes'] ?? null)) return array($html, $options, array());
+        if (null === $tree || null === $rules || ! is_array($tree['nodes'] ?? null)) return array($html, $options, array(), array());
         $compilation = new self($html, $options, $tree['nodes'], $rules);
-        return $compilation->rewrite($html, $options);
+        [$html, $options, $classes] = $compilation->rewrite($html, $options);
+        return array($html, $options, $classes, $compilation->restingSelectorSources);
     }
 
     /**
@@ -264,6 +283,9 @@ final class RuleMatchSelectorCompilation
         if (null === $compiled) return null;
         foreach ($this->index[$key]['ids'] as $id => $_) {
             if (! in_array($compiled['class'], $this->classesByNode[$id] ?? array(), true)) $this->classesByNode[$id][] = $compiled['class'];
+        }
+        if (array() === $this->index[$key]['state'] && null === $this->index[$key]['pseudo']) {
+            $this->restingSelectorSources[$compiled['selector']] = $this->index[$key]['matched'];
         }
         // A relocated-class element it matched keeps the authored text.
         return $compiled['authored'] ? trim($selector) . ',' . $compiled['selector'] : $compiled['selector'];

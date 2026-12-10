@@ -72,6 +72,9 @@ final class AuthorSelectorProjectionState
     /** @var array<string, string> Source link paths whose colour, keyed to the declared value, a container block owns. */
     private array $containerOwnedLinkColors = array();
 
+    /** @var array<string, string> Compiled resting arm => original selector ({@see RuleMatchSelectorCompilation}). */
+    private array $compiledSelectorSources = array();
+
     /** @var array<string, true> */
     private array $buttonLabelPaths = array();
 
@@ -558,6 +561,22 @@ final class AuthorSelectorProjectionState
         if ( '' !== $path ) {
             $this->containerOwnedLinkColors[$path] = $value;
         }
+    }
+
+    /** @param array<string, string> $sources Compiled resting arm => original selector, for this transform. */
+    public function installCompiledSelectorSources(array $sources): void
+    {
+        $this->compiledSelectorSources = $sources;
+    }
+
+    /**
+     * The source selector behind a selector arm {@see RuleMatchSelectorCompilation}
+     * wrote as an engine class, so its structure (`.article-body a`) can be
+     * read; any other selector as is.
+     */
+    public function sourceSelector(string $selector): string
+    {
+        return $this->compiledSelectorSources[$selector] ?? $selector;
     }
 
     /** The declared colour a container block owns for the link at `$path`; '' when none. */

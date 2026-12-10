@@ -188,6 +188,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     /** @var array<string, list<string>> Engine classes per capture node id, from the rule match table. */
     private array $ruleMatchClasses = array();
 
+    /** @var array<string, string> Compiled resting arm => original selector, from the rule match table. */
+    private array $ruleMatchSources = array();
+
     /**
      * Reference viewport width (px) for resolving responsive image constraints
      * (aspect-ratio/object-fit) to the single value WordPress' core/image carries.
@@ -1160,7 +1163,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     public function transform(string $html, array $options = array()): TransformerResult
     {
         [$html, $options] = self::withFlatNestedStyleRules($html, $options);
-        [$html, $options, $this->ruleMatchClasses] = Style\RuleMatchSelectorCompilation::apply($html, $options);
+        [$html, $options, $this->ruleMatchClasses, $this->ruleMatchSources] = Style\RuleMatchSelectorCompilation::applyWithSources($html, $options);
         return $this->transformTimed($html, $options, new \Automattic\BlocksEngine\PhpTransformer\Support\StepTimer('transform.source_preparation'));
     }
 
@@ -1218,10 +1221,12 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     /**
      * Put each compiled author selector's engine class on the source elements
      * the capture matched ({@see Style\RuleMatchSelectorCompilation}), before
-     * any stage reads the source document.
+     * any stage reads the source document, and record the original selectors
+     * for compiled resting arms.
      */
     private function applyRuleMatchClasses(\DOMDocument $document): void
     {
+        $this->session->authorSelectorProjectionState()->installCompiledSelectorSources($this->ruleMatchSources);
         if (array() === $this->ruleMatchClasses) return;
         $evidence = $this->session->boxTreeWrapperEvidence();
         foreach (iterator_to_array($document->getElementsByTagName('*')) as $element) {
