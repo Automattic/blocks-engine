@@ -2,8 +2,11 @@
 declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
+require dirname(__DIR__) . '/contract/box-tree-evidence-fixture.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\RuleMatchSelectorCompilation;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
@@ -695,6 +698,40 @@ $microformatCheck = static function (array $plan, array $expect, string $case, a
     }
 };
 
+// A capture whose box tree covers only some posts: its rule-match table
+// compiles `.mx-auto` to an engine class on those posts alone. The same
+// article chrome still shares one single template with title and date slots.
+$partialRuleMatchFiles = static function (): array {
+    $page = static fn(string $title, string $main): string => '<!doctype html><html data-blocks-engine-node-id="h"><head data-blocks-engine-node-id="hd"><title>' . $title . '</title><meta property="og:type" content="article" data-blocks-engine-node-id="og"><style data-blocks-engine-node-id="s">.mx-auto{margin-inline:auto;max-width:48rem}</style></head><body data-blocks-engine-node-id="b"><header data-blocks-engine-node-id="hr"><a href="/" data-blocks-engine-node-id="hl">Cafe</a></header><main data-blocks-engine-node-id="m">' . $main . '</main><footer data-blocks-engine-node-id="f"><p data-blocks-engine-node-id="fp">Footer</p></footer></body></html>';
+    $posts = array('holiday' => array('Holiday hours', '10 December 2026', false), 'music' => array('Music night', '24 October 2026', true), 'menu' => array('Spring menu', '1 October 2026', true));
+    $cards = '';
+    foreach ($posts as $slug => [$title, $date]) $cards .= '<a href="/news/' . $slug . '/"><time>' . $date . '</time><h2>' . $title . '</h2></a>';
+    $files = array('index.html' => $page('Home', '<h1>Home</h1><p>Welcome.</p>'), 'news/index.html' => $page('News', '<h1>News</h1><div>' . $cards . '</div>'));
+    foreach ($posts as $slug => [$title, $date, $observed]) {
+        $path = 'news/' . $slug . '/index.html';
+        $files[$path] = $page($title, '<article class="mx-auto" data-blocks-engine-node-id="a"><a href="/news/" data-blocks-engine-node-id="bl">All news</a><time data-blocks-engine-node-id="d">' . $date . '</time><h1 data-blocks-engine-node-id="t">' . $title . '</h1><div data-blocks-engine-node-id="bd"><p data-blocks-engine-node-id="p1">First paragraph of ' . $slug . '.</p><p data-blocks-engine-node-id="p2">Second paragraph of ' . $slug . '.</p></div></article>');
+        if (!$observed) continue;
+        $sidecar = box_tree_fixture_sidecar($path, $files[$path], array_fill_keys(array('h', 'hd', 'og', 's', 'b', 'hr', 'hl', 'm', 'a', 'bl', 'd', 't', 'bd', 'p1', 'p2', 'f', 'fp'), array()));
+        $tree = json_decode($sidecar['content'], true, 512, JSON_THROW_ON_ERROR);
+        $tree['rule_matches'] = array('schema' => BoxTree::RULE_MATCHES_SCHEMA, 'sheets' => array(array('owner' => 's', 'inline' => 0)), 'rules' => array(array('sheet' => 0, 'path' => array(0), 'selector' => '.mx-auto', 'selectors' => array(array('text' => '.mx-auto')))), 'viewports' => array('desktop' => array(array(array('a'))), 'mobile' => array(array(array('a')))));
+        $files[$sidecar['path']] = (string) json_encode($tree, JSON_THROW_ON_ERROR);
+    }
+    return $files;
+};
+$partialRuleMatchCheck = static function (array $plan, array $expect, string $case, array &$failures): void {
+    $singles = array_column(array_filter($plan['templates'], static fn(array $entry): bool => str_starts_with($entry['slug'], 'single')), 'canonical_block_markup', 'slug');
+    if (array('single') !== array_keys($singles)) $failures[] = $case . ': one shared single template, got ' . implode(', ', array_keys($singles));
+    $single = $singles['single'] ?? '';
+    foreach (array('<!-- wp:post-title', '<!-- wp:post-date', '<!-- wp:post-content', RuleMatchSelectorCompilation::CLASS_PREFIX) as $needle) {
+        if (!str_contains($single, $needle)) $failures[] = $case . ': single template carries ' . $needle;
+    }
+    foreach ($plan['pages'] as $page) {
+        if ('post' !== ($page['post_type'] ?? null)) continue;
+        if (preg_match('/<h1|<time|wp:post-title|wp:post-date|All news/', $page['canonical_block_markup'])) $failures[] = $case . ': ' . $page['source_path'] . ' keeps article chrome in its content';
+    }
+    if ($expect['posts'] !== count(array_filter($plan['pages'], static fn(array $page): bool => 'post' === ($page['post_type'] ?? null)))) $failures[] = $case . ': every news page is a post';
+};
+
 $ledes = array('first' => 'Lede for first.', 'second' => '<em>Lede</em> for second.', 'third' => 'Lede for third.');
 $untitledTitles = array('a' => 'Alpha notes', 'b' => 'Beta notes', 'u' => '');
 $variantHeroes = array('alpha' => true, 'beta' => true, 'gamma' => false, 'delta' => false);
@@ -731,6 +768,7 @@ $cases = array(
     'wrapped cards with hidden related last' => array(static fn(): array => $wrapperFiles(array('a', 'b', 'c')), $wrapperOptions, $wrapperExpect, $wrapperCheck),
     'wrapped cards with hidden related first' => array(static fn(): array => $wrapperFiles(array('c', 'a', 'b')), $wrapperOptions, $wrapperExpect, $wrapperCheck),
     'microformat article among plain posts keeps the shell' => array($microformatFiles, array(), array('routeTemplate' => 'single-post-third'), $microformatCheck),
+    'box-tree rule matches on some posts only' => array($partialRuleMatchFiles, array(), array('posts' => 3), $partialRuleMatchCheck),
 );
 
 $compiler = new ArtifactCompiler();
