@@ -117,6 +117,10 @@
       "@test:packaging"
     ],
     "test:canonical": "@test:scripts",
+    "test:unit": [
+      "Composer\\Config::disableProcessTimeout",
+      "php tests/run.php tests/unit"
+    ],
     "test:scripts": [
       "Composer\\Config::disableProcessTimeout",
       "php tests/run.php",
