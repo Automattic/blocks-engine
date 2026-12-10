@@ -65,4 +65,15 @@ foreach (array(
     $assert('core/group' === ($group['blockName'] ?? null) && 'manual' === ($group['attrs']['anchor'] ?? null) && array('hidden' => '') === ($group['attrs']['metadata']['blocksEngineRuntimeAttributes'] ?? null), $name . ': the hidden wrapper is a Group keeping its id and hidden runtime attribute');
     $assert('pass' === (new BlockValidityValidator())->validateBlocks($runtime->parseBlocks($saved))['status'], $name . ': valid blocks');
 }
+// A widget host a third-party script reveals (#8317): its configuration
+// data attribute is not state any captured script reads, so the hidden host
+// stays a Group, as it would without `hidden`, rather than a layout shell
+// kept to restate `data-settings`.
+$widget = '<main><p>Body</p></main><div class="chat" data-settings="{&quot;delay&quot;:3}" hidden><div class="chat__button" role="button" tabindex="0" aria-label="Open chat"></div><div class="chat__badge">1</div></div>';
+$saved = (new HtmlTransformer())->transform($widget)->toArray()['serialized_blocks'];
+$assert(!str_contains($saved, 'layout-shell'), 'widget host: a hidden host with a data attribute is not a generated layout shell');
+$host = $runtime->parseBlocks($saved)[1] ?? array();
+$assert('core/group' === ($host['blockName'] ?? null) && str_contains((string) ($host['attrs']['className'] ?? ''), 'chat') && array('hidden' => '') === ($host['attrs']['metadata']['blocksEngineRuntimeAttributes'] ?? null), 'widget host: a Group keeping its class and hidden runtime attribute');
+$assert(str_contains(json_encode($host['innerBlocks'] ?? array()), '>1<'), 'widget host: its children stay inside the hidden Group');
+$assert('pass' === (new BlockValidityValidator())->validateBlocks($runtime->parseBlocks($saved))['status'], 'widget host: valid blocks');
 echo "Uncontrolled hidden wrapper passed.\n";
