@@ -700,7 +700,7 @@ final class ClassPublisher
             if (count($tokens) < 2) continue;
             $index ??= self::cascadeIndex($sheets);
             $candidate = array_fill_keys($tokens, $tokens[0]);
-            if (self::foldPreservesCascade($index, $folds + $candidate)) $folds += $candidate;
+            if (self::foldPreservesCascade($index, $candidate)) $folds += $candidate;
         }
         return $folds;
     }
@@ -711,7 +711,7 @@ final class ClassPublisher
      * it. Specificity is weighed lazily by foldPreservesCascade().
      *
      * @param list<string> $sheets
-     * @return array{selectors:list<array{0:string,1:int}>,tokens:array<string,list<int>>,weights:array<int,?int>,histogram?:array<int,int>,unknown?:int}
+     * @return array{selectors:list<array{0:string,1:int}>,tokens:array<string,list<int>>,weights:array<int,?int>,histogram?:array<int,int>,unknown?:int,folded?:array{map:array<string,string>,renamed:array<int,array{0:?int,1:?int,2:bool}>,pairs:array<string,int>,befores:array<int,int>,unweighable:int,losses:int}}
      */
     private static function cascadeIndex(array $sheets): array
     {
@@ -747,7 +747,7 @@ final class ClassPublisher
     /**
      * Memoized specificity of one indexed selector.
      *
-     * @param array{selectors:list<array{0:string,1:int}>,tokens:array<string,list<int>>,weights:array<int,?int>,histogram?:array<int,int>,unknown?:int} $index
+     * @param array{selectors:list<array{0:string,1:int}>,tokens:array<string,list<int>>,weights:array<int,?int>,histogram?:array<int,int>,unknown?:int,folded?:array{map:array<string,string>,renamed:array<int,array{0:?int,1:?int,2:bool}>,pairs:array<string,int>,befores:array<int,int>,unweighable:int,losses:int}} $index
      */
     private static function indexedWeight(array &$index, int $id): ?int
     {
@@ -762,31 +762,44 @@ final class ClassPublisher
      * about runtime state, shorthand expansion, layers or stylesheet order.
      * Unknown selector syntax vetoes a specificity-changing fold, not publishing.
      *
-     * A selector naming none of the folded classes keeps its text and weight,
-     * so only those the token index names are renamed and re-read. Pairwise
-     * ordering holds exactly when before-weight -> after-weight is a strictly
+     * The proof covers the folds already accepted on `$index` plus
+     * `$candidate`; a proven candidate is accepted there. A selector naming
+     * none of the folded classes keeps its text and weight, so only those the
+     * token index names are renamed and re-read. A selector naming no
+     * candidate class renames exactly as it did when its folds were accepted,
+     * so its pair is kept rather than re-read: each selector is read once per
+     * fold group that names it, not once per later group. Pairwise ordering
+     * holds exactly when before-weight -> after-weight is a strictly
      * increasing function, which one sort over the distinct pairs checks.
      *
-     * @param array{selectors:list<array{0:string,1:int}>,tokens:array<string,list<int>>,weights:array<int,?int>,histogram?:array<int,int>,unknown?:int} $index
-     * @param array<string,string> $map
+     * @param array{selectors:list<array{0:string,1:int}>,tokens:array<string,list<int>>,weights:array<int,?int>,histogram?:array<int,int>,unknown?:int,folded?:array{map:array<string,string>,renamed:array<int,array{0:?int,1:?int,2:bool}>,pairs:array<string,int>,befores:array<int,int>,unweighable:int,losses:int}} $index
+     * @param array<string,string> $candidate
      */
-    private static function foldPreservesCascade(array &$index, array $map): bool
+    private static function foldPreservesCascade(array &$index, array $candidate): bool
     {
+        $folded = $index['folded'] ?? array('map' => array(), 'renamed' => array(), 'pairs' => array(), 'befores' => array(), 'unweighable' => 0, 'losses' => 0);
+        $map = $folded['map'] + $candidate;
         $touched = array();
-        foreach ($map as $token => $_) foreach ($index['tokens'][$token] ?? array() as $id) $touched[$id] = true;
-        $renamed = array();
-        $changed = false;
+        foreach ($candidate as $token => $_) foreach ($index['tokens'][$token] ?? array() as $id) $touched[$id] = true;
         foreach ($touched as $id => $_) {
             [$selector, $classes] = $index['selectors'][$id];
             ++self::$cascadeEvaluations;
+            if (isset($folded['renamed'][$id])) {
+                self::countPair($folded, $folded['renamed'][$id], -1);
+                unset($folded['renamed'][$id]);
+            }
             $after = self::renamedPrelude($selector, $map);
             if ($after === $selector) continue;
             $before = self::indexedWeight($index, $id);
             $afterWeight = null === $before ? null : self::selectorWeight($after);
-            $renamed[$id] = array($before, $afterWeight);
-            if (preg_match_all(self::CLASS_SELECTOR, $after) < $classes && (null === $afterWeight || $before !== $afterWeight)) $changed = true;
+            $folded['renamed'][$id] = array($before, $afterWeight, preg_match_all(self::CLASS_SELECTOR, $after) < $classes && (null === $afterWeight || $before !== $afterWeight));
+            self::countPair($folded, $folded['renamed'][$id], 1);
         }
-        if (!$changed) return true;
+        $folded['map'] = $map;
+        if (0 === $folded['losses']) {
+            $index['folded'] = $folded;
+            return true;
+        }
         if (!isset($index['histogram'], $index['unknown'])) {
             $histogram = array();
             $unknown = 0;
@@ -798,20 +811,40 @@ final class ClassPublisher
             $index['histogram'] = $histogram;
             $index['unknown'] = $unknown;
         }
-        if ($index['unknown'] > 0) return false;
+        if ($index['unknown'] > 0 || $folded['unweighable'] > 0) return false;
         $weights = $index['histogram'];
+        foreach ($folded['befores'] as $before => $count) $weights[$before] -= $count;
         $pairs = array();
-        foreach ($renamed as [$before, $afterWeight]) {
-            if (null === $before || null === $afterWeight) return false;
-            --$weights[$before];
-            $pairs[$before . ':' . $afterWeight] = array($before, $afterWeight);
-        }
+        foreach ($folded['pairs'] as $pair => $_) $pairs[$pair] = array_map('intval', explode(':', (string) $pair));
         foreach ($weights as $weight => $count) if ($count > 0) $pairs[$weight . ':' . $weight] = array($weight, $weight);
         usort($pairs, static fn (array $a, array $b): int => array($a[0], $a[1]) <=> array($b[0], $b[1]));
         for ($i = 1, $count = count($pairs); $i < $count; ++$i) {
             if ($pairs[$i][0] === $pairs[$i - 1][0] || $pairs[$i][1] <= $pairs[$i - 1][1]) return false;
         }
+        $index['folded'] = $folded;
         return true;
+    }
+
+    /**
+     * Add (`$delta` 1) or remove (-1) one renamed selector's
+     * [before weight, after weight, loses weight] in the running counts.
+     *
+     * @param array{map:array<string,string>,renamed:array<int,array{0:?int,1:?int,2:bool}>,pairs:array<string,int>,befores:array<int,int>,unweighable:int,losses:int} $folded
+     * @param array{0:?int,1:?int,2:bool} $renamed
+     */
+    private static function countPair(array &$folded, array $renamed, int $delta): void
+    {
+        [$before, $afterWeight, $loses] = $renamed;
+        if ($loses) $folded['losses'] += $delta;
+        if (null === $before || null === $afterWeight) {
+            $folded['unweighable'] += $delta;
+            return;
+        }
+        $pair = $before . ':' . $afterWeight;
+        $folded['pairs'][$pair] = ($folded['pairs'][$pair] ?? 0) + $delta;
+        if (0 === $folded['pairs'][$pair]) unset($folded['pairs'][$pair]);
+        $folded['befores'][$before] = ($folded['befores'][$before] ?? 0) + $delta;
+        if (0 === $folded['befores'][$before]) unset($folded['befores'][$before]);
     }
 
     /** @param array<string,string> $map */
