@@ -10,8 +10,8 @@ $assert = static function (bool $condition, string $message): void { if (!$condi
 $artifact = array('entrypoint' => 'index.html', 'files' => array());
 $rows = array(
     'index' => array('Welcome', 'Publication', 'page'),
-    'first' => array('A guide to research &amp; discovery', 'A guide to research &amp; discovery', 'post'),
-    'second' => array('How to plan a useful study', 'How to plan a useful study', 'post'),
+    'first' => array('Research methods', 'A guide to research &amp; discovery', 'post'),
+    'second' => array('Planning tips', 'How to plan a useful study', 'post'),
     'case-only' => array('How Many Research Questions Should You Have?', 'How many research questions should you have?', 'post'),
     'about' => array('About the publication', 'Meet the team', 'page'),
     'untitled' => array('Field notes', '', 'post'),
@@ -42,7 +42,7 @@ foreach ($plan['pages'] as $page) {
     if ('post' !== $page['post_type']) continue;
     [$seo, $headline] = $rows[pathinfo($page['source_path'], PATHINFO_FILENAME)];
     $assert(html_entity_decode($headline, ENT_QUOTES | ENT_HTML5, 'UTF-8') === $page['title'], 'The visible headline names each post, not its SEO title.');
-    $assert(html_entity_decode($seo, ENT_QUOTES | ENT_HTML5, 'UTF-8') . ' | Neutral Journal' === $page['document_metadata']['title'], 'The original document title remains available as SEO metadata.');
+    $assert($seo . ' | Neutral Journal' === $page['document_metadata']['title'], 'The original document title remains available as SEO metadata.');
     $assert(!preg_match('/<h1\b/i', $page['canonical_block_markup']), 'The lifted H1 is absent from post content.');
 }
 $single = array_values(array_filter($plan['templates'], static fn(array $template): bool => 'single' === $template['slug']));

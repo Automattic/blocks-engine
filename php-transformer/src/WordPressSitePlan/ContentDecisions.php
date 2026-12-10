@@ -432,21 +432,11 @@ final class ContentDecisions
             $headline = $postHeadlines[$index] ?? '';
             if ('' === $headline || count($headlineRoutes[mb_strtolower($headline, 'UTF-8')] ?? array()) > 1) continue;
             if (isset($declaredByIndex[$index]['title'])) continue;
-            $html = (string) ($document['html'] ?? '');
-            $title = self::titleText(html_entity_decode(HtmlTagScanner::scan($html, 'title')[0]['content'] ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-            $headingKey = mb_strtolower($headline, 'UTF-8');
-            $metadata = ArrayField::array($document, 'document_metadata');
-            $conflict = self::hasConflictingArticleHeadline($html, $routes[$index], $metadata, $headingKey);
-            if (!$conflict && ('' === $title || str_contains(mb_strtolower($title, 'UTF-8'), $headingKey))) {
-                $document['title'] = $headline;
-            } elseif ('' !== $title && $headingKey === mb_strtolower(self::titleText((string) ($document['title'] ?? '')), 'UTF-8')) {
-                // The compiler may already have selected this H1. Preserve
-                // a preselected share title, but not an uncorroborated heading.
-                foreach ($metadata['meta'] ?? array() as $meta) {
-                    if ('og:title' === ($meta['property'] ?? null) && $headingKey === mb_strtolower(self::titleText((string) ($meta['content'] ?? '')), 'UTF-8')) continue 2;
-                }
-                $document['title'] = $title;
-            }
+            // The page's own article headline is authored title evidence; a
+            // body H1 that contradicts it is content, not the post's name.
+            $headline = self::conflictingArticleHeadline((string) ($document['html'] ?? ''), $routes[$index], ArrayField::array($document, 'document_metadata'), mb_strtolower($headline, 'UTF-8')) ?? $headline;
+            // Preserve equivalent existing labels (including their casing).
+            if ($headline !== (string) ($document['title'] ?? '')) $document['title'] = $headline;
         }
         unset($document);
         return $documents;
@@ -457,8 +447,11 @@ final class ContentDecisions
         return trim(preg_replace('/\s+/u', ' ', str_replace("\u{00A0}", ' ', $text)) ?? '');
     }
 
-    /** @param array<string,mixed> $metadata */
-    private static function hasConflictingArticleHeadline(string $html, string $route, array $metadata, string $headingKey): bool
+    /**
+     * @param array<string,mixed> $metadata
+     * @return string|null The page's own article headline when it names the post otherwise than its H1.
+     */
+    private static function conflictingArticleHeadline(string $html, string $route, array $metadata, string $headingKey): ?string
     {
         $pageRoutes = array($route);
         foreach ($metadata['links'] ?? array() as $link) {
@@ -495,9 +488,9 @@ final class ContentDecisions
         // Without a route claim, only a lone unscoped article can name the page.
         if (array() === $matching && 1 === count($unscoped)) $matching = $unscoped;
         foreach ($matching as $headline) {
-            if ('' !== $headline && mb_strtolower($headline, 'UTF-8') !== $headingKey) return true;
+            if ('' !== $headline && mb_strtolower($headline, 'UTF-8') !== $headingKey) return $headline;
         }
-        return false;
+        return null;
     }
 
     /** @return list<string> Visible H1 text, optionally scoped to post content. */
