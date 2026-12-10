@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use InvalidArgumentException;
 
 /**
@@ -430,11 +431,73 @@ final class ContentDecisions
         foreach ($documents as $index => &$document) {
             $headline = $postHeadlines[$index] ?? '';
             if ('' === $headline || count($headlineRoutes[mb_strtolower($headline, 'UTF-8')] ?? array()) > 1) continue;
-            // Preserve equivalent existing labels (including their casing).
-            if ('' !== $headline && $headline !== (string) ($document['title'] ?? '')) $document['title'] = $headline;
+            if (isset($declaredByIndex[$index]['title'])) continue;
+            $html = (string) ($document['html'] ?? '');
+            $title = self::titleText(html_entity_decode(HtmlTagScanner::scan($html, 'title')[0]['content'] ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            $headingKey = mb_strtolower($headline, 'UTF-8');
+            $metadata = ArrayField::array($document, 'document_metadata');
+            $conflict = self::hasConflictingArticleHeadline($html, $routes[$index], $metadata, $headingKey);
+            if (!$conflict && ('' === $title || str_contains(mb_strtolower($title, 'UTF-8'), $headingKey))) {
+                $document['title'] = $headline;
+            } elseif ('' !== $title && $headingKey === mb_strtolower(self::titleText((string) ($document['title'] ?? '')), 'UTF-8')) {
+                // The compiler may already have selected this H1. Preserve
+                // a preselected share title, but not an uncorroborated heading.
+                foreach ($metadata['meta'] ?? array() as $meta) {
+                    if ('og:title' === ($meta['property'] ?? null) && $headingKey === mb_strtolower(self::titleText((string) ($meta['content'] ?? '')), 'UTF-8')) continue 2;
+                }
+                $document['title'] = $title;
+            }
         }
         unset($document);
         return $documents;
+    }
+
+    private static function titleText(string $text): string
+    {
+        return trim(preg_replace('/\s+/u', ' ', str_replace("\u{00A0}", ' ', $text)) ?? '');
+    }
+
+    /** @param array<string,mixed> $metadata */
+    private static function hasConflictingArticleHeadline(string $html, string $route, array $metadata, string $headingKey): bool
+    {
+        $pageRoutes = array($route);
+        foreach ($metadata['links'] ?? array() as $link) {
+            if ('canonical' === strtolower((string) ($link['rel'] ?? '')) && is_string($link['url'] ?? null)) {
+                if (null !== ($canonical = self::hrefRoute($link['url'], $route))) $pageRoutes[] = $canonical;
+            }
+        }
+        $matching = array();
+        $unscoped = array();
+        $collect = static function (mixed $value) use (&$collect, &$matching, &$unscoped, $pageRoutes, $route): void {
+            if (!is_array($value)) return;
+            if (array_is_list($value)) {
+                foreach ($value as $child) $collect($child);
+                return;
+            }
+            $types = array_map(static fn(mixed $type): string => is_string($type) ? (string) preg_replace('~^https?://schema\.org/~', '', $type) : '', (array) ($value['@type'] ?? array()));
+            if (array_intersect(array('Article', 'BlogPosting', 'NewsArticle'), $types)) {
+                $headline = is_string($value['headline'] ?? null) ? self::titleText($value['headline']) : '';
+                $page = $value['mainEntityOfPage'] ?? null;
+                if (is_array($page)) $page = $page['@id'] ?? $page['url'] ?? null;
+                $url = $page ?? $value['url'] ?? $value['@id'] ?? null;
+                if (!is_string($url) || '' === trim($url)) {
+                    $unscoped[] = $headline;
+                } elseif (str_starts_with($url, '#') || (null !== ($path = self::hrefRoute($url, $route)) && in_array($path, $pageRoutes, true))) {
+                    $matching[] = $headline;
+                }
+            }
+            $collect($value['@graph'] ?? null);
+            $collect($value['mainEntity'] ?? null);
+        };
+        foreach (HtmlTagScanner::scan($html, 'script') as $script) {
+            if ('application/ld+json' === strtolower(trim(HtmlTagScanner::attribute($script['tag'], 'type')))) $collect(json_decode($script['content'], true));
+        }
+        // Without a route claim, only a lone unscoped article can name the page.
+        if (array() === $matching && 1 === count($unscoped)) $matching = $unscoped;
+        foreach ($matching as $headline) {
+            if ('' !== $headline && mb_strtolower($headline, 'UTF-8') !== $headingKey) return true;
+        }
+        return false;
     }
 
     /** @return list<string> Visible H1 text, optionally scoped to post content. */
@@ -454,7 +517,7 @@ final class ContentDecisions
         }
         $headings = array();
         foreach ($xpath->query('.//h1', $scope) ?: array() as $heading) {
-            $headings[] = trim(preg_replace('/\s+/u', ' ', str_replace("\u{00A0}", ' ', $heading->textContent)) ?? '');
+            $headings[] = self::titleText($heading->textContent);
         }
         return $headings;
     }
