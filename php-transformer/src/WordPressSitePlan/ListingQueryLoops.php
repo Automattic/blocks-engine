@@ -333,7 +333,7 @@ final class ListingQueryLoops
         $end = $cards[count($cards) - 1]['offset'] + $cards[count($cards) - 1]['length'];
         $pager = $this->sourcePagination($documentIndex, $foldedRoutes, $start, $end);
         foreach ($pager['replacements'] as $replacement) $consumedMenus += NavigationEntityProjection::renderedMenus(substr($markup, $replacement['offset'], $replacement['length']));
-        $query = PostBlocks::query(count($cards), $template, $inheritQuery, $sectionSlug, $pager['markup']);
+        $query = PostBlocks::query(count($cards), $template, $inheritQuery, $sectionSlug, $pager['markup'], order: $inheritQuery ? 'desc' : self::sourceDateOrder($cards));
         $parent = $documentIndex->parent($cards[0]);
         if (is_array($parent) && 'columns' === PostBlocks::sourceBlockName(substr($markup, $parent['offset'], $parent['length']))) {
             $query = '<!-- wp:column --><div class="wp-block-column">' . $query . '</div><!-- /wp:column -->';
@@ -344,6 +344,23 @@ final class ListingQueryLoops
         $replaced = $markup;
         foreach ($replacements as $replacement) $replaced = substr_replace($replaced, $replacement['markup'], $replacement['offset'], $replacement['length']);
         return $this->replaceArchives($replaced, $posts);
+    }
+
+    /**
+     * The date order the source listed its cards in: ascending when every card
+     * is dated and the dates never fall, oldest strictly before newest; else
+     * the newest-first default. An inherited query follows the main query.
+     *
+     * @param array<int,array{post:array<string,mixed>}> $cards
+     * @return 'asc'|'desc'
+     */
+    private static function sourceDateOrder(array $cards): string
+    {
+        $dates = array_map(static fn(array $card): mixed => $card['post']['publication_timestamp'] ?? null, $cards);
+        if (array() !== array_filter($dates, static fn(mixed $date): bool => !is_string($date))) return 'desc';
+        $sorted = $dates;
+        sort($sorted, SORT_STRING);
+        return $sorted === $dates && $dates[0] < $dates[count($dates) - 1] ? 'asc' : 'desc';
     }
 
     /**

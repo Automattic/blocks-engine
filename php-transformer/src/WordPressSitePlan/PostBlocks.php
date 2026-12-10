@@ -199,8 +199,9 @@ final class PostBlocks
      * @param array{taxonomy:string,slug:string,order_by:string}|null $relatedTerm
      *        The current post's term a related listing is scoped to, from
      *        ListingQueryLoops::relatedTermScopes().
+     * @param 'asc'|'desc' $order The date order the source listed its posts in.
      */
-    public static function query(int $perPage, string $template, bool $inherit = false, ?string $sectionSlug = null, string $sourcePagination = '', ?array $relatedTerm = null): string
+    public static function query(int $perPage, string $template, bool $inherit = false, ?string $sectionSlug = null, string $sourcePagination = '', ?array $relatedTerm = null, string $order = 'desc'): string
     {
         $attrs = array(
             'queryId' => 1,
@@ -209,7 +210,7 @@ final class PostBlocks
                 'pages' => 0,
                 'offset' => 0,
                 'postType' => 'post',
-                'order' => 'desc',
+                'order' => $order,
                 'orderBy' => 'date',
                 'author' => '',
                 'search' => '',
