@@ -123,6 +123,10 @@
       "php tests/contract/shared-trailing-newsletter-overlay.php",
       "php tests/contract/shared-responsive-wordmark.php"
     ],
+    "test:unit": [
+      "Composer\\Config::disableProcessTimeout",
+      "php tests/run.php tests/unit"
+    ],
     "test:parity": "php tests/parity/run.php",
     "test:migration:examples": "php tests/migration/examples.php",
     "test:migration:legacy-parity": "BLOCKS_ENGINE_PARITY_LEGACY=1 php tests/parity/run.php --migration-comparison",

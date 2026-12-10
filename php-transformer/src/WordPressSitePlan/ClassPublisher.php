@@ -79,7 +79,7 @@ final class ClassPublisher
     private static int $cascadeEvaluations = 0;
 
     /** Markup groups whose block content ships. */
-    private const UNIT_GROUPS = array('pages', 'template_parts', 'templates', 'synced_patterns', 'menus', 'taxonomy_entities', 'author_entities');
+    private const UNIT_GROUPS = array('pages', 'template_parts', 'templates', 'synced_patterns', 'menus', 'taxonomy_entities', 'author_entities', 'date_archives');
 
     /**
      * The class namespace a compile option names, as a class-name slug; null

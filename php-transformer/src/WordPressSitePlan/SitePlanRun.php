@@ -54,7 +54,6 @@ final class SitePlanRun
     private readonly array $initialRuntimeDeclarations;
     private readonly array $initialRuntimeRecords;
     private readonly array $initialTaxonomyProjection;
-    private readonly array $dateArchives;
 
     /**
      * Post-chrome matching normalizes every nested range of every post, and
@@ -102,7 +101,9 @@ final class SitePlanRun
         $runtimeDeclarations = RuntimeDeclarations::materialize($runtimeDeclarations, $runtimeRecords);
         $this->timer?->start('compose.site_plan.documents');
         $runtimeScriptOwnership = DocumentScripts::runtimeOwnership($input->runtimeIslandPackage, $compiled['pages'] ?? array(), $runtimeDeclarations);
-        $documents = DocumentScripts::withoutOwned(ContentDecisions::documents($compiled['pages'] ?? null), $runtimeScriptOwnership['documents']);
+        $this->entryRoot = PageRoute::entryRoot($compiled['pages']);
+        ['content' => $contentDocuments, 'captures' => $dateDocuments, 'entities' => $dateArchives] = DateArchives::partition($compiled['pages'], $this->entryRoot);
+        $documents = DocumentScripts::withoutOwned(array_merge(ContentDecisions::documents($contentDocuments), array_values($dateDocuments)), $runtimeScriptOwnership['documents']);
         $documentScriptAssets = DocumentScripts::assets($documents);
         $assets = array_values(array_filter(
             CompiledAssets::rows($compiled['assets'] ?? null, $this->unitFindings->record(...)),
@@ -130,10 +131,13 @@ final class SitePlanRun
         $documents = array_values(array_filter($documents, static fn(array $document): bool => !isset($document['template_surface'])));
         $this->routeTable = new RouteTable();
         $this->routeMap = $this->routeTable->canonical($documents, $input->routes);
-        // Both native archive kinds use the same listing, template and resource pipeline.
-        $taxonomyProjection = TaxonomyProjection::project($documents, $this->routeMap, $this->sourceOrigin);
-        $authorProjection = AuthorProjection::project($documents, $this->routeMap, $this->sourceOrigin);
+        // All native archives share the listing, template and resource pipeline.
+        $termAndAuthorDocuments = array_values(array_filter($documents, static fn(array $document): bool => !isset($dateDocuments[$document['source_path']])));
+        $termAndAuthorRoutes = array_values(array_filter($this->routeMap, static fn(array $route): bool => !isset($dateDocuments[$route['source_path']])));
+        $taxonomyProjection = TaxonomyProjection::project($termAndAuthorDocuments, $termAndAuthorRoutes, $this->sourceOrigin);
+        $authorProjection = AuthorProjection::project($termAndAuthorDocuments, $termAndAuthorRoutes, $this->sourceOrigin);
         foreach (array('entities', 'diagnostics') as $key) $taxonomyProjection[$key] = array_merge($taxonomyProjection[$key], $authorProjection[$key]);
+        $taxonomyProjection['entities'] = array_merge($taxonomyProjection['entities'], $dateArchives);
         $taxonomyProjection['pagination_source_paths_by_archive'] += $authorProjection['pagination_source_paths_by_archive'];
         $routeSources = array();
         $routeTargets = array();
@@ -143,20 +147,10 @@ final class SitePlanRun
             if ('' !== $sourcePath && '' !== $targetPath) $routeSources[$sourcePath] = $targetPath;
             if ('' !== $targetPath) $routeTargets['/' === $targetPath ? '/' : '/' . trim($targetPath, '/')] = $targetPath;
         }
-        // Native date archives are document roots, not materialized pages, but
-        // their captured file paths still participate in link resolution.
-        $this->entryRoot = PageRoute::entryRoot($compiled['pages']);
-        $dateArchives = array();
-        foreach ($compiled['pages'] as $document) {
-            if (!ContentDecisions::isDateArchive($document)) continue;
-            $path = $document['metadata']['route_path'] ?? PageRoute::fromSource($document['source_path'], $this->entryRoot);
-            $entity = DateArchives::entity($document['source_path'], $path);
-            if (null !== $entity) $dateArchives[] = $entity;
-            $target = '/' . trim($path, '/') . '/';
-            $routeSources[$document['source_path']] = $target;
-            $routeTargets['/' . trim($path, '/')] = $target;
+        foreach ($dateArchives as $entity) {
+            $archive = $entity['archive'];
+            $routeSources[$archive['source_path']] = $routeTargets[$archive['source_route']] = $archive['source_route'] . '/';
         }
-        $this->dateArchives = $dateArchives;
         $this->timer?->start('compose.site_plan.pages');
         $this->links = new RouteLinks($sourceUrl, $this->sourceOrigin, $routeSources, $routeTargets, $this->presetBinding, $documents, $this->routeMap);
         $this->shellExtraction = new ShellExtraction($this->links);
@@ -613,7 +607,7 @@ final class SitePlanRun
             'operations' => $operations,
             'routes' => $routes,
             'taxonomy_entities' => array_values(array_filter($taxonomyProjection['entities'], static fn(array $entity): bool => 'taxonomy_term' === $entity['kind'])),
-            'date_archives' => $this->dateArchives,
+            'date_archives' => DateArchives::declarations($taxonomyProjection['entities']),
             'comment_entities' => $commentEntities,
             'author_entities' => array_values(array_filter($taxonomyProjection['entities'], static fn(array $entity): bool => 'author' === $entity['kind'])),
             'navigation_links' => $this->input->navigationLinks,

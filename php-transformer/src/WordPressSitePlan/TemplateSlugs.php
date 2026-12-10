@@ -102,6 +102,7 @@ final class TemplateSlugs
     /** Source-owned native templates share the taxonomy presentation path. */
     public static function forArchive(array $entity): string
     {
+        if ('date' === $entity['kind']) return 'date';
         return ('author' === $entity['kind'] ? 'author-' : ('post_tag' === ($entity['taxonomy'] ?? null) ? 'tag-' : 'category-')) . $entity['slug'];
     }
 

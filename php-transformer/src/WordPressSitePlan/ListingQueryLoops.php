@@ -84,11 +84,19 @@ final class ListingQueryLoops
         }
         $pagesBySource = array_column($pages, null, 'source_path');
         $sections = TaxonomyProjection::sections($pages, $taxonomyEntities, $this->sourceOrigin);
-        foreach ($taxonomyEntities as $entity) if (isset($entity['archive'])) foreach ($entity['membership_source_paths'] as $sourcePath) if (isset($pagesBySource[$sourcePath])) $postsByArchive[$entity['archive']['source_path']][] = $pagesBySource[$sourcePath];
-        // A term archive presents its own term: it inherits the archive query
-        // or stays as captured, and is never a section's fixed listing.
+        // Native archives inherit their own query or stay as captured; they
+        // are never a section's fixed listing.
         $archiveSources = array();
-        foreach ($taxonomyEntities as $entity) if (isset($entity['archive']['source_path'])) $archiveSources[$entity['archive']['source_path']] = true;
+        foreach ($taxonomyEntities as $entity) {
+            $source = $entity['archive']['source_path'] ?? null;
+            if (null === $source) continue;
+            $archiveSources[$source] = true;
+            if ('date' === $entity['kind']) {
+                $postsByArchive[$source] = array_values(array_filter($pages, static fn(array $page): bool => 'post' === ($page['post_type'] ?? null) && DateArchives::includesPost($entity['archive']['query'], $page)));
+            } else {
+                foreach ($entity['membership_source_paths'] as $sourcePath) if (isset($pagesBySource[$sourcePath])) $postsByArchive[$source][] = $pagesBySource[$sourcePath];
+            }
+        }
         $candidates = array();
         foreach ($pages as $index => $page) {
             if (isset($archiveSources[$page['source_path']]) || count($postsByParent) < 2) $candidates[] = array($index, null);

@@ -125,7 +125,8 @@ date_archives: [{
   archive: {
     source_path: 'posts/archives/2026/10/index.html',
     source_route: '/posts/archives/2026/10',
-    query: { year: 2026, monthnum: 10 } // optional day: 16
+    query: { year: 2026, monthnum: 10 }, // optional day: 16
+    presentation_markup: '...' // optional captured block markup
   }
 }]
 ```
@@ -133,8 +134,12 @@ date_archives: [{
 The query uses integer WordPress date query variables matching the route suffix.
 Year archives omit `monthnum` and `day`; month archives omit `day`. Sources must
 be captured documents absent from materialized pages, and source paths and
-routes are unique. No captured presentation or post membership is declared:
-consumers serve the source route using WordPress's native date query.
+routes are unique. Consumers serve the source route using WordPress's native
+date query; no post membership is declared. The plan retains captured
+presentation using the taxonomy archive projection. WordPress uses a single
+`templates/date.html` for all date queries. When no date template is explicitly
+declared, the plan uses the first capture with an inherited Query Loop; if none
+qualifies, the native archive/index fallback renders the listing instead.
 Date-only month/day routes with at least one dated card linking to another route
 are native archives, as are documents with the existing `archive date` body
 classes. A lone article without an outward dated card remains content.

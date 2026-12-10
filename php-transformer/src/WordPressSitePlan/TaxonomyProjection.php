@@ -412,7 +412,10 @@ final class TaxonomyProjection
                     continue 2;
                 }
                 if (!str_contains((string) ($page['canonical_block_markup'] ?? ''), '<!-- wp:query ')) {
-                    $projection['diagnostics'][] = array('code' => 'wordpress_site_plan_' . ('author' === $taxonomyEntity['kind'] ? 'author' : 'taxonomy') . '_archive_presentation_static', 'severity' => 'warning', 'message' => 'The archive renders its captured presentation and static cards rather than a live query because the listing could not be converted to an inherited native query loop.', 'source_path' => $taxonomyEntity['archive']['source_path'], 'source_route' => $taxonomyEntity['archive']['source_route']);
+                    $message = 'date' === $taxonomyEntity['kind']
+                        ? 'The captured presentation could not be converted to an inherited native query loop, so it cannot supply the shared date template.'
+                        : 'The archive renders its captured presentation and static cards rather than a live query because the listing could not be converted to an inherited native query loop.';
+                    $projection['diagnostics'][] = array('code' => 'wordpress_site_plan_' . self::archiveDiagnosticKind($taxonomyEntity) . '_archive_presentation_static', 'severity' => 'warning', 'message' => $message, 'source_path' => $taxonomyEntity['archive']['source_path'], 'source_route' => $taxonomyEntity['archive']['source_route']);
                 }
                 if (strlen((string) $page['canonical_block_markup']) > ArchiveEntities::PRESENTATION_MAX_BYTES) {
                     $projection['diagnostics'][] = self::oversizedPresentationDiagnostic($taxonomyEntity);
@@ -427,10 +430,15 @@ final class TaxonomyProjection
         return $projection;
     }
 
+    private static function archiveDiagnosticKind(array $entity): string
+    {
+        return 'taxonomy_term' === $entity['kind'] ? 'taxonomy' : $entity['kind'];
+    }
+
     /** An archive whose captured presentation exceeds the plan bound renders through the theme's default archive template. */
     private static function oversizedPresentationDiagnostic(array $entity): array
     {
-        return array('code' => 'wordpress_site_plan_' . ('author' === ($entity['kind'] ?? null) ? 'author' : 'taxonomy') . '_archive_presentation_oversized', 'severity' => 'warning', 'message' => 'The captured archive presentation exceeds ' . ArchiveEntities::PRESENTATION_MAX_BYTES . ' bytes, so the archive renders through the default archive template.', 'source_path' => $entity['archive']['source_path'] ?? null, 'source_route' => $entity['archive']['source_route'] ?? null);
+        return array('code' => 'wordpress_site_plan_' . self::archiveDiagnosticKind($entity) . '_archive_presentation_oversized', 'severity' => 'warning', 'message' => 'The captured archive presentation exceeds ' . ArchiveEntities::PRESENTATION_MAX_BYTES . ' bytes, so the archive renders through the default archive template.', 'source_path' => $entity['archive']['source_path'] ?? null, 'source_route' => $entity['archive']['source_route'] ?? null);
     }
 
     /**
@@ -442,7 +450,7 @@ final class TaxonomyProjection
      */
     public static function withArchivePresentation(array $projection, array $templates): array
     {
-        foreach ($projection['entities'] as &$taxonomyEntity) foreach ($templates as $template) if (isset($taxonomyEntity['archive']) && TemplateSlugs::forArchive($taxonomyEntity) === ($template['slug'] ?? null)) {
+        foreach ($projection['entities'] as &$taxonomyEntity) foreach ($templates as $template) if (isset($taxonomyEntity['archive']) && $taxonomyEntity['archive']['source_path'] === ($template['source_path'] ?? null) && TemplateSlugs::forArchive($taxonomyEntity) === ($template['slug'] ?? null)) {
             if (strlen((string) $template['canonical_block_markup']) > ArchiveEntities::PRESENTATION_MAX_BYTES) {
                 $projection['diagnostics'][] = self::oversizedPresentationDiagnostic($taxonomyEntity);
                 unset($taxonomyEntity['archive']['presentation_markup']);
@@ -457,8 +465,8 @@ final class TaxonomyProjection
     public static function retainProvenParents(array $entities, array &$diagnostics): array
     {
         $byTerm = array();
-        // Authors share the archive pipeline but have no term hierarchy.
-        foreach ($entities as $entity) $byTerm[($entity['taxonomy'] ?? $entity['kind']) . ':' . $entity['slug']] = $entity;
+        // Authors and dates share presentation but have no term hierarchy.
+        foreach ($entities as $entity) $byTerm[($entity['taxonomy'] ?? $entity['kind']) . ':' . ($entity['slug'] ?? $entity['archive']['source_route'])] = $entity;
         do {
             $changed = false;
             foreach ($byTerm as $key => $entity) {
