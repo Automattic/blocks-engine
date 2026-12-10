@@ -1003,11 +1003,14 @@ $cases['coalesced stylesheets keep one resource and last-link placement'] = arra
         $assert(1 === count($splitWrites) && 1 === preg_match('/background-image:url\(\{\{wordpress-site-plan:asset:asset-[a-f0-9]{16}\}\}\)/', (string) ($splitWrites[0]['payload']['data'] ?? '')) && !str_contains((string) ($splitWrites[0]['payload']['data'] ?? ''), 'mark.png'), 'The single shared stylesheet still tokenizes url() against a contributing reference origin.');
 
         // Both links carry the coalesced rules, so on every route they take effect at
-        // the later contributing link: the shared stylesheet follows it.
+        // the later contributing link: the shared stylesheet follows it. A route
+        // loads a source sheet's remainder only when it renders that remainder's
+        // class: the team page renders neither page-owned heading.
         $splitPublished = $enqueues($splitPlan);
         $assert(3 === count($splitPublished['routes']), 'Each split-fixture document has one route block.');
         foreach ($splitPublished['routes'] as $condition => $files) {
-            $assert(array('assets/css/home.css', 'assets/css/about.css', $splitAsset['target_path']) === $files, 'A coalesced shared projection follows its last contributing link on ' . $condition . ': ' . json_encode($files));
+            $own = str_contains($condition, 'is_front_page()') ? array('assets/css/home.css') : (str_contains($condition, "'about'") ? array('assets/css/about.css') : array());
+            $assert(array_merge($own, array($splitAsset['target_path'])) === $files, 'A coalesced shared projection follows its last contributing link on ' . $condition . ': ' . json_encode($files));
         }
         $positions = array();
         foreach ($splitPlan['assets'] as $asset) foreach ($asset['stylesheet_instances'] ?? array() as $instance) $positions[] = $instance['source_path'] . "\0" . $instance['order'];
