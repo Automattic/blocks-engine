@@ -29,6 +29,7 @@ final class RouteSelectorMatchIndex
     private array $representatives = array();
     private array $owners = array();
     private array $ownerElements = array();
+    /** @var array<string, array<string, list<int>>> Owner to tag, id and class keys to their element ids, ascending. */
     private array $keys = array();
     private array $selectors = array();
     private array $hits = array();
@@ -51,9 +52,6 @@ final class RouteSelectorMatchIndex
             foreach ($document->getElementsByTagName('*') as $element) {
                 $id = count($this->elements);
                 $this->elements[$id] = $element;
-                // The index retains every wrapper and never mutates its
-                // documents, so its own id is a stable match-cache key.
-                $this->cache->bindElementKey($element, 'route:' . $id);
                 $ids[$element] = $id;
                 $this->ordinals[$id] = count($this->ownerElements[$owner] ?? array());
                 $this->ancestry[$id] = self::ancestry($element, $element->parentNode instanceof \DOMElement && isset($ids[$element->parentNode]) ? $this->ancestry[$ids[$element->parentNode]] : null, $id, $chains);
@@ -61,8 +59,10 @@ final class RouteSelectorMatchIndex
                 $structure .= $this->ancestry[$id] . (self::hasText($element) ? 't' : '') . ',';
                 $keys = array('t:' . strtolower($element->tagName));
                 if ($element->hasAttribute('id')) $keys[] = 'i:' . $element->getAttribute('id');
-                foreach ($this->cache->classTokens($element) as $class) $keys[] = 'c:' . $class;
-                foreach ($keys as $key) $this->keys[$owner][$key][$id] = true;
+                foreach ($this->cache->classTokenList($element->hasAttribute('class') ? $element->getAttribute('class') : null) as $class) $keys[] = 'c:' . $class;
+                // A list per key: a set of every element of many documents
+                // costs several times its ids. A repeated class lists one once.
+                foreach (array_unique($keys) as $key) $this->keys[$owner][$key][] = $id;
                 $this->ownerElements[$owner][] = $id;
             }
             // A self-closing block (core/navigation-link) renders its className
@@ -80,6 +80,9 @@ final class RouteSelectorMatchIndex
             $structure .= "\0" . implode(' ', $classes);
             $this->representatives[$owner] = $structures[$structure] ??= (string) $owner;
         }
+        // The index never mutates its documents, so its own id is a stable
+        // match-cache key.
+        $this->cache->bindElementKeys($this->elements, 'route:');
     }
 
     /**
@@ -363,8 +366,8 @@ final class RouteSelectorMatchIndex
         foreach ($compound['classes'] as $class) $options[] = $keys['c:' . $class] ?? array();
         // An id can also match an editor anchor carrier. Union, never intersect.
         foreach ($compound['ids'] as $id) {
-            $options[] = ($keys['i:' . $id] ?? array())
-                + ($keys['c:' . \Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker::editorAnchorClass($id)] ?? array());
+            $options[] = array_keys(array_fill_keys($keys['i:' . $id] ?? array(), true)
+                + array_fill_keys($keys['c:' . \Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker::editorAnchorClass($id)] ?? array(), true));
         }
         if (null !== $compound['type']) $options[] = $keys['t:' . strtolower($compound['type'])] ?? array();
         foreach ($compound['any'] ?? array() as $group) {
@@ -374,13 +377,13 @@ final class RouteSelectorMatchIndex
                 if (null === $subject) continue 2;
                 $union += $subject;
             }
-            $options[] = $union;
+            $options[] = array_keys($union);
         }
         $best = null;
         foreach ($options as $option) {
             if (null === $best || count($option) < count($best)) $best = $option;
             if (array() === $best) break;
         }
-        return $best;
+        return null === $best ? null : array_fill_keys($best, true);
     }
 }

@@ -9,6 +9,10 @@ declare(strict_types=1);
  * element by its full node path. Generated routes: 32 pages, one deep header
  * and footer with long class lists. Measures heap growth per element over
  * index construction plus matching that reads every element's classes.
+ *
+ * Construction alone has its own budget: most of a real site's elements are
+ * never a match candidate, so indexing one must not memo its attributes or
+ * hold a weak map entry and a hash slot per key for it.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -45,6 +49,7 @@ gc_collect_cycles();
 memory_reset_peak_usage();
 $before = memory_get_usage();
 $index = new RouteSelectorMatchIndex($documents);
+$constructed = (memory_get_peak_usage() - $before) / $elements;
 // An arm with no positive key (a negation) reads the class list of every
 // element on every route, as cascade footprints of real stylesheets do.
 $matched = 0;
@@ -60,9 +65,17 @@ if ($expected !== $matched) {
 }
 // Per-element copies and node-path keys measured about 3,950 bytes per
 // element here (PHP 8.6); shared lists and short keys about 2,350.
+// Construction alone measured about 2,100 bytes per element with each
+// element's class tokens memoized, a weak map key and key sets; about 770
+// with one object-id slot and key lists.
+$constructionBudget = 1200;
+if ($constructed > $constructionBudget) {
+    fwrite(STDERR, sprintf("Route match index construction grew the heap %.0f bytes per element over %d elements, over the %d-byte budget\n", $constructed, $elements, $constructionBudget));
+    exit(1);
+}
 $budget = 3000;
 if ($perElement > $budget) {
     fwrite(STDERR, sprintf("Route match index heap growth is %.0f bytes per element over %d elements, over the %d-byte budget\n", $perElement, $elements, $budget));
     exit(1);
 }
-fwrite(STDOUT, sprintf("Route match index heap budget passed: %.0f bytes per element over %d elements\n", $perElement, $elements));
+fwrite(STDOUT, sprintf("Route match index heap budget passed: %.0f bytes per element over %d elements (%.0f to construct)\n", $perElement, $elements, $constructed));
