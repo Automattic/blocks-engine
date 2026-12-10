@@ -12,6 +12,15 @@ sizing declarations, contested declarations, percentage dependencies and
 unexplained geometry retain the wrapper. Opacity moves only onto a child
 with neutral observed opacity and no competing opacity declaration.
 
+#8270 adds clip transfer: an `overflow: clip` wrapper with corner radii
+(Wix `_image3_` over `_imageLayer_`) folds into a child sharing its border
+box when neither has a border and the child clips nothing itself. A child
+percentage no longer retains the wrapper when the wrapper fills its block
+parent's content box without padding or border, so the percentage resolves
+against the same box. `restated-wrapper-fold-clip.php` covers both, with
+scroll-container, child-border, child-clip, narrower-wrapper and
+contested-value refusals.
+
 ## Capture classification probe
 
 A narrow read-only probe of the existing `~/cal/wd2/*-cap` snapshots classified
