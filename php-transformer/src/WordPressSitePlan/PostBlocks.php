@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
 
@@ -45,6 +46,7 @@ final class PostBlocks
         $blockAttrs = self::sourceAttributes($slice);
         if (true === ($blockAttrs['isLink'] ?? false)) $attrs['isLink'] = true;
         if (is_array($blockAttrs['style'] ?? null)) $attrs['style'] = $blockAttrs['style'];
+        self::keepDateTextColor($attrs, $blockAttrs, $slice);
         $format = PublicationDate::visibleFormat(trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($slice), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? ''));
         if (null !== $format) {
             $attrs['format'] = $format;
@@ -318,6 +320,35 @@ final class PostBlocks
     private static function keepBlockVisibility(array &$attrs, array $source): void
     {
         if (isset($source['metadata']['blockVisibility'])) $attrs['metadata']['blockVisibility'] = $source['metadata']['blockVisibility'];
+    }
+
+    /**
+     * core/post-date renders its own <time>, so a colour painted on the
+     * source's date element would survive only through author classes and
+     * leave the owner without a colour control. Carry it as the block's
+     * native text colour: the source block's preset, else the inline colour
+     * of the element that holds the whole date.
+     *
+     * @param array<string,mixed> $attrs
+     * @param array<string,mixed> $source
+     */
+    private static function keepDateTextColor(array &$attrs, array $source, string $slice): void
+    {
+        if (is_string($source['textColor'] ?? null) && '' !== $source['textColor']) {
+            $attrs['textColor'] = $source['textColor'];
+            return;
+        }
+        if ('' !== trim((string) ($attrs['style']['color']['text'] ?? ''))) return;
+        if (!preg_match('/\bstyle\s*=/i', $slice)) return;
+        $document = self::document($slice);
+        $text = static fn(string $value): string => trim(preg_replace('/\s+/u', ' ', $value) ?? '');
+        $whole = $text(html_entity_decode(strip_tags($slice), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        if ('' === $whole) return;
+        foreach ($document->getElementsByTagName('*') as $element) {
+            if (!$element instanceof \DOMElement || $text($element->textContent) !== $whole) continue;
+            // The last declaration wins, as in the cascade.
+            foreach (CssRuleAnalyzer::declarations($element->getAttribute('style'), array('color')) as ['value' => $color]) $attrs['style']['color']['text'] = trim($color);
+        }
     }
 
     private static function headingLevel(string $slice): int
