@@ -8,7 +8,6 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\RouteSelectorMatchIndex;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
-use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use InvalidArgumentException;
 
 /**
@@ -241,19 +240,16 @@ final class StylesheetScopes
         $index = null;
         $matchIndex = static function () use (&$index, $documentsBySource, $canonicalSources, $sharedMarkup): RouteSelectorMatchIndex {
             if (null !== $index) return $index;
-            $documents = array();
+            $routes = array();
             foreach ($canonicalSources as $source) {
                 // A document without emitted markup (a WordPress-rendered
                 // archive) is never evidence about its cascade.
                 if (!is_string($documentsBySource[$source]['canonical_block_markup'] ?? null) || '' === trim($documentsBySource[$source]['canonical_block_markup'])) continue;
-                $dom = HtmlSerialization::parseDocument('<html><body>' . $documentsBySource[$source]['canonical_block_markup'] . "\n" . $sharedMarkup . '</body></html>');
-                foreach (array('html' => 'root_attributes', 'body' => 'body_attributes') as $tag => $key) {
-                    $element = $dom->getElementsByTagName($tag)->item(0);
-                    foreach ($documentsBySource[$source]['document_metadata'][$key] ?? array() as $name => $value) $element?->setAttribute((string) $name, (string) $value);
-                }
-                $documents[$source] = $dom;
+                $metadata = $documentsBySource[$source]['document_metadata'] ?? array();
+                $routes[$source] = array('markup' => $documentsBySource[$source]['canonical_block_markup'], 'html' => $metadata['root_attributes'] ?? array(), 'body' => $metadata['body_attributes'] ?? array());
             }
-            return $index = new RouteSelectorMatchIndex($documents);
+            // Every route carries the same part markup: parse it once.
+            return $index = RouteSelectorMatchIndex::withSharedTail($routes, "\n" . $sharedMarkup);
         };
         $transformer = new CssStylesheetTransformer();
         $footprints = array();

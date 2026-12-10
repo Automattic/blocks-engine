@@ -16,20 +16,31 @@ use DOMDocument;
  * ancestor chains carry the same tags and attributes, such as one shared
  * shell appended to every route, share each result of a selector that reads
  * only ancestors. Both keys live as long as this index, one compose pass.
+ *
+ * Routes built with one shared tail (withSharedTail()) hold that tail once
+ * and are composed in front of it in turn; the index changes no document
+ * otherwise.
  */
 final class RouteSelectorMatchIndex
 {
     private CssSelectorMatchCache $cache;
-    private array $elements = array();
-    /** @var array<int, int> Element id to its interned ancestor-chain content. */
+    /** @var array<string, int> Route to its number, which keys its elements in the match cache. */
+    private array $numbers = array();
+    /** @var array<string, list<int>> Representative route to its elements' interned ancestor-chain content, by document-order ordinal. */
     private array $ancestry = array();
-    /** @var array<int, int> Element id to its document-order ordinal on its route. */
-    private array $ordinals = array();
     /** @var array<string, string> Route to the first route with the same document structure. */
     private array $representatives = array();
     private array $owners = array();
-    private array $ownerElements = array();
-    /** @var array<string, array<string, list<int>>> Owner to tag, id and class keys to their element ids, ascending. */
+    /** @var array<string, list<\DOMElement>> Representative route with its own document to its elements, by ordinal. */
+    private array $documents = array();
+    /** @var array<string, array{nodes: list<\DOMNode>, elements: list<\DOMElement>, html: array<string, string>, body: array<string, string>}> Representative route composed with the shared tail. */
+    private array $routes = array();
+    /** @var array{html: \DOMElement, body: \DOMElement, first: ?\DOMNode, elements: list<\DOMElement>, keys: array<string, list<int>>, composed: ?string}|null */
+    private ?array $tail = null;
+    private ?string $bound = null;
+    /** @var list<\DOMElement> */
+    private array $boundElements = array();
+    /** @var array<string, array<string, list<int>>> Representative route to tag, id and class keys to their element ordinals, ascending; a composed route's own elements only. */
     private array $keys = array();
     private array $selectors = array();
     private array $hits = array();
@@ -40,59 +51,236 @@ final class RouteSelectorMatchIndex
     private array $dynamicClasses = array();
 
     /** @param array<string,DOMDocument> $documents */
-    public function __construct(array $documents)
+    public function __construct(array $documents = array())
     {
         $this->cache = new CssSelectorMatchCache();
         // Transient: only the interned ids outlive construction.
         $chains = $structures = array();
         foreach ($documents as $owner => $document) {
-            $this->owners[$owner] = true;
-            $ids = new \WeakMap();
-            $structure = '';
-            foreach ($document->getElementsByTagName('*') as $element) {
-                $id = count($this->elements);
-                $this->elements[$id] = $element;
-                $ids[$element] = $id;
-                $this->ordinals[$id] = count($this->ownerElements[$owner] ?? array());
-                $this->ancestry[$id] = self::ancestry($element, $element->parentNode instanceof \DOMElement && isset($ids[$element->parentNode]) ? $this->ancestry[$ids[$element->parentNode]] : null, $id, $chains);
-                // The preorder sequence of ancestor chains fixes the tree.
-                $structure .= $this->ancestry[$id] . (self::hasText($element) ? 't' : '') . ',';
-                $keys = array('t:' . strtolower($element->tagName));
-                if ($element->hasAttribute('id')) $keys[] = 'i:' . $element->getAttribute('id');
-                foreach ($this->cache->classTokenList($element->hasAttribute('class') ? $element->getAttribute('class') : null) as $class) $keys[] = 'c:' . $class;
-                // A list per key: a set of every element of many documents
-                // costs several times its ids. A repeated class lists one once.
-                foreach (array_unique($keys) as $key) $this->keys[$owner][$key][] = $id;
-                $this->ownerElements[$owner][] = $id;
-            }
-            // A self-closing block (core/navigation-link) renders its className
-            // on the front end, but its serialized form is a comment the
-            // parser cannot match against.
-            foreach ((new \DOMXPath($document))->query('//comment()') ?: array() as $comment) {
-                if (1 !== preg_match('/^\s*wp:[a-z0-9\/-]+\s+(\{.*\})\s*\/\s*$/s', (string) $comment->nodeValue, $block)) continue;
-                $attributes = json_decode($block[1], true);
-                foreach (preg_split('/\s+/', is_array($attributes) && is_string($attributes['className'] ?? null) ? $attributes['className'] : '') ?: array() as $class) {
-                    if ('' !== $class) $this->dynamicClasses[$owner][$class] = true;
-                }
-            }
-            $classes = array_keys($this->dynamicClasses[$owner] ?? array());
-            sort($classes, SORT_STRING);
-            $structure .= "\0" . implode(' ', $classes);
-            $this->representatives[$owner] = $structures[$structure] ??= (string) $owner;
+            $scan = $this->scan((string) $owner, $document, $chains);
+            if (!$this->represent((string) $owner, $scan, $structures)) continue;
+            $this->documents[$owner] = $scan['elements'];
+            $this->keys[$owner] = $this->keysOf($scan['elements']);
         }
-        // The index never mutates its documents, so its own id is a stable
-        // match-cache key.
-        $this->cache->bindElementKeys($this->elements, 'route:');
+    }
+
+    /**
+     * An index over route documents that each end with the same markup,
+     * such as every template part a route may render. Each document is
+     * `<html><body>` . markup . tail, with the route's html and body
+     * attributes set, and is matched exactly as that whole document.
+     *
+     * The tail is parsed once. A route's own nodes are kept apart and
+     * moved in front of it while that route is matched, so a long tail is
+     * not held once per route. Each route's whole document is still parsed
+     * once to prove the composed one has the same elements, attributes,
+     * tree and text emptiness; a route whose markup the parser joins to the
+     * tail differently keeps its whole document.
+     *
+     * @param array<string, array{markup: string, html?: array<string, string>, body?: array<string, string>}> $routes
+     */
+    public static function withSharedTail(array $routes, string $tail): self
+    {
+        $index = new self();
+        $shared = self::parse($tail, array(), array());
+        $html = $shared->documentElement;
+        $body = $shared->getElementsByTagName('body')->item(0);
+        $first = $body?->firstChild;
+        if (!$html instanceof \DOMElement || !$body instanceof \DOMElement || $html !== $body->parentNode) $shared = null;
+        else {
+            $elements = array_slice(iterator_to_array($shared->getElementsByTagName('*'), false), 2);
+            $index->tail = array('html' => $html, 'body' => $body, 'first' => $first, 'elements' => $elements, 'keys' => $index->keysOf($elements), 'composed' => null);
+        }
+        $chains = $structures = array();
+        foreach ($routes as $owner => $route) {
+            $owner = (string) $owner;
+            $document = self::parse($route['markup'] . $tail, $route['html'] ?? array(), $route['body'] ?? array());
+            $scan = $index->scan($owner, $document, $chains);
+            if (!$index->represent($owner, $scan, $structures)) continue;
+            if (null !== $shared && !$scan['unique'] && $index->compose($owner, $route['markup'], $document)) {
+                $composed = $index->scan($owner, $shared, $chains);
+                if ($composed['structure'] === $scan['structure'] && $composed['elements'] === $index->elementsOf($owner)) {
+                    // The tail's keys are shared; the route keys its own elements.
+                    $index->keys[$owner] = $index->keysOf(array_merge(array($html, $body), $index->routes[$owner]['elements']));
+                    continue;
+                }
+                $index->decompose($owner);
+            }
+            $index->documents[$owner] = $scan['elements'];
+            $index->keys[$owner] = $index->keysOf($scan['elements']);
+        }
+        return $index;
+    }
+
+    /** @param array<string, string> $html @param array<string, string> $body */
+    private static function parse(string $markup, array $html, array $body): DOMDocument
+    {
+        $document = \Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization::parseDocument('<html><body>' . $markup . '</body></html>');
+        foreach (array('html' => $html, 'body' => $body) as $tag => $attributes) {
+            $element = $document->getElementsByTagName($tag)->item(0);
+            foreach ($attributes as $name => $value) $element?->setAttribute((string) $name, (string) $value);
+        }
+        return $document;
+    }
+
+    /**
+     * Import a route's own markup into the shared tail's document and put
+     * it in front of the tail, with the html and body attributes of the
+     * route's whole document.
+     */
+    private function compose(string $owner, string $markup, DOMDocument $whole): bool
+    {
+        $own = self::parse($markup, array(), array())->getElementsByTagName('body')->item(0);
+        if (null === $own) return false;
+        $nodes = $elements = array();
+        foreach ($own->childNodes as $child) $nodes[] = $this->tail['body']->ownerDocument->importNode($child, true);
+        foreach ($nodes as $node) {
+            if (!$node instanceof \DOMElement) continue;
+            $elements[] = $node;
+            foreach ($node->getElementsByTagName('*') as $element) $elements[] = $element;
+        }
+        $attributes = static function (?\DOMElement $element): array {
+            $values = array();
+            foreach ($element?->attributes ?? array() as $attribute) $values[$attribute->nodeName] = $attribute->value;
+            return $values;
+        };
+        $this->routes[$owner] = array('nodes' => $nodes, 'elements' => $elements, 'html' => $attributes($whole->documentElement), 'body' => $attributes($whole->getElementsByTagName('body')->item(0)));
+        $this->composeTail($owner);
+        return true;
+    }
+
+    /** Drop a composed route whose document the composition does not reproduce. */
+    private function decompose(string $owner): void
+    {
+        foreach ($this->routes[$owner]['nodes'] as $node) $node->parentNode?->removeChild($node);
+        unset($this->routes[$owner]);
+        $this->tail['composed'] = null;
+        $this->bound = null;
+        $this->boundElements = array();
+    }
+
+    /** Put a composed route's own nodes in front of the shared tail. */
+    private function composeTail(string $owner): void
+    {
+        $tail = &$this->tail;
+        if ($owner === $tail['composed']) return;
+        if (null !== $tail['composed']) foreach ($this->routes[$tail['composed']]['nodes'] as $node) $node->parentNode?->removeChild($node);
+        $route = $this->routes[$owner];
+        foreach ($route['nodes'] as $node) $tail['body']->insertBefore($node, $tail['first']);
+        foreach (array('html', 'body') as $tag) {
+            $element = $tail[$tag];
+            while ($element->attributes->length > 0) $element->removeAttributeNode($element->attributes->item(0));
+            foreach ($route[$tag] as $name => $value) $element->setAttribute($name, $value);
+        }
+        $tail['composed'] = $owner;
+    }
+
+    /**
+     * One document's elements in document order with their interned
+     * ancestor chains, and its structure.
+     *
+     * @param array<string, int> $chains
+     * @return array{elements: list<\DOMElement>, ancestry: list<int>, structure: string, dynamic: array<string, true>, unique: bool}
+     */
+    private function scan(string $owner, DOMDocument $document, array &$chains): array
+    {
+        $this->numbers[$owner] ??= count($this->numbers);
+        $elements = $ancestry = $dynamic = array();
+        $ordinals = new \WeakMap();
+        $structure = '';
+        $unique = false;
+        foreach ($document->getElementsByTagName('*') as $element) {
+            $ordinal = count($elements);
+            $elements[] = $element;
+            $ordinals[$element] = $ordinal;
+            $ancestry[] = self::ancestry($element, $element->parentNode instanceof \DOMElement && isset($ordinals[$element->parentNode]) ? $ancestry[$ordinals[$element->parentNode]] : null, $this->numbers[$owner] . ':' . $ordinal, $chains, $unique);
+            // The preorder sequence of ancestor chains fixes the tree.
+            $structure .= $ancestry[$ordinal] . (self::hasText($element) ? 't' : '') . ',';
+        }
+        // A self-closing block (core/navigation-link) renders its className
+        // on the front end, but its serialized form is a comment the
+        // parser cannot match against.
+        foreach ((new \DOMXPath($document))->query('//comment()') ?: array() as $comment) {
+            if (1 !== preg_match('/^\s*wp:[a-z0-9\/-]+\s+(\{.*\})\s*\/\s*$/s', (string) $comment->nodeValue, $block)) continue;
+            $attributes = json_decode($block[1], true);
+            foreach (preg_split('/\s+/', is_array($attributes) && is_string($attributes['className'] ?? null) ? $attributes['className'] : '') ?: array() as $class) {
+                if ('' !== $class) $dynamic[$class] = true;
+            }
+        }
+        $classes = array_keys($dynamic);
+        sort($classes, SORT_STRING);
+        $structure .= "\0" . implode(' ', $classes);
+        return array('elements' => $elements, 'ancestry' => $ancestry, 'structure' => $structure, 'dynamic' => $dynamic, 'unique' => $unique);
+    }
+
+    /**
+     * Tag, id and class keys to the ordinals of the elements that carry them.
+     *
+     * @param list<\DOMElement> $elements
+     * @return array<string, list<int>>
+     */
+    private function keysOf(array $elements): array
+    {
+        $keys = array();
+        foreach ($elements as $ordinal => $element) {
+            $names = array('t:' . strtolower($element->tagName));
+            if ($element->hasAttribute('id')) $names[] = 'i:' . $element->getAttribute('id');
+            foreach ($this->cache->classTokenList($element->hasAttribute('class') ? $element->getAttribute('class') : null) as $class) $names[] = 'c:' . $class;
+            // A list per key: a set of every element of many documents
+            // costs several times its ids. A repeated class lists one once.
+            foreach (array_unique($names) as $key) $keys[$key][] = $ordinal;
+        }
+        return $keys;
+    }
+
+    /**
+     * Record a scanned route, and whether it is the first of its structure,
+     * which its group's queries are answered on.
+     *
+     * @param array<string, string> $structures
+     */
+    private function represent(string $owner, array $scan, array &$structures): bool
+    {
+        $this->owners[$owner] = true;
+        $this->representatives[$owner] = $structures[$scan['structure']] ??= $owner;
+        if ($owner !== $this->representatives[$owner]) return false;
+        $this->ancestry[$owner] = $scan['ancestry'];
+        if (array() !== $scan['dynamic']) $this->dynamicClasses[$owner] = $scan['dynamic'];
+        return true;
+    }
+
+    /**
+     * A representative route's elements by ordinal, keyed in the match
+     * cache by route and ordinal. A composed route is moved in front of the
+     * shared tail first.
+     *
+     * @return list<\DOMElement>
+     */
+    private function elementsOf(string $owner): array
+    {
+        if ($owner === $this->bound) return $this->boundElements;
+        if (isset($this->routes[$owner])) {
+            $this->composeTail($owner);
+            $elements = array_merge(array($this->tail['html'], $this->tail['body']), $this->routes[$owner]['elements'], $this->tail['elements']);
+        } else {
+            $elements = $this->documents[$owner] ?? array();
+        }
+        // The index never mutates a route's document while it is bound, and
+        // a key names the same content on every binding of its route.
+        $this->cache->bindElementKeys($elements, 'route:' . $this->numbers[$owner] . ':');
+        $this->bound = $owner;
+        return $this->boundElements = $elements;
     }
 
     /**
      * The interned content of an element's ancestor chain: its tag name and
      * attributes, after its parent's chain. A namespaced element or attribute
-     * may answer attribute reads it does not list, so it gets a unique chain.
+     * may answer attribute reads it does not list, so it gets a unique chain,
+     * and $seen records that one did.
      *
      * @param array<string, int> $chains
      */
-    private static function ancestry(\DOMElement $element, ?int $parent, int $id, array &$chains): int
+    private static function ancestry(\DOMElement $element, ?int $parent, string $id, array &$chains, bool &$seen): int
     {
         $attributes = array();
         $unique = null !== $element->namespaceURI || ( $element->parentNode instanceof \DOMElement && null === $parent );
@@ -101,7 +289,10 @@ final class RouteSelectorMatchIndex
             $attributes[$attribute->nodeName] = $attribute->value;
         }
         ksort($attributes, SORT_STRING);
-        $key = $unique ? "\1" . $id : $parent . "\0" . serialize(array(strtolower($element->tagName), $attributes));
+        // An element's own tag and attributes are interned apart, so a chain
+        // repeated on every route keys on two short ids, not its attributes.
+        $key = $unique ? "\1" . $id : $parent . "\0" . ($chains['s' . serialize(array(strtolower($element->tagName), $attributes))] ??= count($chains));
+        $seen = $seen || $unique;
         return $chains[$key] ??= count($chains);
     }
 
@@ -175,9 +366,12 @@ final class RouteSelectorMatchIndex
         }
         $candidates = $this->candidates($parsed, $owner);
         $matched = array();
-        foreach ( null === $candidates ? ($this->ownerElements[$owner] ?? array()) : array_keys($candidates) as $id ) {
-            if ( $this->cache->matches($this->elements[$id], $arm, $parsed, true, $this->ancestry[$id])['matches'] ) {
-                $ordinal = $this->ordinals[$id];
+        if ( array() === $candidates ) {
+            return $matched;
+        }
+        $elements = $this->elementsOf($owner);
+        foreach ( null === $candidates ? array_keys($elements) : array_keys($candidates) as $ordinal ) {
+            if ( $this->cache->matches($elements[$ordinal], $arm, $parsed, true, $this->ancestry[$owner][$ordinal])['matches'] ) {
                 $matched[ null === $pseudo ? $ordinal : $ordinal . $pseudo ] = true;
             }
         }
@@ -323,8 +517,9 @@ final class RouteSelectorMatchIndex
             if (!isset($this->hits[$arm][$owner])) {
                 $hit = false;
                 $candidates = $this->candidates($parsed, $owner);
-                foreach (null === $candidates ? ($this->ownerElements[$owner] ?? array()) : array_keys($candidates) as $id) {
-                    $match = $this->cache->matches($this->elements[$id], $arm, $parsed, true, $this->ancestry[$id]);
+                $elements = array() === $candidates ? array() : $this->elementsOf($owner);
+                foreach (null === $candidates ? array_keys($elements) : array_keys($candidates) as $ordinal) {
+                    $match = $this->cache->matches($elements[$ordinal], $arm, $parsed, true, $this->ancestry[$owner][$ordinal]);
                     if (!$match['supported'] || $match['matches']) { $hit = true; break; }
                 }
                 $this->hits[$arm][$owner] = $hit;
@@ -335,7 +530,7 @@ final class RouteSelectorMatchIndex
     }
 
     /**
-     * Possible subjects on one route, or null when no key narrows the search.
+     * Possible subjects on one route by ordinal, or null when no key narrows the search.
      * Every preceding compound must match somewhere on the route, whether it
      * is connected by a descendant, child, adjacent or general sibling combinator.
      * An absent key proves no match; its presence does not prove a relationship.
@@ -361,15 +556,16 @@ final class RouteSelectorMatchIndex
      */
     private function compoundCandidates(array $compound, string $owner): ?array
     {
-        $keys = $this->keys[$owner] ?? array();
+        // A key option stays a key until it is picked: a composed route's
+        // list is its own ordinals, then the shared tail's after them.
         $options = array();
-        foreach ($compound['classes'] as $class) $options[] = $keys['c:' . $class] ?? array();
+        foreach ($compound['classes'] as $class) $options[] = 'c:' . $class;
         // An id can also match an editor anchor carrier. Union, never intersect.
         foreach ($compound['ids'] as $id) {
-            $options[] = array_keys(array_fill_keys($keys['i:' . $id] ?? array(), true)
-                + array_fill_keys($keys['c:' . \Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker::editorAnchorClass($id)] ?? array(), true));
+            $options[] = array_keys(array_fill_keys($this->keyed($owner, 'i:' . $id), true)
+                + array_fill_keys($this->keyed($owner, 'c:' . \Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker::editorAnchorClass($id)), true));
         }
-        if (null !== $compound['type']) $options[] = $keys['t:' . strtolower($compound['type'])] ?? array();
+        if (null !== $compound['type']) $options[] = 't:' . strtolower($compound['type']);
         foreach ($compound['any'] ?? array() as $group) {
             $union = array();
             foreach ($group['alternatives'] as $alternative) {
@@ -380,10 +576,26 @@ final class RouteSelectorMatchIndex
             $options[] = array_keys($union);
         }
         $best = null;
+        $least = 0;
         foreach ($options as $option) {
-            if (null === $best || count($option) < count($best)) $best = $option;
-            if (array() === $best) break;
+            $size = is_string($option) ? count($this->keys[$owner][$option] ?? array()) + (isset($this->routes[$owner]) ? count($this->tail['keys'][$option] ?? array()) : 0) : count($option);
+            if (null === $best || $size < $least) [$best, $least] = array($option, $size);
+            if (0 === $least) break;
         }
-        return null === $best ? null : array_fill_keys($best, true);
+        return null === $best ? null : array_fill_keys(is_string($best) ? $this->keyed($owner, $best) : $best, true);
+    }
+
+    /**
+     * A route's element ordinals under one tag, id or class key, ascending.
+     *
+     * @return list<int>
+     */
+    private function keyed(string $owner, string $key): array
+    {
+        $ordinals = $this->keys[$owner][$key] ?? array();
+        if (!isset($this->routes[$owner], $this->tail['keys'][$key])) return $ordinals;
+        $offset = 2 + count($this->routes[$owner]['elements']);
+        foreach ($this->tail['keys'][$key] as $ordinal) $ordinals[] = $offset + $ordinal;
+        return $ordinals;
     }
 }
