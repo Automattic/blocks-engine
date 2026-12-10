@@ -123,12 +123,25 @@ final class ShellCandidateDiscovery
 
     /**
      * Compare generated markers by their emitted rules, including conditional
-     * context. Missing evidence keeps the class significant. The emitted copy
-     * keeps its original class, so support-CSS projection still sees its rules.
+     * context. The emitted copy keeps its original class, so support-CSS
+     * projection still sees its rules.
      *
-     * @param array{assets: array<int|string, array{arms: list<array{0: list<string>, 1: string, 2: string}>, classes: array<string, list<int>>}>, parsed: array<string, array<string, mixed>>} $markerArms
-     *        Marker arms of each stylesheet and parsed arms, shared by every
-     *        comparison of one footer pass.
+     * Without any applying rule a control, attribute or typography marker stays
+     * significant: a runtime binding or an unseen stylesheet can still name it.
+     * A presentational marker (text, semantic or source-tag) that no rule of
+     * the page's stylesheets applies to is inert there and leaves identity,
+     * like a route that never allocated it.
+     *
+     * Whether an arm applies is read without its dynamic state suffix (`:hover`
+     * cannot select an element its stateless arm misses). An arm the matcher
+     * cannot read is first broadened by dropping its functional pseudo-classes;
+     * it applies unless that broader arm, which selects every element the
+     * original does, matches nothing here.
+     *
+     * @param array{assets: array<int|string, array{arms: list<array{0: list<string>, 1: string, 2: string}>, classes: array<string, list<int>>}>} $markerArms
+     *        Marker arms of each stylesheet, shared by every comparison of one
+     *        footer pass. Parsed arms come from the matcher's bounded cache:
+     *        a pass-long copy of every parsed arm grew with the arms.
      */
     public static function engineMarkerChromeIdentity(string $markup, string $source, array $assets, array &$markerArms, string $documentMarkup): string
     {
@@ -136,40 +149,149 @@ final class ShellCandidateDiscovery
         $classes = array_unique(array_merge(EngineMarker::all($markup), $typography[0]));
         if (array() === $classes) return $markup;
         $replacements = array();
+        $inert = array();
         // Read the original copy, not its normalized identity, with its document
         // ancestors intact. Boundary comments add no selector-visible wrapper.
-        $document = HtmlSerialization::parseDocument('<html><body>' . $documentMarkup . '</body></html>');
-        $elements = (new \DOMXPath($document))->query('//*[preceding::comment()[.="engine-chrome-start"] and following::comment()[.="engine-chrome-end"]]');
+        // Parsed only when an arm has to be matched against the copy.
+        $elements = null;
         // Whether an arm applies depends on the arm and this copy's elements,
         // not on which of its marker classes is being compared. Compacted
         // marker groups name hundreds of markers in one arm.
         $applies = array();
+        // Inline style elements can name a marker outside the stylesheets.
+        $evidenced = !str_contains($documentMarkup, '<style');
         foreach ($classes as $class) {
             $kind = EngineMarker::withoutDocumentSeeds($class);
             if ($kind === $class) $kind = 'blocks-engine-responsive-typography';
             $rules = array();
+            $stylesheets = 0;
             foreach ($assets as $assetIndex => $asset) {
                 if ('css' !== ($asset['kind'] ?? null) || !StylesheetActivation::active($asset) || !RouteShellVariants::stylesheetAppliesToPages($asset, array($source))) continue;
+                ++$stylesheets;
                 $index = $markerArms['assets'][$assetIndex] ??= self::stylesheetMarkerArms((string) ($asset['content'] ?? ''));
                 // A grouped rule can name several documents' copies. Compare
                 // only the arms emitted for this marker, not its neighbours.
                 foreach ($index['classes'][$class] ?? array() as $armIndex) {
                     [$ancestors, $arm, $body] = $index['arms'][$armIndex];
                     if (!isset($applies[$arm])) {
-                        $parsed = $markerArms['parsed'][$arm] ??= CssSelectorMatcher::parse($arm);
-                        $applies[$arm] = !$parsed['supported'] || null !== $parsed['pseudo_state_suffix_span'];
-                        foreach ($elements ?: array() as $element) {
-                            if ($applies[$arm]) break;
-                            $match = CssSelectorMatcher::matches($element, $parsed);
-                            $applies[$arm] = !$match['supported'] || $match['matches'];
+                        $parsed = CssSelectorMatcher::parse($arm);
+                        if (!$parsed['supported'] && null !== ($broader = self::broaderArm($arm))) $parsed = CssSelectorMatcher::parse($broader);
+                        $applies[$arm] = !$parsed['supported'];
+                        if (!$applies[$arm]) {
+                            $elements ??= self::chromeBoundaryElements(HtmlSerialization::parseDocument('<html><body>' . $documentMarkup . '</body></html>'));
+                            foreach ($elements as $element) {
+                                $match = CssSelectorMatcher::matches($element, $parsed, true);
+                                $applies[$arm] = !$match['supported'] || $match['matches'];
+                                if ($applies[$arm]) break;
+                            }
                         }
                     }
                     if ($applies[$arm]) $rules[] = array($ancestors, str_replace($class, $kind, trim($arm)), trim($body));
                 }
             }
             if (array() !== $rules) $replacements[$class] = $kind . '-' . RuntimeDeclarations::hash($rules);
+            elseif ($evidenced && $stylesheets > 0 && self::presentationalMarker($class)) $inert[] = preg_quote($class, '/');
         }
-        return strtr($markup, $replacements);
+        $markup = strtr($markup, $replacements);
+        if (array() === $inert) return $markup;
+        $inert = '(?:' . implode('|', $inert) . ')(?![\w-])';
+        return preg_replace(array('/\s+' . $inert . '/', '/(?<=")' . $inert . '\s*/'), '', $markup) ?? $markup;
+    }
+
+    private static function presentationalMarker(string $class): bool
+    {
+        $kind = EngineMarker::markerKind($class);
+        return null !== $kind && (in_array($kind, array('richtext', 'semantic'), true) || str_starts_with($kind, 'source-'));
+    }
+
+    /**
+     * The arm without its functional pseudo-classes (`:is()`, `:where()`,
+     * `:not()`, `:has()` and the like), or null when nothing was dropped or
+     * the arm addresses a pseudo-element. Each drop only removes a condition
+     * from its compound, so the result selects every element the arm does.
+     */
+    private static function broaderArm(string $arm): ?string
+    {
+        if (str_contains($arm, '::')) return null;
+        $broader = '';
+        $length = strlen($arm);
+        $dropped = false;
+        for ($i = 0; $i < $length; ++$i) {
+            $char = $arm[$i];
+            if ('"' === $char || "'" === $char) {
+                $end = $i + 1;
+                while ($end < $length && $arm[$end] !== $char) $end += '\\' === $arm[$end] ? 2 : 1;
+                $broader .= substr($arm, $i, $end - $i + 1);
+                $i = $end;
+                continue;
+            }
+            if ('\\' === $char) {
+                $broader .= substr($arm, $i, 2);
+                ++$i;
+                continue;
+            }
+            if ('[' === $char) {
+                $end = strpos($arm, ']', $i);
+                if (false === $end) return null;
+                $broader .= substr($arm, $i, $end - $i + 1);
+                $i = $end;
+                continue;
+            }
+            if (':' === $char && 1 === preg_match('/\\G:[A-Za-z-]+\\(/', $arm, $match, 0, $i)) {
+                $depth = 0;
+                for ($end = $i + strlen($match[0]) - 1; $end < $length; ++$end) {
+                    if ('(' === $arm[$end]) ++$depth;
+                    elseif (')' === $arm[$end] && 0 === --$depth) break;
+                }
+                if ($end >= $length) return null;
+                $i = $end;
+                $dropped = true;
+                // A compound left with no simple selector still selects any element.
+                if ('' === $broader || preg_match('/[\\s>+~]$/', $broader)) $broader .= '*';
+                continue;
+            }
+            $broader .= $char;
+        }
+        return $dropped ? $broader : null;
+    }
+
+    /**
+     * Elements between the `engine-chrome-start` and `engine-chrome-end`
+     * boundary comments, in document order: those with a start comment before
+     * them and an end comment after their subtree (XPath `preceding::` and
+     * `following::`). One walk numbers every node in document order, so each
+     * element is decided by its own position and the end of its subtree; the
+     * equivalent XPath scans the document on both axes for every element,
+     * quadratic in the page.
+     *
+     * @return list<\DOMElement>
+     */
+    public static function chromeBoundaryElements(\DOMDocument $document): array
+    {
+        $position = 0;
+        $firstStart = null;
+        $lastEnd = null;
+        $spans = array();
+        $visit = static function (\DOMNode $node) use (&$visit, &$position, &$firstStart, &$lastEnd, &$spans): void {
+            foreach ($node->childNodes as $child) {
+                $start = ++$position;
+                if ($child instanceof \DOMComment) {
+                    if ('engine-chrome-start' === $child->data) $firstStart ??= $start;
+                    elseif ('engine-chrome-end' === $child->data) $lastEnd = $start;
+                } elseif ($child instanceof \DOMElement) {
+                    $visit($child);
+                    $spans[$start] = array($child, $position);
+                }
+            }
+        };
+        $visit($document);
+        if (null === $firstStart || null === $lastEnd) return array();
+        ksort($spans);
+        $elements = array();
+        foreach ($spans as $start => [$element, $end]) {
+            if ($start > $firstStart && $lastEnd > $end) $elements[] = $element;
+        }
+        return $elements;
     }
 
     /**

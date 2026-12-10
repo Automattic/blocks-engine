@@ -228,4 +228,28 @@ foreach ($publishedDocuments($variant) as $write) {
     }
 }
 $assert($buttons >= 3 && str_contains(json_encode($result, JSON_THROW_ON_ERROR), 'wp:navigation-link'), 'fixture emits content buttons and native navigation links');
+// A button system that never states a font size still has a look: its
+// corner, padding and weight are shared, and its size is the inherited one.
+$input = require dirname(__DIR__) . '/fixtures/design-system/inherited-size-buttons.php';
+$variant = (new ArtifactCompiler())->compile($input)->toArray()['source_reports']['wordpress_site_plan'];
+$buttons = 0;
+foreach ($publishedDocuments($variant) as $write) {
+    if ('theme.json' === $write['target_path']) {
+        $theme = json_decode($write['payload']['data'], true, 512, JSON_THROW_ON_ERROR);
+        $styles = $theme['styles']['elements']['button'] ?? array();
+        $assert('.45rem' === ($styles['border']['radius'] ?? null), 'inherited-size buttons promote their shared radius');
+        $assert(array('.72rem', '1.25rem', '.72rem', '1.25rem') === $paddingValues($styles, $theme), 'inherited-size buttons promote their shared padding');
+        $assert('800' === ($styles['typography']['fontWeight'] ?? null), 'inherited-size buttons promote their shared weight');
+        $assert(!isset($styles['typography']['fontSize']), 'an inherited size is not pinned on the element');
+        continue;
+    }
+    preg_match_all('/<!-- wp:button(?: (\{.*?\}))? -->(.*?)<!-- \/wp:button -->/s', $write['payload']['data'], $matches, PREG_SET_ORDER);
+    foreach ($matches as $match) {
+        ++$buttons;
+        $attrs = '' === $match[1] ? array() : json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
+        $assert(!isset($attrs['style']['border']['radius']) && !isset($attrs['style']['spacing']['padding']), 'inherited-size buttons yield the shared look to the element');
+        $assert(!isset($attrs['fontSize']) && !isset($attrs['style']['typography']['fontSize']), 'inherited-size buttons gain no size');
+    }
+}
+$assert($buttons >= 3, 'inherited-size fixture emits native buttons');
 echo "Inherited logical button element contract passed\n";

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\DeviceGateRender;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
@@ -58,7 +59,7 @@ $header = array_column($plan['template_parts'], 'canonical_block_markup', 'area'
 $index = new Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($header);
 $assert(2 === count($index->topLevel()), 'Gated devices have separate visibility wrappers');
 foreach ($index->topLevel() as $range) {
-    $variant = substr($header, $range['offset'], $range['length']);
+    $variant = DeviceGateRender::markup(substr($header, $range['offset'], $range['length']));
     $device = str_contains($variant, 'capture-mobile-document') ? 'mobile' : 'desktop';
     $assert(1 === preg_match('/^<!--[^>]*-->\s*<div\b[^>]*\bdata-be-d="' . $device . '"[^>]*\bdata-blocks-engine-capture-device-document="' . $device . '"/', $variant), 'The ' . $device . ' header variant keeps its device gate');
 }

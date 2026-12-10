@@ -107,10 +107,26 @@ final class BlockFactory
         );
     }
 
+    /**
+     * The block rebuilt from `$attrs`. A paragraph's RichText the attributes
+     * no longer carry (the serialized comment omits a link-leading
+     * paragraph's content, see {@see self::commentAttrs()}) is read back from
+     * its saved markup, so the rebuilt paragraph keeps its text.
+     *
+     * @param array<string, mixed> $block
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
     public function rebuild(array $block, array $attrs): array
     {
         $name = (string) ($block['blockName'] ?? '');
         $innerBlocks = ArrayField::array($block, 'innerBlocks');
+        if ( 'core/paragraph' === $name && ! array_key_exists('content', $attrs) ) {
+            $content = self::paragraphContent($block);
+            if ( null !== $content ) {
+                $attrs['content'] = $content;
+            }
+        }
         $rebuilt = $this->create($name, $attrs, $innerBlocks);
         // Generated/custom blocks own their save implementation. The core
         // factory cannot regenerate it from attributes; retain its literal
@@ -126,6 +142,20 @@ final class BlockFactory
         }
 
         return $rebuilt;
+    }
+
+    /**
+     * A paragraph block's RichText: its `content` attribute, else the inner
+     * HTML of its saved `<p>`, which carries it when the comment omits it.
+     *
+     * @param array<string, mixed> $block
+     */
+    public static function paragraphContent(array $block): ?string
+    {
+        if ( is_string($block['attrs']['content'] ?? null) ) {
+            return $block['attrs']['content'];
+        }
+        return 1 === preg_match('/^\s*<p\b[^>]*>(.*)<\/p>\s*$/is', (string) ($block['innerHTML'] ?? ''), $match) ? $match[1] : null;
     }
 
     /**

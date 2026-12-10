@@ -197,6 +197,13 @@ final class NavigationPattern implements PatternRecognizerInterface
             return null;
         }
 
+        // A links list whose anchors lay out several text children as grid or
+        // flex items is a list of structured rows, not menu labels: core
+        // navigation would fold each anchor's columns into one label (#8231).
+        if ( 'nav' !== strtolower($element->tagName) && $this->discovery->hasStructuredLayoutAnchors($element, $navigationContext) ) {
+            return null;
+        }
+
         // The carrier is offered the container BEFORE the deferral guard. Both
         // exist to stop a branding anchor being absorbed as a menu item, but the
         // carrier does it by emitting the brand as its own block beside a real

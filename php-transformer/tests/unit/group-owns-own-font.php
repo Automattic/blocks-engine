@@ -18,6 +18,8 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
@@ -236,6 +238,42 @@ foreach ( array( '.article-body', '.note', '.callout' ) as $selector ) {
         $failures[] = "the {$selector} rule keeps its font family: " . json_encode($kept[ $selector ] ?? null);
     }
 }
+// 5. A capture's rule match table compiles the author selectors to engine
+// classes (`.article-body a` and its `:hover` arm share one `.be-m-…` class on
+// each link): the container still owns its font and the colour its links take
+// through it.
+$capturedCss = '.article-body{font:20px/1.85 Georgia,serif}.article-body a{color:#772f3b}.article-body a:hover{color:#192b2b}';
+$captured = '<!doctype html><html data-blocks-engine-node-id="n0"><head><style data-blocks-engine-node-id="n1">' . $capturedCss . '</style></head>'
+    . '<body data-blocks-engine-node-id="n2"><article class="article-body" data-blocks-engine-node-id="n3"><p data-blocks-engine-node-id="n4">One <a href="/a" data-blocks-engine-node-id="n5">link</a>.</p>'
+    . '<p data-blocks-engine-node-id="n6">Two <a href="/b" data-blocks-engine-node-id="n7">links</a>.</p></article></body></html>';
+$nodes = array();
+foreach ( array( 'n0', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'n7' ) as $id ) {
+    $nodes[ $id ] = array( 'children' => array(), 'viewports' => array( 'desktop' => array( 'border_box' => array( 'x' => 0, 'y' => 0, 'width' => 10, 'height' => 10 ), 'used_styles' => array() ) ) );
+}
+$table = array( 'schema' => BoxTree::RULE_MATCHES_SCHEMA, 'sheets' => array( array( 'owner' => 'n1', 'inline' => 0 ) ), 'rules' => array(), 'viewports' => array( 'desktop' => array() ) );
+$capturedRules = array(
+    array( array( 'text' => '.article-body' ), array( 'n3' ) ),
+    array( array( 'text' => '.article-body a' ), array( 'n5', 'n7' ) ),
+    array( array( 'text' => '.article-body a:hover', 'matched_as' => '.article-body a', 'state' => array( 'hover' ) ), array( 'n5', 'n7' ) ),
+);
+foreach ( $capturedRules as $index => [ $selector, $matched ] ) {
+    $table['rules'][] = array( 'sheet' => 0, 'path' => array( $index ), 'selector' => $selector['text'], 'selectors' => array( $selector ) );
+    $table['viewports']['desktop'][] = array( $matched );
+}
+$tree = array( 'schema' => BoxTree::SCHEMA, 'source_path' => 'index.html', 'viewports' => array( 'desktop' => array( 'width' => 1440, 'height' => 900 ) ), 'nodes' => $nodes, 'rule_matches' => $table );
+$compiled = (new HtmlTransformer())->transform($captured, array( 'box_tree' => $tree ))->toArray();
+$compiledCss = implode('', array_map(static fn (array $asset): string => (string) ($asset['content'] ?? ''), $compiled['assets'] ?? array()));
+if ( ! str_contains($compiledCss, '.be-m-') || ! preg_match('/<!--\s*wp:group\s+(\{(?:(?!-->).)*"className":"article-body(?:(?!-->).)*\})\s*-->/s', (string) $compiled['serialized_blocks'], $compiledGroup) ) {
+    throw new RuntimeException('The captured article compiles its selectors and imports as core/group: ' . $compiled['serialized_blocks'] . "\n" . $compiledCss);
+}
+$compiledAttrs = (array) json_decode($compiledGroup[1], true);
+if ( 'Georgia,serif' !== ($compiledAttrs['style']['typography']['fontFamily'] ?? null) ) {
+    $failures[] = 'through compiled selectors the group still carries its font family: ' . $compiledGroup[1];
+}
+if ( '#772f3b' !== ($compiledAttrs['style']['elements']['link']['color']['text'] ?? null) || str_contains($compiledCss, 'color:#772f3b') || ! str_contains($compiledCss, ':hover{color:#192b2b}') ) {
+    $failures[] = 'through compiled selectors the group owns its links\' colour and the rule yields it: ' . $compiledGroup[1] . "\n" . $compiledCss;
+}
+
 if ( array() !== $failures ) {
     fwrite(STDERR, "FAIL group-owns-own-font\n- " . implode("\n- ", $failures) . "\n");
     exit(1);

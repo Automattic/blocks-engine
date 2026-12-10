@@ -262,6 +262,34 @@ $assert(
     json_encode($twoListSeparators)
 );
 
+// Inline-block `div` items (`nav > div`) are not list items: the rule reaches
+// the rendered items through their native subjects, and a submenu parent has
+// none. The subject arms carry the inline display, and every rendered item of
+// the menu's container but the last carries the space, the submenu parent
+// included. The same rule also matches a one-item footer menu, which has no
+// gap to keep and must not stop the header from keeping its spaces.
+$divItems = $transform((string) file_get_contents(dirname(__DIR__) . '/fixtures/navigation-div-item-space.html'));
+$divMarkup = (string) ( $divItems['serialized_blocks'] ?? '' );
+$assert(
+    2 === substr_count($divMarkup, '<!-- wp:navigation ') && 1 === substr_count($divMarkup, '<!-- wp:navigation-submenu '),
+    'the div menu becomes a core/navigation with a submenu parent, and the footer menu its own navigation',
+    substr($divMarkup, 0, 400)
+);
+preg_match('/blocks-engine-navigation-instance-[a-f0-9]{12}-[0-9]+/', $divMarkup, $divInstance);
+$divRules = $rules($authorCss($divItems));
+$divSpaces = $selectorsDeclaring($divRules, $separator);
+$assert(
+    array( '.wp-block-navigation.' . ( $divInstance[0] ?? '?' ) . ' .wp-block-navigation__container>' . $item . ':not(:last-child)::after' ) === $divSpaces,
+    'whitespace-separated inline-block div items keep one space after every rendered item of their menu but the last',
+    json_encode($divSpaces)
+);
+$divCarriers = $selectorsDeclaring($divRules, 'display:inline-flex');
+$assert(
+    array() !== $divCarriers && array() === array_filter($divCarriers, static fn (string $selector): bool => ! str_contains($selector, ':nth-child(') || ! str_ends_with($selector, ':not(:last-child)')),
+    'the inline display arms the authored rule landed on keep the space beside their block links',
+    json_encode($divCarriers)
+);
+
 if ( $failures > 0 ) {
     fwrite(STDERR, "Navigation item spacing tests: {$failures} failed, {$passes} passed\n");
     exit(1);

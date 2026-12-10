@@ -19,6 +19,8 @@ use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
  * - Font size becomes `fontSize` (`has-{slug}-font-size`).
  * - Font family becomes `fontFamily` (`has-{slug}-font-family`).
  * - Padding, margin and block gap become `var:preset|spacing|{slug}`.
+ * - A link colour control (`style.elements.link.color.text`) becomes
+ *   `var:preset|color|{slug}`.
  *
  * A value reaches a block in one of two ways, and both are bound:
  *

@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\CustomElementRuntimeDependency;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormControlMetadataBuilder;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormRuntimeRequirementAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormFallbackFindingContext;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\FormPresentationGraphBuilder;
@@ -1117,10 +1118,10 @@ final class CommerceFallbackReporter
      *
      * @param array<int, array<string, mixed>> $fallbacks
      */
-    public function appendCommerceControlsFallbacks(DOMElement $body, array &$fallbacks, string $sourceHtml = ''): void
+    public function appendCommerceControlsFallbacks(DOMElement $body, array &$fallbacks, bool $hasSingleProduct = false, bool $singleProductSoldOut = false): void
     {
-        $this->appendPurchaseFormFallbacks($body, $fallbacks, $sourceHtml);
-        $this->appendFormlessPurchaseFallbacks($body, $fallbacks, $sourceHtml);
+        $this->appendPurchaseFormFallbacks($body, $fallbacks, $hasSingleProduct);
+        $this->appendFormlessPurchaseFallbacks($body, $fallbacks, $hasSingleProduct, $hasSingleProduct && $singleProductSoldOut);
         $emitted = 0;
         foreach ( $body->getElementsByTagName('*') as $element ) {
             if ( ! $element instanceof DOMElement ) {
@@ -1164,9 +1165,9 @@ final class CommerceFallbackReporter
      *
      * @param array<int, array<string, mixed>> $fallbacks
      */
-    private function appendPurchaseFormFallbacks(DOMElement $body, array &$fallbacks, string $sourceHtml): void
+    private function appendPurchaseFormFallbacks(DOMElement $body, array &$fallbacks, bool $hasSingleProduct): void
     {
-        if ( ! SchemaProductEvidence::hasSingleProduct($sourceHtml) ) return;
+        if ( ! $hasSingleProduct ) return;
         $reported = array();
         foreach ( $fallbacks as $fallback ) {
             if ( 'commerce_add_to_cart' === ($fallback['form_intent'] ?? '') && ! empty($fallback['binding']) ) {
@@ -1175,8 +1176,21 @@ final class CommerceFallbackReporter
         }
         foreach ( $body->getElementsByTagName('form') as $form ) {
             $selector = SourceDom::elementSelector($form);
+            // On the page its Product declaration owns, a form holding the
+            // product's quantity and add-to-cart action is its purchase form
+            // even when that action is a script button with no form `action`,
+            // and so is a form whose sole action buys one of its priced choices.
             if ( isset($reported[$selector]) || SourceDom::hasNonAuthoredAncestor($form)
-                || 'commerce_add_to_cart' !== FormRuntimeRequirementAnalyzer::formIntent($form) ) continue;
+                || ('commerce_add_to_cart' !== FormRuntimeRequirementAnalyzer::formIntent($form)
+                    && ! FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($form)
+                    && ! FormRuntimeRequirementAnalyzer::holdsPricedChoicesAndSoleAction($form)) ) continue;
+            $binding = $this->blockBindings->binding(array(), 'commerce_add_to_cart_form', $this->runtimeIslands->runtimeDomSelectorsForElement($form), $form);
+            // The provider replaces only the form's controls slot; the title
+            // and price the form also holds stay native blocks (#8055).
+            $slot = $this->purchaseControlSlot($form);
+            if ( null !== $slot ) {
+                $binding['_binding_control_slot_paths'] = array_map(static fn (DOMElement $element): string => $element->getNodePath(), $slot);
+            }
             $fallbacks[] = FallbackDiagnostic::build(array(
                 'type' => 'html',
                 'reason' => 'commerce_controls_require_runtime',
@@ -1187,10 +1201,80 @@ final class CommerceFallbackReporter
                 'tag' => 'form',
                 'selector' => $selector,
                 'form_intent' => 'commerce_add_to_cart',
-                'binding' => $this->blockBindings->binding(array(), 'commerce_add_to_cart_form', $this->runtimeIslands->runtimeDomSelectorsForElement($form), $form),
+                'binding' => $binding,
                 'controls' => $this->metadataBuilder->controls($form),
             ), $this->provenance->fallback());
         }
+    }
+
+    /**
+     * The contiguous, document-ordered run of controls-only elements that
+     * holds every control of a purchase form, when the form also holds other
+     * content (a product title, a price). As in a composed form's controls
+     * slot, an element is controls-only when each of its element children
+     * holds a control and it has no text of its own. An empty box between
+     * controls (a styled spacer) joins the run. Null when the form holds only
+     * controls or interleaves content between them.
+     *
+     * @return list<DOMElement>|null
+     */
+    private function purchaseControlSlot(DOMElement $form): ?array
+    {
+        $controls = array_values(array_filter(
+            FormControlClassifier::controlElements($form),
+            static fn (DOMElement $control): bool => 'hidden' !== FormControlClassifier::controlType($control)
+        ));
+        foreach ( $form->getElementsByTagName('*') as $element ) {
+            if ( 'spinbutton' === SourceDom::role($element) ) $controls[] = $element;
+        }
+        if ( array() === $controls ) return null;
+        $holds = static function (DOMElement $element) use ($controls): bool {
+            foreach ( $controls as $control ) {
+                for ( $node = $control; $node instanceof DOMElement; $node = $node->parentNode ) {
+                    if ( $node->isSameNode($element) ) return true;
+                }
+            }
+            return false;
+        };
+        $isText = static fn (\DOMNode $node): bool => XML_TEXT_NODE === $node->nodeType && '' !== trim($node->textContent);
+        // Each unit is a controls-only element, or null for other content.
+        $units = array();
+        $walk = static function (DOMElement $parent) use (&$walk, &$units, $controls, $holds, $isText): void {
+            foreach ( $parent->childNodes as $child ) {
+                if ( ! $child instanceof DOMElement ) {
+                    if ( $isText($child) ) $units[] = null;
+                    continue;
+                }
+                if ( ! $holds($child) ) {
+                    // Hidden inputs and empty boxes are not content; an empty
+                    // box joins the run when it lies between controls.
+                    $units[] = '' !== trim($child->textContent) || 'img' === strtolower($child->tagName) || $child->getElementsByTagName('img')->length > 0 ? null : array($child);
+                    continue;
+                }
+                $pure = in_array($child, $controls, true);
+                if ( ! $pure ) {
+                    $pure = true;
+                    foreach ( $child->childNodes as $grandchild ) {
+                        if ( $grandchild instanceof DOMElement ? ! $holds($grandchild) : $isText($grandchild) ) {
+                            $pure = false;
+                            break;
+                        }
+                    }
+                }
+                if ( $pure ) {
+                    $units[] = $child;
+                } else {
+                    $walk($child);
+                }
+            }
+        };
+        $walk($form);
+        $slot = array_filter($units, static fn ($unit): bool => $unit instanceof DOMElement);
+        if ( array() === $slot || count($slot) === count(array_filter($units, static fn ($unit): bool => ! is_array($unit))) ) return null;
+        $first = array_key_first($slot);
+        $run = array_slice($units, $first, (int) array_key_last($slot) - $first + 1);
+
+        return in_array(null, $run, true) ? null : array_map(static fn ($unit): DOMElement => is_array($unit) ? $unit[0] : $unit, $run);
     }
 
     /** A form owns its purchase controls; a control-less form (an empty option group) does not. */
@@ -1224,6 +1308,21 @@ final class CommerceFallbackReporter
         return null;
     }
 
+    /** Selector of a region's first quantity control (number input, `quantity`/`qty` field or spinbutton). */
+    private function firstQuantityControlSelector(DOMElement $region): string
+    {
+        foreach ( $region->getElementsByTagName('*') as $element ) {
+            if ( SourceDom::hasNonAuthoredAncestor($element) ) continue;
+            if ( 'spinbutton' === SourceDom::role($element)
+                || ('input' === strtolower($element->tagName) && ('number' === strtolower($element->getAttribute('type'))
+                    || in_array(strtolower($element->getAttribute('name')), array( 'quantity', 'qty' ), true))) ) {
+                return SourceDom::elementSelector($element);
+            }
+        }
+
+        return SourceDom::elementSelector($region);
+    }
+
     /**
      * A formless purchase region needs a cart control, with optional option inputs.
      * Ownership is deliberately left to the compiler's single-schema-product
@@ -1231,13 +1330,14 @@ final class CommerceFallbackReporter
      *
      * @param array<int, array<string, mixed>> $fallbacks
      */
-    private function appendFormlessPurchaseFallbacks(DOMElement $body, array &$fallbacks, string $sourceHtml): void
+    private function appendFormlessPurchaseFallbacks(DOMElement $body, array &$fallbacks, bool $hasSingleProduct, bool $singleProductSoldOut = false): void
     {
         $regions = array();
         $optionRegions = array();
         $counterpartRegions = array();
         $counterpartQuantityRegions = array();
-        $hasSingleProduct = null;
+        $quantityRegions = array();
+        $soldOutRegions = array();
         foreach ( $body->getElementsByTagName('*') as $element ) {
             if ( SourceDom::hasNonAuthoredAncestor($element) || ListingControlsRecognizer::inSearchContext($element) ) {
                 continue;
@@ -1249,6 +1349,13 @@ final class CommerceFallbackReporter
                 continue;
             }
             $control = $this->recognizer->cartControlElement($element);
+            if ( null === $control && $singleProductSoldOut && FormRuntimeRequirementAnalyzer::holdsQuantityAndSoldOutState($element) ) {
+                // The declared out-of-stock product's quantity and stated
+                // sold-out state stand in for its add-to-cart action. Keep the
+                // smallest region per quantity control (document order visits
+                // outer wrappers first), so each device copy has its own.
+                $soldOutRegions[$this->firstQuantityControlSelector($element)] = $element;
+            }
             if ( null === $control || $control->hasAttribute('form') || SourceDom::hasNonAuthoredAncestor($control) || $this->insideChromeOrForm($control) ) {
                 continue;
             }
@@ -1273,8 +1380,13 @@ final class CommerceFallbackReporter
                 // A price and checkout control alone can describe a paywall or
                 // upsell. Outside a grid, require the compiler's product evidence,
                 // or a capture-declared counterpart of a proven purchase control.
-                $hasSingleProduct ??= SchemaProductEvidence::hasSingleProduct($sourceHtml);
                 if ( null === $this->recognizer->productCardData($element) || ! $hasSingleProduct ) {
+                    // As for a script-driven purchase form, the declared
+                    // product's quantity and add-to-cart action are that
+                    // evidence when no region also holds its name and price.
+                    if ( $hasSingleProduct && FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($element) ) {
+                        $quantityRegions[SourceDom::elementSelector($control)] = $element;
+                    }
                     $token = $this->responsiveCounterpartToken($control);
                     if ( null !== $token ) {
                         $counterpartRegions[$token][SourceDom::elementSelector($control)] = $element;
@@ -1295,6 +1407,12 @@ final class CommerceFallbackReporter
             if ( $hasOptions ) {
                 $optionRegions[$selector] = $element;
             }
+        }
+        $regions += $quantityRegions;
+        // A sold-out panel is admitted only when no cart control on the page
+        // already anchors the purchase placement.
+        if ( array() === $regions ) {
+            $regions = $soldOutRegions;
         }
         // Another device document's copy of a proven purchase control is the
         // same purchase placement, so it needs its own runtime binding. Prefer
@@ -1347,7 +1465,16 @@ final class CommerceFallbackReporter
             // Share the form builders and their source-order enumeration. The
             // recognized cart control may be a non-native role=button element.
             $additionalControls = null !== $control ? array($control) : array();
-            $controls = $this->metadataBuilder->controls($element, $additionalControls);
+            $emitted = array();
+            $controls = $this->metadataBuilder->controls($element, $additionalControls, null, $emitted);
+            // Without a form owner no control submits, so its type attribute
+            // cannot say which one adds to the cart. Name the recognized cart
+            // action, so a consumer tells it apart from quantity steppers and
+            // secondary actions in the same region.
+            $purchaseAction = null === $control ? false : array_search($control, $emitted, true);
+            if ( is_int($purchaseAction) && isset($controls[$purchaseAction]) ) {
+                $controls[$purchaseAction]['purchase_action'] = true;
+            }
             $presentationGraph = (new FormPresentationGraphBuilder(
                 fn (DOMElement $control, string $value): string => $this->formFallbackContext->resolvePresentationValue($control, $value),
                 fn (DOMElement $element): string => $this->formFallbackContext->sanitizeInlineSvgMarkup($element),

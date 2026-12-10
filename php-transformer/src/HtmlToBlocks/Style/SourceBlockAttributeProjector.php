@@ -35,6 +35,8 @@ final class SourceBlockAttributeProjector
     public const HIDDEN_RICH_TEXT_MARKER_CLASS = 'blocks-engine-hidden-richtext-marker';
     public const SYNTHETIC_ANCHOR_UNDECORATED_CLASS = 'blocks-engine-synthetic-anchor-undecorated';
     public const SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS = 'blocks-engine-synthetic-anchor-block-display';
+    /** A synthetic paragraph whose RichText root element was an inline flex/grid item the parent blockified. */
+    public const SYNTHETIC_BLOCKIFIED_ITEM_CLASS = 'blocks-engine-synthetic-blockified-item';
     /** RichText content wrapped in a link propagated from an enclosing card anchor. */
     public const PROPAGATED_LINK_CLASS = 'blocks-engine-propagated-link';
     public const PROPAGATED_LINK_COLOR_CLASS = 'blocks-engine-propagated-link-color';
@@ -77,6 +79,7 @@ final class SourceBlockAttributeProjector
     public const COVERED_FILL_IMAGE_FIGURE_CLASS = 'blocks-engine-covered-fill-image';
     /** A positioned sibling layer whose box covers an earlier fill image's whole box. */
     public const IMAGE_COVERING_LAYER_CLASS = 'blocks-engine-image-covering-layer';
+    public const EDITOR_IMAGE_BACKDROP_CLASS = 'blocks-engine-editor-image-backdrop';
     public const SYNTHETIC_FILL_VIDEO_FIGURE_CLASS = 'blocks-engine-synthetic-video-figure-fill';
     /** A core/video figure that took over the source video's authored aspect-ratio box. */
     public const SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS = 'blocks-engine-synthetic-video-figure-ratio';
@@ -113,6 +116,7 @@ final class SourceBlockAttributeProjector
             'blocks-engine-stretched-link-carrier',
             self::SYNTHETIC_ANCHOR_UNDECORATED_CLASS,
             self::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS,
+            self::SYNTHETIC_BLOCKIFIED_ITEM_CLASS,
             self::PROPAGATED_LINK_CLASS,
             self::PROPAGATED_LINK_COLOR_CLASS,
         ),
@@ -173,6 +177,11 @@ final class SourceBlockAttributeProjector
         $attrs = $this->withHostRenderedFormIdentity($name, $attrs, $sourceElement, $context);
         $attrs = $this->withSyntheticImageFigureClasses($name, $attrs, $sourceElement, $sourceTagName, $facts);
         $attrs = $this->withImageCoveringLayerClass($attrs, $sourceElement);
+        if ('core/group' === $name && 'div' === $sourceTagName
+            && null !== SourceDom::documentVariantRoot($sourceElement)
+            && $this->isImageBackdrop($sourceElement)) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::EDITOR_IMAGE_BACKDROP_CLASS);
+        }
         $attrs = $this->withInlineImageAlignment($name, $attrs, $innerBlocks, $sourceElement);
         $attrs = $this->withVideoSizeHints($name, $attrs, $sourceElement, $sourceTagName, $context);
         $attrs = $this->withInlineParagraphCarrierClasses($name, $attrs, $sourceElement, $sourceTagName, $facts, $context);
@@ -436,6 +445,16 @@ final class SourceBlockAttributeProjector
             }
             if ( 'a' === $sourceTagName && $this->sourceAnchorResolvesToBlockDisplay($sourceElement) ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS);
+                if ( ! in_array(self::SOURCE_BOX_PARAGRAPH_CLASS, SourceDom::tokens((string) ($attrs['className'] ?? '')), true)
+                    && $this->anchorStatesOnlyTextPresentation($sourceElement) ) {
+                    // The flex/grid parent makes the blockified link its
+                    // item. A link that paints and sizes no box of its own
+                    // lays out the same with the carrier as that item, and,
+                    // unlike display:contents, the carrier can take focus:
+                    // the editor's links are click-through, so a boxless
+                    // carrier left a click on the text to the group around it.
+                    $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::INLINE_ANCHOR_CARRIER_CLASS);
+                }
             }
             if ( 'a' === $sourceTagName ) {
                 $presentation = $this->styleResolver->structuralPresentationDeclarations($sourceElement);
@@ -549,7 +568,7 @@ final class SourceBlockAttributeProjector
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::CSS_OWNED_INLINE_FLOW_CLASS);
         }
         if ( 'core/group' === $name && 'grid' === (string) ($attrs['layout']['type'] ?? '') ) {
-            $gapCarrier = $this->styleResolver->inlineStyle()->inlineGeometryClassName($sourceElement, array(), array( 'gap' ));
+            $gapCarrier = $this->styleResolver->inlineStyle()->inlineGeometryClassName($sourceElement, array(), array( 'gap', 'row-gap', 'column-gap' ));
             if ( '' !== $gapCarrier ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $gapCarrier);
             }
@@ -775,6 +794,30 @@ final class SourceBlockAttributeProjector
             }
         }
         return false;
+    }
+
+    private function isImageBackdrop(DOMElement $sourceElement): bool
+    {
+        if ('' !== trim($sourceElement->textContent)
+            || !$sourceElement->getElementsByTagName('img')->length) {
+            return false;
+        }
+        $declarations = $this->styleResolver->structuralPresentationDeclarations($sourceElement);
+        $value = fn (string $property): string => CssValueInspector::comparable($this->styleResolver->customProperties->resolve(
+            (string) ($declarations[$property] ?? ''),
+            $sourceElement
+        ));
+        $fillsViewport = 'fixed' === $value('position') && '100%' === $value('width') && '100%' === $value('height');
+        if (!$fillsViewport && !$this->styleResolver->positionedLayerCoversContainingBlock($sourceElement)) {
+            return false;
+        }
+        foreach ($sourceElement->getElementsByTagName('*') as $child) {
+            if (in_array(strtolower($child->tagName), array('a', 'button', 'iframe', 'input', 'select', 'textarea'), true)
+                || $child->hasAttribute('tabindex') || $child->hasAttribute('role')) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -1386,6 +1429,34 @@ final class SourceBlockAttributeProjector
         return '' === $ownDisplay && $this->isDirectChildOfAuthorOwnedLayout($anchor);
     }
 
+    /**
+     * Whether the author stylesheet, at any viewport, states only text
+     * presentation on $anchor: properties that style its glyphs and nothing
+     * that sizes, places or paints its box (margins, padding, borders,
+     * backgrounds, outlines, dimensions, flex or grid placement). A reset
+     * that zeroes margin, padding or border (`*{margin:0}`) leaves no box
+     * either, and box-sizing has nothing to size without them.
+     */
+    private function anchorStatesOnlyTextPresentation(DOMElement $anchor): bool
+    {
+        foreach ( $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($anchor, null) as $property => $values ) {
+            if ( in_array($property, array( 'box-sizing', 'color', 'cursor', 'hyphens', 'letter-spacing', 'line-height', 'overflow-wrap', 'white-space', 'word-break', 'word-spacing' ), true)
+                || 1 === preg_match('/^(?:font|text-(?:decoration|underline|transform|shadow|rendering)|transition)(?:-|$)/', $property) ) {
+                continue;
+            }
+            if ( 1 !== preg_match('/^(?:margin|padding|border)(?:-|$)/', $property) ) {
+                return false;
+            }
+            foreach ( $values as $value ) {
+                if ( CssValueInspector::isNonZero(CssValueInspector::withoutImportant($value)) ) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
     private function anchorPrecedesBlock(DOMElement $anchor): bool
     {
         // Navigation lowering owns the layout of brand links beside a list.
@@ -1468,7 +1539,15 @@ final class SourceBlockAttributeProjector
         $declarations = array();
         if ( 'inherit' === strtolower(trim((string) ($direct['color'] ?? ''))) ) {
             $inheritedColor = $this->styleResolver->typography()->authoredInheritedPropertyWinner($anchor, 'color');
-            if ( '' !== $inheritedColor ) {
+            $ownedColor = '' === $inheritedColor ? '' : $this->nativeCarrierTextColor($attrs, $inheritedColor);
+            if ( '' !== $ownedColor ) {
+                // The paragraph stands in for the anchor's parent, so it owns
+                // the colour the anchor inherits as its native text colour and
+                // the anchor keeps inheriting: an editor's colour on the
+                // paragraph, or on a group around it, then reaches the text.
+                $attrs['style']['color']['text'] = $ownedColor;
+                $declarations['color'] = 'inherit';
+            } elseif ( '' !== $inheritedColor ) {
                 $declarations['color'] = $inheritedColor;
             }
         }
@@ -1497,6 +1576,29 @@ final class SourceBlockAttributeProjector
         $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $className);
         $generatedStyles->registerSyntheticHeaderAnchor($className, 'p.' . $className . '>a{' . $css . '}');
         return $attrs;
+    }
+
+    /**
+     * The block colour value a synthetic anchor paragraph can own for the
+     * colour its anchor inherits; '' when the paragraph already has a colour
+     * or the value is no explicit colour (an unresolved variable or a
+     * CSS-wide keyword).
+     *
+     * @param array<string, mixed> $attrs
+     */
+    private function nativeCarrierTextColor(array $attrs, string $inheritedColor): string
+    {
+        if ( isset($attrs['textColor']) || '' !== trim((string) ($attrs['style']['color']['text'] ?? '')) ) {
+            return '';
+        }
+        $resolved = trim($this->styleResolver->customProperties->resolve($inheritedColor));
+        if ( '' === $resolved || CssValueInspector::isImportant($resolved)
+            || 1 === preg_match('/var\(\s*--(?!wp--preset--)/i', $resolved)
+            || in_array(strtolower($resolved), array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer', 'currentcolor', 'transparent' ), true) ) {
+            return '';
+        }
+
+        return trim((string) ($this->styleResolver->styleAttributeMapper()->map(array( 'color' => $resolved ))['style']['color']['text'] ?? ''));
     }
 
     /**

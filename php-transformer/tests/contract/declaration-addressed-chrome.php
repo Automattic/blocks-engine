@@ -6,6 +6,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap;
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\ButtonElementStyles;
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 
 $assert = static function (bool $condition, string $message): void {
@@ -108,6 +109,9 @@ foreach ($theme['settings']['color']['palette'] as $color) {
     $paletteCss .= '.has-' . $color['slug'] . '-color{color:' . $color['color'] . '}.has-' . $color['slug'] . '-background-color{background-color:' . $color['color'] . '}';
 }
 foreach ($theme['settings']['spacing']['spacingSizes'] as $space) $presets .= '--wp--preset--spacing--' . $space['slug'] . ':' . $space['size'] . ';';
+// WordPress prints the theme's button element as Global Styles before any
+// theme stylesheet, so a control look that moved there still paints.
+$paletteCss .= ButtonElementStyles::css($plan);
 $siteCss = '';
 foreach ($plan['assets'] as $asset) if ('css' === ($asset['kind'] ?? '')) $siteCss .= $asset['content'];
 $assert(strlen($siteCss) < $baselineCssBytes, 'Shared site CSS is smaller than the independent per-page baseline.');

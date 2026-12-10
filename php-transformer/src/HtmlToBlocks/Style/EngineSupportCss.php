@@ -141,7 +141,19 @@ final class EngineSupportCss
                 // SourceBlockAttributeProjector::sourceAnchorResolvesToBlockDisplay()).
                 // Leave hidden links to the UA stylesheet, including when script
                 // toggles the attribute after compilation.
-                . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS . ')>a:not([hidden]){display:block}';
+                . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS . ')>a:not([hidden]){display:block}'
+                // When that link paints and sizes no box of its own, the
+                // carrier takes the item's block box so the editor can focus
+                // it; the link then fills it, and takes no margin a second time.
+                // A hidden link leaves the carrier boxless, so it adds no item.
+                . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS . '.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . '){display:contents}'
+                . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS . '.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . ':has(>a:not([hidden]))){display:block}'
+                . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_BLOCK_DISPLAY_CLASS . '.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . ')>a{margin:0}'
+                // Likewise any other inline element a flex/grid parent
+                // blockified: as a block its own font sets the line box, and
+                // the carrier's strut no longer adds height around it
+                // (InlineContentElementConverter::isBlockifiedInlineItem()).
+                . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS . ')>:not([hidden]){display:block}';
         }
         if (str_contains($serializedBlocks, SourceBlockAttributeProjector::RETAINED_ITEM_CARRIER_CLASS)) {
             // The carrier and the item it keeps share the source classes, so
@@ -204,6 +216,19 @@ final class EngineSupportCss
             // Other positioned siblings (a centered frame, a corner badge)
             // cover only part of the image and keep their geometry.
             $parts[] = ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::COVERED_FILL_IMAGE_FIGURE_CLASS . '~.block-editor-block-list__block.' . SourceBlockAttributeProjector::IMAGE_COVERING_LAYER_CLASS . '{position:static!important;inset:auto!important}';
+        }
+        if (str_contains($serializedBlocks, SourceBlockAttributeProjector::EDITOR_IMAGE_BACKDROP_CLASS)) {
+            // In the canvas, give image-only backdrops their own space ahead
+            // of the foreground blocks that cover them on the published page.
+            $backdrop = '.' . SourceBlockAttributeProjector::EDITOR_IMAGE_BACKDROP_CLASS;
+            $scope = ':root .editor-styles-wrapper ';
+            $figure = 'figure.wp-block-image';
+            // A backdrop box can be a size container (`container-type:size`),
+            // whose block size ignores its content: in flow it collapses to
+            // zero and the image overflows under the foreground again. Drop
+            // the containment so the box grows around the image.
+            $parts[] = $scope . ':is(' . $backdrop . ',' . $backdrop . ' .wp-block-group):has(' . $figure . '){position:relative!important;inset:auto!important;height:auto!important;min-height:0!important;overflow:visible!important;transform:none!important;z-index:auto!important;container-type:normal!important;contain:none!important}'
+                . $scope . $backdrop . ' ' . $figure . ',' . $scope . $backdrop . ' ' . $figure . ' img{display:block!important;position:relative!important;inset:auto!important;height:auto!important;width:100%!important;max-width:100%!important}';
         }
         if ( str_contains($serializedBlocks, RichTextElementConverter::EMPTY_SOURCE_PARAGRAPH_CLASS) ) {
             // Saved, an empty source text block is an empty element with no line
@@ -364,13 +389,27 @@ final class EngineSupportCss
         }
         if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS) ) {
             $parts[] = self::inlineLayoutCarrierBoxCss(AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS);
+            if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . ' ' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS) ) {
+                // A text-only link's carrier keeps an inline box, which a flex
+                // or grid parent blockifies into the same item, and which,
+                // unlike display:contents, can take focus: the editor's links
+                // are click-through, so a boxless carrier left a click on the
+                // text to select the group around it (ElementConversionPrelude).
+                // A carrier the block's own controls styled keeps its box.
+                $parts[] = ':where(p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . '.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . ':not([style*=margin],[style*=padding],[style*=border])){display:inline}';
+            }
             // An anchor inside the carrier exists only because a content-wrapping
             // link was pushed down onto it. It has no presentation of its own,
             // but as a block box it establishes a line box from the inherited
             // font, so text the source sized smaller than its surroundings is
             // measured against that instead of its own line height. A stacked
             // brand lockup grew by the difference on every line.
-            $parts[] = ':where(p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . '>a){display:contents}';
+            // A text-only link's anchor carrier holds the source link itself,
+            // with the author's presentation, and the carrier already has a
+            // box (above). Its link keeps its own inline box: text decoration
+            // paints only from a box, so a boxless link dropped the author's
+            // underline.
+            $parts[] = ':where(p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . ':not(.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . ')>a){display:contents}';
             if ( str_contains($serializedBlocks, 'blocks-engine-addressable-inline-block') ) {
                 $parts[] = ':where(p.blocks-engine-addressable-inline-block){display:inline-block!important}';
             }

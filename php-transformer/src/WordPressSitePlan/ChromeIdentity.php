@@ -45,7 +45,7 @@ final class ChromeIdentity
     private static function runtimeStateIdentity(string $markup, ?array $references = null): string
     {
         $attribute = CaptureEvidence::RUNTIME_STATE_CLASSES;
-        $hasEvidence = str_contains($markup, $attribute);
+        $hasEvidence = str_contains($markup, $attribute) || str_contains($markup, CaptureEvidence::VIEWPORT_ENTRANCE);
         if (!$hasEvidence && null === $references) return $markup;
         $pieces = $hasEvidence
             ? preg_split('/(<!--.*?-->|<[a-zA-Z](?:[^<>"\']++|"[^"]*"|\'[^\']*\')*>)/s', $markup, -1, PREG_SPLIT_DELIM_CAPTURE) ?: array($markup)
@@ -56,7 +56,7 @@ final class ChromeIdentity
         $blockState = null;
         foreach ($pieces as &$piece) {
             if (str_starts_with($piece, '<!--') && str_contains($piece, 'wp:')) $blockState = null;
-            if (str_contains($piece, $attribute) || null !== $blockState) {
+            if (str_contains($piece, $attribute) || str_contains($piece, CaptureEvidence::VIEWPORT_ENTRANCE) || null !== $blockState) {
                 if (preg_match('/^<!--\s*wp:(\S+)\s+(\{.*\})\s*(\/?)-->$/s', $piece, $block)) {
                     $attrs = json_decode($block[2], true);
                     if (is_array($attrs) && self::stripRuntimeStateFromBlock($attrs, $blockState)) {
@@ -69,9 +69,11 @@ final class ChromeIdentity
                     }
                 } elseif (preg_match('/^<([a-zA-Z][^\s\/>]*)/', $piece, $tag)) {
                     $attrs = HtmlTagScanner::attributes($piece);
+                    // A block's evidence covers all of its own HTML up to its
+                    // first inner block: a synthetic paragraph records the
+                    // state of the link it wraps.
                     if (is_string($blockState)) $attrs[$attribute] ??= $blockState;
-                    $blockState = null;
-                    if (isset($attrs[$attribute])) {
+                    if (isset($attrs[$attribute]) || isset($attrs[CaptureEvidence::VIEWPORT_ENTRANCE])) {
                         self::stripRuntimeStateFromBlock($attrs);
                         if (null !== $references && isset($attrs['class'])) {
                             $attrs['class'] = self::documentClassIdentity($attrs['class'], false);
@@ -98,11 +100,29 @@ final class ChromeIdentity
         return implode(' ', $classes);
     }
 
+    /**
+     * Class tokens a viewport entrance adds (its recorded after state minus
+     * its before state) are the same runtime state as declared runtime-state
+     * classes: a route captured before or after the entrance ran renders one
+     * chrome.
+     */
+    private static function viewportEntranceClasses(mixed $evidence): string
+    {
+        $class = is_string($evidence) ? (json_decode($evidence, true)['attributes']['class'] ?? null) : null;
+        if (!is_string($class['before'] ?? null) || !is_string($class['after'] ?? null)) return '';
+        return implode(' ', array_diff(
+            preg_split('/[\t\n\f\r ]+/', $class['after'], -1, PREG_SPLIT_NO_EMPTY) ?: array(),
+            preg_split('/[\t\n\f\r ]+/', $class['before'], -1, PREG_SPLIT_NO_EMPTY) ?: array()
+        ));
+    }
+
     /** Remove capture evidence and its listed tokens from serialized attribute maps. */
     private static function stripRuntimeStateFromBlock(array &$attrs, ?string &$blockState = null): bool
     {
         $name = CaptureEvidence::RUNTIME_STATE_CLASSES;
         $state = $attrs[$name] ?? $attrs['metadata']['blocksEngineRuntimeAttributes'][$name] ?? null;
+        $entrance = self::viewportEntranceClasses($attrs[CaptureEvidence::VIEWPORT_ENTRANCE] ?? $attrs['metadata']['blocksEngineRuntimeAttributes'][CaptureEvidence::VIEWPORT_ENTRANCE] ?? null);
+        if ('' !== $entrance) $state = trim((is_string($state) ? $state : '') . ' ' . $entrance);
         $changed = is_string($state);
         if ($changed) {
             $blockState = $state;
