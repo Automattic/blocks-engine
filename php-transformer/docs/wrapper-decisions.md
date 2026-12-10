@@ -116,7 +116,7 @@ shapes, with why they stay local:
 | --- | --- |
 | `Patterns/CoverPattern`, `Patterns/LogoPattern`, the rest of `Patterns/MediaTextPattern` | Pattern recognition gates: a bail returns the whole subtree to ordinary lowering, where `WrapperDecision` decides its wrappers. |
 | `WordPressSitePlan/ListingQueryLoops` saved card wrappers (route link, lead image) | Materialization must not import translation (`tests/contract/layer-direction.php`), so these restatement decisions stay in the site-plan layer. |
-| `Elements/SolidFillLayerLowering` | Drops an empty leaf, not a wrapper: a solid fill the box tree proves covers its paint-free layer becomes the layer's background in the source DOM before lowering (ADR 0006). The layer then reaches `WrapperDecision` as an ordinary empty element. Pinned by `tests/contract/solid-fill-layer-lowering.php`. |
+| `Elements/SolidFillLayerLowering` | Drops an empty leaf, not a wrapper, before lowering (ADR 0006); the layer then reaches `WrapperDecision` as an ordinary element. |
 | `WordPressSitePlan/ShellCandidateDiscovery::isLayoutTransparentBlock()` / `isExtraDepthWrapper()` | Chrome identity comparison and candidate discovery, not wrapper emission; kept in the site-plan layer for the same layer-direction rule. |
 
 ## Stage 2 candidates seen while mapping
