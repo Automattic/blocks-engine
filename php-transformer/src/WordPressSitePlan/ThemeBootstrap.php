@@ -246,6 +246,26 @@ PHP;
     }
 
     /**
+     * PHP expression for the served document's route. A page serves its page
+     * URI; a post or other non-page document the plan materialized serves its
+     * planned route, found by reconciliation identity, so its recorded current
+     * sources and section ancestry resolve as they do on pages.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     */
+    private static function servedRouteExpression(array $pages): string
+    {
+        $routes = array();
+        foreach ($pages as $page) {
+            if ('page' !== ($page['post_type'] ?? 'page') && is_string($page['reconciliation_identity'] ?? null) && is_string($page['route']['path'] ?? null)) $routes[$page['reconciliation_identity']] = '/' . trim($page['route']['path'], '/');
+        }
+        ksort($routes, SORT_STRING);
+        $page = "'/' . trim( (string) get_page_uri( \$document ), '/' )";
+        if (array() === $routes) return "is_front_page() ? '/' : ( 0 !== \$document && 'page' === get_post_type( \$document ) ? {$page} : null )";
+        return "is_front_page() ? '/' : ( 0 === \$document ? null : ( 'page' === get_post_type( \$document ) ? {$page} : ( " . BootstrapData::literal($routes) . "[ (string) get_post_meta( \$document, '_blocks_engine_reconciliation_identity', true ) ] ?? null ) ) )";
+    }
+
+    /**
      * The route stylesheet table in two parts. `selection` picks the request's
      * route sequences and sets the route flag; it runs before the first flag-guarded
      * enqueue and the route sequences, so
@@ -707,6 +727,7 @@ PHP;
             // name (a URL-less dropdown parent), the item records those source
             // documents and that evidence decides; URL matching is the fallback.
             $currentSourceRoutes = self::navigationCurrentSourceRoutes($documentsWithMenus, $pages);
+            $servedRoute = self::servedRouteExpression($pages);
             foreach (array_keys(array_intersect_key(array('navigation-link' => true, 'navigation-submenu' => true), $navigationBlocks)) as $navigationBlock) {
             $lines[] = "add_filter( 'render_block_core/{$navigationBlock}', static function ( string \$content, array \$block ): string {";
             $lines[] = "    if ( ! preg_match( '/<(a|button)\\b[^>]*\\bclass=\"[^\"]*\\bwp-block-navigation-item__content\\b[^>]*>/', \$content, \$anchor ) || str_contains( \$anchor[0], 'aria-current' ) ) return \$content;";
@@ -715,7 +736,7 @@ PHP;
             $lines[] = "    \$url = is_string( \$block['attrs']['url'] ?? null ) ? trim( (string) \$block['attrs']['url'] ) : '';";
             $lines[] = "    if ( ! \$current && ( is_array( \$sources ) || ( '' !== \$url && '/' === \$url[0] && ( 1 === strlen( \$url ) || '/' !== \$url[1] ) && ! str_contains( \$url, '#' ) ) ) ) {";
             $lines[] = "        \$document = " . self::DOCUMENT_ID_EXPRESSION . ";";
-            $lines[] = "        \$served = is_front_page() ? '/' : ( 0 !== \$document && 'page' === get_post_type( \$document ) ? '/' . trim( (string) get_page_uri( \$document ), '/' ) : null );";
+            $lines[] = "        \$served = {$servedRoute};";
             $lines[] = "        \$served = apply_filters( 'blocks_engine_served_route', \$served, \$document );";
             $lines[] = "        \$routes = array( " . implode(', ', array_map(static fn(string $source, string $route): string => var_export($source, true) . ' => ' . var_export($route, true), array_keys($currentSourceRoutes), $currentSourceRoutes)) . " );";
             // A link to the served document's own permalink is current, as core
@@ -749,7 +770,7 @@ PHP;
             $lines[] = "add_filter( 'render_block_core/navigation', static function ( string \$content ): string {";
             $lines[] = "    if ( preg_match( '/\\baria-current=[\"\\\x27]page[\"\\\x27]|\\bcurrent-menu-item\\b|\\bblocks-engine-current-navigation-item\\b/', \$content ) ) return \$content;";
             $lines[] = "    \$document = " . self::DOCUMENT_ID_EXPRESSION . ";";
-            $lines[] = "    \$served = is_front_page() ? '/' : ( 0 !== \$document && 'page' === get_post_type( \$document ) ? '/' . trim( (string) get_page_uri( \$document ), '/' ) : null );";
+            $lines[] = "    \$served = {$servedRoute};";
             $lines[] = "    \$served = apply_filters( 'blocks_engine_served_route', \$served, \$document );";
             $lines[] = "    if ( ! is_string( \$served ) || ! str_starts_with( \$served, '/' ) ) return \$content;";
             $lines[] = "    \$best = null; \$length = 0;";
