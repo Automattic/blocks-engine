@@ -60,6 +60,15 @@ $out = $support('<style>#strip{max-width:900px}.band{padding:40px}</style><div i
 $assert(str_contains($out, '#strip{box-sizing:content-box}'), 'a max-width rule restates content-box when the cascade also pads the element');
 $assert(str_contains($out, '.band{box-sizing:content-box}'), 'a padding rule restates content-box when the cascade also sets max-width');
 
+// A size held in a custom property still sizes the box (a utility framework's
+// `max-width:var(--container-7xl)` plus `padding-inline:calc(var(--spacing)*4)`).
+// The browser counterpart is content-box-custom-property-size-browser.mjs.
+$out = $support('<style>:root{--wide:900px;--spacing:4px}.max-w{max-width:var(--wide)}.px{padding-inline:calc(var(--spacing) * 4)}</style><div class="max-w px"><p>Copy</p></div>');
+$assert(str_contains($out, '.max-w{box-sizing:content-box}'), 'a custom-property max-width restates content-box when the cascade also pads the element');
+$assert(str_contains($out, '.px{box-sizing:content-box}'), 'a padding rule restates content-box when the cascade sets a custom-property max-width');
+$out = $css('<style>:root{--wide:900px}.max-w{max-width:var(--wide)}</style><div class="max-w"><p>Copy</p></div>');
+$assert(! str_contains($out, 'box-sizing:content-box'), 'a custom-property max-width without padding or border keeps the WordPress box model');
+
 // Links keep their own box model.
 $out = $css('<style>.cta{max-width:200px;padding:1rem}</style><a class="cta" href="/go">Go</a>');
 $assert(! str_contains($out, 'box-sizing:content-box'), 'links are not restated');

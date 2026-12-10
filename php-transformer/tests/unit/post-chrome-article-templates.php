@@ -6,7 +6,6 @@ require dirname(__DIR__) . '/contract/box-tree-evidence-fixture.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\RuleMatchSelectorCompilation;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
@@ -722,12 +721,18 @@ $partialRuleMatchCheck = static function (array $plan, array $expect, string $ca
     $singles = array_column(array_filter($plan['templates'], static fn(array $entry): bool => str_starts_with($entry['slug'], 'single')), 'canonical_block_markup', 'slug');
     if (array('single') !== array_keys($singles)) $failures[] = $case . ': one shared single template, got ' . implode(', ', array_keys($singles));
     $single = $singles['single'] ?? '';
-    foreach (array('<!-- wp:post-title', '<!-- wp:post-date', '<!-- wp:post-content', RuleMatchSelectorCompilation::CLASS_PREFIX) as $needle) {
+    foreach (array('<!-- wp:post-title', '<!-- wp:post-date', '<!-- wp:post-content', 'All news') as $needle) {
         if (!str_contains($single, $needle)) $failures[] = $case . ': single template carries ' . $needle;
     }
+    if (!preg_match('/<article\b[^>]*\bclass="[^"]*\bmx-auto ' . preg_quote(BoxTree::RULE_MATCH_CLASS_PREFIX, '/') . '[0-9a-f]+\b/', $single)) $failures[] = $case . ': shared article keeps both authored and compiled classes';
     foreach ($plan['pages'] as $page) {
         if ('post' !== ($page['post_type'] ?? null)) continue;
-        if (preg_match('/<h1|<time|wp:post-title|wp:post-date|All news/', $page['canonical_block_markup'])) $failures[] = $case . ': ' . $page['source_path'] . ' keeps article chrome in its content';
+        $source = $page['source_path'];
+        $slug = basename(dirname($source));
+        $body = $page['canonical_block_markup'];
+        if ('single' !== ($page['route_template'] ?? 'single')) $failures[] = $case . ': ' . $source . ' uses single';
+        if (preg_match('/<h1|<time|wp:post-title|wp:post-date|All news/', $body)) $failures[] = $case . ': ' . $source . ' keeps article chrome in its content';
+        if (2 !== substr_count($body, '<!-- wp:paragraph') || !str_contains($body, 'First paragraph of ' . $slug . '.') || !str_contains($body, 'Second paragraph of ' . $slug . '.')) $failures[] = $case . ': ' . $source . ' preserves both body paragraphs';
     }
     if ($expect['posts'] !== count(array_filter($plan['pages'], static fn(array $page): bool => 'post' === ($page['post_type'] ?? null)))) $failures[] = $case . ': every news page is a post';
 };

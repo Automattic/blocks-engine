@@ -456,12 +456,10 @@ final class FlowContainerElementConverter implements ElementConverter
             if ( null !== $block ) {
                 return ConversionOutcome::handled($block);
             }
-            $retention = WrapperDecision::singleChildRetention(
-                $this->context->wrapperDisposition($element, $tagName),
-                fn (): bool => $this->context->authorLayoutOwnership->isDirectChildOfAuthorOwnedLayout($element)
-            );
+            $authorOwnedLayoutChild = fn (): bool => $this->context->authorLayoutOwnership->isDirectChildOfAuthorOwnedLayout($element);
+            $retention = WrapperDecision::singleChildRetention($this->context->wrapperDisposition($element, $tagName), $authorOwnedLayoutChild);
             if ( $retention->isPreserve() ) {
-                $this->session->wrapperRefusalLedger()->record($element, WrapperDecision::PATH_WRAPPER_RETENTION, $retention);
+                $this->session->wrapperRefusalLedger()->record($element, WrapperDecision::PATH_WRAPPER_RETENTION, $retention, $this->context->wrapperRetentionRefusals($element, $authorOwnedLayoutChild));
                 return ConversionOutcome::handled($this->group($element, $children));
             }
             return ConversionOutcome::handled($children[0]);

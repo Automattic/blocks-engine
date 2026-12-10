@@ -458,6 +458,17 @@ final class RichTextElementConverter implements ElementConverter
             return $image;
         }
 
+        // A paragraph that wraps its image in a mark laying out its own box
+        // (a float, a block with a width) holds a styled container, not a bare
+        // image. The mark converts the way it does anywhere else, so its box
+        // and the image inside it both survive.
+        if ( null !== $this->context->boxedParagraphImageMark($element) ) {
+            $children = $this->context->convertChildren($element, $fallbacks);
+            if ( array() !== $children ) {
+                return $this->createBlock->createBlock('core/group', $this->presentationResolver->presentationAttributes($element), $children, $element);
+            }
+        }
+
         // Classic editors wrap embed codes in a paragraph. A paragraph with no
         // text whose only content is one media element is that media block,
         // exactly like a text-less heading (#4303).

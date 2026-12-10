@@ -872,7 +872,7 @@ foreach (array(' – ', ' | ', ' - ') as $termTitleSeparator) {
     $rootEnd = strpos($termIdentityBootstrap, "add_filter( 'language_attributes'", $rootStart);
     unset($blocks_engine_document_roots, $blocks_engine_document_attributes, $blocks_engine_document_fallback);
     eval(substr($termIdentityBootstrap, $rootStart, $rootEnd - $rootStart) . "\n}");
-    $termRootRows = array_column($blocks_engine_document_roots, null, 'path');
+    $termRootRows = array_column(array_filter($blocks_engine_document_roots, static fn(array $row): bool => null !== ($row['path'] ?? null)), null, 'path');
     $tagRoot = $termRootRows['tag/ai'] ?? array();
     $expectedTagBody = \Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity::projectRoot(array('class' => 'archive tag tag-ai tag-970'));
     $assert($expectedTagBody === ($tagRoot['body_attributes'] ?? null) && !empty($tagRoot['identity']) && in_array('be-r', explode(' ', $tagRoot['attributes']['class'] ?? ''), true), 'Projected tag archives retain their canonical path, root attributes, body source classes and identity in the emitted registry.');
@@ -940,7 +940,7 @@ $rootStart = strpos($prefixedArchiveBootstrap, 'global $blocks_engine_document_r
 $rootEnd = strpos($prefixedArchiveBootstrap, "add_filter( 'language_attributes'", $rootStart);
 unset($blocks_engine_document_roots, $blocks_engine_document_attributes, $blocks_engine_document_fallback, $blocks_engine_archive_routes);
 eval(substr($prefixedArchiveBootstrap, $rootStart, $rootEnd - $rootStart) . "\n}");
-$prefixedRoot = array_column($blocks_engine_document_roots, null, 'path')['blog/tag/sample'] ?? array();
+$prefixedRoot = array_column(array_filter($blocks_engine_document_roots, static fn(array $row): bool => null !== ($row['path'] ?? null)), null, 'path')['blog/tag/sample'] ?? array();
 $savedNavQuery = $blocksEngineNavQueryState;
 $blocksEngineNavQueryState = array('page' => false, 'front_page' => false, 'queried_id' => 971);
 $GLOBALS['rootArchiveKind'] = 'tag';

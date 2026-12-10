@@ -24,6 +24,8 @@ body{color:#131310;background:#f8f4ea}:root{--paper:#f8f4ea}
 .varied figcaption{color:#534d42}@media(max-width:600px){.varied figcaption{color:#ab2911}}
 .hovered figcaption{color:#534d42}.hovered figcaption:hover{color:#ab2911}
 .grid{width:100%;border-collapse:separate}.grid thead th{background:#edf4e7;color:#165525;font-weight:800}
+.details b{color:var(--detail-ink)}
+@media(max-width:600px){.details .adaptive b{color:#165525}}
 </style></head><body><main>
 <section><h2>Stories</h2><div class="kicker"><strong>Kicker run</strong><span>Dakar</span></div>
 <div class="plain"><strong>Plain run</strong><span>Lagos</span></div></section>
@@ -32,6 +34,8 @@ body{color:#131310;background:#f8f4ea}:root{--paper:#f8f4ea}
 <figure class="hovered"><img src="c.jpg" alt="Hovered" width="100" height="80"><figcaption>Hovered caption</figcaption></figure>
 <figure><img src="d.jpg" alt="Bare" width="100" height="80"><figcaption>Bare caption</figcaption></figure></section>
 <section><h2>Prices</h2><table class="grid"><thead><tr><th scope="col">Stay</th><th scope="col">Price</th></tr></thead><tbody><tr><th scope="row">One night</th><td>Plain cell</td></tr></tbody></table></section>
+<section><h2>Details</h2><ul class="details" style="--detail-ink:#ab2911">
+<li><b>Static label</b> One</li><li class="adaptive"><b>Adaptive label</b> Two</li></ul></section>
 </main></body></html>';
 $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
 $plan = $result['source_reports']['wordpress_site_plan'];
@@ -59,4 +63,6 @@ if (!str_contains($markup, '<th>One night</th><td>Plain cell</td>')) throw new R
 foreach (array('Varied caption', 'Hovered caption', 'Bare caption') as $text) {
     if (!preg_match('#<figcaption\b[^>]*>' . $text . '</figcaption>#', $markup)) throw new RuntimeException('A caption colour a breakpoint or state varies, or no rule paints, stays with the stylesheet: ' . $text);
 }
+if (!preg_match('#<li\b[^>]*><b>(<mark\b[^>]*>)Static label</mark></b>\s*One</li>#', $markup, $match) || '#ab2911' !== $markColor($match[1])) throw new RuntimeException('A list label must own the static colour resolved against its source list.');
+if (!str_contains($markup, '<b>Adaptive label</b>')) throw new RuntimeException('A responsive list label must not freeze its colour in a mark.');
 echo "Verbatim RichText run colour ownership passed.\n";

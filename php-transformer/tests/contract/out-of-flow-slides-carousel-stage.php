@@ -35,6 +35,7 @@ if (!str_contains($artwork['serialized_blocks'], 'blocks-engine-authored-carouse
 }
 $definition = (new AuthoredCarouselBlockGenerator())->definition('custom');
 $css = $definition['assets']['style.css'] . "\n" . implode("\n", array_column($artwork['assets'], 'content'));
+$chrome = HeadlessChrome::find(true);
 $directory = '/tmp/out-of-flow-slides-carousel-' . bin2hex(random_bytes(6));
 mkdir($directory);
 try {
@@ -48,8 +49,7 @@ const box = el => { const r = el.getBoundingClientRect(); return {top: r.top, bo
 document.body.innerHTML = "<pre id=measurement>" + JSON.stringify({root:box(root),track:box(track),image:box(image)}) + "</pre>";
 </script>';
         file_put_contents($directory . '/fixture.html', $document);
-        $chrome = getenv('CHROME_PATH') ?: '/usr/bin/google-chrome';
-        $command = HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --no-proxy-server --user-data-dir=' . escapeshellarg($directory . '/profile')
+        $command = HeadlessChrome::command($chrome) . ' --no-proxy-server --user-data-dir=' . escapeshellarg($directory . '/profile')
             . ' --window-size=' . $width . ',800 --dump-dom ' . escapeshellarg('file://' . $directory . '/fixture.html') . ' 2>/dev/null';
         $lines = array();
         exec($command, $lines, $exitCode);

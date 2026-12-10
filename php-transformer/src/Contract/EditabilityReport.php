@@ -146,10 +146,13 @@ final class EditabilityReport
      * recorded for it (path, reason, stage and detail), the tally of those
      * refusals by path and reason, and the tally of the kept wrappers on the
      * deepest block's ancestry, the chain that sets the document's depth.
+     * `sole_blockers` (#8254) counts, by path and guard, the kept wrappers
+     * that guard alone refuses on that path, and how many of them hold the
+     * deepest chain: lifting the guard would fold up to that many wrappers.
      * A document whose wrappers all folded carries none.
      *
      * @param array<string,mixed> $report From fromBlocks().
-     * @param list<array{block_path: string, block_name: string, source_selector: string, refusals: list<array{path: string, reason: string, stage?: string, detail?: string}>}> $keptWrappers
+     * @param list<array{block_path: string, block_name: string, source_selector: string, refusals: list<array{path: string, reason: string, stage?: string, detail?: string, refusing?: list<string>}>}> $keptWrappers
      * @return array<string,mixed>
      */
     public function withKeptWrappers(array $report, array $keptWrappers): array
@@ -168,6 +171,7 @@ final class EditabilityReport
                 'count' => count($deepestChain),
                 'by_reason' => self::refusalTally($deepestChain),
             ),
+            'sole_blockers' => self::soleBlockerTally($keptWrappers, $deepestChain),
             'ledger' => array_map(static fn (array $kept): array => array_filter(array('route' => $route), static fn (string $value): bool => '' !== $value) + $kept, array_slice($keptWrappers, 0, self::MAX_REPORTED_SIGNALS)),
             'ledger_totals' => array(
                 'observed' => $count,
@@ -197,6 +201,45 @@ final class EditabilityReport
     }
 
     /**
+     * By decision path and guard, the kept wrappers whose only refusal on
+     * that path is the guard (`wrappers`), and how many of those are on the
+     * deepest chain (`deepest_chain`), most wrappers first.
+     *
+     * @param list<array{refusals: list<array{path: string, reason: string, refusing?: list<string>}>}> $keptWrappers
+     * @param list<array{refusals: list<array{path: string, reason: string, refusing?: list<string>}>}> $deepestChain
+     * @return array<string,array<string,array{wrappers: int, deepest_chain: int}>>
+     */
+    private static function soleBlockerTally(array $keptWrappers, array $deepestChain): array
+    {
+        $tally = array();
+        foreach (array('wrappers' => $keptWrappers, 'deepest_chain' => $deepestChain) as $key => $wrappers) {
+            foreach ($wrappers as $kept) {
+                foreach ($kept['refusals'] as $refusal) {
+                    $refusing = $refusal['refusing'] ?? array($refusal['reason']);
+                    if (1 !== count($refusing)) continue;
+                    $tally[$refusal['path']][$refusing[0]] ??= array('wrappers' => 0, 'deepest_chain' => 0);
+                    ++$tally[$refusal['path']][$refusing[0]][$key];
+                }
+            }
+        }
+        return self::sortedSoleBlockers($tally);
+    }
+
+    /**
+     * @param array<string,array<string,array{wrappers: int, deepest_chain: int}>> $tally
+     * @return array<string,array<string,array{wrappers: int, deepest_chain: int}>>
+     */
+    private static function sortedSoleBlockers(array $tally): array
+    {
+        ksort($tally, SORT_STRING);
+        foreach ($tally as &$guards) {
+            uksort($guards, static fn (string $left, string $right): int => array($guards[$right]['wrappers'], $guards[$right]['deepest_chain'], $left) <=> array($guards[$left]['wrappers'], $guards[$left]['deepest_chain'], $right));
+        }
+        unset($guards);
+        return $tally;
+    }
+
+    /**
      * @param array<string,array<string,int>> $tally
      * @return array<string,array<string,int>>
      */
@@ -211,8 +254,9 @@ final class EditabilityReport
     }
 
     /**
-     * The site-wide kept-wrapper tally and, per route, its tally and the
-     * reasons that hold its deepest chain.
+     * The site-wide kept-wrapper tally and sole-blocker wrapper counts and,
+     * per route, its tally, the reasons that hold its deepest chain and its
+     * sole blockers.
      *
      * @param array<string,array<string,mixed>> $byRoute Each document's `kept_wrappers`, by route.
      * @return array<string,mixed>
@@ -221,19 +265,24 @@ final class EditabilityReport
     {
         $count = 0;
         $tally = array();
+        $soleBlockers = array();
         $routes = array();
         foreach ($byRoute as $route => $kept) {
             $count += (int) ($kept['count'] ?? 0);
             foreach (is_array($kept['by_reason'] ?? null) ? $kept['by_reason'] : array() as $path => $reasons) {
                 foreach ($reasons as $reason => $hits) $tally[$path][$reason] = ($tally[$path][$reason] ?? 0) + $hits;
             }
+            foreach (is_array($kept['sole_blockers'] ?? null) ? $kept['sole_blockers'] : array() as $path => $guards) {
+                foreach ($guards as $guard => $held) $soleBlockers[$path][$guard] = ($soleBlockers[$path][$guard] ?? 0) + (int) ($held['wrappers'] ?? 0);
+            }
             $routes[$route] = array(
                 'count' => (int) ($kept['count'] ?? 0),
                 'by_reason' => $kept['by_reason'] ?? array(),
                 'deepest_chain' => $kept['deepest_chain'] ?? array(),
+                'sole_blockers' => $kept['sole_blockers'] ?? array(),
             );
         }
-        return array('count' => $count, 'by_reason' => self::sortedTally($tally), 'routes' => $routes);
+        return array('count' => $count, 'by_reason' => self::sortedTally($tally), 'sole_blockers' => self::sortedTally($soleBlockers), 'routes' => $routes);
     }
 
     /**

@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LayoutShellBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
@@ -288,37 +289,85 @@ final class WrapperDecision
      *
      * @param array<string, mixed> $childBlock
      * @param array<string, mixed>|null $proof
-     * @return array<int, array{0: string, 1: string, 2: Closure(): bool}>
+     * @return array<int, array{0: string, 1: string, 2: Closure(): bool, 3?: string}>
      */
     private function sourceChildGuards(DOMElement $element, array $childBlock, ?DOMElement $sourceChild, ?array $proof, bool $fullWidthTransparentShell, bool $redundantNestedLayout): array
     {
         return array(
             array(self::STAGE_RESTATEMENT, 'missing_matching_source_child', fn (): bool => ! $sourceChild instanceof DOMElement),
-            array(self::STAGE_RESTATEMENT, 'image_source_child_type_mismatch', fn (): bool => 'core/image' === ($childBlock['blockName'] ?? null) && ! in_array(strtolower($sourceChild->tagName), array( 'img', 'svg' ), true) && ! str_contains($sourceChild->tagName, '-')),
-            array(self::STAGE_IDENTITY, 'source_child_has_motion_structure_token', fn (): bool => $this->sourceElementClassifier->hasMotionStructureToken($sourceChild)),
+            array(self::STAGE_RESTATEMENT, 'image_source_child_type_mismatch', fn (): bool => 'core/image' === ($childBlock['blockName'] ?? null) && ! in_array(strtolower($sourceChild->tagName), array( 'img', 'svg' ), true) && ! str_contains($sourceChild->tagName, '-'), 'missing_matching_source_child'),
+            array(self::STAGE_IDENTITY, 'source_child_has_motion_structure_token', fn (): bool => $this->sourceElementClassifier->hasMotionStructureToken($sourceChild), 'missing_matching_source_child'),
             array(self::STAGE_GEOMETRY, 'box_affecting_declarations_not_neutral', fn (): bool => null === $proof && ! $redundantNestedLayout && ($fullWidthTransparentShell ? ! $this->signals->hasOnlyFullWidthTransparentBoxAffectingDeclarations($element) : ! $this->signals->hasOnlyRenderNeutralBoxAffectingDeclarations($element))),
-            array(self::STAGE_GEOMETRY, 'full_width_shell_child_not_normal_flow', fn (): bool => null === $proof && $fullWidthTransparentShell && ! $this->signals->isNormalFlowFullWidthShellChild($sourceChild)),
-            array(self::STAGE_GEOMETRY, 'containing_block_dependent_declarations', fn (): bool => 'core/image' !== ($childBlock['blockName'] ?? null) && ! $redundantNestedLayout && $this->signals->hasContainingBlockDependentAuthorDeclarations($sourceChild)),
-            array(self::STAGE_RESTATEMENT, 'selector_matching_does_not_survive_coalescing', fn (): bool => null === $proof && ! $this->signals->syntheticImageGeometryLeaf($childBlock) && ! $this->signals->selectorMatchingSurvivesWrapperCoalescing($element, $sourceChild, $fullWidthTransparentShell)),
+            array(self::STAGE_GEOMETRY, 'full_width_shell_child_not_normal_flow', fn (): bool => null === $proof && $fullWidthTransparentShell && ! $this->signals->isNormalFlowFullWidthShellChild($sourceChild), 'missing_matching_source_child'),
+            array(self::STAGE_GEOMETRY, 'containing_block_dependent_declarations', fn (): bool => 'core/image' !== ($childBlock['blockName'] ?? null) && ! $redundantNestedLayout && $this->signals->hasContainingBlockDependentAuthorDeclarations($sourceChild), 'missing_matching_source_child'),
+            array(self::STAGE_RESTATEMENT, 'selector_matching_does_not_survive_coalescing', fn (): bool => null === $proof && ! $this->signals->syntheticImageGeometryLeaf($childBlock) && ! $this->signals->selectorMatchingSurvivesWrapperCoalescing($element, $sourceChild, $fullWidthTransparentShell), 'missing_matching_source_child'),
         );
     }
 
     /**
      * The first guard of `$guards` that refuses to fold `$wrapper` on
-     * decision path `$path`, recorded in the refusal ledger.
+     * decision path `$path`, recorded in the refusal ledger together with
+     * every other guard of the table that refuses (#8254).
      *
-     * @param array<int, array{0: string, 1: string, 2: Closure(): bool}> $guards
+     * The decision is the first refusal, exactly as {@see self::firstMatch()}
+     * finds it. Once a guard has refused, the rest of the table is evaluated
+     * for the ledger only, without short-circuiting, so the ledger can tell a
+     * wrapper one guard keeps from one several guards keep. A guard whose
+     * input an earlier guard vouches for names that guard as its fourth
+     * element and is skipped when it did not pass; a side-effecting guard is
+     * {@see self::UNTIL_FIRST_REFUSAL} and is never evaluated after a refusal.
+     *
+     * @param array<int, array{0: string, 1: string, 2: Closure(): bool, 3?: string}> $guards
      */
     private function firstRefusal(string $path, DOMElement $wrapper, array $guards): ?WrapperDisposition
     {
-        $refusal = self::firstMatch($guards, WrapperDisposition::preserve(...));
-        return null === $refusal ? null : $this->refuse($path, $wrapper, $refusal);
+        $refusal = null;
+        $refusing = array();
+        $skipped = array();
+        foreach ($guards as $guard) {
+            [$stage, $reason, $matches] = $guard;
+            if (null !== $refusal && ! self::evaluableAfterRefusal($guard[3] ?? null, $refusing, $skipped)) {
+                $skipped[] = $reason;
+                continue;
+            }
+            if (! $matches()) continue;
+            $refusal ??= WrapperDisposition::preserve($reason, $stage);
+            $refusing[] = $reason;
+        }
+        return null === $refusal ? null : $this->refuse($path, $wrapper, $refusal, $refusing);
     }
 
-    /** Record `$refusal` as the reason `$path` kept `$wrapper`, and return it. */
-    private function refuse(string $path, DOMElement $wrapper, WrapperDisposition $refusal): WrapperDisposition
+    /**
+     * A guard's fourth element when it must not run once any guard of its
+     * table has refused: it registers style carriers or runs a proof whose
+     * cost or state belongs to the fold.
+     */
+    private const UNTIL_FIRST_REFUSAL = '*';
+
+    /**
+     * May a guard still run, for the ledger, after an earlier guard refused?
+     * Only when the guard it depends on (if any) ran and passed.
+     *
+     * @param list<string> $refusing
+     * @param list<string> $skipped
+     */
+    private static function evaluableAfterRefusal(?string $requires, array $refusing, array $skipped): bool
     {
-        $this->refusals->record($wrapper, $path, $refusal);
+        if (null === $requires) return true;
+        if (self::UNTIL_FIRST_REFUSAL === $requires) return false;
+        return ! in_array($requires, $refusing, true) && ! in_array($requires, $skipped, true);
+    }
+
+    /**
+     * Record `$refusal` as the reason `$path` kept `$wrapper`, with every
+     * guard that refused on the path (`$refusal`'s own when empty), and
+     * return it.
+     *
+     * @param list<string> $refusing
+     */
+    private function refuse(string $path, DOMElement $wrapper, WrapperDisposition $refusal, array $refusing = array()): WrapperDisposition
+    {
+        $this->refusals->record($wrapper, $path, $refusal, $refusing);
         return $refusal;
     }
 
@@ -381,16 +430,49 @@ final class WrapperDecision
             array(self::STAGE_GEOMETRY, 'neutral_generated_component_chain', fn (): bool => $signals->isNeutralGeneratedComponentChain($element, $tag)),
             array(self::STAGE_IDENTITY, 'tag_does_not_preserve_wrapper', fn (): bool => ! $signals->isWrapperPreservingTag($element, $tag)),
         ), WrapperDisposition::fold(...))
-            ?? self::firstMatch(array(
-                array(self::STAGE_IDENTITY, 'runtime_dom_target', fn (): bool => $signals->isRuntimeDomTarget($element)),
-                array(self::STAGE_RESTATEMENT, 'semantic_selector_marker', fn (): bool => $signals->hasSemanticSelectorMarker($element)),
-                array(self::STAGE_GEOMETRY, 'presentation_attributes', fn (): bool => $signals->hasPresentationAttributes($element)),
-                array(self::STAGE_GEOMETRY, 'responsive_stylesheet_box', fn (): bool => $signals->responsiveStylesheetOwnsWrapperBox($element)),
-                array(self::STAGE_IDENTITY, 'structure_signals', fn (): bool => $signals->hasStructureSignals($element)),
-                array(self::STAGE_RESTATEMENT, 'styled_source_class_boundary', fn (): bool => $signals->hasStyledSourceClassBoundary($element)),
-                array(self::STAGE_RESTATEMENT, 'tag_marker_box', fn (): bool => $signals->tagMarkerOwnsWrapperBox($element)),
-            ), WrapperDisposition::preserve(...))
+            ?? self::firstMatch(self::wrapperRetentionGuards($signals, $element), WrapperDisposition::preserve(...))
             ?? WrapperDisposition::fold('no_wrapper_box_or_identity');
+    }
+
+    /**
+     * The guards that keep a flow wrapper its own block once nothing forces
+     * it to fold, in evaluation order.
+     *
+     * @return array<int, array{0: string, 1: string, 2: Closure(): bool}>
+     */
+    private static function wrapperRetentionGuards(EmptyVisualRetentionPolicy $signals, DOMElement $element): array
+    {
+        return array(
+            array(self::STAGE_IDENTITY, 'runtime_dom_target', fn (): bool => $signals->isRuntimeDomTarget($element)),
+            array(self::STAGE_RESTATEMENT, 'semantic_selector_marker', fn (): bool => $signals->hasSemanticSelectorMarker($element)),
+            array(self::STAGE_GEOMETRY, 'presentation_attributes', fn (): bool => $signals->hasPresentationAttributes($element)),
+            array(self::STAGE_GEOMETRY, 'responsive_stylesheet_box', fn (): bool => $signals->responsiveStylesheetOwnsWrapperBox($element)),
+            array(self::STAGE_IDENTITY, 'structure_signals', fn (): bool => $signals->hasStructureSignals($element)),
+            array(self::STAGE_RESTATEMENT, 'styled_source_class_boundary', fn (): bool => $signals->hasStyledSourceClassBoundary($element)),
+            array(self::STAGE_RESTATEMENT, 'tag_marker_box', fn (): bool => $signals->tagMarkerOwnsWrapperBox($element)),
+        );
+    }
+
+    /**
+     * For the refusal ledger only (#8254): every guard that keeps a
+     * single-child flow wrapper {@see self::singleChildRetention()} kept,
+     * each retention guard and the author-owned layout check evaluated
+     * without short-circuiting. Call it only for a wrapper that is kept as a
+     * group: that group resolves the wrapper's presentation attributes next
+     * anyway, so resolving them here registers nothing it would not.
+     *
+     * @param Closure(): bool $isAuthorOwnedLayoutChild
+     * @return list<string>
+     */
+    public static function wrapperRetentionRefusals(EmptyVisualRetentionPolicy $signals, DOMElement $element, Closure $isAuthorOwnedLayoutChild): array
+    {
+        $guards = self::wrapperRetentionGuards($signals, $element);
+        $guards[] = array(self::STAGE_GEOMETRY, 'author_owned_layout_child', $isAuthorOwnedLayoutChild);
+        $refusing = array();
+        foreach ($guards as [, $reason, $matches]) {
+            if ($matches()) $refusing[] = $reason;
+        }
+        return $refusing;
     }
 
     /**
@@ -585,8 +667,8 @@ final class WrapperDecision
     {
         $refusal = $this->firstRefusal(self::PATH_PROOF_BACKED_COALESCING, $element, array(
             array(self::STAGE_RESTATEMENT, 'not_single_child_block', fn (): bool => 1 !== count($children)),
-            array(self::STAGE_RESTATEMENT, 'unsupported_child_block_name', fn (): bool => ! in_array($children[0]['blockName'] ?? null, array('core/group', 'core/image'), true)),
-            array(self::STAGE_IDENTITY, 'child_is_binding_anchor', fn (): bool => $this->signals->isBindingAnchor($children[0])),
+            array(self::STAGE_RESTATEMENT, 'unsupported_child_block_name', fn (): bool => ! in_array($children[0]['blockName'] ?? null, array('core/group', 'core/image'), true), 'not_single_child_block'),
+            array(self::STAGE_IDENTITY, 'child_is_binding_anchor', fn (): bool => $this->signals->isBindingAnchor($children[0]), 'not_single_child_block'),
         ));
         if (null !== $refusal) {
             return array('disposition' => $refusal, 'source_child' => null);
@@ -628,8 +710,8 @@ final class WrapperDecision
     {
         return $this->firstRefusal(self::PATH_INHERITED_TEXT_COALESCING, $element, array(
             array(self::STAGE_RESTATEMENT, 'missing_inherited_text_leaf', fn (): bool => ! $leaf instanceof DOMElement),
-            array(self::STAGE_RESTATEMENT, 'paragraph_leaf_is_not_p', fn (): bool => 'core/paragraph' === ($childBlock['blockName'] ?? '') && 'p' !== strtolower($leaf->tagName)),
-            array(self::STAGE_RESTATEMENT, 'selector_matching_does_not_survive_coalescing', fn (): bool => ! $this->signals->selectorMatchingSurvivesWrapperCoalescing($element, $leaf, true)),
+            array(self::STAGE_RESTATEMENT, 'paragraph_leaf_is_not_p', fn (): bool => 'core/paragraph' === ($childBlock['blockName'] ?? '') && 'p' !== strtolower($leaf->tagName), 'missing_inherited_text_leaf'),
+            array(self::STAGE_RESTATEMENT, 'selector_matching_does_not_survive_coalescing', fn (): bool => ! $this->signals->selectorMatchingSurvivesWrapperCoalescing($element, $leaf, true), 'missing_inherited_text_leaf'),
         ));
     }
 
@@ -694,15 +776,15 @@ final class WrapperDecision
             // through this neutral source node. Its declarations, not this
             // node's neutrality, own the converted block's box.
             array(self::STAGE_RESTATEMENT, 'child_block_not_from_sole_child', fn (): bool => $this->signals->matchingSourceChild($element, $childBlock) !== $child),
-            array(self::STAGE_RESTATEMENT, 'child_tag_mismatch', fn (): bool => ! in_array(strtolower($child->tagName), 'core/paragraph' === $name ? array('p') : array('div'), true)),
-            array(self::STAGE_IDENTITY, 'child_runtime_dom_target', fn (): bool => $this->runtimeIslands->isRuntimeDomTarget($child)),
-            array(self::STAGE_IDENTITY, 'child_has_motion_structure_token', fn (): bool => $this->sourceElementClassifier->hasMotionStructureToken($child)),
-            array(self::STAGE_IDENTITY, 'child_has_id_attribute', fn (): bool => '' !== SourceDom::attr($child, 'id')),
-            array(self::STAGE_IDENTITY, 'child_has_role_attribute', fn (): bool => '' !== SourceDom::attr($child, 'role')),
-            array(self::STAGE_IDENTITY, 'child_has_interactive_attributes', fn (): bool => array() !== $this->signals->interactiveAttributes($child)),
-            array(self::STAGE_IDENTITY, 'child_has_data_attributes', fn (): bool => array() !== SourceDom::safeDataAttributes($child)),
-            array(self::STAGE_GEOMETRY, 'child_box_affecting_declarations_not_neutral', fn (): bool => ! $this->signals->hasOnlyRenderNeutralBoxAffectingDeclarations($child)),
-            array(self::STAGE_RESTATEMENT, 'selector_matching_does_not_survive_coalescing', fn (): bool => ! $this->signals->selectorMatchingSurvivesWrapperCoalescing($element, $child, true)),
+            array(self::STAGE_RESTATEMENT, 'child_tag_mismatch', fn (): bool => ! in_array(strtolower($child->tagName), 'core/paragraph' === $name ? array('p') : array('div'), true), 'missing_sole_child'),
+            array(self::STAGE_IDENTITY, 'child_runtime_dom_target', fn (): bool => $this->runtimeIslands->isRuntimeDomTarget($child), 'missing_sole_child'),
+            array(self::STAGE_IDENTITY, 'child_has_motion_structure_token', fn (): bool => $this->sourceElementClassifier->hasMotionStructureToken($child), 'missing_sole_child'),
+            array(self::STAGE_IDENTITY, 'child_has_id_attribute', fn (): bool => '' !== SourceDom::attr($child, 'id'), 'missing_sole_child'),
+            array(self::STAGE_IDENTITY, 'child_has_role_attribute', fn (): bool => '' !== SourceDom::attr($child, 'role'), 'missing_sole_child'),
+            array(self::STAGE_IDENTITY, 'child_has_interactive_attributes', fn (): bool => array() !== $this->signals->interactiveAttributes($child), 'missing_sole_child'),
+            array(self::STAGE_IDENTITY, 'child_has_data_attributes', fn (): bool => array() !== SourceDom::safeDataAttributes($child), 'missing_sole_child'),
+            array(self::STAGE_GEOMETRY, 'child_box_affecting_declarations_not_neutral', fn (): bool => ! $this->signals->hasOnlyRenderNeutralBoxAffectingDeclarations($child), 'missing_sole_child'),
+            array(self::STAGE_RESTATEMENT, 'selector_matching_does_not_survive_coalescing', fn (): bool => ! $this->signals->selectorMatchingSurvivesWrapperCoalescing($element, $child, true), 'missing_sole_child'),
         ));
         if (null !== $refusal) {
             return array('disposition' => $refusal, 'source_child' => null);
@@ -779,9 +861,9 @@ final class WrapperDecision
         $refusal = $this->firstRefusal(self::PATH_PADDING_SHELL_ABSORPTION, $element, array(
             array(self::STAGE_RESTATEMENT, 'missing_sole_child', fn (): bool => ! $child instanceof DOMElement),
             array(self::STAGE_RESTATEMENT, 'child_block_not_from_sole_child', fn (): bool => $this->signals->matchingSourceChild($element, $childBlock) !== $child),
-            array(self::STAGE_RESTATEMENT, 'child_tag_mismatch', fn (): bool => 'div' !== strtolower($child->tagName)),
-            array(self::STAGE_IDENTITY, 'child_runtime_dom_target', fn (): bool => $this->runtimeIslands->isRuntimeDomTarget($child)),
-            array(self::STAGE_IDENTITY, 'child_has_motion_structure_token', fn (): bool => $this->sourceElementClassifier->hasMotionStructureToken($child)),
+            array(self::STAGE_RESTATEMENT, 'child_tag_mismatch', fn (): bool => 'div' !== strtolower($child->tagName), 'missing_sole_child'),
+            array(self::STAGE_IDENTITY, 'child_runtime_dom_target', fn (): bool => $this->runtimeIslands->isRuntimeDomTarget($child), 'missing_sole_child'),
+            array(self::STAGE_IDENTITY, 'child_has_motion_structure_token', fn (): bool => $this->sourceElementClassifier->hasMotionStructureToken($child), 'missing_sole_child'),
         ));
         if (null !== $refusal) {
             return array('disposition' => $refusal, 'source_child' => null);
@@ -912,7 +994,7 @@ final class WrapperDecision
             foreach (\Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::authoredAttributes($wrapper) as $attribute) {
                 $name = strtolower($attribute->nodeName);
                 if (in_array($name, array('class', 'id'), true)) continue;
-                if (RestatedWrapperIdentity::DROP !== $identity->attributeUse($wrapper, $name)[0]) return $carriesNothing = false;
+                if (RestatedWrapperIdentity::DROP !== $identity->attributeUse($wrapper, $name, false)[0]) return $carriesNothing = false;
             }
             return $carriesNothing = true;
         };
@@ -980,7 +1062,7 @@ final class WrapperDecision
             }),
             array(self::STAGE_IDENTITY, 'child_runtime_dom_target', function () use (&$sourceChild): bool {
                 return $this->runtimeIslands->isRuntimeDomTarget($sourceChild) || $this->sourceElementClassifier->hasMotionStructureToken($sourceChild);
-            }),
+            }, 'child_block_not_from_sole_child'),
             // A moved attribute lands only where the child does not already
             // carry a different value of it.
             array(self::STAGE_IDENTITY, 'child_has_moved_attribute', static function () use (&$sourceChild, &$movedAttributes, &$detail): bool {
@@ -994,7 +1076,7 @@ final class WrapperDecision
                     return true;
                 }
                 return false;
-            }),
+            }, 'child_block_not_from_sole_child'),
             // A referenced wrapper id moves onto the child, replacing the
             // child's own id only when nothing references that one. An
             // unreferenced one still moves onto a child with no id of its own
@@ -1015,12 +1097,12 @@ final class WrapperDecision
                     return true;
                 }
                 return false;
-            }),
+            }, 'child_block_not_from_sole_child'),
             array(self::STAGE_IDENTITY, 'child_block_cannot_take_anchor', static function () use ($identity, $blockName, &$movedId, &$detail): bool {
                 if ('' === $movedId || $identity->childBlockTakesIdentity($blockName, true)) return false;
                 $detail = $blockName;
                 return true;
-            }),
+            }, 'child_has_own_id'),
             // Shell extraction reads page chrome from the groups at the
             // document's edges; an id there names the shell, and authored
             // selectors read through it. Under compiled rules none does:
@@ -1031,7 +1113,7 @@ final class WrapperDecision
                 if (BoxTreeWrapperEvidence::NEUTRAL === $answer['state']) return false;
                 $detail = $answer['reason'];
                 return true;
-            }),
+            }, 'no_box_tree_evidence'),
             // A flex, grid or flow-root wrapper is a formatting context its
             // child is laid out in, even when their boxes coincide.
             array(self::STAGE_GEOMETRY, 'wrapper_formatting_context', static function () use ($evidence, $wrapper, &$detail): bool {
@@ -1041,26 +1123,45 @@ final class WrapperDecision
                     return true;
                 }
                 return false;
-            }),
+            }, 'no_box_tree_evidence'),
             array(self::STAGE_GEOMETRY, 'unsupported_presentation_attributes', function () use ($wrapper, &$attrs, &$detail): bool {
                 $attrs = $this->styleResolver->presentationAttributes($wrapper);
                 $extra = array_diff(array_keys($attrs), array('className', 'anchor', 'style'));
                 if (array() === $extra) return false;
                 $detail = implode(',', $extra);
                 return true;
-            }),
+            }, self::UNTIL_FIRST_REFUSAL),
         );
         foreach (self::restatementProofFailures() as $failure) {
-            $guards[] = array(self::STAGE_RESTATEMENT, $failure, fn (): bool => $proofFails($failure));
+            $guards[] = array(self::STAGE_RESTATEMENT, $failure, fn (): bool => $proofFails($failure), self::UNTIL_FIRST_REFUSAL);
         }
-        $kept = function (WrapperDisposition $disposition) use ($wrapper, &$sourceChild, &$attrs): array {
-            return array('disposition' => $this->refuse(self::PATH_RESTATED_WRAPPER_FOLD, $wrapper, $disposition), 'source_child' => $sourceChild, 'moved_id' => '', 'moved_attributes' => array(), 'projected_attributes' => array(), 'folded_chain' => array(), 'attrs' => $attrs, 'arms' => array(), 'restates_nothing' => false);
+        $kept = function (WrapperDisposition $disposition, array $refusing = array()) use ($wrapper, &$sourceChild, &$attrs): array {
+            return array('disposition' => $this->refuse(self::PATH_RESTATED_WRAPPER_FOLD, $wrapper, $disposition, $refusing), 'source_child' => $sourceChild, 'moved_id' => '', 'moved_attributes' => array(), 'projected_attributes' => array(), 'folded_chain' => array(), 'attrs' => $attrs, 'arms' => array(), 'restates_nothing' => false);
         };
-        foreach ($guards as [$stage, $reason, $matches]) {
-            $detail = '';
-            if ($matches()) {
-                return $kept(WrapperDisposition::preserve($reason, $stage)->withDetail('' === $detail ? $reason : $detail));
+        // The first refusal decides; the guards after it run for the ledger
+        // only (#8254), as in firstRefusal(), and what the decision returns
+        // is what the guards had resolved when it was made.
+        $refusal = null;
+        $refusing = array();
+        $skipped = array();
+        $resolved = array();
+        foreach ($guards as $guard) {
+            [$stage, $reason, $matches] = $guard;
+            if (null !== $refusal && ! self::evaluableAfterRefusal($guard[3] ?? null, $refusing, $skipped)) {
+                $skipped[] = $reason;
+                continue;
             }
+            $detail = '';
+            if (! $matches()) continue;
+            if (null === $refusal) {
+                $refusal = WrapperDisposition::preserve($reason, $stage)->withDetail('' === $detail ? $reason : $detail);
+                $resolved = array($sourceChild, $attrs);
+            }
+            $refusing[] = $reason;
+        }
+        if (null !== $refusal) {
+            [$sourceChild, $attrs] = $resolved;
+            return $kept($refusal, $refusing);
         }
 
         // The id the wrapper would emit must be its source id.
@@ -1134,18 +1235,21 @@ final class WrapperDecision
      * {@see EmptyVisualRetentionPolicy::preservesScriptStateWrapper()}. The
      * attribute guards run per attribute, in source attribute order. With
      * `$coreCarriesHidden`, the question is whether the state needs a layout
-     * shell: a Core block keeps a native `hidden` in its runtime attribute
-     * metadata and its `id` and `class` as attributes, so a wrapper carrying
-     * nothing else does not.
+     * shell: a Core block keeps a native `hidden` (with the wrapper's
+     * `aria-*`) in its runtime attribute metadata and its `id` and
+     * `class` as attributes, so a wrapper carrying nothing else does not.
+     * `$coreCarriesDevice` (default: the same as `$coreCarriesHidden`) asks
+     * only about a folded device variant's tag, which every Core block
+     * carries, whatever becomes of `hidden`.
      */
-    public static function scriptState(EmptyVisualRetentionPolicy $signals, DOMElement $element, bool $coreCarriesHidden = false): WrapperDisposition
+    public static function scriptState(EmptyVisualRetentionPolicy $signals, DOMElement $element, bool $coreCarriesHidden = false, ?bool $coreCarriesDevice = null): WrapperDisposition
     {
         // A Core block carries a folded device variant's tag itself, as core
         // block visibility or a device class (BlockMaterializer), so the tag
         // alone does not need a layout shell.
         // A captured document root still does, and so does a variant holding
         // a page landmark: shared chrome pairs those variants by their shell.
-        $coreCarriesDevice = $coreCarriesHidden && SourceDom::isDeviceVisibilityCarrier($element)
+        $coreCarriesDevice = ($coreCarriesDevice ?? $coreCarriesHidden) && SourceDom::isDeviceVisibilityCarrier($element)
             && !($element->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && SourceDom::isDocumentVariantRoot($element))
             && EngineMarker::deviceVisibilityIsClassCarried($element)
             && !self::holdsGlobalShellLandmark($element);
@@ -1161,8 +1265,18 @@ final class WrapperDecision
         if (null !== $fold) {
             return $fold;
         }
+        // An author data attribute no script reads is not state: a Core block
+        // drops it unless author CSS selects it, which the render filter then
+        // restores (RuntimeIslandAnalyzer::runtimeAttributesCarriedBy()), as
+        // it does on a wrapper without `hidden`. Its `aria-*` (a live region
+        // or a labelled control pad the script reveals) ride
+        // with `hidden` in the Group's runtime metadata (BlockMaterializer).
+        $runtimeTarget = $signals->isRuntimeDomTarget($element);
         $coreCarried = $coreCarriesHidden
-            && array() === array_diff(array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes ?? array(), false)), array_merge(array( 'hidden', 'id', 'class' ), $coreCarriesDevice ? array( CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE ) : array()));
+            && array() === array_filter(
+                array_diff(array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes ?? array(), false)), array_merge(array( 'hidden', 'id', 'class' ), $coreCarriesDevice ? array( CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE ) : array())),
+                static fn (string $name): bool => $runtimeTarget || ! ( ( str_starts_with($name, 'data-') && ! str_starts_with($name, 'data-blocks-engine-') ) || BlockMaterializer::isHiddenCarriedAriaAttribute($name) )
+            );
         foreach ( $element->attributes ?? array() as $attribute ) {
             $name = strtolower($attribute->nodeName);
             $preserve = self::firstMatch(array(
@@ -2018,9 +2132,8 @@ final class WrapperDecision
     {
         return self::firstMatch(array(
             array(self::STAGE_GEOMETRY, 'positioned_control', fn (): bool => $participation->positioned),
-            // An inline control that fills an aligned line alone keeps the
-            // wrapper's flex box: it is the only box left to hold the
-            // restated justifyContent.
+            // A lone inline control on an aligned line keeps a wrapper box
+            // to carry source alignment, either as flex or as a line box.
             array(self::STAGE_GEOMETRY, 'inline_control_without_aligned_line', fn (): bool => $participation->isInline() && ! $participation->ownsAlignedLine),
             array(self::STAGE_GEOMETRY, 'native_control_layout_item', fn (): bool => self::innerSaveWrapper($participation)->isCssOwned()),
         ), WrapperDisposition::cssOwned(...))

@@ -65,4 +65,11 @@ foreach ($lineBoxes as $name => [$html, $tag, $keptInline]) {
     }
 }
 
+// A heading sets its own default size, so it does not inherit the body's.
+// A span size equal to the body's size is still the text's size.
+$markup = (string) (new HtmlTransformer())->transform('<html><head><style>body{font-size:14px}</style></head><body><h3><span style="font-size:14px">Heading</span></h3></body></html>')->toArray()['serialized_blocks'];
+if (! str_contains($markup, 'font-size:14px')) {
+    throw new RuntimeException('default heading size: span size dropped: ' . $markup);
+}
+
 echo "Hoisted font sizes passed.\n";
