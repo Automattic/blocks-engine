@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LinkUrlSanitizer
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\MonochromeGlyphColor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgPathCoverage;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SocialSourceStyleProjector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
@@ -26,6 +27,9 @@ final class SocialLinksPattern implements PatternRecognizerInterface
     }
 
     use PatternDomHelpersTrait;
+
+    /** The source row lays its items out as inline boxes in block flow, so they share a line. */
+    public const INLINE_ITEMS_CLASS = 'blocks-engine-social-source-inline-items';
 
     /** @var array<string,string> */
     private const HOST_SERVICES = array(
@@ -190,6 +194,7 @@ final class SocialLinksPattern implements PatternRecognizerInterface
         $showLabels = false;
         $iconOnly = true;
         $structuralItems = true;
+        $inlineItems = true;
         $sourceRow = !in_array(strtolower($element->tagName), array('ul', 'ol'), true) && $this->hasMixedParent($element);
         foreach ( $anchors as $anchor ) {
             $url = LinkUrlSanitizer::sanitize(SourceDom::attr($anchor, 'href'));
@@ -215,6 +220,7 @@ final class SocialLinksPattern implements PatternRecognizerInterface
             $iconOnly = $iconOnly && '' === $text && $this->hasIcon($anchor);
             $sourceElement = $this->structuralItem($anchor, $element);
             $structuralItems = $structuralItems && ! $sourceElement->isSameNode($anchor);
+            $inlineItems = $inlineItems && $this->sharesLine($sourceElement, $context);
             $linkAnchors[] = $anchor;
             $linkAttrs = $context->presentationAttributes($sourceElement);
             if ($sourceRow) $linkAttrs['className'] = trim((string) ($linkAttrs['className'] ?? '') . ' blocks-engine-social-source-item');
@@ -288,7 +294,7 @@ final class SocialLinksPattern implements PatternRecognizerInterface
             return new PatternRecognitionResult($this->createBlock->createBlock('core/group', $context->presentationAttributes($element), array($native), $element));
         }
         if (!in_array(strtolower($element->tagName), array('ul', 'ol'), true)) {
-            $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' blocks-engine-social-source-non-list');
+            $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' blocks-engine-social-source-non-list' . ($inlineItems ? ' ' . self::INLINE_ITEMS_CLASS : ''));
         }
         return new PatternRecognitionResult($this->createBlock->createBlock('core/social-links', $attrs, $links, $element));
     }
@@ -618,6 +624,15 @@ final class SocialLinksPattern implements PatternRecognizerInterface
     private function isLocalPlaceholderUrl(string $url): bool
     {
         return str_starts_with(ltrim(trim($url), '/'), '#');
+    }
+
+    /** An inline-level item in block flow: it sits on a line with its siblings. */
+    private function sharesLine(DOMElement $item, PatternContext $context): bool
+    {
+        $participation = $context->layoutParticipation($item);
+        return null !== $participation
+            && !in_array($participation->context, array(LayoutParticipation::FLEX_ITEM, LayoutParticipation::GRID_ITEM), true)
+            && str_starts_with($participation->sourceDisplay, 'inline');
     }
 
     private function structuralItem(DOMElement $anchor, DOMElement $cluster): DOMElement
