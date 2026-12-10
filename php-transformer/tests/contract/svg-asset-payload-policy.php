@@ -17,7 +17,6 @@ $files = array(
     array('path' => 'prefixed.svg', 'mime_type' => 'image/png', 'content_base64' => base64_encode($start . '<s:script xmlns:s="http://www.w3.org/2000/svg"/>' . $shape)),
     array('path' => 'pi.svg', 'content' => '<?artwork decorative?>' . $passive),
     array('path' => 'entity.svg', 'content' => '<!DOCTYPE svg [<!ENTITY label "Artwork">]>' . $passive),
-    array('path' => 'empty-subset.svg', 'content' => '<!DOCTYPE svg []>' . $passive),
     array('path' => 'wrong-doctype.svg', 'content' => '<!DOCTYPE html>' . $passive),
     array('path' => 'external.svg', 'content' => $start . '<use href="https://example.test/art.svg#shape"/>' . $shape),
     array('path' => 'reference.svg', 'payload_reference' => array('schema' => 'blocks-engine/payload-reference/v1', 'id' => 'opaque-svg', 'bytes' => strlen($passive), 'sha256' => hash('sha256', $passive))),

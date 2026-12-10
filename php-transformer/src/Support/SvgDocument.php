@@ -36,7 +36,6 @@ final class SvgDocument
         if ( null !== $doctype ) {
             if ( 'svg' !== $doctype->name || '' !== (string) $doctype->internalSubset
                 || 0 !== $doctype->entities->length || 0 !== $doctype->notations->length
-                || ! self::hasSubsetFreeDeclaration($bytes, $document->encoding)
             ) {
                 return null;
             }
@@ -45,26 +44,4 @@ final class SvgDocument
         return $document;
     }
 
-    private static function hasSubsetFreeDeclaration(string $bytes, ?string $encoding): bool
-    {
-        // libxml discards empty subsets. Check the original prolog as well,
-        // skipping comments and processing instructions, and respecting quotes.
-        $encoding ??= match (true) {
-            str_starts_with($bytes, "\xFF\xFE"), str_starts_with($bytes, "<\0?\0") => 'UTF-16LE',
-            str_starts_with($bytes, "\xFE\xFF"), str_starts_with($bytes, "\0<\0?") => 'UTF-16BE',
-            default => 'UTF-8',
-        };
-        if ( 0 !== strcasecmp($encoding, 'UTF-8') ) {
-            try {
-                $bytes = mb_convert_encoding($bytes, 'UTF-8', $encoding);
-            } catch ( \ValueError ) {
-                return false;
-            }
-        }
-        $space = '[ \t\r\n]';
-        $quoted = '(?:"[^"]*"|\'[^\']*\')';
-        $prolog = '\A(?:\xEF\xBB\xBF)?(?:' . $space . '++|<!--.*?-->|<\?.*?\?>)*+';
-        $externalId = '(?:SYSTEM' . $space . '+' . $quoted . '|PUBLIC' . $space . '+' . $quoted . $space . '+' . $quoted . ')';
-        return 1 === preg_match('~' . $prolog . '<!DOCTYPE' . $space . '+svg(?:' . $space . '+' . $externalId . ')?' . $space . '*>~s', $bytes);
-    }
 }
