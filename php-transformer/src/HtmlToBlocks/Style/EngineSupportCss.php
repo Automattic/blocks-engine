@@ -203,11 +203,6 @@ final class EngineSupportCss
                 // Put its immediate host in editor flow so both native blocks
                 // remain selectable, without changing front-end layer geometry.
                 . ':root .editor-styles-wrapper .wp-block-group:has(>figure.' . SourceBlockAttributeProjector::LAYER_FILL_IMAGE_FIGURE_CLASS . '){position:static!important;inset:auto!important}'
-                // In editor flow, the figure takes its host's full height, and
-                // the blocks after it no longer fit a fixed-height host: they
-                // spill over the next section and cover its blocks. Let a host
-                // with later blocks grow around them, as image stacks do.
-                . ':root .editor-styles-wrapper .wp-block-group:has(>figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '~*){height:auto!important}'
                 // A linked image adds core's inline-block anchor between the
                 // figure and the image. Shrink-to-fit, it sizes from the image
                 // whose percentages size from it, so the fill collapses. Let
@@ -221,6 +216,12 @@ final class EngineSupportCss
             // Other positioned siblings (a centered frame, a corner badge)
             // cover only part of the image and keep their geometry.
             $parts[] = ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::COVERED_FILL_IMAGE_FIGURE_CLASS . '~.block-editor-block-list__block.' . SourceBlockAttributeProjector::IMAGE_COVERING_LAYER_CLASS . '{position:static!important;inset:auto!important}';
+        }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::BEHIND_CONTENT_IMAGE_FIGURE_CLASS) ) {
+            // An image layered behind its parent's later content is covered by
+            // that content's blocks in the canvas. Give it its own place in
+            // editor flow, ahead of them, so a click reaches the image block.
+            $parts[] = ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::BEHIND_CONTENT_IMAGE_FIGURE_CLASS . '.wp-block-image{position:relative!important;inset:auto!important;z-index:auto!important;max-width:100%}';
         }
         if (str_contains($serializedBlocks, SourceBlockAttributeProjector::EDITOR_IMAGE_BACKDROP_CLASS)) {
             // In the canvas, give image-only backdrops their own space ahead
