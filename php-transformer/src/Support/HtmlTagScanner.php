@@ -88,6 +88,7 @@ final class HtmlTagScanner
         return 0;
     }
 
+    /** Scan a named element, '#comment', or every element with '*'. */
     public static function scan(string $html, string $name): array
     {
         $key = null === self::$documents ? null : hash('sha256', $html);
@@ -99,6 +100,10 @@ final class HtmlTagScanner
         $offset = 0;
         $length = strlen($html);
         $inHead = false;
+        // Open <template> elements, each true when its content is inert. A
+        // declarative shadow root (shadowrootmode) is parsed into the document,
+        // so its content stays live unless an enclosing template is inert.
+        $templates = array();
         $name = strtolower($name);
         while ($offset < $length && false !== ($open = strpos($html, '<', $offset))) {
             if ('<!--' === substr($html, $open, 4)) {
@@ -127,8 +132,11 @@ final class HtmlTagScanner
             $offset = $openEnd + 1;
             if ('/' === $match[1]) {
                 if ('head' === $tagName || 'body' === $tagName) $inHead = false;
+                if ('template' === $tagName) array_pop($templates);
                 continue;
             }
+            $inTemplate = in_array(true, $templates, true);
+            if ('template' === $tagName) $templates[] = $inTemplate || '' === trim(self::attribute(substr($html, $open, $openEnd + 1 - $open), 'shadowrootmode'));
             if ('head' === $tagName) $inHead = true;
             if ('body' === $tagName) $inHead = false;
             $content = '';
@@ -141,8 +149,8 @@ final class HtmlTagScanner
                 $content = substr($html, $offset, $close['offset'] - $offset);
                 $offset = $close['end_offset'];
             }
-            // Retain declarations, not a second copy of every document tag.
-            if ($name !== $tagName && (null === $key || !in_array($tagName, array('style', 'script', 'link'), true))) continue;
+            // Cache declarations, not a second copy of every document tag.
+            if ('*' !== $name && $name !== $tagName && (null === $key || !in_array($tagName, array('style', 'script', 'link'), true))) continue;
             $record = array(
                 'tag' => substr($html, $open, $openEnd + 1 - $open),
                 'attributes' => substr($html, $attributeStart, $openEnd - $attributeStart),
@@ -150,9 +158,11 @@ final class HtmlTagScanner
                 'offset' => $open,
                 'end_offset' => $offset,
                 'placement' => $inHead ? 'head' : 'body',
+                // Inside inert <template> content, which the browser never runs or loads.
+                'inert' => $inTemplate,
             );
             if (null !== $key) $all[$tagName][] = $record;
-            if ($name === $tagName) $tags[] = $record;
+            if ('*' === $name || $name === $tagName) $tags[] = $record;
         }
         if (null !== $key) self::$documents[$key] = $all;
         return $tags;

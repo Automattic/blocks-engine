@@ -427,8 +427,24 @@ final class AssetReferenceCanonicalizer
 
     private static function relativeIdentity(string $reference, string $origin): string
     {
-        $base = '' === $origin || !str_contains($origin, '/') ? array() : explode('/', dirname($origin));
+        $base = '' === $origin || !str_contains($origin, '/') ? array() : explode('/', self::directory($origin));
         return self::segments(array_merge($base, explode('/', str_replace('\\', '/', $reference))));
+    }
+
+    // Static Site Importer loads this file standalone; avoid new class dependencies.
+    private static function directory(string $path): string
+    {
+        if ( '' === $path ) {
+            return '';
+        }
+        $trimmed = rtrim($path, '/');
+        $separator = strrpos($trimmed, '/');
+        if ( false === $separator ) {
+            return str_starts_with($path, '/') ? '/' : '.';
+        }
+
+        $directory = rtrim(substr($trimmed, 0, $separator), '/');
+        return '' === $directory ? '/' : $directory;
     }
 
     private static function identity(string $path): string

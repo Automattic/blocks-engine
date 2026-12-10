@@ -625,6 +625,15 @@ final class FormRuntimeRequirementAnalyzer
     private static function hasCommerceSubmissionSignal(DOMElement $form, bool $addToCartOnly = false, ?Closure $soleActionControl = null): bool
     {
         $soleActionControl ??= FormControlClassifier::soleActionControlMemo();
+        // A form that asks for a password registers an account, not a paid
+        // seat or ticket, so its "Register" submit is not a purchase.
+        $registration = '|register|registration';
+        foreach ( FormControlClassifier::controlElements($form) as $control ) {
+            if ( 'password' === FormControlClassifier::controlType($control) ) {
+                $registration = '';
+                break;
+            }
+        }
         foreach ( $form->getElementsByTagName('*') as $control ) {
             if ( $control->hasAttribute('disabled') || ! FormControlClassifier::isSubmitLikeControl($control, $soleActionControl) ) {
                 continue;
@@ -647,7 +656,7 @@ final class FormRuntimeRequirementAnalyzer
                 SourceDom::attr($control, 'title'),
             )));
 
-            $semantics = $addToCartOnly ? 'add[ _-]*(?:to[ _-]*)?cart' : 'add to cart|cart|checkout|pay|payment|paypal|purchase|buy|order|register|registration|ticket';
+            $semantics = $addToCartOnly ? 'add[ _-]*(?:to[ _-]*)?cart' : 'add to cart|cart|checkout|pay|payment|paypal|purchase|buy|order|ticket' . $registration;
             if ( preg_match('/(?:^|[^a-z0-9])(?:' . $semantics . ')(?:[^a-z0-9]|$)/', $haystack) ) {
                 return true;
             }

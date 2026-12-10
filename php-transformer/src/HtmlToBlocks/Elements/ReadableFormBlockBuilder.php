@@ -68,6 +68,9 @@ final class ReadableFormBlockBuilder
     /** @var array<string, true> Node paths of the labels that name a control. */
     private array $controlLabels = array();
 
+    /** @var array<string, true> Node paths of inline elements carried by inferred captions. */
+    private array $inferredLabelCopy = array();
+
     /** @var array<string, true> Node paths of trap-owned labels and field containers. */
     private array $honeypotCopy = array();
 
@@ -178,6 +181,7 @@ final class ReadableFormBlockBuilder
         $this->controlIndices = array();
         $this->presentedControls = array();
         $this->controlLabels = array();
+        $this->inferredLabelCopy = array();
         $this->honeypotCopy = array();
         foreach ( FormControlClassifier::honeypotCopyElements($form) as $element ) {
             $this->honeypotCopy[(string) $element->getNodePath()] = true;
@@ -203,6 +207,11 @@ final class ReadableFormBlockBuilder
             $label = $this->metadataBuilder->labelElement($control);
             if ( null !== $label ) {
                 $this->controlLabels[(string) $label->getNodePath()] = true;
+            }
+            foreach ( $this->metadataBuilder->precedingLabel($control)['nodes'] ?? array() as $node ) {
+                if ( $node instanceof DOMElement ) {
+                    $this->inferredLabelCopy[(string) $node->getNodePath()] = true;
+                }
             }
             if ( array() !== SourceDom::eventMetadata($control) || ! FormControlClassifier::isReadableControl($control) ) {
                 return null;
@@ -314,7 +323,8 @@ final class ReadableFormBlockBuilder
             }
             // Excluded controls must not come back as ordinary authored flow
             // content, nor may their labels and private field containers.
-            if ( isset($this->honeypotCopy[(string) $node->getNodePath()])
+            if ( isset($this->inferredLabelCopy[(string) $node->getNodePath()])
+                || isset($this->honeypotCopy[(string) $node->getNodePath()])
                 || (FormControlClassifier::isControlElement($node) && FormControlClassifier::isHoneypotControl($node)) ) {
                 continue;
             }
@@ -939,18 +949,21 @@ final class ReadableFormBlockBuilder
         // The control's own label is a source fact the degraded form must
         // keep, so it rides on the control block as a real `<label>` rather
         // than being dropped with the rest of the replaced subtree.
+        // A label the walk keeps as flow content already paints the caption at
+        // its source position, so the control must not paint a second copy.
+        $label = $this->metadataBuilder->labelElement($control);
         $readableControlBlock = $control->isSameNode($presenter)
-            ? $this->controlBlockConverter->convert($control, $this->metadataBuilder->labelElement($control), $forceNative)
+            ? $this->controlBlockConverter->convert($control, null !== $label && $this->isFlowLabel($label) ? null : $label, $forceNative)
             : $this->controlBlockConverter->convertSubmitPresenter($presenter);
         if ( null === $readableControlBlock ) {
             return null;
         }
 
         $readableControlBlock['form_control_index'] = $this->controlIndices[(string) $control->getNodePath()];
-        $label = $this->metadataBuilder->labelElement($control);
         $readableControlBlock['form_field'] = array(
             'kind' => 'control',
-            'label' => null !== $label ? $this->controlBlockConverter->labelMarkup($label) : '',
+            'label' => null !== $label ? $this->controlBlockConverter->labelMarkup($label)
+                : htmlspecialchars($this->metadataBuilder->precedingLabel($control)['text'] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
         );
         $index = $readableControlBlock['form_control_index'];
         $this->annotateBox($readableControlBlock, '_form_field_box', $this->fieldBoxes[$index] ?? array());
@@ -1054,6 +1067,18 @@ final class ReadableFormBlockBuilder
             $path = $node;
         }
         return array('field' => $field, 'control' => $own);
+    }
+
+    /**
+     * A control's label rides on the control only when the walk reaches the
+     * label itself. A label whose parent holds no control (a caption row above
+     * the field's input wrapper) is lowered with that parent as flow content.
+     */
+    private function isFlowLabel(DOMElement $label): bool
+    {
+        $parent = $label->parentNode;
+
+        return $parent instanceof DOMElement && ! $parent->isSameNode($this->form) && 0 === $this->containedControlCount($parent);
     }
 
     /** How many of the build's inventory controls the element contains. */

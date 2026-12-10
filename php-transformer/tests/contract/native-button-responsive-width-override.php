@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
 $assert = static function (bool $ok, string $message): void {
@@ -32,7 +33,7 @@ $assert(
 
 // Compare the public transform output to the reduced source page in a browser.
 // WordPress renders navigation dynamically; materialize its saved block shape.
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v chromium || command -v google-chrome || true'));
+$chrome = HeadlessChrome::find();
 if ( '' !== $chrome ) {
     $rendered = preg_replace_callback('/<!-- wp:navigation (\{.*?\}) -->(.*?)<!-- \/wp:navigation -->/s', static function (array $match): string {
         $attrs = json_decode($match[1], true);
@@ -64,7 +65,7 @@ JS;
         $profile = sys_get_temp_dir() . '/button-width-profile-' . getmypid();
         file_put_contents($file, $html);
         try {
-            $output = shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --user-data-dir=' . escapeshellarg($profile) . ' --dump-dom --virtual-time-budget=2500 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+            $output = shell_exec(HeadlessChrome::command($chrome) . ' --user-data-dir=' . escapeshellarg($profile) . ' --dump-dom --virtual-time-budget=2500 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
             preg_match('/data-result="([^"]+)"/', (string) $output, $match);
             return json_decode(html_entity_decode($match[1] ?? '', ENT_QUOTES), true) ?? array();
         } finally {

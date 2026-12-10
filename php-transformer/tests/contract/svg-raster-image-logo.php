@@ -44,16 +44,15 @@ foreach ($result['assets'] as $asset) {
         file_put_contents($dir . '/' . $asset['path'], (string) $asset['content']);
     }
 }
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v google-chrome || command -v chromium'));
-if ('' === $chrome) throw new RuntimeException('Browser required for the SVG raster logo contract.');
+$chrome = HeadlessChrome::find(true);
 try {
     file_put_contents($dir . '/test.html', '<!doctype html><style>' . $css . '</style>'
         . '<style>.wp-block-image img{max-width:100%;height:auto}</style>' . $markup
         . '<script>window.onload=function(){var i=document.querySelector("a[href=\'/\']>img"),c=document.createElement("canvas");'
         . 'c.width=c.height=8;var x=c.getContext("2d");x.drawImage(i,0,0,8,8);var p=x.getImageData(4,4,1,1).data;'
         . 'document.body.dataset.logo=i.getBoundingClientRect().width+":"+p[1]+":"+p[3]}</script>');
-    $output = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome)
-        . ' --headless --no-sandbox --disable-gpu --allow-file-access-from-files --user-data-dir=' . escapeshellarg($dir . '/profile')
+    $output = shell_exec(HeadlessChrome::command($chrome)
+        . ' --allow-file-access-from-files --user-data-dir=' . escapeshellarg($dir . '/profile')
         . ' --window-size=1280,800 --dump-dom --virtual-time-budget=2000 '
         . escapeshellarg('file://' . $dir . '/test.html') . ' 2>/dev/null');
     if (1 !== preg_match('/data-logo="([^"]*)"/', (string) $output, $logo) || '88:255:255' !== $logo[1]) {

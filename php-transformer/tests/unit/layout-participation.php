@@ -103,7 +103,7 @@ $assert(
     '8: retainedWrapperBoxDeclarations() is the single source EngineSupportCss projects for a positioned control\'s retained box'
 );
 $assert(
-    'display:block;word-break:normal' === LayoutParticipation::retainedWrapperLinkDeclarations(),
+    'display:block;word-break:normal;overflow-wrap:inherit' === LayoutParticipation::retainedWrapperLinkDeclarations(),
     '9: retainedWrapperLinkDeclarations() is the single source EngineSupportCss projects for the link inside a retained box'
 );
 $assert(

@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\MathPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
@@ -355,25 +356,7 @@ final class ElementConversionPrelude implements ElementConverter
             return false;
         }
 
-        $type = strtolower(trim($button->getAttribute('type')));
-        if ( ! in_array($type, array( '', 'button' ), true) ) {
-            return true;
-        }
-        if ( '' === $type && SourceDom::hasAncestorTag($button, array( 'form' )) ) {
-            return true;
-        }
-
-        foreach ( array( 'disabled', 'form', 'formaction', 'formenctype', 'formmethod', 'formnovalidate', 'formtarget', 'popovertarget', 'popovertargetaction', 'command', 'commandfor', 'aria-controls', 'aria-expanded', 'data-action', 'jsaction', 'onclick', 'onchange', 'onsubmit' ) as $attribute ) {
-            if ( 'true' === $button->getAttribute(CaptureEvidence::INERT_CONTROL)
-                && in_array($attribute, array( 'aria-controls', 'aria-expanded', 'data-action', 'jsaction', 'onclick', 'onchange', 'onsubmit' ), true) ) {
-                continue;
-            }
-            if ( $button->hasAttribute($attribute) ) {
-                return true;
-            }
-        }
-
-        return false;
+        return FormControlClassifier::hasWrappedButtonAction($button) || FormControlClassifier::hasUnportedButtonBehavior($button);
     }
 
     private function authorLayoutLeafSupportsRichText(DOMElement $element): bool

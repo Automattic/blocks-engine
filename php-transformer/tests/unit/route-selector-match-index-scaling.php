@@ -13,7 +13,7 @@ function routeDocument(string $markup): DOMDocument
 }
 
 $index = new RouteSelectorMatchIndex(array(
-    'present' => routeDocument('<section class="a rare-ancestor"><div id="id" class="literal"></div><div class="' . EngineMarker::editorAnchorClass('id') . ' anchor"></div></section><i class="peer"></i><b></b><div class="sibling"></div>'),
+    'present' => routeDocument('<section class="a rare-ancestor"><div id="id" class="literal literal ' . EngineMarker::editorAnchorClass('id') . '"></div><div class="' . EngineMarker::editorAnchorClass('id') . ' anchor"></div></section><i class="peer"></i><b></b><div class="sibling"></div>'),
     'absent' => routeDocument('<div class="literal" id="id"></div><div class="sibling"></div>'),
 ));
 // Each row names the expected subjects on both routes. Unsupported arms are
@@ -53,7 +53,25 @@ foreach ($cases as [$arm, $present, $absent]) {
         if ($index->inertOutside($arm, array($owner => true)) !== $inert) throw new RuntimeException('Wrong inertness: ' . $arm . ' on ' . $owner);
     }
 }
+// Packed buckets retain the original union order and deduplicate overlaps.
+$literal = $index->matchedElements('.literal', 'present');
+$anchor = $index->matchedElements('.anchor', 'present');
+if (1 !== count($literal) || $literal + $anchor !== $index->matchedElements('#id', 'present')
+    || $anchor + $literal !== $index->matchedElements(':is(.anchor, .literal)', 'present')) {
+    throw new RuntimeException('Packed candidate buckets changed the order or membership of a union');
+}
 if (null !== $index->matchedElements('.missing', 'unknown') || $index->inertOutside('.missing', array('unknown' => true))) throw new RuntimeException('Missing documents are not evidence');
+unset($index);
+
+// Direct-child :has() candidates are deduplicated and sorted by parent id,
+// even when the alternatives nominate parents out of document order.
+$index = new RouteSelectorMatchIndex(array(
+    'earlier' => routeDocument('<div><p></p></div>'),
+    'target' => routeDocument('<div><i class="early"></i></div><div><i class="late"></i><i class="late"></i></div>'),
+), indexRelativeSelectors: true);
+if (array(2 => true, 4 => true) !== $index->matchedElements(':has(> .late, > .early)', 'target')) {
+    throw new RuntimeException('Direct-child candidate order or route-local ordinals changed');
+}
 unset($index);
 
 // Exclude DOM construction/indexing: measure fresh (arm, route) queries, not

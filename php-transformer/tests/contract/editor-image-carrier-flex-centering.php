@@ -15,8 +15,7 @@ $transform = static function (string $html): array {
     return array($result['serialized_blocks'], $css);
 };
 
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v google-chrome || command -v chromium'));
-if ('' === $chrome) throw new RuntimeException('Browser required for editor image carrier contract.');
+$chrome = HeadlessChrome::find(true);
 $dir = sys_get_temp_dir() . '/editor-image-carrier-' . bin2hex(random_bytes(6));
 mkdir($dir);
 $probe = static function (string $markup, string $css, string $script) use ($chrome, $dir): string {
@@ -24,8 +23,8 @@ $probe = static function (string $markup, string $css, string $script) use ($chr
     $markup = (string) preg_replace('/src="[^"]*"/', 'src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2218%22 height=%2218%22/%3E"', $markup);
     file_put_contents($dir . '/test.html', '<!doctype html><style>' . $css . '</style>'
         . '<div class="editor-styles-wrapper">' . $markup . '</div><script>' . $script . '</script>');
-    $output = (string) shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome)
-        . ' --headless --no-sandbox --disable-gpu --user-data-dir=' . escapeshellarg($dir . '/profile')
+    $output = (string) shell_exec(HeadlessChrome::command($chrome)
+        . ' --user-data-dir=' . escapeshellarg($dir . '/profile')
         . ' --window-size=1200,800 --dump-dom --virtual-time-budget=1000 '
         . escapeshellarg('file://' . $dir . '/test.html') . ' 2>/dev/null');
     return preg_match('/data-probe="([^"]*)"/', $output, $match) ? html_entity_decode($match[1]) : 'no probe: ' . substr($output, 0, 300);
