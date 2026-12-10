@@ -203,6 +203,11 @@ final class EngineSupportCss
                 // Put its immediate host in editor flow so both native blocks
                 // remain selectable, without changing front-end layer geometry.
                 . ':root .editor-styles-wrapper .wp-block-group:has(>figure.' . SourceBlockAttributeProjector::LAYER_FILL_IMAGE_FIGURE_CLASS . '){position:static!important;inset:auto!important}'
+                // In editor flow, the figure takes its host's full height, and
+                // the blocks after it no longer fit a fixed-height host: they
+                // spill over the next section and cover its blocks. Let a host
+                // with later blocks grow around them, as image stacks do.
+                . ':root .editor-styles-wrapper .wp-block-group:has(>figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '~*){height:auto!important}'
                 // A linked image adds core's inline-block anchor between the
                 // figure and the image. Shrink-to-fit, it sizes from the image
                 // whose percentages size from it, so the fill collapses. Let
