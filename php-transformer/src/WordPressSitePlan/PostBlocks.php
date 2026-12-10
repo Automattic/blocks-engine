@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
@@ -344,11 +345,16 @@ final class PostBlocks
         $text = static fn(string $value): string => trim(preg_replace('/\s+/u', ' ', $value) ?? '');
         $whole = $text(html_entity_decode(strip_tags($slice), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
         if ('' === $whole) return;
+        $found = null;
         foreach ($document->getElementsByTagName('*') as $element) {
             if (!$element instanceof \DOMElement || $text($element->textContent) !== $whole) continue;
-            // The last declaration wins, as in the cascade.
-            foreach (CssRuleAnalyzer::declarations($element->getAttribute('style'), array('color')) as ['value' => $color]) $attrs['style']['color']['text'] = trim($color);
+            // The innermost element and its last declaration win, as in the cascade.
+            foreach (CssRuleAnalyzer::declarations($element->getAttribute('style'), array('color')) as ['value' => $color]) $found = $color;
         }
+        // WordPress keeps only hex and var() colours through safecss_filter_attr():
+        // a literal oklch() or rgb() renders `has-text-color` with no colour.
+        $hex = null === $found ? null : CssColor::hex(trim($found));
+        if (null !== $hex) $attrs['style']['color']['text'] = $hex;
     }
 
     private static function headingLevel(string $slice): int
