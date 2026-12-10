@@ -91,6 +91,12 @@ final class RouteStylesheetDeliveries
      * these.
      */
     private const RENDERED_CLASS = '/^(?:entry-|lightbox-|hidden-by-default$|disable-default-overlay$|always-shown$|photo$|fn$|url$|vcard$|says$|reply$|dots$|next$|prev$|cat-item|more-link$|edit-link$|gallery|pingback$|trackback$|rss-|widget|wpcf7|rich-text$|block-|interface-|edit-)/i';
+    /**
+     * Blocks that print other posts' saved content, whose classes no markup
+     * of the document spells: core/post-content, and core/latest-posts,
+     * which can print each post's full content.
+     */
+    private const RENDERS_POST_CONTENT = '/<!--\s+wp:(?:core\/)?(?:post-content|latest-posts)[\s\/]/';
     /** A class selector's spelling, whole (never cut at a hex escape). */
     private const CLASS_SPELLING = '/(?<!\\\\)\.((?:[\w-]|\\\\[^0-9a-fA-F\s])++)(?![\w\\\\-])/';
     /** A copy saving less than this costs more theme bytes than visitors gain. */
@@ -158,7 +164,8 @@ final class RouteStylesheetDeliveries
                 if (!is_string($source) || !isset($rootClasses[$source]) || isset($deliveries[$source])) continue;
                 $absent = array_values(array_filter($named, static fn(string $class): bool => !isset($rootClasses[$source][$class])));
                 $present = array_values(array_diff($named, $absent));
-                // A document whose markup is not known (an archive root) keeps every authored arm.
+                // A document whose markup is not known (an archive root, or one
+                // printing other posts' content) keeps every authored arm.
                 $tokens = $carried['documents'][$source] ?? null;
                 $uncarried = null === $tokens ? array() : array_keys(array_filter($authored, static fn(string $class): bool => !isset($tokens[$class])));
                 $apart = isset($elements[$source]) ? self::apartRequirements($requirements ??= self::compoundRequirements($asset['content'], $spelled = self::spelledClasses($asset['content'], $authored, $carried)), $elements[$source]) : array();
@@ -692,8 +699,13 @@ final class RouteStylesheetDeliveries
             if (!is_string($document['canonical_block_markup'] ?? null)) continue;
             $tokens = self::tokens($document['canonical_block_markup'] . "\n" . (string) json_encode($document['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n" . ($owned[(string) $source] ?? ''));
             $elsewhere += $tokens;
-            // A document that renders other posts' content can carry their classes.
-            if (1 === preg_match('/<!--\s+wp:(?:query|post-content|post-excerpt|latest-posts)[\s\/]/', $document['canonical_block_markup'])) continue;
+            // A document that renders other posts' content can carry their
+            // classes. A query loop alone does not: its post template's blocks
+            // are in the markup, and core/post-excerpt prints the excerpt
+            // through wp_trim_words(), which strips every tag. What WordPress
+            // adds around each post (post classes, featured image classes) is
+            // generated, never pruned by absence.
+            if (1 === preg_match(self::RENDERS_POST_CONTENT, $document['canonical_block_markup'])) continue;
             $documents[(string) $source] = $tokens;
         }
         return array('documents' => $documents, 'elsewhere' => $elsewhere, 'shared' => self::tokens($shared . "\n" . $scripts), 'scripts' => $scripts);
