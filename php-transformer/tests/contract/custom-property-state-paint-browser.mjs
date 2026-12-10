@@ -1,3 +1,4 @@
+import { launchHeadlessChrome } from '../Support/headless-chrome.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -13,7 +14,7 @@ try {
     execFileSync('php', [fileURLToPath(new URL('./custom-property-state-paint.php', import.meta.url))], {
         env: { ...process.env, CUSTOM_PROPERTY_STATE_ARTIFACT: artifact },
     });
-    browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) });
+    browser = await launchHeadlessChrome(chromium);
     const page = await browser.newPage();
     for (const fixture of JSON.parse(readFileSync(artifact, 'utf8'))) {
         for (const role of ['source', 'native']) {

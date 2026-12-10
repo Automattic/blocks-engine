@@ -71,7 +71,7 @@ foreach ($mediaBlocks as $mediaBlock) {
 $assert($hiddenAboveBreakpoint, 'A min-width:640px display:none rule matches the bar group.');
 
 // Match source and compiled computed styles in the browser.
-$chrome = getenv('CHROME_PATH') ?: (is_executable('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome') ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : trim((string) shell_exec('command -v chromium || command -v google-chrome || true')));
+$chrome = HeadlessChrome::find();
 if ('' !== $chrome) {
     $probe = '<script>addEventListener("load",()=>{const bar=document.querySelector(".bar");const link=document.querySelector(".wp-block-button__link")||document.querySelector(".bar a");document.body.dataset.probe=JSON.stringify({barBg:getComputedStyle(bar).backgroundColor,barDisplay:getComputedStyle(bar).display,linkBg:link?getComputedStyle(link).backgroundColor:""});});</script>';
     $sourcePage = str_replace('</head>', '<style>' . $fixture['files']['site.css'] . '</style></head>', (string) preg_replace('/<link[^>]*>/', '', (string) $fixture['files']['index.html']));
@@ -87,7 +87,7 @@ if ('' !== $chrome) {
         foreach (array(390, 1440) as $width) {
             foreach ($pages as $kind => $page) {
                 file_put_contents($file, $page);
-                $output = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --dump-dom --window-size=' . $width . ',900 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+                $output = shell_exec(HeadlessChrome::command($chrome) . ' --dump-dom --window-size=' . $width . ',900 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
                 preg_match('/data-probe="([^"]+)"/', (string) $output, $probeMatch);
                 $measured[$width][$kind] = json_decode(html_entity_decode($probeMatch[1] ?? '', ENT_QUOTES), true);
             }
