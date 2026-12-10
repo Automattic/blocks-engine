@@ -70,7 +70,7 @@ final class FallbackBindingFinalizer
             }
             unset($block);
             for ( $start = count($siblings) - 1; $start >= 0; --$start ) {
-                $run = $runs[$positions[$start]] ?? null;
+                $run = null === $positions[$start] ? null : ($runs[$positions[$start]] ?? null);
                 if ( null === $run ) continue;
                 $end = array_search($run['end'], $positions, true);
                 if ( false === $end || $end < $start ) continue;

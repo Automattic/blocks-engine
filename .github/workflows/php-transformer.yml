@@ -82,6 +82,8 @@ jobs:
           php-version: ${{ matrix.php-version }}
           coverage: none
           tools: composer:v2
+          # Show deprecations so the newest PHP shard fails when a deprecated call returns (#8280).
+          ini-values: error_reporting=E_ALL, display_errors=On
 
       - name: Install dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
