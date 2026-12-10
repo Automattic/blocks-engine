@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ImageLowering;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
@@ -12,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LoweredLinkHost;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use DOMElement;
 
 final class NavigationPattern implements PatternRecognizerInterface
@@ -296,11 +298,16 @@ final class NavigationPattern implements PatternRecognizerInterface
         if ( $label instanceof DOMElement ) {
             $navigationAttrs['layout'] = array( 'type' => 'flex', 'orientation' => 'vertical' );
         }
-        $navigationAttrs = $this->responsive->withResolvedListPackingJustification(
-            $navigationAttrs,
-            $listSource instanceof DOMElement ? $listSource : $element,
-            $navigationContext
-        );
+        if ( $listSource instanceof DOMElement && 'never' === $navigationAttrs['overlayMenu']
+            && $this->responsive->projectInlineListFlow($navigationAttrs, $links, $listSource, $listItems, $navigationContext) ) {
+            $navigationAttrs['layout'] = array( 'type' => 'default' );
+        } else {
+            $navigationAttrs = $this->responsive->withResolvedListPackingJustification(
+                $navigationAttrs,
+                $listSource instanceof DOMElement ? $listSource : $element,
+                $navigationContext
+            );
+        }
 
         // Declare responsive-overlay intent explicitly so the saved block carries
         // its interactive behavior in the content itself rather than relying on
@@ -369,6 +376,10 @@ final class NavigationPattern implements PatternRecognizerInterface
         }
         $this->items->recordNavigationSources($links, $directAnchors, $listItems, $navigationSource, $navigationContext);
 
+        if ( $listSource instanceof DOMElement && 'never' === $navigationAttrs['overlayMenu'] ) {
+            $navigation = $this->wrapListBoxes($navigation, $element, $listSource, $listItems, $directAnchors, $context, $navigationContext);
+        }
+
         if ( ! $label instanceof DOMElement ) {
             if ( $splitLandmarkOwnership ) {
                 return new PatternRecognitionResult(
@@ -399,6 +410,97 @@ final class NavigationPattern implements PatternRecognizerInterface
         return new PatternRecognitionResult(
             $createBlock('core/group', array_merge($presentationAttributes($element), array( 'tagName' => 'div' )), array( $labelBlock, $navigation ), $element)
         );
+    }
+
+    /**
+     * Keep the boxes that space or clip the complete list in source order.
+     * Combining them would change margin collapse and the clip's content
+     * area. A box around only one branch cannot wrap the entire emitted menu.
+     *
+     * @param array<string, mixed> $navigation
+     * @param list<DOMElement> $listItems
+     * @param list<DOMElement> $directAnchors
+     * @return array<string, mixed>
+     */
+    private function wrapListBoxes(array $navigation, DOMElement $landmark, DOMElement $list, array $listItems, array $directAnchors, PatternContext $context, NavigationPatternContext $navigationContext): array
+    {
+        if ( array() === $listItems || ! $this->discovery->containsNode($landmark, $list) ) {
+            return $navigation;
+        }
+        $author = $navigationContext->styleResolver()->authorViewport;
+        $properties = array('max-height', 'overflow', 'overflow-y');
+        $items = array_merge($listItems, $directAnchors);
+        for ( $wrapper = $list->parentNode; $wrapper instanceof DOMElement && ! $wrapper->isSameNode($landmark); $wrapper = $wrapper->parentNode ) {
+            // Keep each source box so its stylesheet can still change
+            // spacing or clipping at a breakpoint.
+            if ( ! self::clipsListHeight($author->collapsed($wrapper, $properties))
+                && ! self::clipsListHeight($author->reference($wrapper, $properties))
+                && ! self::wrapperDeclaresSpacing($wrapper, $navigationContext) ) {
+                continue;
+            }
+            foreach ( $items as $item ) {
+                if ( ! $this->discovery->containsNode($wrapper, $item) ) {
+                    continue 2;
+                }
+            }
+            $navigation = $this->createBlock->createBlock('core/group', $context->presentationAttributes($wrapper), array($navigation), $wrapper);
+        }
+        return $navigation;
+    }
+
+    private static function wrapperDeclaresSpacing(DOMElement $wrapper, NavigationPatternContext $context): bool
+    {
+        // Use conditional declarations for recognition only. The retained
+        // group's source identity lets the author stylesheet own the cascade.
+        $declared = $context->styleResolver()->conditionalStyle()->authorDeclaredValuesAtAnyViewport($wrapper, null);
+        foreach ( $declared as $property => $values ) {
+            if ( ! preg_match('/^(?:margin|padding)(?:-|$)/', $property)
+                && ! preg_match('/^border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-(?:width|style))?$/', $property) ) {
+                continue;
+            }
+            foreach ( $values as $value ) {
+                $value = CssValueInspector::comparable($value);
+                if ( str_starts_with($property, 'border') ) {
+                    $tokens = CssValueSplitter::splitTopLevelWhitespace($value);
+                    if ( str_ends_with($property, '-style') ) {
+                        if ( array() === array_diff($tokens, array('none', 'hidden')) ) {
+                            continue;
+                        }
+                    } elseif ( ! str_ends_with($property, '-width') ) {
+                        // A shorthand sets one width and style for the box
+                        // or side. Inert resets like `border:0 solid` own no space.
+                        foreach ( $tokens as $token ) {
+                            if ( in_array($token, array('none', 'hidden'), true) || ! CssValueInspector::isNonZero($token) ) {
+                                continue 2;
+                            }
+                        }
+                    }
+                }
+                if ( CssValueInspector::isNonZero($value) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** @param array<string, string> $declarations In cascade order, weakest first. */
+    private static function clipsListHeight(array $declarations): bool
+    {
+        if ( in_array(CssValueInspector::declared($declarations, 'max-height'), array('', 'none'), true) ) {
+            return false;
+        }
+        $overflowY = '';
+        foreach ( $declarations as $property => $value ) {
+            $value = CssValueInspector::comparable($value);
+            if ( 'overflow' === $property ) {
+                $axes = CssValueSplitter::splitTopLevelWhitespace($value);
+                $overflowY = $axes[1] ?? $axes[0] ?? '';
+            } elseif ( 'overflow-y' === $property ) {
+                $overflowY = $value;
+            }
+        }
+        return in_array($overflowY, array('hidden', 'clip'), true);
     }
 
     public function recognizeLabeledSection(DOMElement $element, PatternContext $context): ?PatternRecognitionResult
@@ -564,7 +666,7 @@ final class NavigationPattern implements PatternRecognizerInterface
                 continue;
             }
 
-            if ( $this->discovery->isCollapsedNavigationDuplicate($child, $scope, $navigationContext) ) {
+            if ( $this->discovery->shouldSkipNavigationChild($child, $scope, $navigationContext) ) {
                 continue;
             }
 
@@ -726,7 +828,7 @@ final class NavigationPattern implements PatternRecognizerInterface
                 // from core/navigation's one-axis default. Keep the exact
                 // cascade winner from the source list.
                 $navigationAttrs['style']['spacing']['blockGap'] = $blockGap;
-                $navigationAttrs = $navigationContext->withBreakpointNavigationGap($navigationAttrs, $cluster);
+                $navigationAttrs = $navigationContext->withBreakpointNavigationGap($navigationAttrs, $cluster, $listSource);
             }
 
             if ( $this->responsive->resolvedStyleDeclaresFamily($navigationContext->resolvedStyle($element), 'padding') ) {
@@ -1013,7 +1115,9 @@ final class NavigationPattern implements PatternRecognizerInterface
             $gap = trim((string) ( $this->responsive->resolvedNavigationSpacing($navigationContext->resolvedStyle($row))['blockGap'] ?? '' ));
             if ( '' !== $gap ) {
                 $attrs['style']['spacing']['blockGap'] = $gap;
-                $attrs = $navigationContext->withBreakpointNavigationGap($attrs, $row);
+                // A single run is addressed by the row; split runs share the
+                // row's gap declarations but must not share an instance hook.
+                $attrs = $navigationContext->withBreakpointNavigationGap($attrs, $row, 1 === $itemRuns ? null : $slot['elements'][0]);
             }
             // The items are the row's own children, so the row decides whether they wrap.
             $attrs = $this->responsive->withNoWrapNavigationRow($attrs, $row, null, $navigationContext);

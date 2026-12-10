@@ -35,7 +35,8 @@ $html  .= '</body></html>';
 $result = ( new ArtifactCompiler() )->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html, 'style.css' => $css)))->toArray();
 $output = array('serialized_blocks' => $result['serialized_blocks'], 'site_plan' => $result['site_plan'] ?? $result['source_reports']['wordpress_site_plan'] ?? null);
 $hash   = hash('sha256', serialize($output));
-if ('4d50fdda8ef483bcfaa752591859f957484b5ddebb6bb45b7ea0fd238df9a02d' !== $hash) {
+// The singular root fallback changes functions.php and its derived hashes only.
+if ('1a7121f1dcdd6e9e17c3beb6ba785d855420dbdeee947830c8d0b47149521aa0' !== $hash) {
 	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
 }
 fwrite(STDOUT, "navigation compilation output contract passed\n");

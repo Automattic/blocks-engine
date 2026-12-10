@@ -109,6 +109,41 @@ foreach (array(
     $assert($transparent === in_array($resolved['background-color'] ?? '', array('transparent', 'none'), true), $case . ': body ' . ($transparent ? 'stays transparent over core\'s root background' : 'keeps a painted background') . ' (got ' . ($resolved['background-color'] ?? '') . ')');
 }
 
+// #8378: the UA's 8px body margin collapses with `.content{margin:35px auto}`
+// in the source (h1 at y=35). Core's `.wp-block-post-content{display:flow-root}`
+// stopped that collapse after import (h1 at y=43), so the page's post content
+// goes back to block wherever the source body shares a block-axis margin.
+$collapse = static function (string $bodyCss, bool $isDocument = true): string {
+    $html = '<!DOCTYPE html><html><head><title>Reduced</title><style>html{background:#edeff0}.content{max-width:600px;margin:35px auto}' . $bodyCss . '</style></head><body><div class="content"><h1>Listing</h1></div></body></html>';
+    if (! $isDocument) {
+        $html = '<style>.content{max-width:600px;margin:35px auto}</style><div class="content"><h1>Listing</h1></div>';
+    }
+    $import = (new HtmlTransformer())->transform($html)->toArray();
+    return implode("\n", array_map(static fn (array $asset): string => (string) ($asset['content'] ?? ''), array_filter($import['assets'] ?? array(), static fn (array $asset): bool => 'css' === ($asset['kind'] ?? ''))));
+};
+$postContentDisplay = static function (string $css, string $wrapper = ''): string {
+    $document = new DOMDocument();
+    $document->loadHTML('<html><body><div class="wp-site-blocks">' . $wrapper . '<div class="entry-content wp-block-post-content is-layout-flow"><div class="wp-block-group content"><h1>Listing</h1></div></div>' . ('' === $wrapper ? '' : '</li></ul>') . '</div></body></html>');
+    $postContent = (new DOMXPath($document))->query('//div[contains(@class,"wp-block-post-content")]')->item(0);
+    // Core's post-content block style, as WordPress prints it before the import's CSS.
+    return (new StaticCssCascade($document, '.wp-block-post-content{display:flow-root}' . $css))->resolve($postContent, array('display'), array())['display'] ?? '';
+};
+$reduced = $collapse('');
+$assert(str_contains($reduced, EditorCanvasBodyBackground::COLLAPSING_POST_CONTENT_RULE), 'a UA body margin over a margined first block emits the post-content collapse rule');
+$assert('block' === $postContentDisplay($reduced), 'the page post content renders as block, so body 8px and .content 35px collapse to y=35 (got ' . $postContentDisplay($reduced) . ')');
+$assert('flow-root' === $postContentDisplay($reduced, '<ul class="wp-block-post-template"><li class="wp-block-post">'), 'post content inside a query loop card keeps core\'s flow-root');
+$assert(str_contains($collapse('body{margin:20px 0 0}'), EditorCanvasBodyBackground::COLLAPSING_POST_CONTENT_RULE), 'an authored nonzero top margin collapses too');
+$assert(str_contains($collapse('body{padding:0;border:none}'), EditorCanvasBodyBackground::COLLAPSING_POST_CONTENT_RULE), 'zero padding and no border leave the margins collapsing');
+foreach (array(
+    'body{margin:0}' => 'a zero body margin has nothing to collapse',
+    'body{padding:10px}' => 'body padding separates the margins',
+    'body{border-top:1px solid #000;border-bottom:1px solid #000}' => 'body borders separate the margins',
+    'body{display:flex}' => 'a flex body never collapses with its items',
+) as $bodyCss => $reason) {
+    $assert(! str_contains($collapse($bodyCss), EditorCanvasBodyBackground::COLLAPSING_POST_CONTENT_RULE), $reason . ': core\'s flow-root stays');
+}
+$assert(! str_contains($collapse('', false), EditorCanvasBodyBackground::COLLAPSING_POST_CONTENT_RULE), 'a fragment leaves the host post content alone');
+
 if ($failures > 0) {
     fwrite(STDERR, "editor-canvas-body-background: {$failures} failure(s), {$passes} passed\n");
     exit(1);

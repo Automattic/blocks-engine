@@ -41,6 +41,8 @@ final class AuthoredCarouselBlockGenerator
     public const LOCAL_NAME = 'authored-carousel';
     /** Marks a rebuilt control whose artwork is author-painted generated content. */
     private const SOURCE_PAINTED_CONTROL_CLASS = 'blocks-engine-authored-carousel__control--source-painted';
+    /** Marks a track carousel whose source slides float, so the engine owns the track row. */
+    private const FLOATED_SLIDES_CLASS = 'blocks-engine-authored-carousel--floated-slides';
     /**
      * Below a recorded breakpoint the rail is hidden and the stage spans the
      * carousel. The root attribute scopes each rule to opted-in instances.
@@ -181,6 +183,12 @@ const slidesOf = ( ref ) => {
 
 const rootOf = ( ref ) => ref.closest( '.blocks-engine-authored-carousel' ) || ref.closest( '[data-wp-interactive="blocks-engine/carousel"]' );
 
+// A slideshow showing several frames per view hides its inactive frames with
+// display:none, which slidesOf skips. Its frames are read once, before that
+// rule applies, so paging never loses the frames it has just hidden.
+const slideshowFrames = new WeakMap();
+const framesOf = ( root ) => slideshowFrames.get( root ) ?? slidesOf( root );
+
 const visibleCount = ( ref ) => {
     const viewport = ref.querySelector( '.blocks-engine-authored-carousel__viewport' );
     const slides = slidesOf( ref );
@@ -268,7 +276,7 @@ const syncSlideshow = ( root, context, reveal = false ) => {
     const visible = Math.max( 1, Number( view?.framesPerView ) || 1 );
     root.classList.toggle( 'blocks-engine-authored-carousel--multiple', visible > 1 );
     root.style.setProperty( '--blocks-engine-carousel-visible', String( visible ) );
-    slidesOf( root ).forEach( ( slide, index ) => {
+    framesOf( root ).forEach( ( slide, index ) => {
         const active = index >= context.index && index < context.index + visible;
         slide.classList.toggle( 'blocks-engine-authored-carousel__slide--active', active );
         slide.setAttribute( 'aria-hidden', active ? 'false' : 'true' );
@@ -363,6 +371,7 @@ store( 'blocks-engine/carousel', {
         init() {
             const context = getContext();
             const { ref } = getElement();
+            if ( 'slideshow' === context.presentation ) slideshowFrames.set( ref, slidesOf( ref ) );
             context.count = slidesOf( ref ).length;
             context.visible = 'slideshow' === context.presentation || 'src-swap' === context.presentation ? 1 : visibleCount( ref );
             context.index = Math.min( context.index, maximumIndex( context ) );
@@ -484,6 +493,11 @@ JS;
         $style .= '.blocks-engine-authored-carousel--overlay-controls>.blocks-engine-authored-carousel__source-stage{grid-column:1/-1}'
             . ':where(.blocks-engine-authored-carousel__control--source-box){display:grid;align-content:start;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:inherit}';
         $style .= '.blocks-engine-authored-carousel--source-control-artwork .blocks-engine-authored-carousel__previous:not(:where(.blocks-engine-authored-carousel__control--source-painted))::before,.blocks-engine-authored-carousel--source-control-artwork .blocks-engine-authored-carousel__next:not(:where(.blocks-engine-authored-carousel__control--source-painted))::before{content:none}';
+        // Floated slides line up only inside a track wide enough to hold them,
+        // a width the source runtime set inline and the rebuilt track does not
+        // carry. A source track rule (`display:block` on its class) must not
+        // replace the engine row with a block that wraps the floats into rows.
+        $style .= '.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track{display:grid}';
         $style .= '.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track{display:flex!important}.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track>*{display:none!important}.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track>.blocks-engine-authored-carousel__slide--active{display:block!important;position:relative!important;flex:0 0 calc(100% / var(--blocks-engine-carousel-visible));width:calc(100% / var(--blocks-engine-carousel-visible))}';
         $style .= '[data-carousel-arrows="false"]>.blocks-engine-authored-carousel__controls{display:none!important}';
         $style .= '.blocks-engine-authored-carousel--show-status>.blocks-engine-authored-carousel__status{position:static;width:auto;height:auto;margin:0;clip:auto;overflow:visible;white-space:normal}';
@@ -1079,6 +1093,7 @@ JS;
                 SourceDom::boundedClassTokens((string) $sourceScope['stageClassName']),
                 $positionedStage ? array('blocks-engine-authored-carousel--positioned-stage') : array(),
                 $overlayControls ? array('blocks-engine-authored-carousel--overlay-controls') : array(),
+                'track' === $presentation && $this->hasFloatedSlides($items, $styleResolver) ? array(self::FLOATED_SLIDES_CLASS) : array(),
                 $status instanceof DOMElement ? SourceDom::boundedClassTokens($styleResolver->hiddenState()->liveRegionVisibilityClassName($status)) : array()
             ))),
             'sourceControlClasses' => $sourceScope['controlClassName'],
@@ -3170,10 +3185,33 @@ JS;
      * that box, letting the track size the bare figure instead, and fold the
      * slide's own text box into a figure caption, so it converts as authored
      * content instead.
+     *
+     * A sized inline-level slide owns its box even around a lone image: the
+     * slides sit side by side as inline boxes in the list's line, and the
+     * block-level figure left by flattening would stack below its neighbours.
      */
     private function ownsAuthoredSlideBox(DOMElement $item, StyleResolver $styleResolver): bool
     {
-        return '' !== trim($item->textContent ?? '') && array() !== $styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($item, array('width', 'max-width', 'flex-basis'));
+        if (array() === $styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($item, array('width', 'max-width', 'flex-basis'))) {
+            return false;
+        }
+        return '' !== trim($item->textContent ?? '')
+            || str_starts_with(CssValueInspector::declared($styleResolver->sourceGeometryPresentationDeclarations($item), 'display'), 'inline-');
+    }
+
+    /**
+     * Whether a source slide floats at the reference viewport.
+     *
+     * @param array<int, DOMElement> $items
+     */
+    private function hasFloatedSlides(array $items, StyleResolver $styleResolver): bool
+    {
+        foreach ($items as $item) {
+            if (in_array(CssValueInspector::declared($styleResolver->authorViewport->reference($item, array('float')), 'float'), array('left', 'right', 'inline-start', 'inline-end'), true)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Preserve authored responsive image holders below the runtime slide. */

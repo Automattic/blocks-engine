@@ -61,6 +61,19 @@ final class UnusedCustomPropertyPruner
         }
     }
 
+    /** @param list<string> $stylesheets */
+    public function withAdditionalStylesheets(array $stylesheets): self
+    {
+        $additional = new self($stylesheets, array(), $this->complete);
+        $combined = clone $this;
+        $combined->used += $additional->used;
+        $combined->uncertain = $this->uncertain || $additional->uncertain;
+        foreach ($additional->namespaces as $namespace => $names) {
+            $combined->namespaces[$namespace] = ($combined->namespaces[$namespace] ?? array()) + $names;
+        }
+        return $combined;
+    }
+
     private function remember(string $text): void
     {
         // Set keys in place: a property union (`+=`) copies the whole set.

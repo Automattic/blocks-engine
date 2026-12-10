@@ -15,7 +15,10 @@ use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PostChrome;
 // sections must never render inside the categories wrapper, where they would
 // inherit its styles.
 $assert = static function (bool $condition, string $message): void {
-    if (!$condition) { fwrite(STDERR, "FAIL: {$message}\n"); exit(1); }
+    if (!$condition) {
+        fwrite(STDERR, "FAIL: {$message}\n");
+        exit(1);
+    }
 };
 $group = static fn(string $class, string $inner): string => '<!-- wp:group {"className":"' . $class . '"} --><div class="wp-block-group ' . $class . '">' . $inner . '</div><!-- /wp:group -->';
 $paragraph = static fn(string $html): string => '<!-- wp:paragraph --><p>' . $html . '</p><!-- /wp:paragraph -->';
@@ -35,15 +38,22 @@ $chrome = new PostChrome(new ListingQueryLoops('', $identity), $identity, static
 $result = $chrome->extractArticleChrome($posts, array());
 
 // The rendered article: the single template with each post's body in its slot.
-$rendered = static fn(array $page): string => null === $result['single'] ? $page['canonical_block_markup'] : str_replace('<!-- wp:post-content /-->', $page['canonical_block_markup'], $result['post_templates'][array_search($page, $result['pages'], true)] ?? $result['single']);
-foreach ($result['pages'] as $page) {
-    $markup = $rendered($page);
+foreach ($result['pages'] as $key => $page) {
+    $template = $result['post_templates'][$key] ?? $result['single'];
+    $markup = null === $template ? $page['canonical_block_markup'] : str_replace('<!-- wp:post-content /-->', $page['canonical_block_markup'], $template);
     $assert(str_contains($markup, 'Body text for the'), $page['source_path'] . ' keeps its body');
+    $assert(str_contains($markup, 'Next post:'), $page['source_path'] . ' keeps its pager');
     $index = new BlockMarkupIndex($markup);
+    $foundCategories = false;
     foreach ($index->ranges() as $range) {
         $slice = substr($markup, $range['offset'], $range['length']);
         if (!str_starts_with($slice, '<!-- wp:group {"className":"categories"}')) continue;
+        $foundCategories = true;
         $assert(!str_contains($slice, 'Body text for the') && !str_contains($slice, 'Written by'), $page['source_path'] . ' renders its body and byline outside the categories wrapper');
+        $assert(!str_contains($slice, 'Next post:'), $page['source_path'] . ' renders its pager outside the categories wrapper');
     }
+    $assert($foundCategories, $page['source_path'] . ' keeps its categories wrapper');
 }
+$assert(null === $result['single'] && array() === ($result['post_templates'] ?? array()), 'The link-only slot does not produce a factored single template');
+$assert(array_column($posts, 'canonical_block_markup') === array_column($result['pages'], 'canonical_block_markup'), 'Articles stay page-owned with their original nesting');
 fwrite(STDOUT, "post chrome term links slot: passed\n");

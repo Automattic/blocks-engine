@@ -55,8 +55,7 @@ $markup = preg_replace_callback('/<!-- wp:navigation (\{.*?\}) -->(.*?)<!-- \/wp
     }
     return '<nav class="wp-block-navigation ' . $attrs['className'] . '"><ul style="display:contents;list-style:none">' . $items . '</ul></nav>';
 }, $result['serialized_blocks']);
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v google-chrome || command -v chromium'));
-$assert('' !== $chrome, 'A browser is required for responsive cascade fingerprints.');
+$chrome = HeadlessChrome::find(true);
 $temp = tempnam('/tmp', 'responsive-cascade-');
 $file = $temp . '.html';
 unlink($temp);
@@ -81,7 +80,7 @@ try {
 <script>onload=()=>{document.body.dataset.result=JSON.stringify([...document.querySelectorAll('body>iframe')].map(f=>{const d=f.contentDocument,w=f.contentWindow;return ['nav','a[href="/start"]','.frame','.padding-frame','.media-grid','.media-grid img'].map(q=>{const e=d.querySelector(q),s=w.getComputedStyle(e);return [s.display,s.width,s.height,s.paddingTop,s.paddingRight,s.paddingBottom,s.paddingLeft,s.columnGap,s.opacity,s.letterSpacing,s.gridTemplateColumns,s.color,s.backgroundColor,s.objectFit,s.position]})}))}</script>
 JS;
     file_put_contents($file, $html);
-    $output = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --user-data-dir=' . escapeshellarg($profile) . ' --dump-dom --virtual-time-budget=2000 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+    $output = shell_exec(HeadlessChrome::command($chrome) . ' --user-data-dir=' . escapeshellarg($profile) . ' --dump-dom --virtual-time-budget=2000 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
     preg_match('/data-result="([^"]+)"/', (string) $output, $data);
     $fingerprints = json_decode(html_entity_decode($data[1] ?? '', ENT_QUOTES), true);
     $assert(2 * count($widths) === count($fingerprints ?? array()), 'Browser measured source and public output at every width.');

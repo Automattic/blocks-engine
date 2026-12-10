@@ -22,6 +22,9 @@ use DOMText;
 
 final class ButtonsPattern
 {
+    public const FLOATED_HOST_CLASS_PREFIX = 'blocks-engine-buttons-host-float-';
+    public const HOST_FLOATS = array( 'left', 'right', 'inline-start', 'inline-end' );
+
     private const BLOCK_LEVEL_LABEL_TAGS = 'address|article|aside|blockquote|div|dl|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|main|nav|ol|p|pre|section|table|ul';
 
     private readonly ButtonStyleResolver $styleResolver;
@@ -84,6 +87,16 @@ final class ButtonsPattern
 
         $text = $this->buttonText($anchor, $buttons->richTextInnerHtml($anchor), $buttons);
         if ( ( '' !== $this->plainText($text) || $this->requiresAccessibleLinkSurface($anchor) ) && $this->hasMateriallyDifferentAccessibleLabel($anchor, $text) ) {
+            // A named graphic that cannot lower to a RichText image (an author
+            // web font, for one, needs the page document) keeps its source SVG
+            // rather than leaving the link empty.
+            $markup = $context->markupContext();
+            if ( '' === $this->plainText($text) && ! preg_match('/<img\b/i', $text) && null !== $markup && $this->hasSemanticGraphic($anchor) ) {
+                $artwork = $buttons->sourceArtworkCompanion($anchor, $markup);
+                if ( null !== $artwork ) {
+                    return $artwork;
+                }
+            }
             // The companion's RichText element replaces the anchor's single
             // wrapper child, so its content is that wrapper's label.
             $wrapper = $this->accessibleLinkContentWrapper($anchor);
@@ -227,7 +240,14 @@ final class ButtonsPattern
             && $this->isRichTextAnchorLabel($wrappedAnchor, $buttons)
             && $this->hasWrapperButtonSignal($element, $buttons->resolvedStyle($element))
             && ! $this->hasButtonSignal($wrappedAnchor, $buttons) ) {
-            return $this->createBlock->createBlock('core/buttons', $this->buttonWrapperAttributes($element, $context, $buttons), array( $this->buttonBlockFromAnchor($wrappedAnchor, $context, $buttons, $element) ), $element);
+            $attrs = $this->buttonWrapperAttributes($element, $context, $buttons);
+            // Buttons already carries the host's margins. Float that box
+            // rather than the boxless Button inside it.
+            $float = $buttons->hostFloat($element);
+            if ( in_array($float, self::HOST_FLOATS, true) ) {
+                $attrs['className'] = self::FLOATED_HOST_CLASS_PREFIX . $float;
+            }
+            return $this->createBlock->createBlock('core/buttons', $attrs, array( $this->buttonBlockFromAnchor($wrappedAnchor, $context, $buttons, $element) ), $element);
         }
 
         $buttonBlocks = array();
@@ -687,20 +707,46 @@ final class ButtonsPattern
         )['wrapper'];
     }
 
-    /** Core's title can name decorative artwork, but must not replace the
-     * semantics of a nested control or a non-decorative graphic.
+    /** Core's title can name artwork that has no name or role of its own, but
+     * must not replace the semantics of a nested control or a named graphic.
      */
     private function requiresAccessibleLinkSurface(DOMElement $anchor): bool
     {
         if ( $anchor->getElementsByTagName('button')->length > 0 ) {
             return true;
         }
+        return $this->hasSemanticGraphic($anchor);
+    }
+
+    private function hasSemanticGraphic(DOMElement $anchor): bool
+    {
         foreach ( $anchor->getElementsByTagName('svg') as $svg ) {
-            if ( 'true' !== strtolower($svg->getAttribute('aria-hidden')) ) {
+            if ( $this->isSemanticGraphic($svg) ) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * An SVG with no role, name or description adds nothing to its link's
+     * accessible name, and lowers to an empty-alt image either way.
+     */
+    private function isSemanticGraphic(DOMElement $svg): bool
+    {
+        if ( SourceDom::isAriaHidden($svg) ) {
+            return false;
+        }
+        $role = SourceDom::role($svg);
+        if ( '' !== $role && 'presentation' !== $role && 'none' !== $role ) {
+            return true;
+        }
+        foreach ( array( 'aria-label', 'aria-labelledby', 'aria-describedby' ) as $attribute ) {
+            if ( '' !== trim($svg->getAttribute($attribute)) ) {
+                return true;
+            }
+        }
+        return $svg->getElementsByTagName('title')->length > 0 || $svg->getElementsByTagName('desc')->length > 0;
     }
 
     private function hasMateriallyDifferentAccessibleLabel(DOMElement $anchor, string $text): bool
@@ -1416,18 +1462,7 @@ final class ButtonsPattern
             return null;
         }
 
-        $type = strtolower(trim($surface->getAttribute('type')));
-        if ( ! in_array($type, array( '', 'button' ), true) || ( '' === $type && FormControlClassifier::hasFormAncestor($surface) ) ) {
-            return null;
-        }
-
-        foreach ( array( 'disabled', 'form', 'formaction', 'formenctype', 'formmethod', 'formnovalidate', 'formtarget', 'popovertarget', 'popovertargetaction', 'command', 'commandfor' ) as $attribute ) {
-            if ( $surface->hasAttribute($attribute) ) {
-                return null;
-            }
-        }
-
-        return $surface;
+        return FormControlClassifier::hasWrappedButtonAction($surface) ? null : $surface;
     }
 
     /**

@@ -1629,6 +1629,7 @@
     "tests/unit/page-footer-form-heading-title.php": 0.2,
     "tests/unit/page-layout-blockquote-shell.php": 0.53,
     "tests/unit/page-only-stylesheet-keeps-shared-header.php": 1.67,
+    "tests/unit/page-route-paths.php": 0.14,
     "tests/unit/page-template-asset-resolver.php": 0.13,
     "tests/unit/pages-share-article-template.php": 0.4,
     "tests/unit/pagination-routes-project-onto-parent.php": 0.43,

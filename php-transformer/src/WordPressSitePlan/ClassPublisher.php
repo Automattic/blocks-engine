@@ -79,7 +79,7 @@ final class ClassPublisher
     private static int $cascadeEvaluations = 0;
 
     /** Markup groups whose block content ships. */
-    private const UNIT_GROUPS = array('pages', 'template_parts', 'templates', 'synced_patterns', 'menus', 'taxonomy_entities', 'author_entities');
+    private const UNIT_GROUPS = array('pages', 'template_parts', 'templates', 'synced_patterns', 'menus', 'taxonomy_entities', 'author_entities', 'date_archives');
 
     /**
      * The class namespace a compile option names, as a class-name slug; null
@@ -310,8 +310,11 @@ final class ClassPublisher
                 continue;
             }
             if (is_string($plan[$group][$planIndex]['source_path'] ?? null) && 'canonical_block_markup' === $field) {
-                $before[$plan[$group][$planIndex]['source_path']] = $markup;
-                $after[$plan[$group][$planIndex]['source_path']] = $published;
+                $sources = array_merge(array($plan[$group][$planIndex]['source_path']), array_column($plan[$group][$planIndex]['shared_tag_archives'] ?? array(), 'source_path'));
+                foreach ($sources as $source) {
+                    $before[$source] = $markup;
+                    $after[$source] = $published;
+                }
             }
             if ($published === $markup) continue;
             $plan[$group][$planIndex][$field] = $published;
