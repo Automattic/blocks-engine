@@ -35,6 +35,8 @@ $guarded = array('unchanged' => true, 'importantRefusals' => 1);
 // not just a class shared by a different element.
 $linkSystem = $systemFor('#116dff');
 $button = '<!-- wp:button {"className":"blocks-engine-subject","style":{"color":{"text":"#116dff"}}} --><div class="wp-block-button blocks-engine-subject"><a class="wp-block-button__link has-text-color wp-element-button" style="color:#116dff">Continue</a></div><!-- /wp:button -->';
+$projectedSpanReader = '.note :is(span:not(:where(.wp-block-navigation-item__label,.blocks-engine-subject:not(.blocks-engine-subject-tag-span))),:where(.blocks-engine-subject-tag-span))[style*=color]{color:var(--note-color,currentColor)!important}';
+$spanSubjectButton = '<!-- wp:button {"className":"blocks-engine-subject blocks-engine-subject-tag-span","style":{"color":{"text":"#116dff"}}} --><div class="wp-block-button blocks-engine-subject blocks-engine-subject-tag-span"><a class="wp-block-button__link has-text-color wp-element-button" style="color:#116dff">Continue</a></div><!-- /wp:button -->';
 $bindings = array();
 foreach (array(
     'contextual heading rule outranks' => array($heading, $importantSystem, '.booking h3{color:#fff!important}', $outranks),
@@ -47,6 +49,11 @@ foreach (array(
     'whole compound subject needs guard' => array($group('blocks-engine-role-richtext blocks-engine-subject blocks-engine-subject-class-1'), $compoundSystem, $compound, $guarded),
     'span style reader does not guard link' => array($button, $linkSystem, 'span.blocks-engine-subject[style*="color"]{color:red}', array('contains' => array('"textColor":'), 'omits' => array('color:#116dff'))),
     'anchor style reader guards link' => array($button, $linkSystem, 'a.blocks-engine-subject[style*="color"]{color:red}', array('contains' => array('color:#116dff'))),
+    // A projected span style reader names its subject through :is() and
+    // :not(:where(...)) alternatives; classes it excludes or offers as an
+    // alternative are not ones every subject carries.
+    'projected span style reader does not guard link' => array($button, $linkSystem, $projectedSpanReader, array('contains' => array('"textColor":'), 'omits' => array('color:#116dff'))),
+    'projected span style reader guards its subject' => array($spanSubjectButton, $linkSystem, $projectedSpanReader, array('contains' => array('color:#116dff'))),
     'span important rule does not guard link' => array($button, $linkSystem, 'span{color:red!important}', array('omits' => array('color:#116dff'))),
     'anchor important rule guards link' => array($button, $linkSystem, 'a{color:red!important}', array('contains' => array('color:#116dff'))),
 ) as $name => [$markup, $system, $css, $expected]) {
