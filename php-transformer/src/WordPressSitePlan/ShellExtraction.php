@@ -76,12 +76,28 @@ final class ShellExtraction
                 }
             }
         }
-        $variantIdentities = array(); $sourceRows = array();
+        // A route outside every isolated group (its landmark styles arrive in
+        // another stylesheet) still compiles the same shell as the members
+        // whose route-compiled identity it shares. It adopts that group's
+        // identity, so re-identifying members cannot split them from it.
+        $variantIdentities = array(); $sourceRows = array(); $adoptable = array();
         foreach ($pages as $page) {
             $index = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($page['canonical_block_markup']);
             foreach (array('header', 'footer') as $area) {
                 $sourceRows[$page['source_path']][$area] = $this->discovery->nestedLandmarkCandidates($index, '', $area);
-                foreach ($sourceRows[$page['source_path']][$area] as $position => $row) $variantIdentities[$area][$position + 1][$row['identity_markup']] = true;
+                foreach ($sourceRows[$page['source_path']][$area] as $position => $row) {
+                    $variantIdentities[$area][$position + 1][$row['identity_markup']] = true;
+                    $artifact = null === ShellCandidateDiscovery::responsiveVariantClass($row) ? null : self::sourceSharedShellArtifact($artifacts, $page, $area, $position + 1);
+                    if (null !== $artifact) $adoptable['variant'][$area][$position + 1][$row['identity_markup']][(string) $artifact['source_path']] = $artifact;
+                }
+            }
+            $variants = array();
+            foreach ($page['shell_candidates'] ?? array() as $candidate) {
+                $variant = ($variants[$candidate['area']] ?? 0) + 1;
+                $variants[$candidate['area']] = $variant;
+                if (null !== ShellCandidateDiscovery::responsiveVariantClass($candidate) || !empty($candidate['device_document_bundle'])) continue;
+                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant);
+                if (null !== $artifact) $adoptable['primary'][$candidate['area']][$variant][$candidate['identity_markup'] ?? $candidate['markup']][(string) $artifact['source_path']] = $artifact;
             }
         }
         foreach ($pages as &$page) {
@@ -94,7 +110,7 @@ final class ShellExtraction
                     ++$variant;
                     $class = ShellCandidateDiscovery::responsiveVariantClass($row);
                     if (null === $class || !empty($row['capture_scope_edge']) || count($variantIdentities[$area][$variant]) < 2) continue;
-                    $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant);
+                    $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['variant'] ?? array(), $page, $area, $variant, $row['identity_markup']);
                     if (null === $artifact) continue;
                     $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array($row));
                     if ($bindings['blocked']) continue;
@@ -137,7 +153,7 @@ final class ShellExtraction
                     if ($bindings['blocked']) continue;
                     $bound = array() !== $bindings['refs'];
                 }
-                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant);
+                $artifact = self::sourceSharedShellArtifact($artifacts, $page, $candidate['area'], $variant) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['primary'] ?? array(), $page, $candidate['area'], $variant, $candidate['identity_markup'] ?? $candidate['markup']);
                 if (null === $artifact) continue;
                 $markup = (string) $artifact['canonical_block_markup'];
                 // Area and position match an artifact to a candidate, not its
@@ -168,6 +184,22 @@ final class ShellExtraction
         ));
         // Membership and authored position must identify exactly one group.
         return 1 === count($matches) ? $matches[0] : null;
+    }
+
+    /**
+     * The one isolated group whose members compile this route's shell
+     * identity, for a route that belongs to no group at this position.
+     *
+     * @param array<int,array<string,mixed>> $artifacts @param array<string,array<int,array<string,array<string,array<string,mixed>>>>> $adoptable @param array<string,mixed> $page
+     * @return array<string,mixed>|null
+     */
+    private static function adoptedSourceSharedShellArtifact(array $artifacts, array $adoptable, array $page, string $area, int $variant, string $identity): ?array
+    {
+        foreach ($artifacts as $artifact) {
+            if (($artifact['area'] ?? null) === $area && ($artifact['placement']['variant'] ?? 1) === $variant && in_array($page['source_path'], $artifact['placement']['source_paths'] ?? array(), true)) return null;
+        }
+        $groups = $adoptable[$area][$variant][$identity] ?? array();
+        return 1 === count($groups) ? current($groups) : null;
     }
 
     /** Preserve page ranges/markup while comparing proven source identities. */
