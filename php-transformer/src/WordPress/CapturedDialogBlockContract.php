@@ -300,6 +300,28 @@ class CapturedDialogBlockContract
                 if ( sameAnchor ) node.removeAttribute( 'id' );
             } );
         }
+        // The capture runtime left a closed panel to authored CSS only while
+        // its trigger was concealed (a desktop nav whose phone toggle is
+        // hidden). A rendered trigger kept it hidden until opened, whatever
+        // its resting class says: the source may close it on a descendant
+        // that was captured open. Trigger visibility follows breakpoints and
+        // revealed drawers, so it is observed rather than read once.
+        if ( panel ) {
+            var rendered = function( trigger ) {
+                var node = control( trigger );
+                var style = getComputedStyle( node );
+                if ( 'none' === style.display || 'hidden' === style.visibility ) return false;
+                var rect = node.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+            };
+            var settle = function() { dialog.toggleAttribute( 'data-blocks-engine-trigger-rendered', triggers.some( rendered ) ); };
+            settle();
+            window.addEventListener( 'resize', settle );
+            if ( window.ResizeObserver ) {
+                var watcher = new ResizeObserver( settle );
+                triggers.forEach( function( trigger ) { watcher.observe( control( trigger ) ); } );
+            }
+        }
         function replayPanels( from, to ) { panels.forEach( function( node ) { replay( node, from, to ); } ); }
         function expanded( value ) { if ( dropdown ) triggers.forEach( function( trigger ) { control( trigger ).setAttribute( 'aria-expanded', value ? 'true' : 'false' ); } ); }
         function close() { expanded( false ); if ( dialog.close ) dialog.close(); else { dialog.removeAttribute( 'open' ); dialog.dispatchEvent( new Event( 'close' ) ); } }
@@ -395,12 +417,15 @@ JS;
         // closed rule: the panel's own resting class and authored CSS decide
         // where it shows while closed (a desktop nav whose phone toggle
         // opens it, or a class-hidden menu that shows only once opened).
+        // That holds only while its triggers are concealed: the view script
+        // marks the panel while one renders, and a marked panel rests hidden.
         // A modal whose source panel positions itself keeps the source's own
         // placement: the user agent's box geometry (padding, border, auto
         // margins, insets and size caps) is reset under its rules. Canvas
         // paint stays as the backdrop for panel layers that paint over it.
         $style = 'dialog[data-blocks-engine-triggers]:not([open]){display:none!important}'
             . ':not(dialog)[data-blocks-engine-presentation="dropdown"][data-blocks-engine-triggers]:not([open]):not([data-blocks-engine-resting="authored"]){display:none!important}'
+            . ':not(dialog)[data-blocks-engine-presentation="dropdown"][data-blocks-engine-triggers][data-blocks-engine-trigger-rendered]:not([open]){display:none!important}'
             . '[data-blocks-engine-resting]:not([open]) > .captured-dialog-open-content,[data-blocks-engine-resting][open] > .captured-dialog-closed-content{display:none!important}'
             . '[data-blocks-engine-resting] > :is(.captured-dialog-open-content,.captured-dialog-closed-content){display:contents}'
             . ':where(dialog[data-blocks-engine-presentation="dropdown"][data-blocks-engine-placement="under-header"]){position:fixed;top:var(--blocks-engine-dropdown-top,0px);left:0;box-sizing:border-box;width:100%;max-width:none;max-height:calc(100vh - var(--blocks-engine-dropdown-top,0px));margin:0;overflow-y:auto;z-index:var(--blocks-engine-dropdown-layer,auto);background-color:var(--blocks-engine-dropdown-background,Canvas);-webkit-backdrop-filter:var(--blocks-engine-dropdown-backdrop,none);backdrop-filter:var(--blocks-engine-dropdown-backdrop,none);color:inherit}'
