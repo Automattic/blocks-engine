@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\StyledSourceClassBoundary;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
+use Closure;
 use DOMElement;
 
 /**
@@ -192,6 +193,18 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
     public function wrapperDisposition(DOMElement $element, ?string $asTag = null): WrapperDisposition
     {
         return WrapperDecision::wrapperRetention($this, $element, $asTag);
+    }
+
+    /**
+     * Every guard that keeps a single-child flow wrapper, for the refusal
+     * ledger: {@see WrapperDecision::wrapperRetentionRefusals()} (#8254).
+     *
+     * @param Closure(): bool $isAuthorOwnedLayoutChild
+     * @return list<string>
+     */
+    public function wrapperRetentionRefusals(DOMElement $element, Closure $isAuthorOwnedLayoutChild): array
+    {
+        return WrapperDecision::wrapperRetentionRefusals($this, $element, $isAuthorOwnedLayoutChild);
     }
 
     /**

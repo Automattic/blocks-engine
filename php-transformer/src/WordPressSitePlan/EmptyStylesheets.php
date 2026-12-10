@@ -147,7 +147,7 @@ final class EmptyStylesheets
         unset($asset);
         foreach ($owners as $owner) {
             $target = $owner['stylesheet_parts'][0] ?? null;
-            if (isset($byTarget[$target])) $assets[$byTarget[$target]]['stylesheet_replays'][] = $owner;
+            if (null !== $target && isset($byTarget[$target])) $assets[$byTarget[$target]]['stylesheet_replays'][] = $owner;
             else $assets[] = $owner;
         }
         return $assets;

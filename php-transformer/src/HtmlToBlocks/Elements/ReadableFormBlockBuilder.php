@@ -876,6 +876,9 @@ final class ReadableFormBlockBuilder
             return false;
         }
         $index = $this->controlIndices[(string) $control['element']->getNodePath()] ?? null;
+        if ( null === $index ) {
+            return false;
+        }
         foreach ( array_merge($this->fieldBoxes[$index] ?? array(), $this->controlBoxes[$index] ?? array()) as $frame ) {
             if ( ! $frame->isSameNode($element) && $this->contains($frame, $element) ) {
                 return true;

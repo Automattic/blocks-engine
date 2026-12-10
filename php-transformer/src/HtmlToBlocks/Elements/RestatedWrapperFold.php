@@ -86,7 +86,10 @@ final class RestatedWrapperFold
     /** The `font` longhands a box tree captures. */
     private const FONT_LONGHANDS = array('font-family', 'font-size', 'font-weight', 'font-style', 'line-height');
 
-    private const SIZE_PROPERTIES = array('width', 'height', 'min-width', 'max-width', 'min-height', 'max-height', 'aspect-ratio');
+    private const SIZE_PROPERTIES = array(
+        'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height', 'aspect-ratio',
+        'inline-size', 'block-size', 'min-inline-size', 'max-inline-size', 'min-block-size', 'max-block-size',
+    );
 
     /** The wrapper's own placement in its parent's layout, which the child takes over. */
     private const ITEM_PROPERTIES = array(
@@ -485,13 +488,14 @@ final class RestatedWrapperFold
         // wrapper before the fold and the wrapper's parent after it.
         $fontSized = false;
         $inset = $evidence->insetTransfersTo($wrapper, $child);
+        $containingBlock = null;
         foreach ($competitors as $other) {
             $property = strtolower($other['property']);
             if ($inset && in_array($property, self::SIZE_PROPERTIES, true)) {
                 return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $property . ':inset_sizing');
             }
             if (in_array($property, array('font', 'font-size'), true)) $fontSized = true;
-            if (! $this->isInherited($property) && str_contains($other['value'], '%')) {
+            if (! $this->isInherited($property) && str_contains($other['value'], '%') && ! ($containingBlock ??= $evidence->containingBlockTransfers($wrapper, $child))) {
                 return self::failure(self::CHILD_RELATIVE_TO_WRAPPER, $property);
             }
         }
@@ -548,8 +552,13 @@ final class RestatedWrapperFold
                     }
                     continue;
                 }
-                if (array() !== $overlapping && ! self::overridesZeroMargin($property, $value, $precedence, $overlapping, $child, $evidence)) return self::failure(self::WRAPPER_DECLARATION_CONTESTED, $property);
+                if (array() !== $overlapping && ! (self::declaresSameValue($property, $value, $overlapping) && (in_array($property, self::SIZE_PROPERTIES, true) || self::usedValuesAgree($property, $wrapper, $child, $evidence)))
+                    && ! self::overridesZeroMargin($property, $value, $precedence, $overlapping, $child, $evidence)) return self::failure(self::WRAPPER_DECLARATION_CONTESTED, $property);
                 $comparable = CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
+                if (self::isBorderProperty($property) && 1 !== preg_match('/^(?:(?:0(?:px)?|none)\s*)+$/', $comparable)) {
+                    if (! self::borderRestatesOnChild($value, $wrapper, $child, $competitors, $evidence)) return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, $property);
+                    continue;
+                }
                 if (str_contains($comparable, 'var(')) $comparable = self::substitutedUsedValue($property, $comparable, $wrapper, $competitors, $evidence) ?? $comparable;
                 if (! $this->restatesOnChild($property, $comparable, $wrapper, $child, $evidence)) {
                     return self::failure(self::WRAPPER_DECLARATION_UNRESTATABLE, $property);
@@ -571,9 +580,18 @@ final class RestatedWrapperFold
     {
         // The evidence already proved the wrapper's float layout-neutral: it
         // fills its parent's content box, as the child fills it.
-        if ('position' === $property && 'relative' === $value) return $evidence->positionTransfersTo($wrapper, $child);
+        // A child that is already relative already holds every containing block below it.
+        if ('position' === $property && 'relative' === $value) return $evidence->positionTransfersTo($wrapper, $child) || self::observedEverywhere($evidence, $child, 'position', array('relative'));
         if ('float' === $property) return null !== $evidence->usedValues($wrapper, 'float');
         if ('opacity' === $property) return self::observedEverywhere($evidence, $child, 'opacity', array('1', '1.0'));
+        // A clip on a box the child shares clips what the wrapper clipped;
+        // the radii that round it round it alike (#8270).
+        if (in_array($property, array('overflow', 'overflow-x', 'overflow-y'), true) && 1 === preg_match('/^clip(?:\s+clip)?$/', $value)) return $evidence->clipTransfersTo($wrapper, $child);
+        if (1 === preg_match('/^border(?:-(?:top|bottom)-(?:left|right))?-radius$/', $property)) {
+            return $evidence->clipTransfersTo($wrapper, $child)
+                && ((self::observedEverywhere($evidence, $wrapper, 'overflow-x', array('clip')) && self::observedEverywhere($evidence, $wrapper, 'overflow-y', array('clip')))
+                    || (self::observedEverywhere($evidence, $child, 'background-color', array('transparent', 'rgba(0,0,0,0)')) && self::observedEverywhere($evidence, $child, 'background-image', array('none'))));
+        }
         // An animation and the view timeline it may track act on their own
         // element's box, which the geometry proof showed the child shares,
         // and paint the subtree the wrapper's paint-free box only enclosed.
@@ -587,8 +605,62 @@ final class RestatedWrapperFold
         if ('display' === $property) return 'block' === $value && self::observedEverywhere($evidence, $child, 'display', array('block'));
         if (in_array($property, self::CONTAINER_PROPERTIES, true)) return self::observedEverywhere($evidence, $child, 'display', array('block', 'flow-root'));
         if (1 === preg_match('/^padding(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?$/', $property)) return 1 === preg_match('/^(?:0(?:px)?\s*){1,4}$/', $value) || $evidence->insetTransfersTo($wrapper, $child);
-        if (1 === preg_match('/^border(?:-(?:top|right|bottom|left))?(?:-(?:width|style))?$/', $property)) return 1 === preg_match('/^(?:(?:0(?:px)?|none)\s*)+$/', $value);
-        return in_array($value, self::NEUTRAL_VALUES[$property] ?? array(), true);
+        if (1 === preg_match('/^border(?:-(?:top|right|bottom|left))?(?:-(?:width|style))?$/', $property) && 1 === preg_match('/^(?:(?:0(?:px)?|none)\s*)+$/', $value)) return true;
+        if (in_array($value, self::NEUTRAL_VALUES[$property] ?? array(), true)) return true;
+        // A keyword the child already uses at every viewport restates nothing.
+        return 1 === preg_match('/^[a-z]+(?:-[a-z]+)*$/', $value) && ! in_array($value, array('inherit', 'initial', 'unset', 'revert', 'revert-layer'), true)
+            && self::observedEverywhere($evidence, $child, $property, array($value));
+    }
+
+    /** Whether the property sets part of a border other than its radii. */
+    private static function isBorderProperty(string $property): bool
+    {
+        return 1 === preg_match('/^border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-(?:width|style|color))?$/', $property);
+    }
+
+    /**
+     * Whether a wrapper border declaration lands on the child without
+     * giving it a border: neither has one at any captured viewport, and the
+     * child declares no border of its own, so the child resolves the same
+     * border declarations, reading the same custom properties, that left
+     * the wrapper without one.
+     *
+     * @param list<array{property: string, value: string, precedence: array{0: int, 1: int}, inline: bool}> $competitors
+     */
+    private static function borderRestatesOnChild(string $value, DOMElement $wrapper, DOMElement $child, array $competitors, BoxTreeWrapperEvidence $evidence): bool
+    {
+        preg_match_all('/var\(\s*(--[\w-]+)/i', $value, $references);
+        $referenced = array_map('strtolower', $references[1]);
+        foreach ($competitors as $other) {
+            $name = strtolower($other['property']);
+            if (self::isBorderProperty($name) || in_array($name, $referenced, true)) return false;
+        }
+        foreach (array('top', 'right', 'bottom', 'left') as $side) {
+            foreach (array($wrapper, $child) as $element) {
+                foreach ($evidence->usedValues($element, 'border-' . $side) ?? array('' => '') as $used) {
+                    if (1 !== preg_match('/^(?:0(?:px)?\s|.*\b(?:none|hidden)\b)/', $used)) return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether every declaration the child makes of what `$property` sets is
+     * `$property` itself at the same value: whichever wins, the child takes
+     * this value. A size sizes the box the geometry proof showed wrapper and
+     * child share; any other property must also have agreeing captured used
+     * values. Then the declaration restates as if uncontested.
+     *
+     * @param list<array{property: string, value: string, precedence: array{0: int, 1: int}, inline: bool}> $overlapping
+     */
+    private static function declaresSameValue(string $property, string $value, array $overlapping): bool
+    {
+        foreach ($overlapping as $other) {
+            if (strtolower($other['property']) !== $property || self::plainValue($other['value']) !== self::plainValue($value)
+                || CssValueInspector::isImportant($other['value']) !== CssValueInspector::isImportant($value)) return false;
+        }
+        return true;
     }
 
     /**
