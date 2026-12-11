@@ -1263,8 +1263,16 @@ final class WrapperDecision
         if (null !== $fold) {
             return $fold;
         }
+        // An author data attribute no script reads is not state: a Core block
+        // drops it unless author CSS selects it, which the render filter then
+        // restores (RuntimeIslandAnalyzer::runtimeAttributesCarriedBy()), as
+        // it does on a wrapper without `hidden`.
+        $runtimeTarget = $signals->isRuntimeDomTarget($element);
         $coreCarried = $coreCarriesHidden
-            && array() === array_diff(array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes ?? array(), false)), array_merge(array( 'hidden', 'id', 'class' ), $coreCarriesDevice ? array( CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE ) : array()));
+            && array() === array_filter(
+                array_diff(array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes ?? array(), false)), array_merge(array( 'hidden', 'id', 'class' ), $coreCarriesDevice ? array( CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE ) : array())),
+                static fn (string $name): bool => $runtimeTarget || ! str_starts_with($name, 'data-') || str_starts_with($name, 'data-blocks-engine-')
+            );
         foreach ( $element->attributes ?? array() as $attribute ) {
             $name = strtolower($attribute->nodeName);
             $preserve = self::firstMatch(array(
