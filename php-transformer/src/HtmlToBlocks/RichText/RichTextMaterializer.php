@@ -533,6 +533,26 @@ final class RichTextMaterializer implements RichTextMaterialization
     }
 
     /**
+     * Carry the colour of plain format runs into a structural clone before
+     * it is detached and edited for RichText. A contextual rule or inherited
+     * custom property may no longer resolve after that point. Keep the
+     * format element itself so its layout and selector hooks are unchanged.
+     */
+    public function carryFormatRunColors(DOMElement $source, DOMElement $copy): void
+    {
+        $targets = iterator_to_array($copy->getElementsByTagName('*'));
+        foreach ( $source->getElementsByTagName('*') as $index => $element ) {
+            if ( ! isset(self::FORMAT_TAG_DEFAULTS[strtolower($element->tagName)]) || 0 !== $element->childElementCount ) {
+                continue;
+            }
+            $target = $targets[$index] ?? null;
+            if ( $target instanceof DOMElement && null !== ( $color = $this->ownedTextColor($element) ) ) {
+                $this->colorTarget($target, $color);
+            }
+        }
+    }
+
+    /**
      * The static text colour author rules paint on an element with text, or
      * null when none does or when it is not the element's alone to freeze
      * inline: an inline source colour, a state or breakpoint variant, or a
@@ -549,7 +569,7 @@ final class RichTextMaterializer implements RichTextMaterialization
             return null;
         }
         $color = $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations($source, array( 'color' => $color ), true)['color'] ?? null;
-        if ( ! is_string($color) || in_array(strtolower(trim($color)), array( 'inherit', 'unset', 'initial', 'currentcolor' ), true) ) {
+        if ( ! is_string($color) || CssValueInspector::isImportant($color) || in_array(strtolower(trim($color)), array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer', 'currentcolor' ), true) ) {
             return null;
         }
         if ( ! str_contains($color, 'var(') ) {
