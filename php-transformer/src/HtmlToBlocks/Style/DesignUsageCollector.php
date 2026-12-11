@@ -775,6 +775,13 @@ final class DesignUsageCollector
             'font-size' => isset($declarations['font-size']) ? $this->fontSizeObservation($declarations['font-size'], $parentPx) : '',
             'font-family' => isset($declarations['font-family']) ? self::familyObservation($declarations['font-family']) : '',
         ) + $this->paddingObservations($declarations, $fontPx);
+        // A side only a universal or type rule pads (`*{padding:0}`) is not
+        // the class's: core's `:root :where(p.has-background)` padding
+        // outranks such a rule once the block gains a background preset.
+        if ('' !== $resting['padding-top'] . $resting['padding-right'] . $resting['padding-bottom'] . $resting['padding-left']) {
+            $classPadding = $this->paddingObservations(SourceDeclarations::parse($this->resolver->specificityResolvedPresentationStyle($element, fn(string $selector): bool => array(0, 0) === array_slice($this->resolver->cascade->specificity($selector), 0, 2))), $fontPx);
+            foreach ($classPadding as $property => $observation) if ('' === $observation) $resting[$property] = '';
+        }
         $origins = $this->resolver->classRecipeOrigins($element);
         $paddingOrigins = $this->paddingObservations($origins, $fontPx);
         foreach ($resting as $property => $observation) {

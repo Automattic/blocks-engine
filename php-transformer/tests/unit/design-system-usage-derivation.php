@@ -511,6 +511,17 @@ $sourcePadded = $bgRows(array('padding-top' => array('0px'), 'padding-right' => 
 $assert(str_contains((new PresetBinding($bindSystem, array(), $classUsage($sourcePadded)))->bind($bgParagraph), '"backgroundColor":"' . $slug . '"'), 'a class-driven background binds when the source sets every padding side');
 $bgGroup = '<!-- wp:group {"className":"bg-rose"} --><div class="wp-block-group bg-rose"></div><!-- /wp:group -->';
 $assert(str_contains((new PresetBinding($bindSystem, array(), $classUsage($bgRows(array()))))->bind($bgGroup), '"backgroundColor":"' . $slug . '"'), 'a class-driven background binds on a block core does not pad');
+// A `*{padding:0}` reset does not set the class's padding: core's
+// `:root :where(p.has-background)` outranks it, so the avatar would widen.
+// A rule naming the class does set it.
+$avatarPage = static fn(string $avatarCss): string => '<!doctype html><html><head><style>*{margin:0;padding:0}body{color:#222;background:#fff}.who{display:flex;align-items:center;gap:12px}.av{width:36px;height:36px;border-radius:50%;background:#e9dfcf;display:flex;align-items:center;justify-content:center}' . $avatarCss . '</style></head><body><main>'
+    . str_repeat('<div class="card"><p>Quote</p><div class="who"><span class="av">A</span>Guest</div></div>', 3) . '</main></body></html>';
+$avatarParagraph = static function (string $avatarCss) use ($compile, $avatarPage): string {
+    [$plan] = $compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $avatarPage($avatarCss))));
+    return preg_match('/<!-- wp:paragraph \{"className":"av [^>]*-->/', implode('', array_column($plan['pages'], 'canonical_block_markup')), $match) ? $match[0] : '';
+};
+$assert(!str_contains($avatarParagraph(''), '"backgroundColor"'), 'a universal padding reset does not let a class-driven background add core padding: ' . $avatarParagraph(''));
+$assert(str_contains($avatarParagraph('.av{padding:0}'), '"backgroundColor"'), 'a class rule that sets the padding still lets the background bind');
 foreach (array(
     'an !important rule reaches the block' => '.text-rose{color:#e11d48!important}',
     'a hover rule restyles it' => '.text-rose:hover{color:#111}',
