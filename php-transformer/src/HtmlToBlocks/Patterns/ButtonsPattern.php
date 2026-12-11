@@ -687,8 +687,8 @@ final class ButtonsPattern
         )['wrapper'];
     }
 
-    /** Core's title can name decorative artwork, but must not replace the
-     * semantics of a nested control or a non-decorative graphic.
+    /** Core's title can name artwork that has no name or role of its own, but
+     * must not replace the semantics of a nested control or a named graphic.
      */
     private function requiresAccessibleLinkSurface(DOMElement $anchor): bool
     {
@@ -696,11 +696,32 @@ final class ButtonsPattern
             return true;
         }
         foreach ( $anchor->getElementsByTagName('svg') as $svg ) {
-            if ( 'true' !== strtolower($svg->getAttribute('aria-hidden')) ) {
+            if ( $this->isSemanticGraphic($svg) ) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * An SVG with no role, name or description adds nothing to its link's
+     * accessible name, and lowers to an empty-alt image either way.
+     */
+    private function isSemanticGraphic(DOMElement $svg): bool
+    {
+        if ( SourceDom::isAriaHidden($svg) ) {
+            return false;
+        }
+        $role = SourceDom::role($svg);
+        if ( '' !== $role && 'presentation' !== $role && 'none' !== $role ) {
+            return true;
+        }
+        foreach ( array( 'aria-label', 'aria-labelledby', 'aria-describedby' ) as $attribute ) {
+            if ( '' !== trim($svg->getAttribute($attribute)) ) {
+                return true;
+            }
+        }
+        return $svg->getElementsByTagName('title')->length > 0 || $svg->getElementsByTagName('desc')->length > 0;
     }
 
     private function hasMateriallyDifferentAccessibleLabel(DOMElement $anchor, string $text): bool
