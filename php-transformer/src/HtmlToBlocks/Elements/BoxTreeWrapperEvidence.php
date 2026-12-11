@@ -467,6 +467,34 @@ final class BoxTreeWrapperEvidence
     }
 
     /**
+     * The axes of `$pixels` (a pixel length per axis, `width` and/or
+     * `height`) that `$element` did not keep: its border box is its parent's
+     * content box at every captured viewport, and on each returned axis it
+     * differs from the given length at one viewport at least. Such a length
+     * was measured from the parent, not authored as the element's size. Empty
+     * when any viewport lacks evidence or the element has padding or a border.
+     *
+     * @param array<string, float> $pixels
+     * @return list<string>
+     */
+    public function parentFilledAxesUnlike(DOMElement $element, array $pixels): array
+    {
+        $node = $this->node($element);
+        if (null === $node || ! $this->bordersAndPaddingAreZero($element)) return array();
+        $differs = array();
+        foreach ($this->viewports as $viewport) {
+            $observation = self::observation($node, $viewport);
+            if (null === $observation) return array();
+            $box = $observation['border_box'];
+            if ($box['width'] <= 0.0 || $box['height'] <= 0.0 || ! $this->fillsParentContentBox($element, $box, $viewport)) return array();
+            foreach ($pixels as $axis => $length) {
+                if (in_array($axis, array('width', 'height'), true) && abs($box[$axis] - $length) > self::BOX_TOLERANCE) $differs[$axis] = true;
+            }
+        }
+        return array_keys($differs);
+    }
+
+    /**
      * Whether line-relative alignment (`vertical-align: top` or `bottom`)
      * leaves `$element` where baseline alignment put it, at every captured
      * viewport. A box that is not inline-level ignores `vertical-align`. An

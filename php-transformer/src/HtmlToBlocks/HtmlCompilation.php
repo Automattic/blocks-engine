@@ -377,7 +377,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->sourceInterItemSpaces = new SourceInterItemSpaces($this->styleResolver, $this->sourceElementClassifier);
         $this->imageUrls = new ImageUrlResolver($this->session);
         $mediaLowering = new Elements\MediaLowering($this, $this->styleResolver, $this->imageUrls);
-        $this->imageDimensions = new ImageDimensionResolver($this->styleResolver);
+        $this->imageDimensions = new ImageDimensionResolver($this->styleResolver, $this->session);
         $this->svgMaterializer = new SvgMaterializer($this, $this->session, $this->sourceElementClassifier,
             $this->styleResolver,
             $this->runtime
