@@ -55,4 +55,21 @@ foreach ($wrappedPlan['template_parts'] as $part) if ('header' === $part['area']
 $assert(str_contains($wrappedHeader, 'site-header'), 'a header that opens its own wrapper ahead of main must stay the site header part');
 $assert(!str_contains($wrappedPlan['pages'][0]['canonical_block_markup'], 'site-header'), 'the wrapped site header must leave page content');
 
+// A one-page site: a notice bar and a body-level <nav> are the site chrome,
+// then a body-level <header> hero holds the page heading. The hero is page
+// content; the leading navigation cluster is the header part.
+$hero = '<!doctype html><html><head><style>.nav{position:fixed;top:24px}.hero{min-height:100vh}</style></head><body>'
+    . '<div class="notice"><b>Draft</b> preview notice</div>'
+    . '<nav class="nav"><a class="logo" href="#">Lakeside</a><div class="links"><a href="#about">About</a><a href="#photos">Photos</a></div><a class="pill" href="#book">Book</a></nav>'
+    . '<header class="hero"><div class="wrap"><h1>Welcome to the house</h1><p>Intro copy</p></div></header>'
+    . '<section id="about"><h2>About</h2><p>About copy</p></section>'
+    . '<footer><p>Foot copy</p></footer></body></html>';
+$heroPlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $hero)))->toArray()['source_reports']['wordpress_site_plan'];
+$heroHeaders = array_values(array_filter($heroPlan['template_parts'], static fn(array $part): bool => 'header' === $part['area']));
+$assert(1 === count($heroHeaders), 'a body-level nav before a hero header must become the header part, found ' . count($heroHeaders));
+$assert(str_contains($heroHeaders[0]['canonical_block_markup'], 'wp:navigation') && !str_contains($heroHeaders[0]['canonical_block_markup'], 'Welcome to the house'), 'the header part must hold the navigation, not the hero');
+$assert(array() !== $heroPlan['menus'], 'the header navigation must be backed by a saved menu');
+$heroPage = $heroPlan['pages'][0]['canonical_block_markup'];
+$assert(!str_contains($heroPage, 'wp:navigation') && str_contains($heroPage, 'Welcome to the house'), 'the navigation must leave page content and the hero must stay');
+
 fwrite(STDOUT, "Shell hidden view header tests passed\n");

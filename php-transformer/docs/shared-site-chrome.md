@@ -51,7 +51,9 @@ capture-variant documents and site wrappers never qualify, and a header that
 opens its own wrapper ahead of `main` stays the site header. The leading
 navigation cluster, including a text-only announcement bar directly above it at
 document level, becomes the header part instead
-(`tests/unit/shell-hidden-view-header.php`, #6549).
+(`tests/unit/shell-hidden-view-header.php`, #6549). The same holds for a
+body-level `<header>` after that `<nav>` when it holds the page `<h1>` and no
+navigation: it is the page's hero, not the site header (#8354).
 
 The seven-route public compiler regression covers identical chrome beneath an
 app root, shared stylesheet scope, lifecycle templates, route-template collapse,
