@@ -51,6 +51,9 @@ foreach (array('h1', 'p') as $tag) {
     foreach ($rules[1] as $selectorList) {
         $branch = '';
         foreach (explode(',', $selectorList) as $candidate) {
+            // The important size steps aside for an item's own size; the
+            // guard adds no weight and is not part of the branch read here.
+            $candidate = str_replace(':where(:not([style*="font-size"]):not([class*="-font-size"]))', '', $candidate);
             if (str_starts_with(trim($candidate), '.Marquee ') && (str_contains($candidate, 'source-' . $tag . '-') || $tag === trim(substr(trim($candidate), 9)))) $branch = trim($candidate);
         }
         $assert('' !== $branch, "A {$tag} branch remains in: {$selectorList}");

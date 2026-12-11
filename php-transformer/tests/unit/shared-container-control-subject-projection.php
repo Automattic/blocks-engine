@@ -23,7 +23,8 @@ foreach (array(
         (new CssStylesheetTransformer())->visitStyleRules((string) ($asset['content'] ?? ''), static function (string $selector, string $body) use ($scope, $important, &$container, &$button): void {
             if (!str_contains($body, '#f8f8f8') || str_contains($body, '!important') !== ('' !== $important)) return;
             foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array() as $arm) {
-                $container = $container || trim($arm) === $scope . '.brand-bg:not(:where(.blocks-engine-role-control))';
+                // An important background steps aside for the block's own one (no added weight).
+                $container = $container || str_replace(':where(:not(.has-background))', '', trim($arm)) === $scope . '.brand-bg:not(:where(.blocks-engine-role-control))';
                 $button = $button || str_contains($arm, '.wp-block-button__link');
             }
         });
