@@ -22,6 +22,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggle
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
+use Closure;
 use DOMElement;
 
 /** Navigation-only evidence and policy, backed by real collaborators. */
@@ -29,6 +30,7 @@ final class NavigationPatternContext
 {
     use \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ResolvedPatternStyle;
 
+    /** @param (Closure(DOMElement): bool)|null $isHiddenPresentationScaffolding */
     public function __construct(
         private readonly StyleResolver $styleResolver,
         private readonly HtmlTransformerSession $session,
@@ -43,8 +45,14 @@ final class NavigationPatternContext
         private readonly NavigationUnderlineColorResolver $underlineColorResolver = new NavigationUnderlineColorResolver(),
         // A probe recognizes a menu only to classify its source element; the
         // conversion that emits the menu publishes its subjects.
-        private readonly bool $publishesSubjects = true
+        private readonly bool $publishesSubjects = true,
+        private readonly ?Closure $isHiddenPresentationScaffolding = null
     ) {
+    }
+
+    public function isHiddenPresentationScaffolding(DOMElement $element): bool
+    {
+        return null !== $this->isHiddenPresentationScaffolding && ($this->isHiddenPresentationScaffolding)($element);
     }
 
     public function styleResolver(): StyleResolver { return $this->styleResolver; }

@@ -199,7 +199,7 @@ final class NavigationItemExtractor
                 continue;
             }
 
-            if ( $child instanceof DOMElement && $this->discovery->isCollapsedNavigationDuplicate($child, $element, $navigationContext) ) {
+            if ( $child instanceof DOMElement && $this->discovery->shouldSkipNavigationChild($child, $element, $navigationContext) ) {
                 continue;
             }
 
