@@ -257,6 +257,39 @@ foreach (array(
     $markup = $compile($sizedHtml, $sizedCss, $nodes)['markup'];
     rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "sized child ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
 }
+// A grid parent: the wrapper's containing block is its grid area. When the
+// wrapper is the sole in-flow item of a one-track grid whose area is the
+// grid's content box, the child takes over that area and its percentages
+// resolve alike. More tracks, an area narrower than the content box, an
+// in-flow sibling, or placement or self-alignment the child does not
+// restate keeps the wrapper.
+$gridHtml = static fn (string $sibling = ''): string => str_replace(array('<div class="col"', '</div></div><p>Outro'), array('<section class="g" data-blocks-engine-node-id="g">' . $sibling . '<div class="col"', '</div></div></section><p>Outro'), $html);
+$gridStyles = array('display' => 'grid', 'grid-template-columns' => '1424px', 'grid-template-rows' => '200px', 'justify-items' => 'normal', 'align-items' => 'normal');
+$gridNodes = $neutral + array('g' => array('box' => $box, 'styles' => $gridStyles));
+$gridCss = '.g{display:grid}.col{margin:0}.col .inner{width:100%}';
+$gridCase = static function (callable $edit) use ($gridNodes): array {
+    $nodes = $gridNodes;
+    $edit($nodes);
+    return $nodes;
+};
+$narrowBox = array(8, 120, 1200, 200);
+foreach (array(
+    'one-track grid area' => array($gridHtml(), $gridNodes, true),
+    'one-track grid area, out-of-flow sibling' => array($gridHtml('<i class="x" data-blocks-engine-node-id="s"></i>'), $gridNodes + array('s' => array('box' => array(8, 120, 10, 10), 'styles' => array('position' => 'absolute'))), true),
+    'two column tracks' => array($gridHtml(), $gridCase(static function (array &$nodes): void { $nodes['g']['styles']['grid-template-columns'] = '712px 712px'; }), false),
+    'area narrower than the content box' => array($gridHtml(), $gridCase(static function (array &$nodes) use ($narrowBox): void {
+        $nodes['g']['styles']['grid-template-columns'] = '1200px';
+        $nodes['w']['box'] = $nodes['c']['box'] = $narrowBox;
+    }), false),
+    'row track shorter than the item' => array($gridHtml(), $gridCase(static function (array &$nodes): void { $nodes['g']['styles']['grid-template-rows'] = '150px'; }), false),
+    'in-flow sibling' => array($gridHtml('<i class="x" data-blocks-engine-node-id="s"></i>'), $gridNodes + array('s' => array('box' => array(8, 120, 0, 0))), false),
+    'wrapper placement' => array($gridHtml(), $gridCase(static function (array &$nodes): void { $nodes['w']['styles']['grid-column-start'] = '1'; }), false),
+    'wrapper self-alignment' => array($gridHtml(), $gridCase(static function (array &$nodes): void { $nodes['w']['styles']['justify-self'] = 'center'; }), false),
+    'child self-alignment' => array($gridHtml(), $gridCase(static function (array &$nodes): void { $nodes['c']['styles']['align-self'] = 'end'; }), false),
+) as $case => [$caseHtml, $nodes, $expectFold]) {
+    $markup = $compile($caseHtml, $gridCss, $nodes)['markup'];
+    rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "grid item wrapper ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
+}
 
 // 15. An inline style that only sets custom properties moves onto the child
 //     with the wrapper's classes: custom properties inherit, so every element
