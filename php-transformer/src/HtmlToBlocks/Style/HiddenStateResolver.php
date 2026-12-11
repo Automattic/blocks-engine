@@ -283,6 +283,13 @@ final class HiddenStateResolver
             if ('hidden' === CssValueInspector::declared($declarations, 'visibility') && 'visible' === CssValueInspector::declared($revealed, 'visibility')) {
                 return true;
             }
+            // A zero-height control can still receive focus and expand. Do not
+            // emit a static height reset that would override the live reveal.
+            foreach (array('height', 'max-height') as $property) {
+                if (CssValueInspector::isZeroLength((string) ($declarations[$property] ?? '')) && $this->isExpandedLength($property, (string) ($revealed[$property] ?? ''))) {
+                    return true;
+                }
+            }
         }
 
         return false;
