@@ -102,7 +102,8 @@ final class EngineSupportCss
         if (str_contains($serializedBlocks, $sourceSizeClass)) {
             // WordPress can add attachment width/height as presentational hints.
             // Undo those hints without overriding author sizing or its max-width.
-            $parts[] = ':where(img.' . $sourceSizeClass . '){width:auto;height:auto}';
+            // core/image carries the class on its figure, around a linked image too.
+            $parts[] = ':where(img.' . $sourceSizeClass . ',figure.' . $sourceSizeClass . ' > img,figure.' . $sourceSizeClass . ' > a > img){width:auto;height:auto}';
         }
         if (str_contains($serializedBlocks, 'blocks-engine-stacked-buttons')) {
             // Preserve normal block flow even when the authored bar is inline-block.
