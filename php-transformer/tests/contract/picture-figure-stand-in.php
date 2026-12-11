@@ -55,7 +55,7 @@ $rendered = (string) preg_replace('~^<body>|</body>$~', '', trim((string) ($GLOB
 $assert(str_contains($rendered, '<picture><source'), 'The renderer restores the picture selection: ' . $rendered);
 $frontEnd = str_replace($block[2] ?? '', $rendered, $markup);
 
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v chromium || command -v google-chrome || true'));
+$chrome = HeadlessChrome::find();
 if ( '' !== $chrome ) {
     $directory = sys_get_temp_dir() . '/picture-figure-stand-in-' . bin2hex(random_bytes(6));
     mkdir($directory, 0777, true);
@@ -68,7 +68,7 @@ if ( '' !== $chrome ) {
     $render = static function (string $name, string $html) use ($chrome, $directory, $probe, &$written): array {
         $file = $written[] = $directory . '/' . $name . '.html';
         file_put_contents($file, str_replace('</body>', $probe . '</body>', $html));
-        $output = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --hide-scrollbars --force-device-scale-factor=1 --window-size=1440,1000 --virtual-time-budget=1000 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+        $output = shell_exec(HeadlessChrome::command($chrome) . ' --hide-scrollbars --force-device-scale-factor=1 --window-size=1440,1000 --virtual-time-budget=1000 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
         preg_match('/data-boxes="([^"]+)"/', (string) $output, $match);
         $boxes = json_decode(html_entity_decode($match[1] ?? '', ENT_QUOTES), true);
         return is_array($boxes) ? $boxes : array();

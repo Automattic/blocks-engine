@@ -98,6 +98,7 @@ final class CapturedDialogProjector
             foreach (array_slice($page['components'] ?? array(), 0, self::MAX_GALLERY_STATES_PER_PAGE) as $component) {
                 if ('carousel' === ($component['kind'] ?? null) && 'slideshow' === ($component['function'] ?? null)) {
                     if (!in_array($component['status'] ?? null, array('captured', 'partial'), true) || !is_array($component['slideshow'] ?? null)) continue;
+                    if ($this->showsEveryFrame($component['slideshow'])) continue;
                     foreach ($this->documentScopes($document) as $scope) {
                         $selector = (string) ($component['selector'] ?? '');
                         $roots = str_starts_with($selector, '#') ? $this->identityMatches($scope, array('selector' => $selector)) : $this->selectorMatches($scope, array('selector' => $selector));
@@ -109,7 +110,7 @@ final class CapturedDialogProjector
                         $missing = array();
                         $initial = 0;
                         foreach ($show['frames'] ?? array() as $index => $frame) {
-                            if (!empty($frame['clone']) || !empty($frame['loopClone']) || preg_match('/(?:data-clone(?:d)?=|slick-cloned|swiper-slide-duplicate|aria-roledescription=["\']clone)/', (string) ($frame['html'] ?? ''))) continue;
+                            if ($this->isCloneFrame($frame)) continue;
                             $item = $document->createElement('div');
                             $paths = array();
                             foreach ($frame['media'] ?? array() as $media) {
@@ -216,6 +217,30 @@ final class CapturedDialogProjector
         }
         $proofs = CapturedComponentStates::omitScripts($files, $retired);
         return array('files' => $files, 'diagnostics' => $diagnostics, 'projected_count' => $count, 'native_runtime_replacements' => $proofs);
+    }
+
+    /** @param array<string, mixed> $frame */
+    private function isCloneFrame(array $frame): bool
+    {
+        return !empty($frame['clone']) || !empty($frame['loopClone'])
+            || 1 === preg_match('/(?:data-clone(?:d)?=|slick-cloned|swiper-slide-duplicate|aria-roledescription=["\']clone)/', (string) ($frame['html'] ?? ''));
+    }
+
+    /**
+     * A collection whose every captured view shows all of its frames at once
+     * never pages: it is a static grid, so the source markup stays as content.
+     *
+     * @param array<string, mixed> $show
+     */
+    private function showsEveryFrame(array $show): bool
+    {
+        $frames = count(array_filter(is_array($show['frames'] ?? null) ? $show['frames'] : array(), fn (mixed $frame): bool => is_array($frame) && !$this->isCloneFrame($frame)));
+        $views = is_array($show['views'] ?? null) ? $show['views'] : array();
+        if ($frames < 2 || array() === $views) return false;
+        foreach ($views as $view) {
+            if (!is_array($view) || !is_int($view['framesPerView'] ?? null) || $view['framesPerView'] < $frames) return false;
+        }
+        return true;
     }
 
     private function projectCapturedStates(array $files): array

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeTemplates;
@@ -45,7 +46,7 @@ $page = $plan['pages'][0];
 $template = $templates[!empty($page['entrypoint']) ? 'front-page' : 'page'];
 $assert(str_contains($template . $page['canonical_block_markup'], '"slug":"' . $part['slug'] . '"'), 'The measured page renders through the extracted part.');
 $styles = implode("\n", array_column(array_filter($plan['assets'], static fn(array $asset): bool => 'css' === $asset['kind']), 'content'));
-if ($browser = getenv('BLOCKS_ENGINE_TEST_CHROMIUM')) {
+if ($browser = HeadlessChrome::find()) {
     $temporary = tempnam('/tmp', 'synthetic-landmark-');
     $file = $temporary . '.html';
     unlink($temporary);
@@ -55,11 +56,14 @@ if ($browser = getenv('BLOCKS_ENGINE_TEST_CHROMIUM')) {
         foreach (array('source' => '<style>' . $css . '</style>' . $fixture['files'][$page['source_path']], 'compiled' => '<style>' . $styles . $transport . '</style><div class="wp-site-blocks">' . $render($template, $page['canonical_block_markup']) . '</div>') as $label => $html) {
             file_put_contents($file, '<!doctype html>' . $html . $probe);
             $output = array();
-            exec(escapeshellarg($browser) . ' --headless --no-sandbox --disable-gpu --user-data-dir=' . escapeshellarg($profile) . ' --window-size=1440,900 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null', $output, $status);
+            exec(HeadlessChrome::command($browser) . ' --user-data-dir=' . escapeshellarg($profile) . ' --window-size=1440,900 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null', $output, $status);
             $assert(0 === $status && preg_match('/data-width="([^"]+)"/', implode("\n", $output), $measurement), 'Chrome reports ' . $label . ' geometry.');
             $widths = json_decode(html_entity_decode($measurement[1], ENT_QUOTES), true);
             $assert(array(1440, 1440) === $widths, $label . ' header fills the viewport: ' . json_encode($widths));
         }
-    } finally { unlink($file); }
+    } finally {
+        unlink($file);
+        exec('rm -rf ' . escapeshellarg($profile));
+    }
 }
 echo "synthetic-landmark-layout: ok\n";

@@ -112,6 +112,7 @@ final class PresetBlockBinding
         $d = new PresetBlockDraft($name, $html, $classes, $attributes, $style, $declarations, $tokens, $observed, $supports, $isLink, $deviceOverridden, $buttonLook);
         if (!$colorsOnly) $this->buttons->bindButtonLook($d, $variation);
         $this->bindColorPresets($d);
+        $this->bindLinkColor($d);
         if (!$colorsOnly) {
             $bindWrapperOrLink = $isLink || in_array($name, self::WRAPPER_BLOCKS, true);
             if ($bindWrapperOrLink) $this->bindBorderColors($d);
@@ -267,6 +268,22 @@ final class PresetBlockBinding
             array_push($d->addClasses, ...array_map(static fn(string $class): string => sprintf($class, $slug), $added));
             ++$d->bound;
         }
+    }
+
+    /**
+     * A link colour control equal to a palette preset names that preset.
+     * Core prints the control as its own elements rule, never in the saved
+     * markup, so the reference paints the same value from the same rule.
+     */
+    private function bindLinkColor(PresetBlockDraft $d): void
+    {
+        $color = $d->style->elements->link->color ?? null;
+        $literal = $color instanceof \stdClass ? ($color->text ?? null) : null;
+        if (!is_string($literal) || str_starts_with($literal, 'var:')) return;
+        $slug = $this->values->matchBindingPresetSlug('color', $literal, null);
+        if (null === $slug) return;
+        $color->text = 'var:preset|color|' . $slug;
+        ++$d->bound;
     }
 
     /**

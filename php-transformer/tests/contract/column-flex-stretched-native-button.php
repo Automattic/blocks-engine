@@ -69,9 +69,8 @@ foreach ($cases as $name => [$body, $label]) {
     );
 }
 
-$browser = getenv('CHROME_PATH') ?: (is_executable('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome') ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : trim((string) shell_exec('command -v chromium || command -v google-chrome || true')));
+$browser = HeadlessChrome::find();
 if ('' === $browser) {
-    echo "SKIP: column flex stretched native button needs Chromium\n";
     return;
 }
 
@@ -100,7 +99,7 @@ $html .= <<<'HTML'
 HTML;
 try {
     file_put_contents($page, $html);
-    $dom = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($browser) . ' --headless --no-sandbox --disable-gpu --window-size=390,1200 --dump-dom ' . escapeshellarg('file://' . $page) . ' 2>/dev/null');
+    $dom = shell_exec(HeadlessChrome::command($browser) . ' --window-size=390,1200 --dump-dom ' . escapeshellarg('file://' . $page) . ' 2>/dev/null');
     if (! preg_match('/data-measurements="([^"]+)"/', (string) $dom, $match)) throw new RuntimeException('Browser did not return button measurements');
     $measurements = json_decode(html_entity_decode($match[1], ENT_QUOTES), true, 512, JSON_THROW_ON_ERROR);
     $index = 0;

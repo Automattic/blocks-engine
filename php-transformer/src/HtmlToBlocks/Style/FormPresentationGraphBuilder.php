@@ -57,12 +57,21 @@ final class FormPresentationGraphBuilder
     private const PAINT_PROPERTIES = array(
         'color', 'background', 'background-color', 'background-image', 'background-position', 'background-repeat', 'background-size',
     );
-    /** The longhands each winning shorthand resets on the same element. */
+    /**
+     * The longhands each winning shorthand resets on the same element. A box
+     * shorthand sets all four sides, so it also resets the logical sides in any
+     * writing mode; a logical pair resets only its own two sides, since which
+     * physical sides they map to depends on direction.
+     */
     private const SHORTHAND_LONGHANDS = array(
         'background' => array( 'background-color', 'background-image', 'background-position', 'background-repeat', 'background-size' ),
         'font' => array( 'font-family', 'font-size', 'font-style', 'font-variant', 'font-weight', 'line-height' ),
-        'margin' => array( 'margin-top', 'margin-right', 'margin-bottom', 'margin-left' ),
-        'padding' => array( 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' ),
+        'margin' => array( 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-block', 'margin-inline', 'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end' ),
+        'margin-block' => array( 'margin-block-start', 'margin-block-end' ),
+        'margin-inline' => array( 'margin-inline-start', 'margin-inline-end' ),
+        'padding' => array( 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'padding-block', 'padding-inline', 'padding-block-start', 'padding-block-end', 'padding-inline-start', 'padding-inline-end' ),
+        'padding-block' => array( 'padding-block-start', 'padding-block-end' ),
+        'padding-inline' => array( 'padding-inline-start', 'padding-inline-end' ),
         'border' => array(
             'border-width', 'border-style', 'border-color',
             'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',

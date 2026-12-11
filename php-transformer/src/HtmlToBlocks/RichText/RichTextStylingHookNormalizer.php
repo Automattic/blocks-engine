@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
@@ -277,6 +278,29 @@ final class RichTextStylingHookNormalizer
         return false;
     }
 
+    /**
+     * Whether the source element of a semantic carrier has no author rule
+     * (at any viewport or interaction state) or inline style declaring its
+     * color, i.e. it inherits.
+     */
+    private function semanticSourceInheritsColor(DOMElement $element): bool
+    {
+        $projections = $this->session->authorSelectorProjectionState();
+        foreach ( preg_split('/\s+/', SourceDom::attr($element, 'class'), -1, PREG_SPLIT_NO_EMPTY) ?: array() as $class ) {
+            if ( 'semantic' !== EngineMarker::markerKind($class) ) {
+                continue;
+            }
+            $source = $projections->semanticSourceElement($class);
+            if ( null === $source ) {
+                return false;
+            }
+            return array() === $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($source, array( 'color', '-webkit-text-fill-color' ))
+                && ! $this->styleResolver->hasStateStyleFamily($source, 'color');
+        }
+
+        return false;
+    }
+
     /** Inherited text styling a descendant carrier reproduces exactly. */
     private function descendantInheritsLinkDeclaration(string $property): bool
     {
@@ -376,7 +400,11 @@ final class RichTextStylingHookNormalizer
             && ! ( $carrierReplacesSource && $this->authorRulesPaintBackground($element) ) ) {
             $declarations['background-color'] = 'transparent';
         }
-        if ( '' === $marker && ! SourceDom::hasClass($element, 'blocks-engine-role-semantic') && ! isset($declarations['color']) ) {
+        // A semantic carrier answers the projected source cascade, so an
+        // author rule that colours its source keeps winning. Without one the
+        // source simply inherited; restate that over the user-agent mark color.
+        if ( '' === $marker && ! isset($declarations['color'])
+            && ( ! SourceDom::hasClass($element, 'blocks-engine-role-semantic') || $this->semanticSourceInheritsColor($element) ) ) {
             $declarations['color'] = 'inherit';
         }
 
@@ -607,6 +635,17 @@ final class RichTextStylingHookNormalizer
             if ( array() !== $mapped ) {
                 $existing       = ArrayField::array($attrs, 'style');
                 $attrs['style'] = array_replace_recursive($mapped, $existing);
+                // A host value that defers to its parent (`font-style:
+                // inherit`) is what the span overrode in the source: on the
+                // block the span's own value must still win.
+                foreach ( $mapped as $group => $values ) {
+                    foreach ( is_array($values) ? $values : array() as $property => $value ) {
+                        $host = $existing[$group][$property] ?? null;
+                        if ( is_string($host) && in_array(strtolower(trim($host)), array( 'inherit', 'unset' ), true) ) {
+                            $attrs['style'][$group][$property] = $value;
+                        }
+                    }
+                }
                 // A size on the content overrides the host's size in the source
                 // cascade too, even when the host carries a reset such as 100%.
                 if ( isset($mapped['typography']['fontSize']) ) {

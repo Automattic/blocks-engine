@@ -29,7 +29,7 @@ final class RuntimeAttributesRuntime
 
     public static function source(): string
     {
-        return str_replace(array('__DEVICE_INLINE__', '__DEVICE_CLASS__', '__VIEWPORT_ENTRANCE__', '__RESPONSIVE_FRAGMENT__', '__SUBJECT_BASE__', '__SUBJECT_CLASS_PREFIX__', '__LABEL_FOR__'), array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT, EngineMarker::SUBJECT_BASE_CLASS, EngineMarker::SUBJECT_CLASS_PREFIX, RenderMetadataVocabulary::LABEL_FOR), <<<'PHP'
+        return str_replace(array('__DEVICE_INLINE__', '__DEVICE_CLASS__', '__DEVICE_DOCUMENT__', '__DOCUMENT_SCOPE__', '__VIEWPORT_ENTRANCE__', '__RESPONSIVE_FRAGMENT__', '__SUBJECT_BASE__', '__SUBJECT_CLASS_PREFIX__', '__LABEL_FOR__'), array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::DEVICE_DOCUMENT, CaptureEvidence::DOCUMENT_SCOPE, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT, EngineMarker::SUBJECT_BASE_CLASS, EngineMarker::SUBJECT_CLASS_PREFIX, RenderMetadataVocabulary::LABEL_FOR), <<<'PHP'
 add_filter( 'render_block', static function ( string $content, array $block ) use ( $blocks_engine_attribute ): string {
     // RichText stays editable without introducing a published label box.
     $control_label = true === ( $block['attrs']['metadata']['blocksEngineControlLabel'] ?? null );
@@ -141,7 +141,7 @@ add_filter( 'render_block', static function ( string $content, array $block ) us
         elseif ( $state !== json_decode( $entrance, true ) ) $attributes['__VIEWPORT_ENTRANCE__'] = wp_json_encode( $state );
     }
     foreach ( $attributes as $name => $value ) {
-        if ( ! is_string( $value ) || ! $blocks_engine_attribute( $name, array( 'role', 'hidden', '__DEVICE_INLINE__', '__DEVICE_CLASS__', '__VIEWPORT_ENTRANCE__', '__RESPONSIVE_FRAGMENT__' ), true, true ) ) continue;
+        if ( ! is_string( $value ) || ! $blocks_engine_attribute( $name, array( 'role', 'hidden', '__DEVICE_INLINE__', '__DEVICE_CLASS__', '__DEVICE_DOCUMENT__', '__DOCUMENT_SCOPE__', '__VIEWPORT_ENTRANCE__', '__RESPONSIVE_FRAGMENT__' ), true, true ) ) continue;
         if ( null === $processor->get_attribute( $name ) ) $processor->set_attribute( $name, '' === $value ? true : $value );
     }
     return $processor->get_updated_html();

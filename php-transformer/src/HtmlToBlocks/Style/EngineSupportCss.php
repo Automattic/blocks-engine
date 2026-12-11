@@ -217,6 +217,19 @@ final class EngineSupportCss
             // cover only part of the image and keep their geometry.
             $parts[] = ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::COVERED_FILL_IMAGE_FIGURE_CLASS . '~.block-editor-block-list__block.' . SourceBlockAttributeProjector::IMAGE_COVERING_LAYER_CLASS . '{position:static!important;inset:auto!important}';
         }
+        if (str_contains($serializedBlocks, SourceBlockAttributeProjector::EDITOR_IMAGE_BACKDROP_CLASS)) {
+            // In the canvas, give image-only backdrops their own space ahead
+            // of the foreground blocks that cover them on the published page.
+            $backdrop = '.' . SourceBlockAttributeProjector::EDITOR_IMAGE_BACKDROP_CLASS;
+            $scope = ':root .editor-styles-wrapper ';
+            $figure = 'figure.wp-block-image';
+            // A backdrop box can be a size container (`container-type:size`),
+            // whose block size ignores its content: in flow it collapses to
+            // zero and the image overflows under the foreground again. Drop
+            // the containment so the box grows around the image.
+            $parts[] = $scope . ':is(' . $backdrop . ',' . $backdrop . ' .wp-block-group):has(' . $figure . '){position:relative!important;inset:auto!important;height:auto!important;min-height:0!important;overflow:visible!important;transform:none!important;z-index:auto!important;container-type:normal!important;contain:none!important}'
+                . $scope . $backdrop . ' ' . $figure . ',' . $scope . $backdrop . ' ' . $figure . ' img{display:block!important;position:relative!important;inset:auto!important;height:auto!important;width:100%!important;max-width:100%!important}';
+        }
         if ( str_contains($serializedBlocks, RichTextElementConverter::EMPTY_SOURCE_PARAGRAPH_CLASS) ) {
             // Saved, an empty source text block is an empty element with no line
             // box. In the editor, RichText fills it with a padding character and
@@ -290,8 +303,11 @@ final class EngineSupportCss
             // percentages keep the source containing block, rather than a
             // cyclic shrink-to-fit basis. Keep the image itself inline too.
             // A `hidden` figure keeps the UA `display:none` at the same weight.
+            // An inline SVG image renders its <svg> in the figure's place with
+            // the figure's geometry carriers, which publishing may merge with
+            // this class: that root is the image's box and must keep it.
             $inlineFigure = ':root .' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS;
-            $parts[] = $inlineFigure . ':where(:not([hidden])){display:contents}'
+            $parts[] = $inlineFigure . ':where(:not([hidden]):not(svg)){display:contents}'
                 // Keep a selectable, shrink-wrapped root in Gutenberg only.
                 // Source positioning belongs to the image's transparent front-end
                 // carrier. Applying it to an editor box can stack block roots on
@@ -760,6 +776,9 @@ final class EngineSupportCss
             // inline line box from Core's 24px social-link font. Outrank Core's
             // three-class inline-block item rule, including when it loads later.
             $parts[] = 'ul.blocks-engine-social-source-non-list.wp-block-social-links > li.wp-block-social-link{display:flex}';
+            // Inline source items in a block-flow row share a line, spaced by
+            // the row's word spacing; flex items blockify inline-flex anyway.
+            $parts[] = 'ul.blocks-engine-social-source-non-list.' . \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\SocialLinksPattern::INLINE_ITEMS_CLASS . '.wp-block-social-links > li.wp-block-social-link{display:inline-flex}';
         }
         if ( str_contains($serializedBlocks, self::SLIDESHOW_GALLERY_CLASS) ) {
             $gap = '16px';

@@ -1441,14 +1441,15 @@ final class NavigationDiscovery
     }
 
     /**
-     * A sibling link cluster that the source collapses at the reference
-     * viewport (typically a mobile overlay copy of the in-flow menu). It is
-     * identified by resolved display/visibility at that viewport plus an
-     * equivalent destination-link signature — not by overlay class names —
-     * so a genuinely visible second group is kept.
+     * Skip proven hidden scaffolding before flattening a navigation wrapper.
+     * Other link clusters collapsed at the reference viewport are only skipped
+     * if a visible sibling has the same destination-link signature.
      */
-    public function isCollapsedNavigationDuplicate(DOMElement $element, DOMElement $scope, ?NavigationPatternContext $navigationContext): bool
+    public function shouldSkipNavigationChild(DOMElement $element, DOMElement $scope, ?NavigationPatternContext $navigationContext): bool
     {
+        if ( $navigationContext?->isHiddenPresentationScaffolding($element) ?? false ) {
+            return true;
+        }
         if ( null === $navigationContext || ! $navigationContext->isHiddenAtReferenceViewport($element) ) {
             return false;
         }
@@ -1687,6 +1688,44 @@ final class NavigationDiscovery
         }
 
         return true;
+    }
+
+    /**
+     * Whether a link in the container lays out several text-bearing children
+     * as its own grid or flex items (`<a style="display:grid"><span>Email</span>
+     * <small>hello@…</small></a>`). A navigation link has one label, so
+     * lowering such a list would fold the anchor's columns into one string;
+     * the list keeps its source markup instead (#8231).
+     *
+     * A list inside a navigation landmark (`<nav>`, `role="navigation"`) is a
+     * menu whatever its anchors' layout: it stays core/navigation, whose label
+     * projection keeps the anchor's children as its own layout items.
+     */
+    public function hasStructuredLayoutAnchors(DOMElement $element, NavigationPatternContext $navigationContext): bool
+    {
+        for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( MenuVocabulary::isMenuLandmark($node) ) {
+                return false;
+            }
+        }
+        foreach ( $element->getElementsByTagName('a') as $anchor ) {
+            $display = strtolower(trim((string) ($navigationContext->resolvedDeclarations($anchor)['display'] ?? '')));
+            $display = trim((string) preg_replace('/\s*!important$/', '', $display));
+            if ( ! in_array($display, array( 'grid', 'inline-grid', 'flex', 'inline-flex' ), true) ) {
+                continue;
+            }
+            $textChildren = 0;
+            foreach ( $anchor->childNodes as $child ) {
+                if ( $child instanceof DOMElement && '' !== trim($child->textContent ?? '') ) {
+                    ++$textChildren;
+                }
+            }
+            if ( 2 <= $textChildren ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function hasNavigationSignal(DOMElement $element): bool

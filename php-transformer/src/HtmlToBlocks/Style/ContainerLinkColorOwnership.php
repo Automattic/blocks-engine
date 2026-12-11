@@ -58,6 +58,8 @@ final class ContainerLinkColorOwnership
                 }
             }
             $winner = $rules[ count($rules) - 1 ];
+            // An arm compiled to an engine class is read as its source selector.
+            $winner['selector'] = $this->projections->sourceSelector($winner['selector']);
             if ( $winner['important'] || (null !== $arm && ($winner['selector'] !== $arm || $winner['value'] !== $value)) ) {
                 return '';
             }

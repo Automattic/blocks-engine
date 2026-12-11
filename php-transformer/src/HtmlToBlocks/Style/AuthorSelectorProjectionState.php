@@ -72,6 +72,9 @@ final class AuthorSelectorProjectionState
     /** @var array<string, string> Source link paths whose colour, keyed to the declared value, a container block owns. */
     private array $containerOwnedLinkColors = array();
 
+    /** @var array<string, string> Compiled resting arm => original selector ({@see RuleMatchSelectorCompilation}). */
+    private array $compiledSelectorSources = array();
+
     /** @var array<string, true> */
     private array $buttonLabelPaths = array();
 
@@ -93,6 +96,9 @@ final class AuthorSelectorProjectionState
 
     /** @var array<string, string> */
     private array $attributeMarkers = array();
+
+    /** @var array<string, true> Paths an attribute-ancestry rule binds by their own id. */
+    private array $idBoundPaths = array();
 
     /** @var array<string, array<string, string>> */
     private array $stableAttributeMarkers = array();
@@ -288,6 +294,26 @@ final class AuthorSelectorProjectionState
     public function navigationSubject(string $path): string
     {
         return $this->navigationSubjects[$path] ?? '';
+    }
+
+    /** @var array<string, string> Source item list path => its rendered top-level item container, '' when two navigations claim it. */
+    private array $navigationItemContainers = array();
+
+    /**
+     * Record the rendered container (`.wp-block-navigation.<instance>
+     * .wp-block-navigation__container`) whose child items are the items of a
+     * source list. A list whose items reach more than one navigation has no
+     * single container.
+     */
+    public function installNavigationItemContainer(string $listPath, string $selector): void
+    {
+        $existing = $this->navigationItemContainers[$listPath] ?? null;
+        $this->navigationItemContainers[$listPath] = null === $existing || $existing === $selector ? $selector : '';
+    }
+
+    public function navigationItemContainer(string $listPath): string
+    {
+        return $this->navigationItemContainers[$listPath] ?? '';
     }
 
     /** @var array<string,true> Source classes that mark the served route's navigation item. */
@@ -535,6 +561,22 @@ final class AuthorSelectorProjectionState
         if ( '' !== $path ) {
             $this->containerOwnedLinkColors[$path] = $value;
         }
+    }
+
+    /** @param array<string, string> $sources Compiled resting arm => original selector, for this transform. */
+    public function installCompiledSelectorSources(array $sources): void
+    {
+        $this->compiledSelectorSources = $sources;
+    }
+
+    /**
+     * The source selector behind a selector arm {@see RuleMatchSelectorCompilation}
+     * wrote as an engine class, so its structure (`.article-body a`) can be
+     * read; any other selector as is.
+     */
+    public function sourceSelector(string $selector): string
+    {
+        return $this->compiledSelectorSources[$selector] ?? $selector;
     }
 
     /** The declared colour a container block owns for the link at `$path`; '' when none. */
@@ -1015,6 +1057,13 @@ final class AuthorSelectorProjectionState
         return $this->semanticMarkers[$path] ?? '';
     }
 
+    /** The source element a semantic marker was allocated for, if still addressable. */
+    public function semanticSourceElement(string $marker): ?DOMElement
+    {
+        $path = array_search($marker, $this->semanticMarkers, true);
+        return false === $path ? null : $this->authorStyles?->sourceElementAtPath((string) $path);
+    }
+
     public function ensureRichTextMarker(string $path): string
     {
         return $this->richTextMarkers[$path] ??= $this->allocatePathMarker('richtext', $path);
@@ -1289,6 +1338,24 @@ final class AuthorSelectorProjectionState
         }
 
         return false;
+    }
+
+    /**
+     * Records a subject that an attribute-ancestry rule binds by its own id
+     * (`:where(#id)`) instead of by a marker class. The editor canvas renders
+     * a block's id as `block-<clientId>`, so such a subject needs its editor
+     * anchor class there whatever its tag.
+     */
+    public function bindByOwnId(string $path): void
+    {
+        if ( '' !== $path ) {
+            $this->idBoundPaths[$path] = true;
+        }
+    }
+
+    public function isBoundByOwnId(string $path): bool
+    {
+        return isset($this->idBoundPaths[$path]);
     }
 
     /** Records an author selector whose data predicates stay live in the output. */

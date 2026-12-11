@@ -736,7 +736,7 @@ final class AuthorStyleRuleProjector
      * common "100% all the way up, one definite size far above" wrapper stack
      * (e.g. a repeater/slideshow item) that {@see isIntrinsicallySizedGridContainer}
      * would otherwise treat as unsized at every level, collapsing every
-     * `1fr` row track it owns to `min-content` and losing the whole subtree's
+     * `1fr` row track it owns to a content-sized track and losing the whole subtree's
      * box even where the eventual size is genuinely resolvable.
      */
     private function receivesDefiniteBlockSize(DOMElement $element, int $depth = 0, ?string $height = null, ?string $minHeight = null): bool
@@ -1160,7 +1160,7 @@ final class AuthorStyleRuleProjector
     /**
      * Unequal factors (`1fr 8fr 1fr`) are proportional geometry: an auto-height
      * grid sizes one `fr` from its content, so a track no item fills alone
-     * still takes its share. `min-content` would collapse it to zero.
+     * still takes its share. A content-sized track would collapse it to zero.
      */
     private function gridTemplateRowsHaveUnequalFlexFactors(string $rows): bool
     {
@@ -1208,11 +1208,21 @@ final class AuthorStyleRuleProjector
         ));
     }
 
+    /**
+     * On an auto-height grid a `1fr` row (`minmax(auto, 1fr)`) resolves to its
+     * content's max-content size while keeping the automatic minimum, so an
+     * item spanning it and a fixed-minimum sibling row only adds height once
+     * it outgrows both rows. `minmax(auto, max-content)` keeps that sizing
+     * without absorbing leftover height from a stretched parent. A
+     * `min-content` track would instead receive the spanning item's whole
+     * height on its own, because it is the only spanned track with an
+     * intrinsic minimum.
+     */
     private function collapseFractionalGridRowTrack(string $track): string
     {
         $track = trim($track);
         if ( $this->isNonZeroFlexibleTrack($track) ) {
-            return 'min-content';
+            return 'minmax(auto,max-content)';
         }
         if ( 1 !== preg_match('/^repeat\(\s*(.+)\)$/i', $track, $matches) ) {
             return $track;
@@ -1317,6 +1327,10 @@ final class AuthorStyleRuleProjector
         if ( $this->receivesDefiniteBlockSize($element) || $this->percentageHeightFillsStretchedItem($element, $read) ) {
             return false;
         }
+        if ( $this->fillsStretchedItemUnderAuthorDomain($element, $authorStyles, $conditions) ) {
+            $conditionalSize = true;
+            return false;
+        }
         $ancestor = $element->parentNode;
         while ( $ancestor instanceof DOMElement && $ancestor !== $authorStyles->sourceBody() ) {
             if ( $this->isPositionedUnderConditions($ancestor, $conditions) ) {
@@ -1335,6 +1349,46 @@ final class AuthorStyleRuleProjector
             }
             $ancestor = $ancestor->parentNode;
         }
+        return false;
+    }
+
+    /**
+     * An unconditional fill can still resolve against a stretched grid or
+     * row-flex item whose container is laid out only under a condition, such
+     * as a two-column `@media` or `@container` grid. The percentage resolves
+     * there in the source, so it must not be rewritten globally. Read the
+     * stretch chain under each condition stack the author declared on it.
+     *
+     * @param list<string> $conditions
+     */
+    private function fillsStretchedItemUnderAuthorDomain(DOMElement $element, AuthorStyleAnalysis $authorStyles, array $conditions): bool
+    {
+        foreach ( self::restatableConditions($conditions) as $condition ) {
+            if ( '@mediaall' !== $condition ) {
+                return false;
+            }
+        }
+        $domains = array();
+        for ( $node = $element; $node instanceof DOMElement && $node !== $authorStyles->sourceBody(); $node = $node->parentNode ) {
+            foreach ( array( 'display', 'flex-direction', 'flex-flow', 'align-items', 'align-self', 'height', 'min-height', 'flex-grow', 'flex' ) as $property ) {
+                foreach ( $this->styleResolver->conditionalStyle()->declaredPresentation($node, $property)->conditionStacks() as $stack ) {
+                    $domains[serialize($stack)] = array_merge($conditions, $stack);
+                }
+            }
+            if ( $node !== $element && in_array(strtolower($node->tagName), array( 'footer', 'header', 'section' ), true) ) {
+                break;
+            }
+        }
+        if ( count($domains) > 64 ) {
+            return false;
+        }
+        foreach ( $domains as $domain ) {
+            $read = fn (DOMElement $node, string $property): string => $this->presentationValueUnderConditions($node, $property, $domain);
+            if ( $this->percentageHeightFillsStretchedItem($element, $read) ) {
+                return true;
+            }
+        }
+
         return false;
     }
 

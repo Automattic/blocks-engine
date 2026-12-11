@@ -54,6 +54,9 @@ $assert(str_starts_with(ltrim($header), '<!-- wp:group {"anchor":"masthead"'), '
 $pages = array_column($plan['pages'], 'canonical_block_markup', 'source_path');
 $assert(str_contains((string) $pages['index.html'], 'Order today'), 'The entry route keeps its own inline header.');
 $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
-$assert(str_contains((string) ($templates['page-team'] ?? ''), '"slug":"header"') && ! str_contains((string) $templates['page-team'], 'Order now'), 'A member route renders the shared header part instead of a copy.');
+// A member route renders through its own route template or the generic page template.
+$teamPage = array_values(array_filter($plan['pages'], static fn (array $page): bool => 'team.html' === ($page['source_path'] ?? null)))[0] ?? array();
+$teamTemplate = (string) ($templates[$teamPage['metadata']['post_meta']['_wp_page_template'] ?? 'page'] ?? '');
+$assert(str_contains($teamTemplate, '"slug":"header"') && ! str_contains($teamTemplate, 'Order now'), 'A member route renders the shared header part instead of a copy.');
 
 fwrite(STDOUT, "shared-part-ancestor-scope contract passed\n");

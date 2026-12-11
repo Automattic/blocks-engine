@@ -80,7 +80,7 @@ final class NavigationProjectionState
         if ( null === $this->buildModel ) {
             return null;
         }
-        if ( ! $this->models->contains($root) ) {
+        if ( ! $this->models->offsetExists($root) ) {
             $this->models[$root] = ($this->buildModel)($root);
         }
         return $this->models[$root];

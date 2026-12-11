@@ -46,7 +46,7 @@ final class NavigationModelBuilder
             $panel = $state->foldForRow($root)?->dialog ?? $state->projectedPanelForRoot($root) ?? ($boxes[0] ?? null);
         }
         // The inline location follows the first mirror slot in source order.
-        $mirrorBreakpoint = $mirrorSlots[array_key_first($mirrorSlots)]['breakpoint'] ?? null;
+        $mirrorBreakpoint = array() === $mirrorSlots ? null : ($mirrorSlots[array_key_first($mirrorSlots)]['breakpoint'] ?? null);
         $expanded = null === $mirrorBreakpoint ? $evidence?->expandedMobileNavigation($root) : null;
         $mirrorExpanded = array() === $mirrorSlots ? $expanded : $evidence?->expandedMobileNavigation($root, true);
         $equivalent = $evidence?->hasEquivalentSourceNavigationVariant($root) ?? false;

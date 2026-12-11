@@ -2,12 +2,14 @@
 declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\SharedChromeStylesheets;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeTemplates;
 
 $assert = static function (bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); };
+$browser = HeadlessChrome::find();
 foreach (array('combined', 'split', 'trailing-chrome') as $variant) {
 $fixture = require dirname(__DIR__) . '/fixtures/viewport-shell.php';
 if ('trailing-chrome' === $variant) {
@@ -54,8 +56,8 @@ $render = static function (string $markup, string $content = '') use (&$render, 
 };
 $templates = ThemeTemplates::rendered($plan);
 // Optional browser checks also run against the source; PHP-only hosts retain
-// the deterministic CSS/tree assertions above. Assert the content viewport too:
-// headless Chrome's CLI window includes 143px of browser chrome.
+// the deterministic CSS/tree assertions above. Use the measured content
+// viewport height: the CLI window includes browser chrome that varies by OS.
 $probe = <<<'JS'
 <script>
 const visible = selector => [...document.querySelectorAll(selector)].filter(el => el.getClientRects().length && getComputedStyle(el).display !== 'none');
@@ -78,18 +80,19 @@ document.body.dataset.geometry = JSON.stringify({
 });
 </script>
 JS;
-$measure = static function (string $html, int $width) use ($assert): array {
+$measure = static function (string $html, int $width) use ($assert, $browser): array {
     $file = tempnam(sys_get_temp_dir(), 'viewport-shell-');
     unlink($file);
     $file .= '.html';
     file_put_contents($file, $html);
     $profile = sys_get_temp_dir() . '/viewport-shell-browser-' . bin2hex(random_bytes(8));
     try {
-        exec(escapeshellarg(getenv('BLOCKS_ENGINE_TEST_CHROMIUM')) . ' --headless --no-sandbox --disable-gpu --user-data-dir=' . escapeshellarg($profile) . ' --window-size=' . $width . ',743 --force-device-scale-factor=1 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null', $output, $status);
+        exec(HeadlessChrome::command($browser) . ' --user-data-dir=' . escapeshellarg($profile) . ' --window-size=' . $width . ',743 --force-device-scale-factor=1 --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null', $output, $status);
         $assert(0 === $status && preg_match('/data-geometry="([^"]+)"/', implode("\n", $output), $match), 'Browser reports geometry.');
         return json_decode(html_entity_decode($match[1], ENT_QUOTES), true, 512, JSON_THROW_ON_ERROR);
     } finally {
         unlink($file);
+        exec('rm -rf ' . escapeshellarg($profile));
     }
 };
 foreach ($plan['pages'] as $page) {
@@ -98,21 +101,21 @@ foreach ($plan['pages'] as $page) {
     $html = '<!doctype html><html><head><style>' . $css . "\n" . '.blocks-engine-shell-transport{display:contents}body{margin:0!important}</style></head><body><div class="wp-site-blocks">' . $render($template, $page['canonical_block_markup']) . '</div>' . $probe . '</body></html>';
     // Optional local browser assertion; deterministic CSS/tree assertions above
     // also run on PHP-only suite hosts.
-    $browser = getenv('BLOCKS_ENGINE_TEST_CHROMIUM');
     if ($browser) {
         $source = str_replace('</body>', $probe . '</body>', $fixture['files'][$page['source_path']]);
         foreach (array(1000, 500) as $width) {
             $actual = $measure($html, $width);
             $expected = $measure($source, $width);
             $label = $page['source_path'] . ' at ' . $width . 'px: ' . json_encode($actual);
-            $assert($width === $actual['width'] && 600 === $actual['height'], 'Browser uses requested viewport: ' . $label);
+            $viewportHeight = $expected['height'];
+            $assert($width === $actual['width'] && $viewportHeight > 0 && $viewportHeight === $actual['height'], 'Browser uses the same content viewport for source and output: ' . $label);
             $assert((1000 === $width ? 1 : 0) === $actual['desktop'] && (500 === $width ? 1 : 0) === $actual['mobile'], 'Only the selected document variant is visible: ' . $label);
             $assert(1 === $actual['mains'], 'Main content renders once: ' . $label);
             $assert($actual['footerPaints'], 'Footer paints above the backdrop: ' . $label);
             $assert($actual === $expected, 'Rendered geometry matches the source: ' . $label . ' expected ' . json_encode($expected));
             $tall = 'visit/index.html' === $page['source_path'];
-            $assert($tall ? $actual['documentHeight'] > 600 : 600 === $actual['documentHeight'], 'Viewport minimum does not constrain tall pages: ' . $label);
-            $assert($tall ? $actual['footerBottom'] > 600 : 600 === $actual['footerBottom'], 'Footer remains at the page bottom: ' . $label);
+            $assert($tall ? $actual['documentHeight'] > $viewportHeight : $viewportHeight === $actual['documentHeight'], 'Viewport minimum does not constrain tall pages: ' . $label);
+            $assert($tall ? $actual['footerBottom'] > $viewportHeight : $viewportHeight === $actual['footerBottom'], 'Footer remains at the page bottom: ' . $label);
         }
     }
 }

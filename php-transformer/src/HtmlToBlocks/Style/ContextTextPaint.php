@@ -131,6 +131,39 @@ final class ContextTextPaint
     }
 
     /**
+     * A plain inline leaf promoted to a paragraph is its own text block. Its
+     * paint may have been left to projected selectors by the generic inline
+     * presentation path. Resolve it on the attached leaf: even a bare class
+     * recipe can read a different colour token in each ancestor scope.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    public function claimLeafColor(DOMElement $source, array $attrs): array
+    {
+        if ( isset($attrs['textColor']) || isset($attrs['style']['color']['text']) ) {
+            return $attrs;
+        }
+        $value = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($source))['color'] ?? '';
+        if ( '' === $value || CssValueInspector::isImportant($value)
+            || $this->styleResolver->hasStateStyleFamily($source, 'color')
+            || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($source, 'color')
+            || $this->styleResolver->conditionalStyle()->valueReadsDynamicCustomProperty($source, $value) ) {
+            return $attrs;
+        }
+        $resolved = $this->styleResolver->customProperties->resolveCascaded($value, $source);
+        if ( in_array(strtolower(trim($resolved)), array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer', 'currentcolor' ), true)
+            || 1 === preg_match('/var\(\s*--(?!wp--preset--)/i', $resolved) ) {
+            return $attrs;
+        }
+        $mapped = $this->styleResolver->styleAttributeMapper()->map(array( 'color' => $resolved ));
+        if ( isset($mapped['style']['color']['text']) ) {
+            $attrs['style']['color']['text'] = $mapped['style']['color']['text'];
+        }
+        return $attrs;
+    }
+
+    /**
      * Whether the group directly wraps paragraph content, rather than layout
      * or controls. A rich-text wrapper whose only flow is a list of
      * paragraphs (`<div><ul><li><p>…`) wraps paragraph text as much as one

@@ -1,10 +1,11 @@
+import { launchHeadlessChrome } from '../Support/headless-chrome.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const fixture = JSON.parse(execFileSync('php', [fileURLToPath(new URL('./background-image-min-height.php', import.meta.url)), '--browser'], { encoding: 'utf8' }));
-const browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) });
+const browser = await launchHeadlessChrome(chromium);
 try {
     const page = await browser.newPage();
     // Supply the reproduction's intrinsic image size without a network dependency.

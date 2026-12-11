@@ -3669,8 +3669,10 @@ final class AuthorStylesheetProjector
      * rather than creating a second line below it.
      *
      * The rule follows the authored rule that makes the items inline: the same
-     * projected item selector, emitted inside the same at-rules, with the same
-     * importance. It is added only where the source really had the space —
+     * projected item selector (or, for items that are not list items, the
+     * native subject arms it landed on — {@see subjectAddressedNavigationItems()}),
+     * emitted inside the same at-rules, with the same importance. It is added
+     * only where the source really had the space —
      * {@see sourceItemsAreSpaceSeparated()}.
      *
      * @param array<string, string> $declarations
@@ -3686,6 +3688,7 @@ final class AuthorStylesheetProjector
             return '';
         }
         $carriers = array();
+        $spaces = array();
         foreach ( $selectors as $selector ) {
             $selector = trim($selector);
             $parsed = $context->sourceStyles->parsedSelector($selector);
@@ -3693,16 +3696,34 @@ final class AuthorStylesheetProjector
                 continue;
             }
             $matches = $this->selectors->matchingSourceElements($selector, $parsed, $context);
-            if ( ! $this->selectors->matchesOnlyNavigationRole($matches, AuthorSelectorProjectionState::NAVIGATION_ITEM, $context) ) {
+            // A rule can also reach a copy of the menu that stays plain
+            // groups (a mobile panel); its own projection keeps those.
+            $items = array_values(array_filter($matches, static fn (DOMElement $match): bool => $context->selectorProjections->isNavigationSourcePath($match->getNodePath() ?? '', AuthorSelectorProjectionState::NAVIGATION_ITEM)));
+            if ( array() === $items ) {
                 continue;
             }
-            $item = $this->selectors->projectNavigationListItemSelector($selector, $parsed, $context);
+            $rewritten = trim($this->selectors->rewriteSelectorPreludeOnce($selector, $context));
+            $item = $items === $matches ? $this->selectors->projectNavigationListItemSelector($selector, $parsed, $context) : null;
             // Only where the authored rule itself landed on the rendered item.
-            if ( null === $item || trim($this->selectors->rewriteSelectorPreludeOnce($selector, $context)) !== $item ) {
-                continue;
+            if ( null !== $item ) {
+                $placements = $rewritten === $item ? array( array( 'items' => $items, 'display' => array( $item ), 'rendered' => $item ) ) : array();
+            } else {
+                $lists = array();
+                foreach ( $items as $match ) {
+                    $lists[$match->parentNode?->getNodePath() ?? ''][] = $match;
+                }
+                $placements = array_values(array_filter(array_map(
+                    fn (array $listItems): ?array => $this->subjectAddressedNavigationItems($listItems, $rewritten, $context),
+                    $lists
+                )));
             }
-            if ( $this->sourceItemsAreSpaceSeparated($matches, $context) && ! $this->authorsItemAfterContent($matches, $context) ) {
-                $carriers[] = $item . ':not(:last-child)';
+            foreach ( $placements as $placed ) {
+                if ( $this->sourceItemsAreSpaceSeparated($placed['items'], $context) && ! $this->authorsItemAfterContent($placed['items'], $context) ) {
+                    foreach ( $placed['display'] as $carrier ) {
+                        $carriers[] = $carrier . ':not(:last-child)';
+                    }
+                    $spaces[] = $placed['rendered'] . ':not(:last-child)::after';
+                }
             }
         }
         if ( array() === $carriers ) {
@@ -3710,7 +3731,48 @@ final class AuthorStylesheetProjector
         }
 
         return implode(',', $carriers) . '{display:inline-flex' . ( CssValueInspector::isImportant($display) ? '!important' : '' ) . '}'
-            . implode(',', array_map(static fn (string $carrier): string => $carrier . '::after', $carriers)) . '{content:"\\a0"' . ( CssValueInspector::isImportant($display) ? '!important' : '' ) . '}';
+            . implode(',', $spaces) . '{content:"\\a0"' . ( CssValueInspector::isImportant($display) ? '!important' : '' ) . '}';
+    }
+
+    /**
+     * Items of one source list whose rule is not keyed by the list item type
+     * (`nav > div`) reach their rendered items through each item's recorded
+     * native subject, an arm of the rewritten prelude. Those arms carry the
+     * inline display; an item core renders without a subject (a submenu
+     * parent) keeps core's flex item box. The space follows every rendered
+     * item of the list's container but the last, as on the source line.
+     *
+     * @param non-empty-list<DOMElement> $items Matched items sharing one source list.
+     * @return array{items: list<DOMElement>, display: list<string>, rendered: string}|null
+     */
+    private function subjectAddressedNavigationItems(array $items, string $rewritten, AuthorStylesheetProjectionContext $context): ?array
+    {
+        $list = $items[0]->parentNode;
+        $container = $list instanceof DOMElement ? $context->selectorProjections->navigationItemContainer($list->getNodePath() ?? '') : '';
+        if ( '' === $container ) {
+            return null;
+        }
+        $subjects = array();
+        foreach ( $items as $match ) {
+            $subject = $context->selectorProjections->navigationSubject($match->getNodePath() ?? '');
+            if ( '' !== $subject ) {
+                $subjects[$subject] = true;
+            }
+        }
+        $display = array();
+        foreach ( CssStylesheetTransformer::splitSelectorList($rewritten) ?? array() as $arm ) {
+            $landed = array_filter(array_keys($subjects), static fn (string $subject): bool => str_contains($arm, $subject));
+            if ( array() !== $landed ) {
+                $display[] = trim($arm);
+                $subjects = array_diff_key($subjects, array_flip($landed));
+            }
+        }
+        // Every subject has to be an arm the authored rule landed on.
+        if ( array() === $display || array() !== $subjects ) {
+            return null;
+        }
+
+        return array( 'items' => $items, 'display' => $display, 'rendered' => $container . '>.wp-block-navigation-item' );
     }
 
     /**

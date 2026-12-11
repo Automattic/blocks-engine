@@ -1118,10 +1118,10 @@ final class CommerceFallbackReporter
      *
      * @param array<int, array<string, mixed>> $fallbacks
      */
-    public function appendCommerceControlsFallbacks(DOMElement $body, array &$fallbacks, bool $hasSingleProduct = false): void
+    public function appendCommerceControlsFallbacks(DOMElement $body, array &$fallbacks, bool $hasSingleProduct = false, bool $singleProductSoldOut = false): void
     {
         $this->appendPurchaseFormFallbacks($body, $fallbacks, $hasSingleProduct);
-        $this->appendFormlessPurchaseFallbacks($body, $fallbacks, $hasSingleProduct);
+        $this->appendFormlessPurchaseFallbacks($body, $fallbacks, $hasSingleProduct, $hasSingleProduct && $singleProductSoldOut);
         $emitted = 0;
         foreach ( $body->getElementsByTagName('*') as $element ) {
             if ( ! $element instanceof DOMElement ) {
@@ -1308,6 +1308,21 @@ final class CommerceFallbackReporter
         return null;
     }
 
+    /** Selector of a region's first quantity control (number input, `quantity`/`qty` field or spinbutton). */
+    private function firstQuantityControlSelector(DOMElement $region): string
+    {
+        foreach ( $region->getElementsByTagName('*') as $element ) {
+            if ( SourceDom::hasNonAuthoredAncestor($element) ) continue;
+            if ( 'spinbutton' === SourceDom::role($element)
+                || ('input' === strtolower($element->tagName) && ('number' === strtolower($element->getAttribute('type'))
+                    || in_array(strtolower($element->getAttribute('name')), array( 'quantity', 'qty' ), true))) ) {
+                return SourceDom::elementSelector($element);
+            }
+        }
+
+        return SourceDom::elementSelector($region);
+    }
+
     /**
      * A formless purchase region needs a cart control, with optional option inputs.
      * Ownership is deliberately left to the compiler's single-schema-product
@@ -1315,12 +1330,14 @@ final class CommerceFallbackReporter
      *
      * @param array<int, array<string, mixed>> $fallbacks
      */
-    private function appendFormlessPurchaseFallbacks(DOMElement $body, array &$fallbacks, bool $hasSingleProduct): void
+    private function appendFormlessPurchaseFallbacks(DOMElement $body, array &$fallbacks, bool $hasSingleProduct, bool $singleProductSoldOut = false): void
     {
         $regions = array();
         $optionRegions = array();
         $counterpartRegions = array();
         $counterpartQuantityRegions = array();
+        $quantityRegions = array();
+        $soldOutRegions = array();
         foreach ( $body->getElementsByTagName('*') as $element ) {
             if ( SourceDom::hasNonAuthoredAncestor($element) || ListingControlsRecognizer::inSearchContext($element) ) {
                 continue;
@@ -1332,6 +1349,13 @@ final class CommerceFallbackReporter
                 continue;
             }
             $control = $this->recognizer->cartControlElement($element);
+            if ( null === $control && $singleProductSoldOut && FormRuntimeRequirementAnalyzer::holdsQuantityAndSoldOutState($element) ) {
+                // The declared out-of-stock product's quantity and stated
+                // sold-out state stand in for its add-to-cart action. Keep the
+                // smallest region per quantity control (document order visits
+                // outer wrappers first), so each device copy has its own.
+                $soldOutRegions[$this->firstQuantityControlSelector($element)] = $element;
+            }
             if ( null === $control || $control->hasAttribute('form') || SourceDom::hasNonAuthoredAncestor($control) || $this->insideChromeOrForm($control) ) {
                 continue;
             }
@@ -1357,6 +1381,12 @@ final class CommerceFallbackReporter
                 // upsell. Outside a grid, require the compiler's product evidence,
                 // or a capture-declared counterpart of a proven purchase control.
                 if ( null === $this->recognizer->productCardData($element) || ! $hasSingleProduct ) {
+                    // As for a script-driven purchase form, the declared
+                    // product's quantity and add-to-cart action are that
+                    // evidence when no region also holds its name and price.
+                    if ( $hasSingleProduct && FormRuntimeRequirementAnalyzer::holdsQuantityAndAddToCartAction($element) ) {
+                        $quantityRegions[SourceDom::elementSelector($control)] = $element;
+                    }
                     $token = $this->responsiveCounterpartToken($control);
                     if ( null !== $token ) {
                         $counterpartRegions[$token][SourceDom::elementSelector($control)] = $element;
@@ -1377,6 +1407,12 @@ final class CommerceFallbackReporter
             if ( $hasOptions ) {
                 $optionRegions[$selector] = $element;
             }
+        }
+        $regions += $quantityRegions;
+        // A sold-out panel is admitted only when no cart control on the page
+        // already anchors the purchase placement.
+        if ( array() === $regions ) {
+            $regions = $soldOutRegions;
         }
         // Another device document's copy of a proven purchase control is the
         // same purchase placement, so it needs its own runtime binding. Prefer
@@ -1429,7 +1465,16 @@ final class CommerceFallbackReporter
             // Share the form builders and their source-order enumeration. The
             // recognized cart control may be a non-native role=button element.
             $additionalControls = null !== $control ? array($control) : array();
-            $controls = $this->metadataBuilder->controls($element, $additionalControls);
+            $emitted = array();
+            $controls = $this->metadataBuilder->controls($element, $additionalControls, null, $emitted);
+            // Without a form owner no control submits, so its type attribute
+            // cannot say which one adds to the cart. Name the recognized cart
+            // action, so a consumer tells it apart from quantity steppers and
+            // secondary actions in the same region.
+            $purchaseAction = null === $control ? false : array_search($control, $emitted, true);
+            if ( is_int($purchaseAction) && isset($controls[$purchaseAction]) ) {
+                $controls[$purchaseAction]['purchase_action'] = true;
+            }
             $presentationGraph = (new FormPresentationGraphBuilder(
                 fn (DOMElement $control, string $value): string => $this->formFallbackContext->resolvePresentationValue($control, $value),
                 fn (DOMElement $element): string => $this->formFallbackContext->sanitizeInlineSvgMarkup($element),

@@ -157,6 +157,33 @@ $reportedDropdownFiles = static function (?string $presentation, string $rootCla
 
 $reportOptions = array('site' => array('name' => 'Dropdown Site', 'slug' => 'dropdown-site')) + array('entrypoint' => 'website/index.html');
 
+// A mega menu captured open: the source keeps the panel root displayed and
+// hides its column (`.mega>.mega-col:not(.e-active)`), so the root's resting
+// class alone does not close it. The column was serialized with its opened
+// class, as the Elementor nested menu on royk160 was (#8255).
+$restingDescendantFiles = static function () use ($captureFiles): array {
+    $key = 'data-blocks-engine-capture-dialog-1';
+    $opened = '<div class="mega-col e-active"><div class="col"><h3>Airco</h3><p>Cooling installed and serviced across the region.</p></div>'
+        . '<div class="card"><h3>Not sure yet?</h3><p>Ask our advisers which system suits your home.</p></div></div>';
+    $openedStyle = 'display: flex ; visibility: visible !important;';
+    $existing = htmlspecialchars((string) json_encode(array(
+        'resting' => array('style' => null, 'class' => 'mega data-blocks-engine-capture-dropdown', 'hidden' => false),
+        'opened' => array('style' => $openedStyle, 'class' => 'mega e-active data-blocks-engine-capture-dropdown'),
+    )), ENT_QUOTES);
+    $panelState = htmlspecialchars((string) json_encode(array('html' => $opened, 'style' => $openedStyle, 'class' => 'mega e-active data-blocks-engine-capture-dropdown')), ENT_QUOTES);
+    $html = '<html><head><style>.menu{position:relative;display:flex;gap:16px}.mega{position:absolute;top:100%;left:0;right:0;display:flex}.mega>.mega-col:not(.e-active){display:none}</style></head><body>'
+        . '<header><div class="menu"><p class="brand">Brand</p><p class="label">Services</p>'
+        . '<button id="services-toggle" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="' . $key . '" data-blocks-engine-capture-dialog-ancestor-unverified="ancestor-limit" data-blocks-engine-capture-dialog-panel-state="' . $panelState . '" data-blocks-engine-capture-disclosure-label="Services menu" data-blocks-engine-capture-dialog-trigger="' . $key . '">Open Services</button>'
+        . '<div class="mega e-active data-blocks-engine-capture-dropdown" style="' . $openedStyle . '" data-blocks-engine-capture-existing-panel="' . $existing . '" id="' . $key . '" data-blocks-engine-capture-dialog-panel="' . $key . '">' . $opened . '</div>'
+        . '</div></header><main><h1>Hero</h1></main></body></html>';
+    $dialog = '<div class="mega e-active">' . $opened . '</div>';
+    return $captureFiles($html, array(
+        'status' => 'captured',
+        'trigger' => array('selector' => '#services-toggle', 'tag' => 'button', 'id' => 'services-toggle', 'ariaHaspopup' => 'true', 'label' => 'Services menu', 'dataBindings' => array()),
+        'dialog' => array('tag' => 'div', 'role' => 'menu', 'presentation' => 'dropdown', 'html' => $dialog, 'htmlBytes' => strlen($dialog), 'htmlTruncated' => false),
+    ));
+};
+
 $ancestorState = array(array('selector' => 'body > header', 'tag' => 'header', 'depth' => 2, 'closed' => array('class' => 'top bg-transparent'), 'opened' => array('class' => 'top bg-dark')));
 $wiredDropdownFiles = static function (string $panelClass, string $ancestorJson, bool $observedPlacement = false) use ($captureFiles): array {
     $trigger = '<button type="button" aria-label="Toggle menu" data-blocks-engine-capture-dialog-ancestor-state="' . htmlspecialchars($ancestorJson, ENT_QUOTES) . '" data-blocks-engine-capture-disclosure-label="Toggle menu" data-blocks-engine-capture-dialog-trigger="data-blocks-engine-capture-dialog-0" aria-controls="data-blocks-engine-capture-dialog-0" aria-expanded="false" aria-haspopup="menu">Menu</button>';
@@ -401,6 +428,13 @@ $panelCases = array(
     array('explicit modal', $reportedDropdownFiles('modal'), $reportOptions, static function (array $result, array $files) use ($assert, &$browserDropdown): void {
         $explicitModal = render_core_dialogs((string) ($result['serialized_blocks'] ?? ''));
         $assert($explicitModal === $browserDropdown['modal'], 'an observed modal presentation keeps exactly the existing modal output', $explicitModal);
+    }),
+    array('authored rest with an opened descendant', $restingDescendantFiles(), $reportOptions, static function (array $result, array $files) use ($assert, &$browserDropdown): void {
+        $parts = render_core_dialogs(implode('', array_column($result['source_reports']['wordpress_site_plan']['template_parts'] ?? array(), 'canonical_block_markup')));
+        $assert(1 === preg_match('/<header\b.*?<\/header>/s', $parts, $header), 'the mega menu lowers into the header part', $parts);
+        $assert(1 === preg_match('/<div[^>]*class="[^"]*\bmega\b[^"]*"[^>]*data-blocks-engine-presentation="dropdown"[^>]*data-blocks-engine-triggers="services-toggle"[^>]*data-blocks-engine-resting="authored"/', $parts), 'the panel is adopted in place at its authored rest and bound to its toggle', $parts);
+        $assert(str_contains($parts, 'mega-col e-active'), 'the column keeps the opened class it was captured with', $parts);
+        $browserDropdown['restingDescendant'] = $header[0] ?? '';
     }),
     array('wired under-header dropdown', $wiredDropdownFiles('px-5 data-blocks-engine-capture-dialog data-blocks-engine-capture-dropdown', json_encode($ancestorState)), $wiredOptions, static function (array $result, array $files) use ($assert, &$browserDropdown): void {
         $wired = render_core_dialogs((string) ($result['serialized_blocks'] ?? ''));

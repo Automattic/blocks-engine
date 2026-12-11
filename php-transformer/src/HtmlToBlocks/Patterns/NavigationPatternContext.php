@@ -22,6 +22,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggle
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
+use Closure;
 use DOMElement;
 
 /** Navigation-only evidence and policy, backed by real collaborators. */
@@ -29,6 +30,7 @@ final class NavigationPatternContext
 {
     use \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ResolvedPatternStyle;
 
+    /** @param (Closure(DOMElement): bool)|null $isHiddenPresentationScaffolding */
     public function __construct(
         private readonly StyleResolver $styleResolver,
         private readonly HtmlTransformerSession $session,
@@ -43,8 +45,14 @@ final class NavigationPatternContext
         private readonly NavigationUnderlineColorResolver $underlineColorResolver = new NavigationUnderlineColorResolver(),
         // A probe recognizes a menu only to classify its source element; the
         // conversion that emits the menu publishes its subjects.
-        private readonly bool $publishesSubjects = true
+        private readonly bool $publishesSubjects = true,
+        private readonly ?Closure $isHiddenPresentationScaffolding = null
     ) {
+    }
+
+    public function isHiddenPresentationScaffolding(DOMElement $element): bool
+    {
+        return null !== $this->isHiddenPresentationScaffolding && ($this->isHiddenPresentationScaffolding)($element);
     }
 
     public function styleResolver(): StyleResolver { return $this->styleResolver; }
@@ -1029,6 +1037,7 @@ final class NavigationPatternContext
             ksort($resting);
             $scope = $existing[1] ?? $this->session->authorStyleAnalysis()->allocateStableMarker('navigation-instance', $this->navigationSourceIdentity($source) . json_encode($resting));
             $block['attrs']['className'] = SourceDom::mergeClassNames($block['attrs']['className'] ?? '', $scope);
+            $this->session->authorSelectorProjectionState()->installNavigationItemContainer($source->getNodePath() ?? '', '.wp-block-navigation.' . $scope . ' .wp-block-navigation__container');
             // Shared entities retain every reference's subject markers. Editor
             // label typography must bind inside the same instance as frontend CSS.
             $this->session->generatedSupportStylesheetState()->scopeNavigationEditorTypography($scope, array_keys($targets));
@@ -1313,8 +1322,35 @@ final class NavigationPatternContext
             // against the source ancestor (including retained navigation boxes).
             $this->sourceTargetProjection?->record(SourceDom::elementSelector($anchor), $target, 'height:100%');
             $this->sourceTargetProjection?->record(SourceDom::elementSelector($anchor), $target . '>.wp-block-navigation-item__label', 'display:block;height:100%');
+        } elseif ($this->anchorLaysOutSeveralChildren($anchor)) {
+            // The source anchor's children (`<span>Email</span><small>…</small>`)
+            // were its own grid or flex items. Core folds them into one label
+            // span, which would become the anchor's only item: the columns and
+            // their gap collapse into one inline run. Let the label vanish from
+            // layout so the children stay the anchor's items (#8231).
+            $this->sourceTargetProjection?->record(SourceDom::elementSelector($anchor), $target . '>.wp-block-navigation-item__label', 'display:contents');
         }
         return $marker;
+    }
+
+    /** A grid or flex anchor whose in-flow children are several text-bearing items. */
+    private function anchorLaysOutSeveralChildren(DOMElement $anchor): bool
+    {
+        if ('a' !== strtolower($anchor->tagName)) return false;
+        $display = (string) ($this->styleResolver->authorViewport->reference($anchor, array('display'))['display'] ?? '');
+        if (!in_array(strtolower(trim((string) preg_replace('/\s*!important\s*$/i', '', $display))), array('grid', 'inline-grid', 'flex', 'inline-flex'), true)) return false;
+        $items = 0;
+        foreach ($anchor->childNodes as $child) {
+            if ($child instanceof DOMElement) {
+                $style = $this->styleResolver->authorViewport->reference($child, array('display', 'position'));
+                if ('none' === ($style['display'] ?? '') || in_array($style['position'] ?? 'static', array('absolute', 'fixed'), true)) continue;
+                if ('' === trim($child->textContent)) continue;
+            } elseif (!$child instanceof \DOMText || '' === trim($child->textContent)) {
+                continue;
+            }
+            ++$items;
+        }
+        return 2 <= $items;
     }
 
     /** Carry an out-of-flow label's sizing independently of anchor subject splitting. */
@@ -1642,6 +1678,23 @@ final class NavigationPatternContext
             && ('svg' === strtolower($element->tagName) || 0 < $element->getElementsByTagName('svg')->length);
     }
 
+    /**
+     * A rule that a later rule restates verbatim (same selector, declarations
+     * and conditions) never wins: the later copy has its specificity and
+     * comes after it. A page stylesheet can repeat a rule the other routes
+     * declare once, so only the last copy is cascade identity; otherwise the
+     * same menu item takes a different marker on that route alone.
+     *
+     * @param list<array{0: string, 1: array<string, string>, 2: array<mixed>}> $rules
+     * @return list<array{0: string, 1: array<string, string>, 2: array<mixed>}>
+     */
+    private static function withoutRestatedRules(array $rules): array
+    {
+        $last = array();
+        foreach ($rules as $index => $rule) $last[(string) json_encode(array(trim($rule[0]), $rule[1], $rule[2]))] = $index;
+        return array_values(array_intersect_key($rules, array_flip($last)));
+    }
+
     /** Equivalent menu occurrences share identity, while different source cascades do not. */
     private function navigationSubjectMarker(DOMElement $element, string $kind): string
     {
@@ -1656,6 +1709,7 @@ final class NavigationPatternContext
                 }
             }
         }
+        $rules = self::withoutRestatedRules($rules);
         $projections = $this->session->authorSelectorProjectionState();
         $classes = SourceDom::tokens($element->getAttribute('class'));
         $classes = array_values(array_filter(array_diff($classes, SourceClassIdentity::routeState($element)), static fn(string $class): bool => !$projections->isCurrentNavigationClass($class, $element) && !$projections->selectsCurrentNavigationState('.' . $class, $element)));

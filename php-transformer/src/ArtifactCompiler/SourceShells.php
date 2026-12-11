@@ -255,21 +255,26 @@ final class SourceShells
             if (!$node instanceof \DOMElement || in_array($node, $currentNodes, true)) continue;
             if (array() !== array_filter(SourceDom::tokens($node->getAttribute('class')), \Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity::containsCurrentStateToken(...))) $currentNodes[] = $node;
         }
-        foreach ($currentNodes as $node) {
-            // Explicit current tokens are state, not evidence that an item's
-            // other classes must match its structurally different siblings.
-            // Only inside navigation (a nav element or a navigation role):
-            // selected content elsewhere is structure.
+        // Explicit current tokens are state, not evidence that an item's
+        // other classes must match its structurally different siblings.
+        // Only inside navigation (a nav element or a navigation role):
+        // selected content elsewhere is structure. Read before any node is
+        // neutralized: a current link strips its parent item's current token,
+        // which must not turn that item into an unmarked one whose authored
+        // classes are then trimmed to its siblings'.
+        $markedNodes = array();
+        foreach ($currentNodes as $position => $node) {
             $marked = false;
-            $inNavigation = false;
             for ($ancestor = $node; $ancestor instanceof \DOMElement; $ancestor = $ancestor->parentNode) {
                 if (array() !== array_filter(SourceDom::tokens($ancestor->getAttribute('class')), \Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity::containsCurrentStateToken(...)) || str_contains($ancestor->getAttribute('data-blocks-engine-route-resting'), '"class"')) $marked = true;
                 if ('nav' === strtolower($ancestor->tagName) || 'navigation' === strtolower($ancestor->getAttribute('role'))) {
-                    $inNavigation = true;
+                    $markedNodes[$position] = $marked;
                     break;
                 }
             }
-            $marked = $marked && $inNavigation;
+        }
+        foreach ($currentNodes as $position => $node) {
+            $marked = $markedNodes[$position] ?? false;
             // A navigation toggle may be an anchor without href, with no
             // same-tag sibling to establish its resting classes. Known current
             // tokens are route state independently of its computed link colour.

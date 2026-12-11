@@ -30,6 +30,9 @@ final class CssStylesheetTransformer
      * The callback receives the complete prelude, including its original whitespace
      * and comments, and must return its replacement. It may optionally return a
      * list of prelude/body pairs when a caller needs to split one source rule.
+     * Ancestor at-rule preludes carry no author comments, as in
+     * {@see self::visitStyleRules()}: a comment before an at-rule is not part
+     * of its condition.
      *
      * @param callable(string, string, list<string>): string|list<array{prelude: string, body: string}> $transformSelectorPrelude
      */
@@ -43,6 +46,8 @@ final class CssStylesheetTransformer
 
     /**
      * Transform complete style rules while retaining at-rule nesting.
+     * Ancestor at-rule preludes carry no author comments, as in
+     * {@see self::visitStyleRules()}.
      *
      * @param callable(string, string): string $transformStyleRule
      */
@@ -2042,6 +2047,60 @@ final class CssStylesheetTransformer
     }
 
     /**
+     * Drop the top-level `@import` and `@namespace` statements a browser
+     * ignores because of where they stand.
+     *
+     * `@import` is valid only before every rule other than `@charset` and
+     * `@layer` statements; `@namespace` only after those and before every
+     * other rule (CSS Cascade 5 §6.1, CSS Namespaces 3 §2). A misplaced one
+     * is not part of the source cascade. Kept, it becomes valid as soon as
+     * pruning removes the rules before it or a split moves it into another
+     * sheet's preamble: an `@import` would then load a stylesheet the source
+     * never applied, and a default `@namespace` would stop every untyped
+     * selector in the sheet from matching HTML elements.
+     */
+    public function withoutIgnoredStatements(string $stylesheet): string
+    {
+        if ( ! str_contains($stylesheet, '@') || ! preg_match('/@(?:import|namespace)\b/i', $stylesheet) ) {
+            return $stylesheet;
+        }
+        $tree = $this->tree($stylesheet);
+        if ( ! $tree->recoverable ) {
+            return $stylesheet;
+        }
+        // 0: @import allowed, 1: @namespace allowed, 2: neither.
+        $phase = 0;
+        $ignored = array();
+        foreach ( $tree->rules() as $rule ) {
+            ['start' => $start, 'boundary' => $boundary, 'end' => $end] = $rule;
+            $prelude = substr($stylesheet, $start, $boundary - $start);
+            $name = $this->isAtRule($prelude) ? self::atRuleName($prelude) : '';
+            $statement = ';' === $stylesheet[ $boundary ];
+            if ( $statement && 'import' === $name ) {
+                if ( 0 !== $phase ) $ignored[] = array( $start, $end );
+                continue;
+            }
+            if ( $statement && 'namespace' === $name ) {
+                if ( 2 === $phase ) $ignored[] = array( $start, $end );
+                else $phase = 1;
+                continue;
+            }
+            if ( $statement && 'charset' === $name ) {
+                continue;
+            }
+            if ( $statement && 'layer' === $name && 0 === $phase ) {
+                continue;
+            }
+            $phase = 2;
+        }
+        foreach ( array_reverse($ignored) as [ $start, $end ] ) {
+            $stylesheet = substr($stylesheet, 0, $start) . substr($stylesheet, $end + 1);
+        }
+
+        return $stylesheet;
+    }
+
+    /**
      * @return array{preamble: string, stylesheet: string, statements: list<string>}
      */
     public function splitLeadingAtRulePreamble(string $stylesheet): array
@@ -2156,7 +2215,7 @@ final class CssStylesheetTransformer
             if (2 === $kind) {
                 if ($walkNested) {
                     $nested = $ancestors;
-                    $nested[] = trim($prelude);
+                    $nested[] = trim(CssSyntaxScanner::withoutComments($prelude));
                     $changed = $this->renderTree($tree, $boundary, $selector, $style, true, $nested);
                     if ($changed !== $body) $replacement = $prelude . '{' . $changed . '}';
                 }

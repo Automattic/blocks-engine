@@ -85,11 +85,13 @@
     "test:layout-shell-inner-blocks-position-browser": "node tests/contract/layout-shell-inner-blocks-position-browser.mjs",
     "test:social-links-icon-font-browser": "node tests/unit/social-links-icon-font-browser.mjs",
     "test:social-links-glyph-paint-browser": "node tests/unit/social-links-glyph-paint-browser.mjs",
+    "test:social-links-screen-only-glyph-browser": "node tests/unit/social-links-screen-only-glyph-browser.mjs",
     "test:scoped-zero-reset-browser": "node tests/unit/scoped-zero-reset-browser.mjs",
     "test:image-caption-margins-browser": "node tests/unit/image-caption-margins-browser.mjs",
     "test:cover-default-padding-browser": "node tests/unit/cover-default-padding-browser.mjs",
     "test:carousel-authored-slide-track-browser": "node tests/unit/carousel-authored-slide-track-browser.mjs",
     "test:background-image-linked-browser": "node tests/background-image-linked-browser.mjs",
+    "test:rule-match-selector-compilation-browser": "node tests/contract/rule-match-selector-compilation-browser.mjs",
     "test:collection-component-browser": "BE_EDITOR_ACCEPTANCE_BUILDER=tests/build-collection-component-acceptance.php BE_EDITOR_ACCEPTANCE_BROWSER=tests/collection-component-acceptance.mjs bash tools/run-editor-image-acceptance.sh",
     "test:slideshow-browser": "BE_EDITOR_ACCEPTANCE_BUILDER=tests/build-slideshow-acceptance.php BE_EDITOR_ACCEPTANCE_BROWSER=tests/slideshow-acceptance.mjs bash tools/run-editor-image-acceptance.sh",
     "test:structural-carousel-browser": "BE_EDITOR_ACCEPTANCE_BUILDER=tests/build-structural-carousel-acceptance.php BE_EDITOR_ACCEPTANCE_BROWSER=tests/structural-carousel-acceptance.mjs bash tools/run-editor-image-acceptance.sh",
@@ -116,12 +118,17 @@
     ],
     "test:canonical": "@test:scripts",
     "test:scripts": [
+      "@test:ini",
       "Composer\\Config::disableProcessTimeout",
       "php tests/run.php",
       "php tests/contract/shared-trailing-newsletter-overlay.php",
       "php tests/contract/shared-responsive-wordmark.php"
     ],
-    "test:parity": "php tests/parity/run.php",
+    "test:ini": "Automattic\\BlocksEngine\\PhpTransformer\\Tests\\Support\\TestPhpIni::configure",
+    "test:parity": [
+      "@test:ini",
+      "php tests/parity/run.php"
+    ],
     "test:migration:examples": "php tests/migration/examples.php",
     "test:migration:legacy-parity": "BLOCKS_ENGINE_PARITY_LEGACY=1 php tests/parity/run.php --migration-comparison",
     "test:wordpress-integration": [
@@ -135,6 +142,7 @@
       "php tests/integration/render-metadata-types.php"
     ],
     "test:packaging": [
+      "@test:ini",
       "php tests/packaging/dist-shape.php",
       "php tests/packaging/install-proof.php"
     ]

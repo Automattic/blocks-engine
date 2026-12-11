@@ -124,7 +124,7 @@ foreach (array('index', 'about', 'contact') as $slug) {
     $routeCss[$slug] = $presets . '}' . $paletteCss;
     foreach ($sequence as $sheet) $routeCss[$slug] .= $assetsByPath[$sheet['target_path']]['content'];
 }
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v chromium || command -v google-chrome || true'));
+$chrome = HeadlessChrome::find();
 if ('' !== $chrome) {
     $temp = tempnam(sys_get_temp_dir(), 'declaration-chrome-');
     $file = $temp . '.html';
@@ -152,7 +152,7 @@ if ('' !== $chrome) {
         }
         $html .= '<script>onload=()=>{document.body.dataset.result=JSON.stringify([...document.querySelectorAll("iframe")].map(f=>{const a=[...f.contentDocument.querySelectorAll("header a")].find(a=>a.textContent==="Contact us");const s=f.contentWindow.getComputedStyle(a);return [s.color,s.backgroundColor,s.paddingTop,s.paddingRight,s.paddingBottom,s.paddingLeft,s.borderRadius,s.opacity,s.borderTopWidth,s.borderRightWidth,s.borderBottomWidth,s.borderLeftWidth,s.fontFamily,s.fontSize,s.fontWeight,s.lineHeight,s.textTransform,s.textAlign,s.boxShadow]}))}</script>';
         file_put_contents($file, $html);
-        $output = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --user-data-dir=' . escapeshellarg($profile) . ' --dump-dom --window-size=1440,900 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+        $output = shell_exec(HeadlessChrome::command($chrome) . ' --user-data-dir=' . escapeshellarg($profile) . ' --dump-dom --window-size=1440,900 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
         preg_match('/data-result="([^"]+)"/', (string) $output, $data);
         $measured = json_decode(html_entity_decode($data[1] ?? '', ENT_QUOTES), true);
         $assert(4 * count($cases) === count($measured ?? array()), 'Browser measured source, per-page baseline, frontend and editor at every width');

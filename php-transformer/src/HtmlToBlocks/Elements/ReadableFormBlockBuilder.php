@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
-use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
@@ -16,7 +15,9 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButto
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwnership;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Closure;
 use DOMElement;
 use WeakMap;
@@ -67,6 +68,9 @@ final class ReadableFormBlockBuilder
     /** @var array<string, true> Node paths of the labels that name a control. */
     private array $controlLabels = array();
 
+    /** @var array<string, true> Node paths of inline elements carried by inferred captions. */
+    private array $inferredLabelCopy = array();
+
     /** @var array<string, true> Node paths of trap-owned labels and field containers. */
     private array $honeypotCopy = array();
 
@@ -108,7 +112,8 @@ final class ReadableFormBlockBuilder
         private readonly Closure $layoutShellBlockForElements,
         private readonly Closure $fieldBoxShell,
         private readonly HtmlTransformerSession $session,
-        private readonly ?PatternTreeConverter $flowTree = null
+        private readonly ?PatternTreeConverter $flowTree = null,
+        private readonly ?RenderNeutralElements $renderNeutral = null
     ) {
     }
 
@@ -176,6 +181,7 @@ final class ReadableFormBlockBuilder
         $this->controlIndices = array();
         $this->presentedControls = array();
         $this->controlLabels = array();
+        $this->inferredLabelCopy = array();
         $this->honeypotCopy = array();
         foreach ( FormControlClassifier::honeypotCopyElements($form) as $element ) {
             $this->honeypotCopy[(string) $element->getNodePath()] = true;
@@ -201,6 +207,11 @@ final class ReadableFormBlockBuilder
             $label = $this->metadataBuilder->labelElement($control);
             if ( null !== $label ) {
                 $this->controlLabels[(string) $label->getNodePath()] = true;
+            }
+            foreach ( $this->metadataBuilder->precedingLabel($control)['nodes'] ?? array() as $node ) {
+                if ( $node instanceof DOMElement ) {
+                    $this->inferredLabelCopy[(string) $node->getNodePath()] = true;
+                }
             }
             if ( array() !== SourceDom::eventMetadata($control) || ! FormControlClassifier::isReadableControl($control) ) {
                 return null;
@@ -312,7 +323,8 @@ final class ReadableFormBlockBuilder
             }
             // Excluded controls must not come back as ordinary authored flow
             // content, nor may their labels and private field containers.
-            if ( isset($this->honeypotCopy[(string) $node->getNodePath()])
+            if ( isset($this->inferredLabelCopy[(string) $node->getNodePath()])
+                || isset($this->honeypotCopy[(string) $node->getNodePath()])
                 || (FormControlClassifier::isControlElement($node) && FormControlClassifier::isHoneypotControl($node)) ) {
                 continue;
             }
@@ -495,7 +507,10 @@ final class ReadableFormBlockBuilder
                 }
                 if ($nativeChain) {
                     $nested = $inner;
-                    foreach (array_reverse($elements) as $source) {
+                    // A chain wrapper with no box of its own adds an editor
+                    // level and nothing else; its next wrapper takes its place.
+                    $boxed = array_values(array_filter($elements, fn (DOMElement $source): bool => ! $this->isBoxlessChainWrapper($source)));
+                    foreach (array_reverse(array() === $boxed ? array($elements[count($elements) - 1]) : $boxed) as $source) {
                         $nested = array($this->nativeContainerGroup($source, $nested));
                     }
                     $shell = $nested[0];
@@ -533,14 +548,21 @@ final class ReadableFormBlockBuilder
      *
      * Geometry provenance does not change a container's native transport. A
      * Group carries the class and the id (as its anchor), and every block's
-     * capture responsive-fragment hook is restored on render by the block
+     * capture presentation hooks (responsive fragment, per-device inline style
+     * and classes, viewport entrance) are restored on render by the block
      * materializer. A valueless data attribute is a presence marker: when no
      * stylesheet, script or runtime selector tests for it, it is inert, so
      * dropping it loses nothing. Any other static data or aria attribute rides
      * in the block's runtime attribute metadata, which the render filter
      * restores on the Group's root, so the published element keeps exactly
-     * the attributes the shell would have saved. A script target, an engine
-     * hook or any other attribute keeps the shell.
+     * the attributes the shell would have saved. An inline style is
+     * presentation the Group's own attributes project, as they do for any
+     * other styled container (a field's grid placement, a row's grid),
+     * unless it would hand a grid to core's grid layout
+     * ({@see inlineStyleHandsLayoutToCoreGrid()}). An
+     * empty `dir` is in no state, so it is dropped when no author selector
+     * tells it apart ({@see UnobservedAttribute}). A script target, an
+     * engine hook or any other attribute keeps the shell.
      *
      * @return array<string, string>|null
      */
@@ -549,8 +571,17 @@ final class ReadableFormBlockBuilder
         $rendered = array();
         foreach ($element->attributes as $attribute) {
             $name = strtolower($attribute->name);
-            if (in_array($name, array('class', 'id', BoxTree::NODE_ATTRIBUTE, CaptureEvidence::RESPONSIVE_FRAGMENT), true)
+            if (in_array($name, array('class', 'id', BoxTree::NODE_ATTRIBUTE, ...BlockMaterializer::RESTORED_CAPTURE_ATTRIBUTES), true)
                 || ('style' === $name && '' === trim($attribute->value))) {
+                continue;
+            }
+            if ('style' === $name && $this->inlineStyleHandsLayoutToCoreGrid($element)) {
+                return null;
+            }
+            // A script may rewrite a scripted wrapper's inline style or
+            // direction; only a static one is the Group's presentation.
+            if (('style' === $name || ('dir' === $name && '' === trim($attribute->value) && $this->isUnobservedAttribute($element, 'dir')))
+                && ! $this->runtimeDomTargets->isRuntimeDomTarget($element)) {
                 continue;
             }
             $data = 1 === preg_match('/^data-(?!wp-|blocks-engine-)[a-z0-9_.:-]+$/D', $name);
@@ -565,6 +596,92 @@ final class ReadableFormBlockBuilder
             $rendered[$name] = $attribute->value;
         }
         return $rendered;
+    }
+
+    /** Inline grid declarations core's native grid layout does not keep. */
+    private const CORE_GRID_DROPPED_INLINE_PROPERTIES = array(
+        'grid', 'grid-template', 'grid-template-columns', 'gap', 'row-gap', 'column-gap', 'grid-gap', 'grid-row-gap', 'grid-column-gap',
+    );
+
+    /**
+     * Whether a styled wrapper lowered to a Group would hand an inline grid to
+     * core's grid layout: the wrapper is, or is an item of, a grid WordPress
+     * expresses natively (`columnCount` or `minimumColumnWidth`) whose track
+     * list or gaps are declared in its own `style` attribute. Core keeps only
+     * the column count: it spaces items with the block gap on both axes, not
+     * the source's row and column gaps, and renders each item's placement
+     * through layout support. A class-owned grid keeps its author rule on the
+     * Group's class; an inline one has no other carrier, so the form frame
+     * keeps the authored inline grid in its shell.
+     */
+    private function inlineStyleHandsLayoutToCoreGrid(DOMElement $element): bool
+    {
+        $parent = $element->parentNode;
+        return $this->dropsInlineGridToCore($element)
+            || ($parent instanceof DOMElement && $this->dropsInlineGridToCore($parent));
+    }
+
+    private function dropsInlineGridToCore(DOMElement $grid): bool
+    {
+        return array() !== array_intersect(self::CORE_GRID_DROPPED_INLINE_PROPERTIES, array_keys(SourceDeclarations::inline($grid)))
+            && $this->authorLayoutOwnership->emitsCoreGridLayout($grid);
+    }
+
+    /** @var WeakMap<DOMElement, array<string, bool>>|null */
+    private ?WeakMap $unobservedAttributes = null;
+
+    /** {@see UnobservedAttribute}, read once per element and attribute. */
+    private function isUnobservedAttribute(DOMElement $element, string $name): bool
+    {
+        $this->unobservedAttributes ??= new WeakMap();
+        $known = $this->unobservedAttributes[$element] ?? array();
+        if (! isset($known[$name])) {
+            $known[$name] = UnobservedAttribute::isUnobserved($this->session, $element, $name);
+            $this->unobservedAttributes[$element] = $known;
+        }
+        return $known[$name];
+    }
+
+    /**
+     * Whether a wrapper in a native container chain renders nothing a Group
+     * would keep: a div without id, authored class, inline style or capture
+     * hooks, whose matched declarations only restate an unstyled block box
+     * ({@see RenderNeutralElements::isInitialBlockBoxWrapper()}), and whose
+     * data attributes (and an empty `dir`) no author selector tells apart and
+     * no script reads. Its next chain wrapper taking its place changes no
+     * paint, geometry or inherited value. Author selectors are projected
+     * against the source document, so no other element's match changes.
+     */
+    private function isBoxlessChainWrapper(DOMElement $element): bool
+    {
+        if (null === $this->renderNeutral
+            || 'div' !== strtolower($element->tagName)
+            || $this->runtimeDomTargets->isRuntimeDomTarget($element)) {
+            return false;
+        }
+        foreach ($element->attributes as $attribute) {
+            $name = strtolower($attribute->name);
+            $value = trim($attribute->value);
+            if (BoxTree::NODE_ATTRIBUTE === $name || ('style' === $name && '' === $value)) {
+                continue;
+            }
+            // Engine markers record selector state the render-neutral check reads.
+            if ('class' === $name) {
+                foreach (SourceDom::classNames($element) as $token) {
+                    if (1 !== preg_match('/^' . EngineMarker::patternBody() . '$/D', $token)) {
+                        return false;
+                    }
+                }
+                continue;
+            }
+            $observable = 1 === preg_match('/^data-(?!wp-|blocks-engine-)[a-z0-9_.:-]+$/D', $name)
+                ? DataAttributeReferences::isScriptReferenced($element, $name)
+                : ! ('dir' === $name && '' === $value);
+            if ($observable || ! $this->isUnobservedAttribute($element, $name)) {
+                return false;
+            }
+        }
+        return $this->renderNeutral->isInitialBlockBoxWrapper($element);
     }
 
     /**
@@ -769,6 +886,9 @@ final class ReadableFormBlockBuilder
             return false;
         }
         $index = $this->controlIndices[(string) $control['element']->getNodePath()] ?? null;
+        if ( null === $index ) {
+            return false;
+        }
         foreach ( array_merge($this->fieldBoxes[$index] ?? array(), $this->controlBoxes[$index] ?? array()) as $frame ) {
             if ( ! $frame->isSameNode($element) && $this->contains($frame, $element) ) {
                 return true;
@@ -840,7 +960,8 @@ final class ReadableFormBlockBuilder
         $label = $this->metadataBuilder->labelElement($control);
         $readableControlBlock['form_field'] = array(
             'kind' => 'control',
-            'label' => null !== $label ? $this->controlBlockConverter->labelMarkup($label) : '',
+            'label' => null !== $label ? $this->controlBlockConverter->labelMarkup($label)
+                : htmlspecialchars($this->metadataBuilder->precedingLabel($control)['text'] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
         );
         $index = $readableControlBlock['form_control_index'];
         $this->annotateBox($readableControlBlock, '_form_field_box', $this->fieldBoxes[$index] ?? array());

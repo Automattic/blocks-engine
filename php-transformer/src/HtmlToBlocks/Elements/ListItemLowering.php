@@ -131,6 +131,7 @@ final class ListItemLowering
             return SourceDom::innerHtmlWithoutTags($item, array( 'ul', 'ol', 'menu' ));
         }
 
+        $this->richTextMaterializer->carryFormatRunColors($item, $content);
         $directLists = array();
         foreach ( $content->childNodes as $child ) {
             if ( $child instanceof DOMElement && in_array(strtolower($child->tagName), array( 'ul', 'ol', 'menu' ), true) ) {
@@ -145,6 +146,14 @@ final class ListItemLowering
         }
         RouteStateProjector::withRestingNavigation($content);
         // A render-neutral sole paragraph is the item's own text.
+        if ( null !== $this->listStructure->neutralItemParagraph($item) ) {
+            foreach ( $content->childNodes as $child ) {
+                if ( $child instanceof DOMElement ) {
+                    SourceDom::unwrapElement($child);
+                    break;
+                }
+            }
+        }
         // Wrapped rich HTML remains inside core/list-item content so its authored
         // topology survives. Materialize every source-tag marker that author CSS
         // rewrites, not just nested list leaves.

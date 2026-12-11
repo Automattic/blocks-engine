@@ -333,13 +333,14 @@ add_filter( 'body_class', static function ( array $classes ) use ( $blocks_engin
 } );
 PHP;
         $hooks['template_include'] = <<<'PHP'
+// Let plugins such as Jetpack Forms detect core's canvas before swapping it.
 add_filter( 'template_include', static function ( string $template ) use ( $blocks_engine_document_attributes ): string {
     // Core's canvas exposes body_class(), but has no body-attribute hook.
     // Use the same native block rendering lifecycle when selector attributes
     // beyond classes must be present before any authored script runs.
     if ( wp_normalize_path( $template ) === wp_normalize_path( ABSPATH . WPINC . '/template-canvas.php' ) && array_diff_key( $blocks_engine_document_attributes( 'body' ), array( 'class' => true ) ) ) return get_theme_file_path( 'document-canvas.php' );
     return $template;
-} );
+}, PHP_INT_MAX );
 PHP;
         $hooks['editor_context'] = <<<'PHP'
 add_filter( 'block_editor_settings_all', static function ( array $settings, $context ) use ( &$blocks_engine_document_roots, &$blocks_engine_document_fallback ): array {

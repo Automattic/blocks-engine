@@ -39,6 +39,9 @@ final class BoxTree
     /** The normalized-file field that carries {@see self::scriptlessHash()} of a document's intake bytes. */
     public const INTAKE_SCRIPTLESS_HASH_FIELD = 'box_tree_scriptless_source_hash';
 
+    /** The optional `rule_matches` table a sidecar may carry ({@see self::ruleMatches()}). */
+    public const RULE_MATCHES_SCHEMA = 'blocks-engine/rule-matches/v1';
+
     /** Every schema {@see self::read()} accepts. */
     public const SCHEMAS = array(self::SCHEMA, self::SCHEMA_V3);
 
@@ -188,6 +191,82 @@ final class BoxTree
         unset($tree['styles']);
         $tree['schema'] = self::SCHEMA;
         return $tree;
+    }
+
+    /**
+     * The sidecar's `rule_matches` table (schema {@see self::RULE_MATCHES_SCHEMA}):
+     * for every author style rule, the node ids each selector of its list
+     * matched in the capture browser, per captured viewport. `$tree` is a
+     * sidecar as {@see self::read()} returns it. A missing table, another
+     * schema, or any malformed part reads as null, so evidence is all or
+     * nothing.
+     *
+     * Each rule is returned with its sheet's `unreadable` reason (or null),
+     * and `matches` keyed by viewport: null where the rule was not in the
+     * document observed at that viewport, otherwise one id list per selector.
+     *
+     * @param array<string, mixed>|null $tree
+     * @return list<array{sheet: int, path: list<int>, selector: string, conditions: list<string>, unreadable: string|null, selectors: list<array{text: string, matched_as: string, state: list<string>, pseudo_element: string|null, unmatched_reason: string|null}>, matches: array<string, list<list<string>>|null>}>|null
+     */
+    public static function ruleMatches(?array $tree): ?array
+    {
+        $table = $tree['rule_matches'] ?? null;
+        if (! is_array($table) || self::RULE_MATCHES_SCHEMA !== ($table['schema'] ?? null)) return null;
+        $sheets = $table['sheets'] ?? null;
+        $rules = $table['rules'] ?? null;
+        $viewports = $table['viewports'] ?? null;
+        if (! is_array($sheets) || ! array_is_list($sheets) || ! is_array($rules) || ! array_is_list($rules) || ! is_array($viewports) || array() === $viewports) return null;
+        $unreadable = array();
+        foreach ($sheets as $index => $sheet) {
+            if (! is_array($sheet)) return null;
+            $reason = $sheet['unreadable'] ?? null;
+            if (null !== $reason && ! is_string($reason)) return null;
+            $unreadable[$index] = $reason;
+        }
+        $read = array();
+        foreach ($rules as $rule) {
+            if (! is_array($rule) || ! is_int($rule['sheet'] ?? null) || ! array_key_exists($rule['sheet'], $unreadable)
+                || ! is_string($rule['selector'] ?? null) || ! is_array($rule['path'] ?? null) || ! array_is_list($rule['path'])
+                || ! is_array($rule['selectors'] ?? null) || ! array_is_list($rule['selectors'])) return null;
+            foreach ($rule['path'] as $step) {
+                if (! is_int($step) || $step < 0) return null;
+            }
+            $conditions = $rule['conditions'] ?? array();
+            if (! is_array($conditions) || ! array_is_list($conditions)) return null;
+            foreach ($conditions as $condition) {
+                if (! is_string($condition)) return null;
+            }
+            $selectors = array();
+            foreach ($rule['selectors'] as $selector) {
+                if (! is_array($selector) || ! is_string($selector['text'] ?? null)) return null;
+                $matchedAs = $selector['matched_as'] ?? $selector['text'];
+                $state = $selector['state'] ?? array();
+                $pseudo = $selector['pseudo_element'] ?? null;
+                $reason = $selector['unmatched_reason'] ?? null;
+                if (! is_string($matchedAs) || ! is_array($state) || ! array_is_list($state) || (null !== $pseudo && ! is_string($pseudo)) || (null !== $reason && ! is_string($reason))) return null;
+                foreach ($state as $name) {
+                    if (! is_string($name)) return null;
+                }
+                $selectors[] = array('text' => $selector['text'], 'matched_as' => $matchedAs, 'state' => $state, 'pseudo_element' => $pseudo, 'unmatched_reason' => $reason);
+            }
+            $read[] = array('sheet' => $rule['sheet'], 'path' => $rule['path'], 'selector' => $rule['selector'], 'conditions' => $conditions, 'unreadable' => $unreadable[$rule['sheet']], 'selectors' => $selectors, 'matches' => array());
+        }
+        foreach ($viewports as $name => $observed) {
+            if (! is_string($name) || '' === $name || ! is_array($observed) || ! array_is_list($observed) || count($observed) !== count($read)) return null;
+            foreach ($observed as $index => $matches) {
+                if (null !== $matches) {
+                    if (! is_array($matches) || ! array_is_list($matches) || count($matches) !== count($read[$index]['selectors'])) return null;
+                    foreach ($matches as $ids) {
+                        if (! is_array($ids) || ! array_is_list($ids)) return null;
+                        foreach ($ids as $id) {
+                            if (! self::validId($id)) return null;
+                        }
+                    }
+                }
+                $read[$index]['matches'][$name] = $matches;
+            }
+        }
+        return $read;
     }
 
     public static function validId(mixed $id): bool
