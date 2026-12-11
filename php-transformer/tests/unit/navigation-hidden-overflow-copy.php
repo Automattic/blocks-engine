@@ -55,4 +55,19 @@ $assert(str_contains($shownControl, 'More'), 'A visible "More" control is not hi
 $shown = $blocks($page('<li><div><span></span></div>' . $copies . '</li>'));
 $assert(str_contains($shown, '/about/'), 'Visible content is never dropped.');
 
+// A separate measuring tree must leave neither a second menu nor a layout slot.
+$positioned = (string) file_get_contents(dirname(__DIR__) . '/fixtures/navigation-positioned-hidden-copy.html');
+$authoredPositioned = str_replace(
+    array( '</head>', ' style="position: absolute;visibility: hidden;inset: 0px"' ),
+    array( '<style>.overflowable-backup{position:absolute;visibility:hidden;inset:0}</style></head>', '' ),
+    $positioned
+);
+foreach ( array( 'inline' => $positioned, 'authored' => $authoredPositioned ) as $source => $html ) {
+    $markup = $blocks($html);
+    $assert(1 === $count($markup, 'navigation'), $source . ': exactly one navigation survives.');
+    $assert(3 === $count($markup, 'navigation-link'), $source . ': the visible navigation keeps its three links.');
+    $assert(1 === substr_count($markup, '/p/disclaimer.html'), $source . ': the backup list contributes no links.');
+    $assert(!str_contains($markup, 'overflowable-backup'), $source . ': the backup wrapper leaves no box in flow.');
+}
+
 echo "Navigation hidden overflow copy passed.\n";

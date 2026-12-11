@@ -367,7 +367,11 @@ final class InertScaffoldingSuppressor implements ElementConverter
         }
 
         foreach ( SourceDom::subtreeElements($element) as $candidate ) {
-            if ( ! in_array(strtolower($candidate->tagName), array( 'div', 'span', 'svg', 'g', 'circle', 'path', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'animatetransform' ), true)
+            $tag = strtolower($candidate->tagName);
+            // Plain linked lists can be measuring trees too. A link's href
+            // does not make it reachable inside the proven hidden layer.
+            $allowListContent = $hiddenOutOfFlow && in_array($tag, array( 'ul', 'ol', 'li', 'a' ), true);
+            if ( ( ! $allowListContent && ! in_array($tag, array( 'div', 'span', 'svg', 'g', 'circle', 'path', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'animatetransform' ), true) )
                 || $this->runtimeIslands->isRuntimeDomTarget($candidate)
                 || array() !== SourceDom::eventMetadata($candidate)
                 || $this->sourceElementClassifier->hasMotionStructureToken($candidate)
@@ -391,12 +395,15 @@ final class InertScaffoldingSuppressor implements ElementConverter
                     }
                 }
             }
-            if ( 'svg' === strtolower($candidate->tagName) && ! SourceDom::isAriaHidden($candidate) ) {
+            if ( 'svg' === $tag && ! SourceDom::isAriaHidden($candidate) ) {
                 return false;
             }
             foreach ( $candidate->attributes as $attribute ) {
                 $name = strtolower($attribute->name);
                 if ( 'role' === $name && $hiddenOutOfFlow && in_array(strtolower(trim($attribute->value)), array( 'presentation', 'none' ), true) ) {
+                    continue;
+                }
+                if ( 'href' === $name && 'a' === $tag && $allowListContent ) {
                     continue;
                 }
                 if ( in_array($name, array( 'id', 'role', 'title', 'tabindex', 'href', 'xlink:href', 'name' ), true)
