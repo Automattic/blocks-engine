@@ -382,9 +382,13 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
         return WrapperDecision::scriptState($this, $element, true)->isPreserve();
     }
 
-    /** Whether, and why, a wrapper holds script-observed state: {@see WrapperDecision::scriptState()} (#7471). */
-    public function scriptStateDisposition(DOMElement $element): WrapperDisposition
+    /**
+     * Whether, and why, a wrapper holds script-observed state: {@see WrapperDecision::scriptState()} (#7471).
+     * With `$coreCarriesDevice`, a folded device variant's tag alone is not
+     * such state, because the Core block built for the wrapper carries it.
+     */
+    public function scriptStateDisposition(DOMElement $element, bool $coreCarriesDevice = false): WrapperDisposition
     {
-        return WrapperDecision::scriptState($this, $element);
+        return WrapperDecision::scriptState($this, $element, false, $coreCarriesDevice);
     }
 }
