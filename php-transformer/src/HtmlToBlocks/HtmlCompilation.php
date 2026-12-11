@@ -288,6 +288,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     private array $retainedCustomWrapperHooks = array();
 
     private readonly ElementConversionPrelude $elementPrelude;
+    private readonly InertScaffoldingSuppressor $inertScaffolding;
     /** Element conversion steps, in dispatch order. */
     private readonly OrderedElementConverterRegistry $elementConverters;
 
@@ -371,12 +372,13 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->session,
             $this->analysisCache->cssFontAnalysis,
             $this->navigationToggleRecognizer,
-            $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport(...)
+            fn (DOMElement $element): bool => $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport($element)
+                || $this->styleResolver->hiddenState()->isVisuallyClippedBox($element)
         );
         $this->sourceInterItemSpaces = new SourceInterItemSpaces($this->styleResolver, $this->sourceElementClassifier);
         $this->imageUrls = new ImageUrlResolver($this->session);
         $mediaLowering = new Elements\MediaLowering($this, $this->styleResolver, $this->imageUrls);
-        $this->imageDimensions = new ImageDimensionResolver($this->styleResolver);
+        $this->imageDimensions = new ImageDimensionResolver($this->styleResolver, $this->session);
         $this->svgMaterializer = new SvgMaterializer($this, $this->session, $this->sourceElementClassifier,
             $this->styleResolver,
             $this->runtime
@@ -481,6 +483,13 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->renderNeutral,
             $styledClassBoundaries,
             $this->generatedComponents
+        );
+        $this->inertScaffolding = new InertScaffoldingSuppressor(
+            $this->styleResolver,
+            $this->runtimeIslands,
+            $this->sourceElementClassifier,
+            $this->emptyVisualRetention->soleElementChild(...),
+            $this->emptyVisualRetention->shouldPreserveEmptyVisualElement(...)
         );
         $this->layoutShells = new Elements\LayoutShellLowering($this, $this->session, $this->styleResolver, $this->runtimeIslands);
         $this->sourceProvenance = new SourceProvenance(
@@ -645,7 +654,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             fn (DOMElement $label): string => $this->richTextMaterializer->content($label, array( 'input', 'select', 'textarea' )),
             $this->richTextStylingHooks->inlineContent(...),
             $this->wrapperCoalescer,
-            $this->styleResolver->classRecipeTextColor(...)
+            $this->styleResolver->classRecipeTextColor(...),
+            fn (DOMElement $control): ?DOMElement => $this->sourceTagProjectedClone($control, $this->svgMaterializer->materializeControlSpriteImages(...)),
+            $this->svgMaterializer->controlSpriteImageBlock(...)
         );
         $this->projectedNavigation = new ProjectedNavigationConverter(
             $this->navigationToggleSuppressor,
@@ -905,13 +916,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this->styleResolver,
                 $this
             ),
-            new InertScaffoldingSuppressor(
-                $this->styleResolver,
-                $this->runtimeIslands,
-                $this->sourceElementClassifier,
-                $this->emptyVisualRetention->soleElementChild(...),
-                $this->emptyVisualRetention->shouldPreserveEmptyVisualElement(...)
-            ),
+            $this->inertScaffolding,
             $this->projectedNavigation,
             new PhrasingSvgConverter($this->svgMaterializer, $this, $inertElements),
              $capturedDialogConverter,
@@ -1864,7 +1869,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this->runtimeIslands,
                 $this->session->sourceTargetProjectionState(),
                 $this->svgMaterializer,
-                $this->projectedNavigation
+                $this->projectedNavigation,
+                isHiddenPresentationScaffolding: fn (DOMElement $element): bool => $this->inertScaffolding->isHiddenPresentationScaffolding($element, insideNavigation: true)
             ),
             new MediaPatternContext($this->styleResolver, $this->imageUrls, $this->imageDimensions, $this->session),
             new ColumnsPatternContext($this->styleResolver),
@@ -1990,7 +1996,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             navigationContext: new NavigationPatternContext(
                 $this->styleResolver,
                 $this->session,
-                publishesSubjects: false
+                publishesSubjects: false,
+                isHiddenPresentationScaffolding: fn (DOMElement $element): bool => $this->inertScaffolding->isHiddenPresentationScaffolding($element, insideNavigation: true)
             ),
             markupContext: new MarkupPatternContext(
                 $this->session,
@@ -2207,6 +2214,17 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             if ( '' !== $positionClass ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $positionClass);
             }
+            // A hero stating no colour of its own inherits its text colour,
+            // which core's default white cover text would otherwise replace.
+            if ( ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text']) && array() === $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($sourceElement, array( 'color' )) ) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), CoverPattern::INHERIT_COLOR_CLASS);
+            }
+            // The cover's positioned media follows the authored ::before in
+            // tree order; keep it beneath the generated content, as a source
+            // background paints.
+            if ( $this->styleResolver->generatesPseudoElementBox($sourceElement) ) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), CoverPattern::UNDER_GENERATED_CONTENT_CLASS);
+            }
         }
         if ( 'core/cover' === $name && $sourceElement instanceof DOMElement && in_array(CoverPattern::CONSUMED_BACKGROUND_CLASS, preg_split('/\s+/', (string) ($attrs['className'] ?? '')) ?: array(), true) ) {
             $this->session->authorSelectorProjectionState()->markConsumedCoverBackground($sourceElement->getNodePath() ?? '');
@@ -2352,13 +2370,10 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // is built from these attributes and so carries them too.
         $attrs = $this->session->authorSelectorProjectionState()->withRichTextCarrierAttrs($attrs);
 
-        return $this->sourceInterItemSpaces->apply($this->blockMaterializer->materialize(
-            $name,
-            $attrs,
-            $innerBlocks,
-            $sourceMaterializationFacts,
-            $this->session->transformationProvenanceState()
-        ), $sourceElement);
+        $provenance = $this->session->transformationProvenanceState();
+        $block = $this->blockMaterializer->materialize($name, $attrs, $innerBlocks, $sourceMaterializationFacts, $provenance);
+
+        return $this->sourceInterItemSpaces->apply($block, $sourceElement, $provenance);
     }
 
     /**

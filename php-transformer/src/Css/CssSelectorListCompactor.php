@@ -118,7 +118,7 @@ final class CssSelectorListCompactor
     }
 
     /** One RichText carrier selector of a page-local marker. */
-    private const RICHTEXT_CARRIER = '(?:mark\[style\*="--blocks-engine-richtext-marker:blocks-engine-richtext-[a-f0-9]{12}-[0-9]+;"\]|mark\[style\$="--blocks-engine-richtext-marker:blocks-engine-richtext-[a-f0-9]{12}-[0-9]+"\]|(?:span)?\[data-blocks-engine-richtext-marker="blocks-engine-richtext-[a-f0-9]{12}-[0-9]+"\])';
+    public const RICHTEXT_CARRIER = '(?:mark\[style\*="--blocks-engine-richtext-marker:blocks-engine-richtext-[a-f0-9]{12}-[0-9]+;"\]|mark\[style\$="--blocks-engine-richtext-marker:blocks-engine-richtext-[a-f0-9]{12}-[0-9]+"\]|(?:span)?\[data-blocks-engine-richtext-marker="blocks-engine-richtext-[a-f0-9]{12}-[0-9]+"\])';
 
     /**
      * The first eligible top-level `:where()` of an arm, as [kind, prefix,
@@ -381,6 +381,13 @@ final class CssSelectorListCompactor
                 $output .= ' ';
             }
             $pending = false;
+            $end = CssSyntaxScanner::inertEnd($prelude, $offset, $state, $inert ? '' : " \t\r\n\f,>+~");
+            if ( $end > $offset ) {
+                $output .= substr($prelude, $offset, $end - $offset);
+                $delimiter = '';
+                $offset = $end;
+                continue;
+            }
             $next = CssSyntaxScanner::consume($prelude, $offset, $state);
             if ( null === $next ) {
                 return $prelude;

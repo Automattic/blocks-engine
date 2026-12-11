@@ -76,8 +76,8 @@ $cases = array(
     'paragraph with max-width, photo chip' => array(
         'css' => '.brand .title{max-width:600px}.brand .chip{display:inline-block;width:1.9em;height:.9em;border-radius:99px;background-size:cover}',
         'html' => '<div class="brand"><p class="title">Paws <span class="chip" style="background-image:url(img/photo.webp)"></span> Whiskers</p></div>',
-        'pattern' => '#<p\b[^>]*>Paws <mark\b[^>]*\bchip\b[^>]*></mark> Whiskers</p>#',
-        'paint' => array('width:1.9em', 'height:.9em', 'background-image:url(img/photo.webp)'),
+        'pattern' => '#<!-- wp:paragraph\b[^>]*--><p\b[^>]*>Paws <mark\b[^>]*\bchip\b[^>]*></mark> Whiskers</p><!-- /wp:paragraph -->#',
+        'paint' => array('width:1.9em', 'height:.9em', 'border-radius:99px', 'background-image:url(img/photo.webp)'),
     ),
     'paragraph, dot at the start' => array(
         'css' => $flexTitle . $emDot,

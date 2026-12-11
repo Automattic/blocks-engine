@@ -198,9 +198,11 @@ final class NavigationStyleProjector
         // a box; selection or focus keeps it editable after the pointer leaves.
         // At rest it still matches the frontend's boxless layout. A block-styled
         // bold label can make Chromium lose the insertion point when replacing
-        // all text, so keep that format inline during the interaction.
+        // all text, so keep that format inline during the interaction. Hover
+        // cannot reach a carrier through a click-through link; that carrier
+        // keeps the block box it takes at rest (EngineSupportCss).
         if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS) ) {
-            $carrier = ':root .editor-styles-wrapper p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . '[contenteditable="true"]:not([inert]):is(:hover,.is-selected,:focus)';
+            $carrier = ':root .editor-styles-wrapper p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . '[contenteditable="true"]:not([inert]):not(:has(>a)):is(:hover,.is-selected,:focus)';
             $unstyled = $carrier . ':not([style*=margin],[style*=padding],[style*=border])';
             $rules[] = $unstyled . '{display:inline}'
                 . $unstyled . ':has(>:is(b,strong):only-child){display:block}'

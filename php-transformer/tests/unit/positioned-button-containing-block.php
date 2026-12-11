@@ -59,7 +59,7 @@ $assert(
 );
 $assert(
     str_contains($positionedCss, ':where(.' . $neutralClass . ')>.wp-block-button:not(.' . SourceBlockAttributeProjector::LAYOUT_NEUTRAL_BUTTON_CLASS . '){width:fit-content}')
-        && str_contains($positionedCss, ':where(.' . $neutralClass . ')>.wp-block-button:not(.' . SourceBlockAttributeProjector::LAYOUT_NEUTRAL_BUTTON_CLASS . ')>.wp-block-button__link{display:block;word-break:normal}'),
+        && str_contains($positionedCss, ':where(.' . $neutralClass . ')>.wp-block-button:not(.' . SourceBlockAttributeProjector::LAYOUT_NEUTRAL_BUTTON_CLASS . ')>.wp-block-button__link{display:block;word-break:normal;overflow-wrap:inherit}'),
     'a positioned converted button shrink-to-fits against its containing block instead of collapsing to min-content',
     $positionedCss
 );

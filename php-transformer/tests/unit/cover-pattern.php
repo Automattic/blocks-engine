@@ -53,7 +53,7 @@ foreach ( array( 'block', 'flex', 'grid' ) as $display ) {
         if ( 'block' !== $display ) {
             $assertSame($position, $hero['attrs']['contentPosition'] ?? null, 'Source axes map to contentPosition.');
             if ( 'top left' === $position ) {
-                $assertTrue(str_contains($result['serialized_blocks'], 'class="wp-block-cover has-custom-content-position is-position-top-left hero blocks-engine-cover-consumed-background"'), 'Top-left hero saves custom position classes before the source class.');
+                $assertTrue(str_contains($result['serialized_blocks'], 'class="wp-block-cover has-custom-content-position is-position-top-left hero blocks-engine-cover-consumed-background blocks-engine-cover-inherit-color"'), 'Top-left hero saves custom position classes before the source class.');
             } else {
                 $assertTrue(! str_contains($result['serialized_blocks'], 'has-custom-content-position'), 'Centered hero omits custom position classes.');
             }
@@ -557,6 +557,23 @@ foreach ( array( 'responsive' => array( '@media (min-width:1024px){.hero{min-hei
     $assertSame($minHeight, $responsiveCover['attrs']['minHeight'] ?? null, $name . ' hero minHeight attribute.');
     $assertTrue(str_contains((string) ($responsiveCover['attrs']['className'] ?? ''), CoverPattern::FILL_CLASS), $name . ' hero with a growing child fills the cover.');
     $assertTrue(str_contains($assetCss($responsiveResult), '.' . CoverPattern::FILL_CLASS . '>.wp-block-cover__inner-container{flex:1 1 auto'), $name . ' fill support rule ships.');
+}
+
+// A boxed hero declares its flex layout through a custom property
+// (`display:var(--display)`) and bottom-aligns a growing inner row. The
+// computed display, not the literal token, decides that the cover lays out
+// a stacked flex column: the inner container fills the hero so the growing
+// row reaches the bottom edge, exactly as with a literal `display:flex`.
+$tokenHero = static fn (string $display): string => '<style>.box{--display:flex;' . $display . ';flex-direction:column;min-height:380px;padding:0 20px;background-image:url(https://example.com/hero.jpg);background-size:cover}'
+    . '.box>.inner{display:flex;flex:1 1 auto;align-items:flex-end;padding-bottom:50px}</style>'
+    . '<main><div class="box"><div class="inner"><div class="title"><span>Area</span><h1>Service in Town</h1></div></div></div></main>';
+foreach ( array( 'literal display' => 'display:flex', 'custom-property display' => 'display:var(--display)' ) as $name => $display ) {
+    $tokenResult = $transformHtml($tokenHero($display));
+    $tokenCover = $tokenResult['blocks'][0] ?? array();
+    $assertSame('core/cover', $tokenCover['blockName'] ?? null, $name . ' boxed hero becomes core/cover.');
+    $assertSame('top center', $tokenCover['attrs']['contentPosition'] ?? null, $name . ' boxed hero keeps the stacked column position.');
+    $assertTrue(str_contains((string) ($tokenCover['attrs']['className'] ?? ''), CoverPattern::FILL_CLASS), $name . ' boxed hero fills the cover so its growing row reaches the bottom.');
+    $assertSame('vertical', $tokenCover['innerBlocks'][0]['attrs']['layout']['orientation'] ?? null, $name . ' stacked children sit in the vertical wrapper group that fills the inner container.');
 }
 
 echo "cover pattern ok\n";

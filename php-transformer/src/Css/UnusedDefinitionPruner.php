@@ -93,6 +93,9 @@ final class UnusedDefinitionPruner
     private function walk(string $css, callable $visit): void
     {
         if (!str_contains($css, '@')) return;
+        // Comment removal can join pieces of an at-rule name. Only take
+        // the literal-name shortcut on a sheet with no comment openers.
+        if (!str_contains($css, '/*') && !str_contains($css, 'keyframes') && false === stripos($css, 'font-face')) return;
         $tree = new CssRuleTree($css);
         if (!$tree->wellFormed) return;
         $transformer = new CssStylesheetTransformer();

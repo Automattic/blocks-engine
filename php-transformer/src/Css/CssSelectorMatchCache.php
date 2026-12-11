@@ -456,16 +456,27 @@ final class CssSelectorMatchCache
      * those (see CssSelectorMatcher::dependsOnlyOnAncestors()) is then
      * matched once per key, across documents.
      *
+     * When `$inputs` is a separate document-local cache, only results with
+     * a caller-proven ancestor or subject signature are shared. The shared
+     * cache never reads attributes or binds wrappers of those documents.
+     *
      * @param array<string, mixed> $selector @return array{supported: bool, matches: bool}
      */
-    public function matches(DOMElement $element, string $selectorText, array $selector, bool $accountForPseudoStateSuffix = false, ?int $ancestry = null): array
+    public function matches(DOMElement $element, string $selectorText, array $selector, bool $accountForPseudoStateSuffix = false, ?int $ancestry = null, ?self $inputs = null, ?int $subject = null): array
     {
         $selectorId = $accountForPseudoStateSuffix
             ? ($this->suffixSelectorIds[$selectorText] ?? $this->internSelector($selectorText, $selector, true))
             : ($this->selectorIds[$selectorText] ?? $this->internSelector($selectorText, $selector, false));
-        $elementId = null !== $ancestry && ! $this->subjectOnlySelectors[$selectorId] && $this->ancestorOnlySelectors[$selectorId]
-            ? $this->matchElementIds['ancestry:' . $ancestry] ??= count($this->matchElementIds)
-            : $this->matchElementId($element, $selectorId, $selector);
+        if (null !== $subject && $this->subjectOnlySelectors[$selectorId]) {
+            $elementId = $this->matchElementIds['local:' . $subject] ??= count($this->matchElementIds);
+        } elseif (null !== $ancestry && ! $this->subjectOnlySelectors[$selectorId] && $this->ancestorOnlySelectors[$selectorId]) {
+            $elementId = $this->matchElementIds['ancestry:' . $ancestry] ??= count($this->matchElementIds);
+        } elseif (null !== $inputs) {
+            // Positional results must never enter the cross-document cache.
+            return $inputs->matches($element, $selectorText, $selector, $accountForPseudoStateSuffix);
+        } else {
+            $elementId = $this->matchElementId($element, $selectorId, $selector);
+        }
         if ( isset($this->matchRows[$selectorId]) ) {
             $offset = ($elementId >> 2) - $this->matchRowBases[$selectorId];
             if ( $offset >= 0 && isset($this->matchRows[$selectorId][$offset]) ) {
@@ -480,7 +491,7 @@ final class CssSelectorMatchCache
 
         ++$this->matchMisses;
         ++$this->matchExecutions;
-        $match = CssSelectorMatcher::matches($element, $selector, $accountForPseudoStateSuffix, $this);
+        $match = CssSelectorMatcher::matches($element, $selector, $accountForPseudoStateSuffix, $inputs ?? $this);
         $state = $match['supported'] ? ($match['matches'] ? 2 : 1) : 3;
         $this->storeMatch($selectorId, $elementId, $state);
         return self::RESULTS[$state];
@@ -566,16 +577,25 @@ final class CssSelectorMatchCache
         return $directChildren ? ($this->childrenKeys[$element] ?? null) : ($this->subtreeKeys[$element] ?? null);
     }
 
+    private ?self $sharedRelativeResults = null;
+
+    /** Share results only where the caller also shares the subtree id space. */
+    public function shareRelativeResults(self $cache): void
+    {
+        $this->sharedRelativeResults = $cache;
+    }
+
     public function hasResult(string $group, int $subtree): ?int
     {
-        return $this->hasResults[$group][$subtree] ?? null;
+        return ($this->sharedRelativeResults ?? $this)->hasResults[$group][$subtree] ?? null;
     }
 
     public function storeHasResult(string $group, int $subtree, int $result): void
     {
-        if ($this->hasResultCount >= self::MAX_HAS_RESULTS) return;
-        $this->hasResults[$group][$subtree] = $result;
-        ++$this->hasResultCount;
+        $cache = $this->sharedRelativeResults ?? $this;
+        if ($cache->hasResultCount >= self::MAX_HAS_RESULTS) return;
+        $cache->hasResults[$group][$subtree] = $result;
+        ++$cache->hasResultCount;
     }
 
     /** Clear results and selector inputs after a source-DOM mutation. */

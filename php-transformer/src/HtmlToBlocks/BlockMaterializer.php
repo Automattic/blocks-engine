@@ -102,6 +102,16 @@ final class BlockMaterializer
             // remove it again (`row.hidden = !phone`).
             if ($sourceFacts->sourceElement->hasAttribute('hidden')) {
                 $runtimeAttributes['hidden'] = $sourceFacts->sourceElement->getAttribute('hidden');
+                // A hidden wrapper keeps its accessibility contract for when
+                // the script reveals it: a live region still announces, a
+                // labelled control pad keeps its name. Group and paragraph
+                // roots are the source element itself.
+                if (in_array($name, array('core/group', 'core/paragraph'), true)) {
+                    foreach ($sourceFacts->sourceElement->attributes ?? array() as $attribute) {
+                        $attributeName = strtolower($attribute->nodeName);
+                        if (self::isHiddenCarriedAriaAttribute($attributeName)) $runtimeAttributes[$attributeName] ??= (string) $attribute->nodeValue;
+                    }
+                }
             }
             if ( array() !== $runtimeAttributes ) {
                 $attrs['metadata'][self::RUNTIME_ATTRIBUTES_KEY] = $runtimeAttributes;
@@ -136,6 +146,16 @@ final class BlockMaterializer
         }
 
         return $block;
+    }
+
+    /**
+     * `aria-*`, which a hidden Group or paragraph carries with `hidden` in its
+     * runtime metadata. A `role` still keeps its layout shell: a hidden
+     * `role="dialog"` panel belongs to the dialog contract.
+     */
+    public static function isHiddenCarriedAriaAttribute(string $name): bool
+    {
+        return 1 === preg_match('/^aria-[a-z]+$/D', $name);
     }
 
     /** @param array<string, mixed> $attrs */
