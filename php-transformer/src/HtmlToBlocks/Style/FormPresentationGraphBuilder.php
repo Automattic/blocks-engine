@@ -988,13 +988,22 @@ final class FormPresentationGraphBuilder
         return 'input' === strtolower($element->tagName) && in_array(strtolower(trim($element->getAttribute('type'))), array( 'radio', 'checkbox' ), true);
     }
 
-    /** A choice input's text-free next element sibling: the element a custom-drawn choice may paint in its place. */
+    /**
+     * A choice input's first text-free following element sibling: the element
+     * a custom-drawn choice may paint in its place. The option's own text can
+     * sit between them (`<input><span>Yes</span><span class="mark"></span>`);
+     * an element that is or holds another control ends the search.
+     */
     private static function choiceProxyCandidate(DOMElement $control): ?DOMElement
     {
         if ( ! self::isChoiceControl($control) ) return null;
         for ( $node = $control->nextSibling; null !== $node; $node = $node->nextSibling ) {
-            if ( $node instanceof DOMElement ) return '' === trim($node->textContent) && ! FormControlClassifier::isControlElement($node) ? $node : null;
-            if ( '' !== trim($node->textContent) ) return null;
+            if ( ! $node instanceof DOMElement ) continue;
+            if ( FormControlClassifier::isControlElement($node) ) return null;
+            foreach ( $node->getElementsByTagName('*') as $descendant ) {
+                if ( FormControlClassifier::isControlElement($descendant) ) return null;
+            }
+            if ( '' === trim($node->textContent) ) return $node;
         }
         return null;
     }
