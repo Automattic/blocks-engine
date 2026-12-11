@@ -29,7 +29,9 @@ use DOMElement;
  * A selector keeps its authored text unless all of these hold: the table
  * lists it as a top-level rule (nesting resolved against a parent is not
  * keyed by its own text) under `@media`, `@supports`, `@layer` or
- * `@container` only; it has no `unmatched_reason`; every rule listing it
+ * `@container` only; it is not a bare type selector Global Styles states as
+ * an element default (`h1`, `a`, `main`; see ELEMENT_DEFAULT_SELECTORS); it
+ * has no `unmatched_reason`; every rule listing it
  * agrees on its matches; it matched at least one element and only uniquely
  * identified `<body>` descendants; no element it matched at one viewport is
  * observed unmatched at another; its matched selector depends on no class or
@@ -59,6 +61,16 @@ final class RuleMatchSelectorCompilation
      * block on its figure, a button block on its `wp-block-button` wrapper.
      */
     private const RELOCATED_CLASS_TAGS = array('img', 'svg', 'picture', 'button');
+
+    /**
+     * Bare type selectors Global Styles states as element defaults
+     * (ThemeJsonProjection::target(): `main` as the layout, links and
+     * heading levels). Theme.json projection reads them from author CSS, and
+     * the editor canvas renders the projected default. Compiled to a class,
+     * the rule styles the front end only: theme.json falls back to
+     * `inherit`, which the editor canvas then shows.
+     */
+    private const ELEMENT_DEFAULT_SELECTORS = array('main', 'a', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6');
 
     /** Pseudo-classes whose truth is fixed by the captured document's structure. */
     private const STRUCTURAL_PSEUDO_CLASSES = array(
@@ -295,7 +307,7 @@ final class RuleMatchSelectorCompilation
     private function compile(string $key): ?array
     {
         $entry = $this->index[$key] ?? null;
-        if (null === $entry || $entry['refused']) return null;
+        if (null === $entry || $entry['refused'] || in_array(strtolower($entry['matched']), self::ELEMENT_DEFAULT_SELECTORS, true)) return null;
         $ids = array();
         foreach ($entry['viewports'] as $matched) $ids += $matched;
         if (array() === $ids) return null;
