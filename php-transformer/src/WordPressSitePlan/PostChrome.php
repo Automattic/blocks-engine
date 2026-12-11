@@ -1469,9 +1469,12 @@ final class PostChrome
         foreach ($children as $child) {
             $transformed = $this->transformRange($index, $postIndex, $child, $post, $route, $shared, $childDateContext, $featuredOffset, $contentRange, $slots);
             // Content after the title cannot join a slot placed before it:
-            // the template would render the title after the whole body. It
-            // places a slot of its own, which the single template rejects.
-            if ($transformed['content'] && $emittedContent && !$titleAfterContent) {
+            // the template would render the title after the whole body. Nor
+            // can it join a slot that only links placed (a post's term
+            // links): that is not the article body, and the joined content
+            // would render inside the links' wrappers. It places a slot of
+            // its own, which the single template rejects.
+            if ($transformed['content'] && $emittedContent && !$titleAfterContent && !self::isLinksOnly($body)) {
                 // The subtree leaves the template, and with it any title or
                 // date it placed: neither is found. Shared blocks inside it
                 // leave too, so the body keeps the complete subtree.
@@ -1497,6 +1500,12 @@ final class PostChrome
             $slice = substr($slice, 0, $relative) . $replacement['markup'] . substr($slice, $relative + $replacement['length']);
         }
         return array('template' => $slice, 'body' => $body, 'title' => $foundTitle, 'date' => $foundDate, 'shared' => $foundShared, 'content' => $emittedContent, 'retained' => $retained);
+    }
+
+    /** Whether the markup has words, and every one is link text. */
+    private static function isLinksOnly(string $markup): bool
+    {
+        return '' !== ListingExcerptProjection::text($markup) && '' === ListingExcerptProjection::text(preg_replace('/<a\b[^>]*>.*?<\/a>/is', '', $markup) ?? $markup);
     }
 
     /** @param array<string,mixed> $post */
