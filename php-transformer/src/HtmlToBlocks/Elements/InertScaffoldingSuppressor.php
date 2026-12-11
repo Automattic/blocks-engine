@@ -336,7 +336,7 @@ final class InertScaffoldingSuppressor implements ElementConverter
      * Do not generalize this to arbitrary hidden content: controls, addressed
      * panels, captured state and conditional CSS can reveal meaningful content.
      */
-    public function isHiddenPresentationScaffolding(DOMElement $element): bool
+    public function isHiddenPresentationScaffolding(DOMElement $element, bool $insideNavigation = false): bool
     {
         if ( ! in_array(strtolower($element->tagName), array( 'div', 'span' ), true) ) {
             return false;
@@ -349,7 +349,7 @@ final class InertScaffoldingSuppressor implements ElementConverter
             $hiddenOutOfFlow = 'hidden' === CssValueInspector::comparable($declarations['visibility'] ?? '')
                 && in_array(CssValueInspector::comparable($declarations['position'] ?? ''), array( 'absolute', 'fixed' ), true);
         }
-        if ( ! $hiddenOutOfFlow && 'none' !== CssValueInspector::comparable((string) (SourceDeclarations::inline($element)['display'] ?? '')) ) {
+        if ( ! $hiddenOutOfFlow && ! $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport($element) ) {
             return false;
         }
 
@@ -359,9 +359,14 @@ final class InertScaffoldingSuppressor implements ElementConverter
                 || in_array(strtolower($ancestor->tagName), array( 'dialog', 'details' ), true) ) {
                 return false;
             }
-            foreach ( $ancestor->attributes as $attribute ) {
-                if ( str_starts_with(strtolower($attribute->name), 'data-') ) {
-                    return false;
+            // An anonymous subtree may belong to a data-addressed runtime
+            // owner. Keep it in ordinary conversion, but don't lift its
+            // hidden links out of their wrapper into the visible menu.
+            if ( ! $insideNavigation ) {
+                foreach ( $ancestor->attributes as $attribute ) {
+                    if ( str_starts_with(strtolower($attribute->name), 'data-') ) {
+                        return false;
+                    }
                 }
             }
         }
@@ -370,7 +375,7 @@ final class InertScaffoldingSuppressor implements ElementConverter
             $tag = strtolower($candidate->tagName);
             // Plain linked lists can be measuring trees too. A link's href
             // does not make it reachable inside the proven hidden layer.
-            $allowListContent = $hiddenOutOfFlow && in_array($tag, array( 'ul', 'ol', 'li', 'a' ), true);
+            $allowListContent = in_array($tag, array( 'ul', 'ol', 'li', 'a' ), true);
             if ( ( ! $allowListContent && ! in_array($tag, array( 'div', 'span', 'svg', 'g', 'circle', 'path', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'animatetransform' ), true) )
                 || $this->runtimeIslands->isRuntimeDomTarget($candidate)
                 || array() !== SourceDom::eventMetadata($candidate)
