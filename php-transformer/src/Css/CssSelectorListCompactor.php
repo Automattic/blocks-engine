@@ -381,6 +381,13 @@ final class CssSelectorListCompactor
                 $output .= ' ';
             }
             $pending = false;
+            $end = CssSyntaxScanner::inertEnd($prelude, $offset, $state, $inert ? '' : " \t\r\n\f,>+~");
+            if ( $end > $offset ) {
+                $output .= substr($prelude, $offset, $end - $offset);
+                $delimiter = '';
+                $offset = $end;
+                continue;
+            }
             $next = CssSyntaxScanner::consume($prelude, $offset, $state);
             if ( null === $next ) {
                 return $prelude;

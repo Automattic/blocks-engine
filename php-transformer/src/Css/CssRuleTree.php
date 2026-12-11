@@ -23,6 +23,16 @@ final class CssRuleTree
         return isset($this->invalidPreludes[$start]);
     }
 
+    /** @var array<int, true> Block prelude offsets with an unmatched `)` or `]`. */
+    private array $unbalancedPreludes = array();
+
+    // At a recorded boundary the scanner is back at top level. Only the
+    // unmatched closing tokens tolerated by the tree need separate tracking.
+    public function hasUnbalancedPrelude(int $start): bool
+    {
+        return isset($this->unbalancedPreludes[$start]);
+    }
+
     /** @var array<int, int> */
     private array $ends = array();
 
@@ -57,42 +67,51 @@ final class CssRuleTree
         $start = 0;
         $valid = true;
         $stray = false;
+        $unbalanced = false;
         $length = strlen($source);
         for ($offset = 0; $offset < $length;) {
-            $offset = CssSyntaxScanner::inertEnd($source, $offset, $state, '{};');
+            // Braces and semicolons can only end an inert run at top level:
+            // groups omit those stops, and inertEnd ignores stops in literals.
+            $stops = 0 === $state['parens'] && 0 === $state['brackets'] ? '{};' : '';
+            $offset = CssSyntaxScanner::inertEnd($source, $offset, $state, $stops);
             if ($offset >= $length) break;
-            $top = CssSyntaxScanner::isTopLevel($state);
-            $next = CssSyntaxScanner::consume($source, $offset, $state);
-            // A stray `)` or `]` is an ordinary token to CSS Syntax: it
-            // invalidates only its declaration or prelude, never the block
-            // structure. Unquoted `url(data:…%23var(--x)…)` ends at the first
-            // `)` and leaves one behind, as Google Sites' stylesheets do.
-            if (null === $next && (')' === $source[$offset] || ']' === $source[$offset])) $next = $offset + 1;
-            if (null === $next) { $valid = false; break; }
-            if ($top && $next === $offset + 1) {
-                if ('{' === $source[$offset]) {
+            $character = $source[$offset];
+            if ('{' === $character || '}' === $character || ';' === $character) {
+                if ('{' === $character) {
+                    if ($unbalanced) $this->unbalancedPreludes[$start] = true;
                     $stack[] = array($scope, $start, $offset);
                     $scope = $offset;
                     $start = $offset + 1;
-                } elseif ('}' === $source[$offset]) {
+                } elseif ('}' === $character) {
                     if (!$stack) {
                         // Stays in the prelude of the rule that follows.
                         $stray = true;
                         $this->invalidPreludes[$start] = true;
-                        $offset = $next;
+                        ++$offset;
                         continue;
                     }
                     [$scope, $start, $boundary] = array_pop($stack);
                     $this->ends[$boundary] = $offset;
                     $this->append($scope, $start, $boundary, $offset);
                     $start = $offset + 1;
-                } elseif (';' === $source[$offset]) {
+                } else {
                     $this->append($scope, $start, $offset, $offset);
                     // A `;` does not end a root qualified-rule prelude, so the
                     // stray `}` still invalidates the next block rule.
                     if (isset($this->invalidPreludes[$start])) $this->invalidPreludes[$offset + 1] = true;
                     $start = $offset + 1;
                 }
+                $unbalanced = false;
+                ++$offset;
+                continue;
+            }
+            $next = CssSyntaxScanner::consume($source, $offset, $state);
+            // A stray `)` or `]` invalidates its declaration or prelude, not
+            // the block structure. E.g. an unquoted url() can leave one behind.
+            if (null === $next) {
+                if (')' !== $character && ']' !== $character) { $valid = false; break; }
+                $unbalanced = true;
+                $next = $offset + 1;
             }
             $offset = $next;
         }
