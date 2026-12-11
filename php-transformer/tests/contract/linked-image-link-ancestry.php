@@ -32,8 +32,7 @@ if (!str_contains($markup, '><a href="/" class="footer-brand')) {
     throw new RuntimeException('The linked logo must lower to a core/image figure around its link: ' . $markup);
 }
 
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v google-chrome || command -v chromium'));
-if ('' === $chrome) throw new RuntimeException('Browser required for linked image link ancestry contract.');
+$chrome = HeadlessChrome::find(true);
 $dir = sys_get_temp_dir() . '/linked-image-ancestry-' . bin2hex(random_bytes(6));
 mkdir($dir);
 // Core's block library styles for a linked image.
@@ -49,8 +48,8 @@ try {
         foreach ($pages as $name => $html) {
             $file = $dir . '/' . str_replace(' ', '-', $name) . '.html';
             file_put_contents($file, $html);
-            $output = (string) shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome)
-                . ' --headless --no-sandbox --disable-gpu --hide-scrollbars --user-data-dir=' . escapeshellarg($dir . '/profile')
+            $output = (string) shell_exec(HeadlessChrome::command($chrome)
+                . ' --hide-scrollbars --user-data-dir=' . escapeshellarg($dir . '/profile')
                 . ' --window-size=' . $width . ',800 --dump-dom --virtual-time-budget=1000 '
                 . escapeshellarg('file://' . $file) . ' 2>/dev/null');
             $size = preg_match('/data-size="([^"]*)"/', $output, $match) ? $match[1] : 'no probe';

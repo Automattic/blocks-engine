@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 // Acceptance input from #5886, unchanged. The second row supplies the layout
@@ -16,7 +17,7 @@ $cases = array(
     'issue fixture' => $fixture,
     'group lowering' => str_replace('</style>', '.detail{display:flex}</style>', $fixture),
 );
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v chromium || command -v google-chrome || true'));
+$chrome = HeadlessChrome::find();
 foreach ($cases as $label => $html) {
     $compiled = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)));
     $plan = $compiled->toWordPressSitePlanView()['wordpress_site_plan'];
@@ -47,7 +48,7 @@ foreach ($cases as $label => $html) {
         $page = '<!doctype html><style>p{font:400 16px/1.5 serif;color:black}a{color:inherit}</style><style>' . $css . '</style>' . $markup;
         $page .= '<script>const values=[...document.querySelectorAll(".name")].map(n=>{const s=getComputedStyle(n.querySelector("a")||n);return [s.fontSize,s.fontWeight,s.lineHeight,s.color,s.fontFamily]});document.body.dataset.typography=JSON.stringify(values)</script>';
         file_put_contents($file, $page);
-        $output = shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+        $output = shell_exec(HeadlessChrome::command($chrome) . ' --dump-dom ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
         preg_match('/data-typography="([^"]+)"/', (string) $output, $match);
         $values = json_decode(html_entity_decode($match[1] ?? '', ENT_QUOTES), true);
         $expected = array('12px', '600', '17.4px', 'rgb(53, 70, 63)', 'sans-serif');

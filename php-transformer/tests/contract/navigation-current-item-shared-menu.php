@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeTemplates;
 
@@ -76,7 +77,7 @@ foreach ($items[1] as $index => $json) {
     $html .= '</li>';
 }
 $html .= '</ul></nav>';
-$chrome = getenv('CHROME_PATH') ?: (is_executable('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome') ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : trim((string) shell_exec('command -v chromium || command -v google-chrome || true')));
+$chrome = HeadlessChrome::find();
 if ('' !== $chrome) {
     $temp = tempnam(sys_get_temp_dir(), 'current-nav-');
     $file = $temp . '.html';
@@ -84,7 +85,7 @@ if ('' !== $chrome) {
     file_put_contents($file, $html . '<script>const links=[...document.querySelectorAll("a")];document.body.dataset.result=JSON.stringify(links.map((_,current)=>{links.forEach((a,i)=>i===current?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current"));return links.map(a=>{const s=getComputedStyle(a);return [s.color,s.textDecorationLine]})}));</script>');
     try {
         foreach (array(1440 => 'rgb(171, 205, 239)', 390 => 'rgb(254, 220, 186)') as $width => $activeColor) {
-            $output = shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --dump-dom --window-size=' . $width . ',900 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
+            $output = shell_exec(HeadlessChrome::command($chrome) . ' --dump-dom --window-size=' . $width . ',900 ' . escapeshellarg('file://' . $file) . ' 2>/dev/null');
             preg_match('/data-result="([^"]+)"/', (string) $output, $result);
             $styles = json_decode(html_entity_decode($result[1] ?? '', ENT_QUOTES), true);
             $assert(3 === count($styles ?? array()), 'Browser measured each served route.');

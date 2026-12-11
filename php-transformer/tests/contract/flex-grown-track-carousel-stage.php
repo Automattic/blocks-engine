@@ -45,6 +45,7 @@ const image = document.querySelector("img");
 const r = image.getBoundingClientRect();
 document.body.innerHTML = "<pre id=measurement>" + JSON.stringify({viewport: innerHeight, width: r.width, height: r.height}) + "</pre>";
 </script>';
+$chrome = HeadlessChrome::find(true);
 $directory = '/tmp/flex-grown-track-carousel-' . bin2hex(random_bytes(6));
 mkdir($directory);
 try {
@@ -52,8 +53,7 @@ try {
         $measures = array();
         foreach ($pages as $name => $page) {
             file_put_contents($directory . '/' . $name . '.html', str_replace('</body></html>', '', $page) . $probe);
-            $chrome = getenv('CHROME_PATH') ?: '/usr/bin/google-chrome';
-            $command = HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --no-proxy-server --user-data-dir=' . escapeshellarg($directory . '/profile')
+            $command = HeadlessChrome::command($chrome) . ' --no-proxy-server --user-data-dir=' . escapeshellarg($directory . '/profile')
                 . ' --window-size=' . $width . ',' . $height . ' --dump-dom ' . escapeshellarg('file://' . $directory . '/' . $name . '.html') . ' 2>/dev/null';
             $lines = array();
             exec($command, $lines, $exitCode);
