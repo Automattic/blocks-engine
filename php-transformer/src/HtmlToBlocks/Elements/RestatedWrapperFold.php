@@ -555,6 +555,9 @@ final class RestatedWrapperFold
                     }
                     continue;
                 }
+                // Box sizing the child computes alike whichever declaration
+                // wins leaves every inherit chain below it as it was.
+                if ('box-sizing' === $property && array() !== $overlapping && self::boxSizingOutcomeAgrees($value, $overlapping, $wrapper, $child, $evidence)) continue;
                 if (array() !== $overlapping && ! (self::declaresSameValue($property, $value, $overlapping) && (in_array($property, self::SIZE_PROPERTIES, true) || self::usedValuesAgree($property, $wrapper, $child, $evidence)))
                     && ! self::overridesZeroMargin($property, $value, $precedence, $overlapping, $child, $evidence)) return self::failure(self::WRAPPER_DECLARATION_CONTESTED, $property);
                 $comparable = CssValueInspector::comparable(CssValueInspector::withoutImportant($value));
@@ -768,6 +771,35 @@ final class RestatedWrapperFold
         if (in_array('line-height', $longhands, true)) {
             foreach (SourceDom::descendantElements($child) as $descendant) {
                 if (! self::usedValuesAgree('font-size', $child, $descendant, $evidence)) return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Whether the folded child computes the `box-sizing` it used before,
+     * whichever of the wrapper's declaration and the child's own wins on it.
+     * A keyword yields itself; `inherit` now reads the wrapper's parent;
+     * `initial` and `unset` yield `content-box`. Each candidate must match the
+     * child's captured value at every viewport. The selector proof already
+     * kept every descendant's matched rules, so a descendant whose
+     * `box-sizing` resolves through `inherit` from the child resolves alike.
+     * Anything else, such as `var()` or `revert`, refuses.
+     *
+     * @param list<array{property: string, value: string, precedence: array{0: int, 1: int}, inline: bool}> $overlapping
+     */
+    private static function boxSizingOutcomeAgrees(string $value, array $overlapping, DOMElement $wrapper, DOMElement $child, BoxTreeWrapperEvidence $evidence): bool
+    {
+        $used = $evidence->usedValues($child, 'box-sizing');
+        if (null === $used || array() === $used) return false;
+        $parent = $wrapper->parentNode;
+        $inherited = $parent instanceof DOMElement ? $evidence->usedValues($parent, 'box-sizing') : null;
+        foreach (array_merge(array($value), array_column($overlapping, 'value')) as $candidate) {
+            $candidate = self::plainValue($candidate);
+            if (in_array($candidate, array('initial', 'unset'), true)) $candidate = 'content-box';
+            foreach ($used as $viewport => $computed) {
+                $outcome = 'inherit' === $candidate ? ($inherited[$viewport] ?? null) : $candidate;
+                if (! in_array($outcome, array('content-box', 'border-box'), true) || $outcome !== $computed) return false;
             }
         }
         return true;

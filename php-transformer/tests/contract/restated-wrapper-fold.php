@@ -290,6 +290,30 @@ foreach (array(
     $markup = $compile($caseHtml, $gridCss, $nodes)['markup'];
     rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "grid item wrapper ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
 }
+// A child taking `box-sizing: inherit` contests the wrapper's `box-sizing`.
+// After the fold its `inherit` reads the wrapper's parent. When every
+// declaration that could win yields the value the child used, the child and
+// every descendant inheriting through it compute what they computed. A
+// parent with another value, a child value the wrapper's would override,
+// or a parent without evidence keeps the wrapper.
+$sizingNodes = static function (string $parent, string $child = 'border-box', bool $withParent = true) use ($neutral, $box): array {
+    $nodes = $neutral;
+    if ($withParent) $nodes['m'] = array('box' => $box, 'styles' => array('box-sizing' => $parent));
+    $nodes['w']['styles'] = array('box-sizing' => 'border-box');
+    $nodes['c']['styles'] = array('box-sizing' => $child);
+    foreach (array('p1', 'p2') as $id) $nodes[$id]['styles'] = array('box-sizing' => $child, 'padding-left' => '10px', 'padding-right' => '10px');
+    return $nodes;
+};
+$sizingCss = '.col{box-sizing:border-box}.col *{box-sizing:inherit}.inner p{padding:0 10px}';
+foreach (array(
+    'inherit chain, parent alike' => array('main{box-sizing:border-box}' . $sizingCss, $sizingNodes('border-box'), true),
+    'inherit chain, parent content-box' => array($sizingCss, $sizingNodes('content-box'), false),
+    'inherit chain, no parent evidence' => array('main{box-sizing:border-box}' . $sizingCss, $sizingNodes('border-box', 'border-box', false), false),
+    'child content-box the wrapper would override' => array('main{box-sizing:border-box}.col{box-sizing:border-box !important}.col .inner{box-sizing:content-box}' . $sizingCss, $sizingNodes('border-box', 'content-box'), false),
+) as $case => [$caseCss, $nodes, $expectFold]) {
+    $markup = $compile($sizedHtml, $caseCss, $nodes)['markup'];
+    rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "contested box-sizing ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
+}
 
 // 15. An inline style that only sets custom properties moves onto the child
 //     with the wrapper's classes: custom properties inherit, so every element
