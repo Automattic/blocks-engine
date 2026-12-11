@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\Css;
 
 use DOMDocument;
+use DOMElement;
 
 /**
  * Immutable compiled documents, indexed once for all author stylesheets.
@@ -15,7 +16,9 @@ use DOMDocument;
  * ordinal, which is the same on every route of the group. Elements whose
  * ancestor chains carry the same tags and attributes, such as one shared
  * shell appended to every route, share each result of a selector that reads
- * only ancestors. Both keys live as long as this index, one compose pass.
+ * only ancestors. Repeated subtrees also share descendant-only `:has()`
+ * results, even when the rest of the selector reads route-specific context.
+ * These keys live as long as this index, one compose pass.
  */
 final class RouteSelectorMatchIndex
 {
@@ -25,6 +28,8 @@ final class RouteSelectorMatchIndex
     private array $ancestry = array();
     /** @var array<int, int> Element id to its document-order ordinal on its route. */
     private array $ordinals = array();
+    /** @var array<int, int> Element id to its parent's id on the same route. */
+    private array $parents = array();
     /** @var array<string, string> Route to the first route with the same document structure. */
     private array $representatives = array();
     private array $owners = array();
@@ -39,15 +44,16 @@ final class RouteSelectorMatchIndex
     private array $dynamicClasses = array();
 
     /** @param array<string,DOMDocument> $documents */
-    public function __construct(array $documents)
+    public function __construct(array $documents, private readonly bool $indexRelativeSelectors = false)
     {
         $this->cache = new CssSelectorMatchCache();
         // Transient: only the interned ids outlive construction.
-        $chains = $structures = array();
+        $chains = $structures = $locals = $subtrees = $first = $childLists = array();
         foreach ($documents as $owner => $document) {
             $this->owners[$owner] = true;
             $ids = new \WeakMap();
             $structure = '';
+            $localIds = array();
             foreach ($document->getElementsByTagName('*') as $element) {
                 $id = count($this->elements);
                 $this->elements[$id] = $element;
@@ -56,7 +62,14 @@ final class RouteSelectorMatchIndex
                 $this->cache->bindElementKey($element, 'route:' . $id);
                 $ids[$element] = $id;
                 $this->ordinals[$id] = count($this->ownerElements[$owner] ?? array());
-                $this->ancestry[$id] = self::ancestry($element, $element->parentNode instanceof \DOMElement && isset($ids[$element->parentNode]) ? $this->ancestry[$ids[$element->parentNode]] : null, $id, $chains);
+                $local = self::localKey($element, $id);
+                $localIds[$id] = $locals[$local] ??= count($locals);
+                $parent = $element->parentNode;
+                $parentId = $parent instanceof DOMElement ? ($ids[$parent] ?? null) : null;
+                if ($this->indexRelativeSelectors && null !== $parentId) $this->parents[$id] = $parentId;
+                $parentChain = null === $parentId ? null : $this->ancestry[$parentId];
+                $chain = ($parent instanceof DOMElement && null === $parentChain ? 'unknown:' . $id : (string) $parentChain) . ':' . $localIds[$id];
+                $this->ancestry[$id] = $chains[$chain] ??= count($chains);
                 // The preorder sequence of ancestor chains fixes the tree.
                 $structure .= $this->ancestry[$id] . (self::hasText($element) ? 't' : '') . ',';
                 $keys = array('t:' . strtolower($element->tagName));
@@ -64,6 +77,27 @@ final class RouteSelectorMatchIndex
                 foreach ($this->cache->classTokens($element) as $class) $keys[] = 'c:' . $class;
                 foreach ($keys as $key) $this->keys[$owner][$key][$id] = true;
                 $this->ownerElements[$owner][] = $id;
+            }
+            // Postorder: intern each subtree from its own inputs and the
+            // ordered ids of its children, without serializing it repeatedly.
+            $treeIds = array();
+            foreach ($this->indexRelativeSelectors ? array_reverse($localIds, true) : array() as $id => $localId) {
+                $element = $this->elements[$id];
+                $key = $localId . ':';
+                $children = '';
+                for ($child = $element->firstElementChild; null !== $child; $child = $child->nextElementSibling) {
+                    $childId = $ids[$child] ?? null;
+                    $key .= isset($treeIds[$childId]) ? $treeIds[$childId] . ',' : 'unknown:' . $id . ',';
+                    $children .= isset($localIds[$childId]) ? $localIds[$childId] . ',' : 'unknown:' . $id . ',';
+                }
+                $this->cache->bindChildrenKey($element, $childLists[$children] ??= count($childLists));
+                $tree = $treeIds[$id] = $subtrees[$key] ??= count($subtrees);
+                if (!isset($first[$tree])) {
+                    $first[$tree] = $id;
+                    continue;
+                }
+                $this->cache->bindSubtreeKey($this->elements[$first[$tree]], $tree);
+                $this->cache->bindSubtreeKey($element, $tree);
             }
             // A self-closing block (core/navigation-link) renders its className
             // on the front end, but its serialized form is a comment the
@@ -83,23 +117,20 @@ final class RouteSelectorMatchIndex
     }
 
     /**
-     * The interned content of an element's ancestor chain: its tag name and
-     * attributes, after its parent's chain. A namespaced element or attribute
-     * may answer attribute reads it does not list, so it gets a unique chain.
-     *
-     * @param array<string, int> $chains
+     * Tag and attribute inputs to both the ancestor and subtree keys. A
+     * namespaced element or attribute may answer attribute reads it does not
+     * list, so it gets a unique key.
      */
-    private static function ancestry(\DOMElement $element, ?int $parent, int $id, array &$chains): int
+    private static function localKey(DOMElement $element, int $id): string
     {
         $attributes = array();
-        $unique = null !== $element->namespaceURI || ( $element->parentNode instanceof \DOMElement && null === $parent );
+        $unique = null !== $element->namespaceURI;
         foreach ($element->attributes ?? array() as $attribute) {
             if (null !== $attribute->namespaceURI || array_key_exists($attribute->nodeName, $attributes)) $unique = true;
             $attributes[$attribute->nodeName] = $attribute->value;
         }
         ksort($attributes, SORT_STRING);
-        $key = $unique ? "\1" . $id : $parent . "\0" . serialize(array(strtolower($element->tagName), $attributes));
-        return $chains[$key] ??= count($chains);
+        return $unique ? "\1" . $id : serialize(array(strtolower($element->tagName), $attributes));
     }
 
     /** Whether an element has a non-empty text child, which `:empty` reads. */
@@ -142,6 +173,12 @@ final class RouteSelectorMatchIndex
         return array('resolutions' => $this->resolutions, 'executions' => $this->cache->matchExecutions);
     }
 
+    /** Relative candidates actually visited while matching, excluding cache hits. */
+    public function relativeMatchChecks(): int
+    {
+        return $this->cache->relativeChecks;
+    }
+
     /** @return array<int|string, true>|null */
     private function computeMatchedElements(string $arm, string $owner): ?array
     {
@@ -170,7 +207,7 @@ final class RouteSelectorMatchIndex
         if ( ! $parsed['supported'] ) {
             return null;
         }
-        $candidates = $this->candidates($parsed, $owner);
+        $candidates = $this->candidates($parsed, $owner, $this->indexRelativeSelectors);
         $matched = array();
         foreach ( null === $candidates ? ($this->ownerElements[$owner] ?? array()) : array_keys($candidates) as $id ) {
             if ( $this->cache->matches($this->elements[$id], $arm, $parsed, true, $this->ancestry[$id])['matches'] ) {
@@ -339,14 +376,14 @@ final class RouteSelectorMatchIndex
      *
      * @return array<int,true>|null
      */
-    private function candidates(array $parsed, string $owner): ?array
+    private function candidates(array $parsed, string $owner, bool $relative = false): ?array
     {
         $compounds = $parsed['compounds'];
         $subject = array_pop($compounds);
         foreach ($compounds as $preceding) {
-            if (array() === $this->compoundCandidates($preceding, $owner)) return array();
+            if (array() === $this->compoundCandidates($preceding, $owner, $relative)) return array();
         }
-        return $this->compoundCandidates($subject, $owner);
+        return $this->compoundCandidates($subject, $owner, $relative);
     }
 
     /**
@@ -356,7 +393,7 @@ final class RouteSelectorMatchIndex
      *
      * @return array<int,true>|null
      */
-    private function compoundCandidates(array $compound, string $owner): ?array
+    private function compoundCandidates(array $compound, string $owner, bool $relative): ?array
     {
         $keys = $this->keys[$owner] ?? array();
         $options = array();
@@ -370,10 +407,27 @@ final class RouteSelectorMatchIndex
         foreach ($compound['any'] ?? array() as $group) {
             $union = array();
             foreach ($group['alternatives'] as $alternative) {
-                $subject = $this->compoundCandidates($alternative['compounds'][count($alternative['compounds']) - 1], $owner);
+                $subject = $this->compoundCandidates($alternative['compounds'][count($alternative['compounds']) - 1], $owner, $relative);
                 if (null === $subject) continue 2;
                 $union += $subject;
             }
+            $options[] = $union;
+        }
+        foreach ($relative ? ($compound['has'] ?? array()) : array() as $group) {
+            $union = array();
+            foreach ($group['alternatives'] as $alternative) {
+                // A keyed child nominates its parent. Do not apply this to
+                // a descendant or sibling anchor, or a multi-step argument.
+                if ('>' !== $alternative['anchor'] || 1 !== count($alternative['compounds'])) continue 2;
+                $children = $this->compoundCandidates($alternative['compounds'][0], $owner, $relative);
+                if (null === $children) continue 2;
+                foreach ($children as $child => $_) {
+                    if (isset($this->parents[$child])) $union[$this->parents[$child]] = true;
+                }
+            }
+            // Keep the public result in document order, regardless of the
+            // order in which the alternatives nominated their parents.
+            ksort($union);
             $options[] = $union;
         }
         $best = null;

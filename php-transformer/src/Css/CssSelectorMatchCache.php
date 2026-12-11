@@ -162,6 +162,20 @@ final class CssSelectorMatchCache
 
     public int $matchExecutions = 0;
 
+    /** Relative candidates actually evaluated, excluding memoized :has() walks. */
+    public int $relativeChecks = 0;
+
+    /** @var WeakMap<DOMElement, int> */
+    private WeakMap $subtreeKeys;
+
+    /** @var WeakMap<DOMElement, int> */
+    private WeakMap $childrenKeys;
+
+    /** @var array<string, array<int, int>> Relative group to packed step cost and result by subtree. */
+    private array $hasResults = array();
+    private int $hasResultCount = 0;
+    private const MAX_HAS_RESULTS = 65536;
+
     public int $matchHits = 0;
 
     public int $matchMisses = 0;
@@ -226,6 +240,8 @@ final class CssSelectorMatchCache
             throw new \InvalidArgumentException('A selector match cache must retain at least one result.');
         }
         $this->maxMatchBytes = $maxMatchBytes ?? self::MAX_MATCH_BYTES;
+        $this->subtreeKeys = new WeakMap();
+        $this->childrenKeys = new WeakMap();
         $this->detachedElementKeys = new WeakMap();
         $this->connectedElementKeys = new WeakMap();
         $this->connectedDocumentKeys = new WeakMap();
@@ -533,9 +549,42 @@ final class CssSelectorMatchCache
 
     private static int $candidateCollections = 0;
 
+    /** Bind a caller-proven equivalent immutable subtree. */
+    public function bindSubtreeKey(DOMElement $element, int $key): void
+    {
+        $this->subtreeKeys[$element] = $key;
+    }
+
+    /** Bind the ordered tag and attribute signatures of an element's children. */
+    public function bindChildrenKey(DOMElement $element, int $key): void
+    {
+        $this->childrenKeys[$element] = $key;
+    }
+
+    public function subtreeKey(DOMElement $element, bool $directChildren): ?int
+    {
+        return $directChildren ? ($this->childrenKeys[$element] ?? null) : ($this->subtreeKeys[$element] ?? null);
+    }
+
+    public function hasResult(string $group, int $subtree): ?int
+    {
+        return $this->hasResults[$group][$subtree] ?? null;
+    }
+
+    public function storeHasResult(string $group, int $subtree, int $result): void
+    {
+        if ($this->hasResultCount >= self::MAX_HAS_RESULTS) return;
+        $this->hasResults[$group][$subtree] = $result;
+        ++$this->hasResultCount;
+    }
+
     /** Clear results and selector inputs after a source-DOM mutation. */
     public function clear(): void
     {
+        $this->subtreeKeys = new WeakMap();
+        $this->childrenKeys = new WeakMap();
+        $this->hasResults = array();
+        $this->hasResultCount = 0;
         $this->classTokens = array();
         $this->attributes = array();
         $this->attributeValues = array();
