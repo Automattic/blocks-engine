@@ -1236,16 +1236,18 @@ final class WrapperDecision
      * `$coreCarriesHidden`, the question is whether the state needs a layout
      * shell: a Core block keeps a native `hidden` in its runtime attribute
      * metadata and its `id` and `class` as attributes, so a wrapper carrying
-     * nothing else does not.
+     * nothing else does not. `$coreCarriesDevice` (default: the same as
+     * `$coreCarriesHidden`) asks only about a folded device variant's tag,
+     * which every Core block carries, whatever becomes of `hidden`.
      */
-    public static function scriptState(EmptyVisualRetentionPolicy $signals, DOMElement $element, bool $coreCarriesHidden = false): WrapperDisposition
+    public static function scriptState(EmptyVisualRetentionPolicy $signals, DOMElement $element, bool $coreCarriesHidden = false, ?bool $coreCarriesDevice = null): WrapperDisposition
     {
         // A Core block carries a folded device variant's tag itself, as core
         // block visibility or a device class (BlockMaterializer), so the tag
         // alone does not need a layout shell.
         // A captured document root still does, and so does a variant holding
         // a page landmark: shared chrome pairs those variants by their shell.
-        $coreCarriesDevice = $coreCarriesHidden && SourceDom::isDeviceVisibilityCarrier($element)
+        $coreCarriesDevice = ($coreCarriesDevice ?? $coreCarriesHidden) && SourceDom::isDeviceVisibilityCarrier($element)
             && !($element->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && SourceDom::isDocumentVariantRoot($element))
             && EngineMarker::deviceVisibilityIsClassCarried($element)
             && !self::holdsGlobalShellLandmark($element);
