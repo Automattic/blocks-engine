@@ -131,6 +131,16 @@ final class EngineSupportCss
                 // carrier, whose margins do nothing as display:contents. The
                 // anchor it stands for takes them instead, as in the source.
                 . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . ':not(.' . SourceBlockAttributeProjector::SOURCE_BOX_PARAGRAPH_CLASS . '))>a{margin:inherit}'
+                // In the editor canvas the boxless carrier is the RichText root,
+                // and an element with no box cannot take focus: a click on its
+                // text selected the group around it, so the text could not be
+                // edited (#5797). There it takes a block box: its link is a
+                // block, a flex or grid item the box becomes, or alone on its
+                // line. One attribute's weight outranks only the boxless
+                // defaults, so a carrier the front end boxes keeps that box.
+                // What the link owned as the item is restated on the box
+                // (SourceBlockAttributeProjector::withEditorCarrierBox()).
+                . "\n" . ':where(:root .editor-styles-wrapper p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . ':not(.' . SourceBlockAttributeProjector::SOURCE_BOX_PARAGRAPH_CLASS . ',.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . '):has(>a))[contenteditable="true"]{display:block}'
                 . "\n" . ':root :where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.has-text-color)>a{color:inherit}'
                 . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . ')>a{text-decoration:underline}'
                 . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_UNDECORATED_CLASS . ')>a{text-decoration:none}'
@@ -389,6 +399,14 @@ final class EngineSupportCss
         }
         if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS) ) {
             $parts[] = self::inlineLayoutCarrierBoxCss(AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS);
+            // The editor focuses only an element with a box, so a click on a
+            // boxless carrier's text selected the group around it (#5797).
+            // In the canvas the carrier takes a block box: its content is a
+            // block, or a flex or grid item the box becomes. An inline box
+            // sent the caret for a second carrier around a block into the
+            // first. Its margins are reset, so the box adds no spacing, and
+            // a carrier the front end boxes keeps that box.
+            $parts[] = ':where(:root .editor-styles-wrapper p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . ':not(.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . ',[style*=margin],[style*=padding],[style*=border]))[contenteditable="true"]{display:block}';
             if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . ' ' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS) ) {
                 // A text-only link's carrier keeps an inline box, which a flex
                 // or grid parent blockifies into the same item, and which,
@@ -843,6 +861,10 @@ final class EngineSupportCss
             // lays out those children directly; the link stays clickable
             // through them.
             $parts[] = ':root :where(.' . LinkWrapperPropagator::PROPAGATED_LINK_CARRIER_CLASS . ')>a:only-child{display:contents}';
+            // The editor's box for a boxless synthetic carrier around such a
+            // link stands in for no source box: the link it holds has none to
+            // take margins, so neither does the box.
+            $parts[] = ':where(:root .editor-styles-wrapper p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . LinkWrapperPropagator::PROPAGATED_LINK_CARRIER_CLASS . ':not(.' . SourceBlockAttributeProjector::SOURCE_BOX_PARAGRAPH_CLASS . ',.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . '):has(>a:only-child))[contenteditable="true"]{margin:0!important}';
         }
         if ( str_contains($serializedBlocks, FallbackEmitter::LINK_CONTENTS_CLASS) ) {
             // A source link restored around frozen component content adds only

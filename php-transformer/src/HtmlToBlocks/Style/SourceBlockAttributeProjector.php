@@ -96,6 +96,9 @@ final class SourceBlockAttributeProjector
     public const LAYOUT_NEUTRAL_BUTTON_CLASS = 'blocks-engine-layout-child-button';
 
     private const SYNTHETIC_HEADER_ANCHOR_CLASS_PREFIX = 'blocks-engine-synthetic-header-anchor-';
+    private const EDITOR_CARRIER_BOX_CLASS_PREFIX = 'blocks-engine-editor-carrier-box-';
+    /** What places a flex or grid item in its container, rather than inside its own box. */
+    private const ITEM_PLACEMENT_PROPERTIES = array( 'order', 'align-self', 'justify-self', 'place-self', 'flex', 'flex-grow', 'flex-shrink', 'flex-basis', 'grid-area', 'grid-row', 'grid-row-start', 'grid-row-end', 'grid-column', 'grid-column-start', 'grid-column-end' );
 
     /**
      * Markers that record a fact about the ORIGINAL source which the block's
@@ -471,6 +474,7 @@ final class SourceBlockAttributeProjector
                     // line without changing flex/grid or floating link layout.
                     $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::INLINE_ANCHOR_CARRIER_CLASS);
                 }
+                $attrs = $this->withEditorCarrierBox($attrs, $sourceElement, $context->generatedStyles);
                 $attrs = $this->withSyntheticHeaderAnchorCarrier($attrs, $sourceElement, $context->generatedStyles);
             }
         }
@@ -1520,6 +1524,83 @@ final class SourceBlockAttributeProjector
         $parentDisplay = CssValueInspector::comparable((string) ($this->styleResolver->structuralPresentationDeclarations($parent)['display'] ?? ''));
 
         return in_array($parentDisplay, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true);
+    }
+
+    /**
+     * A boxless carrier around a link takes a block box in the editor canvas,
+     * so the editor can focus it (EngineSupportCss). Where that box would lay
+     * out differently from the link alone, restate on it what the link owned:
+     * - the link's own margins, which the front end applies in place of the
+     *   margins the layout gives the carrier: the box takes none on those
+     *   sides. A universal reset's zero margin loses to the carrier's
+     *   inherited copy on the front end, so only a non-zero margin counts.
+     * - in a flex or grid container, where the box becomes the item and its
+     *   margins no longer collapse with the link's, the link drops the copy
+     *   it inherited, and the box takes the link's item placement (a
+     *   `Read more` link's `order`) unless the source switches it under a
+     *   media query.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    private function withEditorCarrierBox(array $attrs, DOMElement $anchor, GeneratedSupportStylesheetState $generatedStyles): array
+    {
+        $classes = SourceDom::tokens((string) ($attrs['className'] ?? ''));
+        if ( in_array(self::SOURCE_BOX_PARAGRAPH_CLASS, $classes, true) || in_array(self::INLINE_ANCHOR_CARRIER_CLASS, $classes, true) ) {
+            return $attrs;
+        }
+        $sides = array(
+            'margin' => array( 'top', 'right', 'bottom', 'left' ),
+            'margin-block' => array( 'top', 'bottom' ),
+            'margin-inline' => array( 'right', 'left' ),
+            'margin-top' => array( 'top' ), 'margin-block-start' => array( 'top' ),
+            'margin-right' => array( 'right' ), 'margin-inline-end' => array( 'right' ),
+            'margin-bottom' => array( 'bottom' ), 'margin-block-end' => array( 'bottom' ),
+            'margin-left' => array( 'left' ), 'margin-inline-start' => array( 'left' ),
+        );
+        $owned = array();
+        foreach ( $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($anchor, array_keys($sides)) as $property => $values ) {
+            foreach ( $values as $value ) {
+                if ( CssValueInspector::isNonZero(CssValueInspector::withoutImportant($value)) ) {
+                    $owned += array_fill_keys($sides[$property], true);
+                }
+            }
+        }
+        $box = array();
+        $link = array();
+        foreach ( array( 'top', 'right', 'bottom', 'left' ) as $side ) {
+            if ( isset($owned[$side]) ) {
+                $box['margin-' . $side] = '0';
+            } else {
+                $link['margin-' . $side] = '0';
+            }
+        }
+        if ( $this->isDirectChildOfAuthorOwnedLayout($anchor) ) {
+            foreach ( self::ITEM_PLACEMENT_PROPERTIES as $property ) {
+                $declared = $this->styleResolver->conditionalStyle()->declaredPresentation($anchor, $property);
+                if ( $declared->isConditional() ) {
+                    $box = array_diff_key($box, array_flip(self::ITEM_PLACEMENT_PROPERTIES));
+                    break;
+                }
+                $value = CssValueInspector::withoutImportant($declared->base());
+                if ( '' !== $value ) {
+                    $box[$property] = $this->styleResolver->customProperties->resolve($value);
+                }
+            }
+        } else {
+            $link = array();
+        }
+        if ( array() === $box && array() === $link ) {
+            return $attrs;
+        }
+        $analyzer = $this->styleResolver->stylesheetRuleAnalyzer();
+        $css = $analyzer->cssDeclarationString($box) . '|' . $analyzer->cssDeclarationString($link);
+        $className = self::EDITOR_CARRIER_BOX_CLASS_PREFIX . substr(hash('sha256', $css), 0, 16);
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $className);
+        $selector = ':root .editor-styles-wrapper p.' . $className . '[contenteditable="true"]';
+        $generatedStyles->registerEditorCarrierBox($className, (array() === $box ? '' : $selector . '{' . $analyzer->cssDeclarationString($box) . '}')
+            . (array() === $link ? '' : $selector . '>a{' . $analyzer->cssDeclarationString($link) . '}'));
+        return $attrs;
     }
 
     /** @param array<string, mixed> $attrs @return array<string, mixed> */

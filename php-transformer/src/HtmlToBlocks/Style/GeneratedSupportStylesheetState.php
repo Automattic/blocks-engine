@@ -56,6 +56,9 @@ final class GeneratedSupportStylesheetState
     /** @var array<string, string> */
     private array $syntheticHeaderAnchorRules = array();
 
+    /** @var array<string, string> Editor-only declarations for boxed link carriers. */
+    private array $editorCarrierBoxRules = array();
+
     /** @var array<string, string> */
     private array $videoSizeHintRules = array();
 
@@ -256,6 +259,11 @@ final class GeneratedSupportStylesheetState
     public function registerSyntheticHeaderAnchor(string $className, string $rule): void
     {
         $this->syntheticHeaderAnchorRules[$className] = $rule;
+    }
+
+    public function registerEditorCarrierBox(string $className, string $rule): void
+    {
+        $this->editorCarrierBoxRules[$className] = $rule;
     }
 
     public function registerHeaderRichText(string $marker, string $rule): void
@@ -643,6 +651,11 @@ final class GeneratedSupportStylesheetState
             }
         }
         foreach ($this->syntheticHeaderAnchorRules as $className => $rule) {
+            if (str_contains($serializedBlocks, $className)) {
+                $parts[] = $rule;
+            }
+        }
+        foreach ($this->editorCarrierBoxRules as $className => $rule) {
             if (str_contains($serializedBlocks, $className)) {
                 $parts[] = $rule;
             }
