@@ -181,6 +181,12 @@ const slidesOf = ( ref ) => {
 
 const rootOf = ( ref ) => ref.closest( '.blocks-engine-authored-carousel' ) || ref.closest( '[data-wp-interactive="blocks-engine/carousel"]' );
 
+// A slideshow showing several frames per view hides its inactive frames with
+// display:none, which slidesOf skips. Its frames are read once, before that
+// rule applies, so paging never loses the frames it has just hidden.
+const slideshowFrames = new WeakMap();
+const framesOf = ( root ) => slideshowFrames.get( root ) ?? slidesOf( root );
+
 const visibleCount = ( ref ) => {
     const viewport = ref.querySelector( '.blocks-engine-authored-carousel__viewport' );
     const slides = slidesOf( ref );
@@ -268,7 +274,7 @@ const syncSlideshow = ( root, context, reveal = false ) => {
     const visible = Math.max( 1, Number( view?.framesPerView ) || 1 );
     root.classList.toggle( 'blocks-engine-authored-carousel--multiple', visible > 1 );
     root.style.setProperty( '--blocks-engine-carousel-visible', String( visible ) );
-    slidesOf( root ).forEach( ( slide, index ) => {
+    framesOf( root ).forEach( ( slide, index ) => {
         const active = index >= context.index && index < context.index + visible;
         slide.classList.toggle( 'blocks-engine-authored-carousel__slide--active', active );
         slide.setAttribute( 'aria-hidden', active ? 'false' : 'true' );
@@ -363,6 +369,7 @@ store( 'blocks-engine/carousel', {
         init() {
             const context = getContext();
             const { ref } = getElement();
+            if ( 'slideshow' === context.presentation ) slideshowFrames.set( ref, slidesOf( ref ) );
             context.count = slidesOf( ref ).length;
             context.visible = 'slideshow' === context.presentation || 'src-swap' === context.presentation ? 1 : visibleCount( ref );
             context.index = Math.min( context.index, maximumIndex( context ) );
