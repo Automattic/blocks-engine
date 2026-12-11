@@ -23,10 +23,11 @@ $add = static function (string $path, string $bytes) use (&$artifact, $reader): 
         'id' => $path, 'bytes' => strlen($bytes), 'sha256' => hash('sha256', $bytes),
     ));
 };
-$add('site.css', 'main{color:#123}');
+$add('site.css', ':root{--shared-tone:teal}main{color:#123}');
 $add('parts/header.html', '<header><p>Shared header</p></header>');
 for ($i = 0; $i < 4; ++$i) {
-    $add("page-$i.html", '<!--#include virtual="/parts/header.html" --><link rel="stylesheet" href="site.css"><style>.page-' . $i . '{padding:1rem}</style><main class="page-' . $i . '"><h1>Page ' . $i . '</h1><img src="a.png"></main>');
+    $tone = 0 === $i % 2 ? 'var(--shared-tone)' : 'navy';
+    $add("page-$i.html", '<!doctype html><html><head><link rel="stylesheet" href="site.css"><style>.page-' . $i . '{padding:1rem;color:' . $tone . '}</style></head><body><!--#include virtual="/parts/header.html" --><main class="page-' . $i . '"><h1>Page ' . $i . '</h1><img src="a.png"></main></body></html>');
 }
 // Duplicate raw content must be inspected only once, even under different paths.
 $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==');
@@ -49,10 +50,31 @@ foreach ($plans as $id => $plan) {
 $shared = json_decode(json_encode($shared, JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
 $worker = new ArtifactCompiler();
 $receipts = array();
+$sharedPruner = null;
+$sharedTrees = null;
 foreach ($plans as $id => $plan) {
     $receipts += $worker->compilePreparedPages($shared, array($plan), $reader);
+    $css = implode('', array_column($receipts[$id]['compiled_documents'][$id]['author_stylesheet_projections'], 'content'));
+    $keepsTone = in_array($id, array('page-0.html', 'page-2.html'), true);
+    $assert($keepsTone === str_contains($css, '--shared-tone:teal'), 'Only the current page’s inline property readers affect its projection.');
+    $analysis = $get($worker, 'workerAnalysis');
+    $pruner = $get($analysis, 'selectorPruner');
+    $trees = $get($analysis, 'boxTrees');
+    $sharedPruner ??= $pruner;
+    $sharedTrees ??= $trees;
+    $assert(null !== $pruner && $sharedPruner === $pruner, 'Singleton batches reuse the same site selector analysis.');
+    $assert(null !== $trees && $sharedTrees === $trees, 'Singleton batches reuse the same shared sidecar index.');
 }
 $assert(0 === $glyphInspections($worker), 'Separate worker reuses portable colours across multiple compilePreparedPages calls.');
+
+$tampered = $shared;
+$tampered['analysis']['site_selector_evidence'][] = 'forged';
+try {
+    $worker->compilePreparedPages($tampered, array(), $reader);
+    throw new RuntimeException('A warm worker accepted altered evidence under the original digest.');
+} catch (InvalidArgumentException) {
+    // Plan validation must not use the claimed digest alone as a cache key.
+}
 
 // Simulate a pre-extension v1 plan. It remains valid, and its worker must carry
 // the in-memory memo across calls. Rebind only transport identity for comparison.

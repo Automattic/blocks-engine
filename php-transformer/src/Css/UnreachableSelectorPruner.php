@@ -86,6 +86,23 @@ final class UnreachableSelectorPruner
     }
 
     /**
+     * Keep the site-wide selector evidence while adding page-owned property readers.
+     * Pruned output belongs to the page, not the shared evidence cache.
+     *
+     * @param list<string> $stylesheets
+     */
+    public function forPageStylesheets(array $stylesheets): self
+    {
+        $pruner = clone $this;
+        if (array() !== $stylesheets) {
+            $reachable = array_map(fn (string $css): string => $pruner->withoutUnreachableArms($css, true), $stylesheets);
+            $pruner->propertyPruner = $this->propertyPruner?->withAdditionalStylesheets($reachable);
+        }
+        $pruner->prunedStylesheets = array();
+        return $pruner;
+    }
+
+    /**
      * A complete document's class and id evidence without its markup syntax.
      * Tag and attribute names (`<h2`, `placeholder=`) name an element type or
      * attribute, never a class or id: counting them kept framework class

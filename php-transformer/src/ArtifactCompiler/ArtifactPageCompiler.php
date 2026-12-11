@@ -5,12 +5,12 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\ChromeJournal\ChromeJournalStore;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
-use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CoreHtmlFallbackEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BlockCompilationOutput;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformerAnalysisCache;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CatalogProductEvidence;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Css\AuthorCascadeLayerOrder;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTreeCache;
@@ -38,8 +38,15 @@ final class ArtifactPageCompiler
     /** Observational only: excludes receipt cache hits. */
     public int $htmlDocumentTransformCount = 0;
 
-    /** Whether the artifact offers a purchase affordance; decided once per compile. */
-    private ?bool $sourceHasPurchaseAffordance = null;
+    /** Whether the current compilation's files offer a purchase affordance. */
+    private ?bool $purchaseAffordance = null;
+
+    /** @var null|\Closure(): bool */
+    private ?\Closure $preparedPurchaseAffordance = null;
+
+    private ?BoxTreeIndex $sharedBoxTrees = null;
+
+    private ?BoxTreeIndex $localBoxTrees = null;
 
     /** @var array<string,mixed> Optional normalized proof for the current artifact. */
     public array $layoutGeometryProof = array();
@@ -66,13 +73,33 @@ final class ArtifactPageCompiler
 
     public function resetForArtifact(): void
     {
-        $this->sourceHasPurchaseAffordance = null;
+        $this->resetSourceEvidence();
         $this->htmlTransformerAnalysisCache = $this->cacheHtmlAnalysis ? new HtmlTransformerAnalysisCache() : null;
+    }
+
+    public function resetSourceEvidence(): void
+    {
+        $this->purchaseAffordance = null;
+        $this->preparedPurchaseAffordance = null;
+        $this->sharedBoxTrees = null;
+        $this->localBoxTrees = null;
+    }
+
+    /** @param \Closure(): bool $purchaseAffordance */
+    public function usePreparedSourceEvidence(BoxTreeIndex $shared, BoxTreeIndex $local, \Closure $purchaseAffordance): void
+    {
+        $this->resetSourceEvidence();
+        $this->sharedBoxTrees = $shared;
+        $this->localBoxTrees = $local;
+        $this->preparedPurchaseAffordance = $purchaseAffordance;
     }
 
     public function sourceHasPurchaseAffordance(array $files): bool
     {
-        return $this->sourceHasPurchaseAffordance ??= \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CommerceStructureRecognizer::sourceHasPurchaseAffordance($files, static fn (string $path): array => self::boxTreeForSource($files, $path));
+        if (null !== $this->purchaseAffordance) return $this->purchaseAffordance;
+        if (null !== $this->preparedPurchaseAffordance) return $this->purchaseAffordance = ($this->preparedPurchaseAffordance)();
+        $index = $this->sharedBoxTrees ??= new BoxTreeIndex($files);
+        return $this->purchaseAffordance = CommerceStructureRecognizer::sourceHasPurchaseAffordance($files, fn (string $path): array => $index->forSource($files, $path, $this->localBoxTrees));
     }
 
     /**
@@ -177,6 +204,7 @@ final class ArtifactPageCompiler
         if (null !== $this->beforeDocumentTransform) {
             ($this->beforeDocumentTransform)($sourcePath, $sourceScope);
         }
+        $boxTrees = $this->sharedBoxTrees ??= new BoxTreeIndex($files);
         $result = (new HtmlTransformer(analysisCache: $analysisCache))->transform($this->safeHtmlDocumentHtml($html, $sourcePath, $files), array(
             'source'                    => $sourcePath,
             'source_scope'              => $sourceScope,
@@ -214,7 +242,7 @@ final class ArtifactPageCompiler
             // a rule it left unprojected would bypass the page's projection.
             'project_only_matched_author_rules' => 'artifact-shared-shell' === $sourceScope,
             'layout_geometry_proof'      => $this->layoutGeometryProofForSource($files, $sourcePath),
-            'box_tree'                   => self::boxTreeForSource($files, $sourcePath),
+            'box_tree'                   => $boxTrees->forSource($files, $sourcePath, $this->localBoxTrees),
         ));
         $blockCompilationOutput = $result->blockCompilationOutput;
         if (!$blockCompilationOutput instanceof BlockCompilationOutput) {
@@ -253,55 +281,6 @@ final class ArtifactPageCompiler
             'document_root_markers' => $blockCompilationOutput->documentRootMarkers,
             'design_usage' => $blockCompilationOutput->designUsage,
         );
-    }
-
-    /**
-     * The route's box-tree evidence for wrapper folds and the purchase-affordance
-     * visibility check (ADR 0006): the `box-tree/**.json` sidecar whose
-     * `source_path` names this document and whose
-     * `source_hash` is the SHA-256 of the document's original artifact
-     * bytes. That digest is taken once, at intake, before any normalizer or
-     * projector re-serializes the document ({@see BoxTree::INTAKE_HASH_FIELD});
-     * the bytes compiled here may differ, but node ids are attributes and
-     * survive, and an element a projector creates has no id and stays
-     * load-bearing. A sidecar whose `scriptless_source_hash` matches the
-     * intake bytes' {@see BoxTree::scriptlessHash()} binds too: a host's
-     * client-script policy removed only markup that has no box. v2 and v3
-     * sidecars read through {@see BoxTree::read()}.
-     * Missing, stale, ambiguous or malformed evidence yields none, and the
-     * route converts as without it.
-     *
-     * @param array<int, array<string, mixed>> $files
-     * @return array<string, mixed>
-     */
-    private static function boxTreeForSource(array $files, string $sourcePath): array
-    {
-        $digests = array(BoxTree::INTAKE_HASH_FIELD => 'source_hash', BoxTree::INTAKE_SCRIPTLESS_HASH_FIELD => BoxTree::SCRIPTLESS_HASH_KEY);
-        $intake = array();
-        foreach ($files as $file) {
-            if ($sourcePath !== ($file['path'] ?? null) || 'html' !== ($file['kind'] ?? null)) continue;
-            foreach ($digests as $field => $key) {
-                if (is_string($file[$field] ?? null) && '' !== $file[$field]) $intake[$key] = $file[$field];
-            }
-        }
-        if (array() === $intake) return array();
-        $found = array();
-        foreach ($files as $file) {
-            if (!BoxTree::isSidecarPath((string) ($file['path'] ?? '')) || !is_string($file['content'] ?? null)) continue;
-            if (strlen($file['content']) > BoxTree::MAX_BYTES) continue;
-            // Read the binding before decoding the whole tree.
-            $named = array_filter($intake, static fn (string $hash): bool => str_contains($file['content'], $hash) || str_contains($file['content'], strtoupper($hash)));
-            if (array() === $named) continue;
-            $tree = BoxTree::read(json_decode($file['content'], true));
-            if (null === $tree || $sourcePath !== ($tree['source_path'] ?? null)) continue;
-            $bound = false;
-            foreach ($named as $key => $hash) {
-                if (is_string($tree[$key] ?? null) && hash_equals($hash, strtolower($tree[$key]))) $bound = true;
-            }
-            if (!$bound) continue;
-            $found[] = $tree;
-        }
-        return 1 === count($found) ? $found[0] : array();
     }
 
     private function layoutGeometryProofForSource(array $files, string $sourcePath): array

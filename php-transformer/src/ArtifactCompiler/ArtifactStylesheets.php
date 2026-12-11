@@ -49,13 +49,13 @@ final class ArtifactStylesheets
     /** Number of distinct source paths projected by the latest compose. */
     private int $authorStylesheetProjectionCount = 0;
 
-    /** @var list<string>|null Whole-site evidence supplied to a partition worker. */
-    public ?array $siteSelectorEvidence = null;
-
     /** @var array|null The subject and stylesheet evidence the pruner indexes. */
     private ?array $siteSelectorPrunerEvidence = null;
 
     private ?UnreachableSelectorPruner $siteSelectorPruner = null;
+
+    /** @var null|\Closure(): UnreachableSelectorPruner */
+    private ?\Closure $preparedSelectorPruner = null;
 
     public function __construct(
         private readonly ArtifactFileIndex $fileIndex,
@@ -69,6 +69,7 @@ final class ArtifactStylesheets
         $this->stylesheetOccurrenceCache = array();
         $this->layeredNavigationImports = array();
         $this->limitedImports = array();
+        $this->resetSiteSelectorPruner();
         $this->wordpressCompat = new WordPressCompatCss();
     }
 
@@ -736,6 +737,14 @@ final class ArtifactStylesheets
         return $candidate;
     }
 
+    /** @param null|\Closure(): UnreachableSelectorPruner $prepared */
+    public function resetSiteSelectorPruner(?\Closure $prepared = null): void
+    {
+        $this->preparedSelectorPruner = $prepared;
+        $this->siteSelectorPruner = null;
+        $this->siteSelectorPrunerEvidence = null;
+    }
+
     /**
      * One pruner per site evidence. Building it tokenizes every site file, so
      * documents share it rather than rebuilding it for each stylesheet.
@@ -744,7 +753,22 @@ final class ArtifactStylesheets
      */
     public function siteSelectorPruner(array $files): UnreachableSelectorPruner
     {
-        $evidence = $this->siteSelectorEvidence ?? $this->selectorEvidence($files);
+        if (null !== $this->preparedSelectorPruner) {
+            return $this->siteSelectorPruner ??= ($this->preparedSelectorPruner)();
+        }
+        $evidence = $this->selectorEvidence($files);
+        $stylesheets = self::selectorStylesheets($files);
+        $cacheEvidence = array($evidence, $stylesheets);
+        if (null === $this->siteSelectorPruner || $cacheEvidence !== $this->siteSelectorPrunerEvidence) {
+            $this->siteSelectorPrunerEvidence = $cacheEvidence;
+            $this->siteSelectorPruner = new UnreachableSelectorPruner($evidence, true, $stylesheets);
+        }
+        return $this->siteSelectorPruner;
+    }
+
+    /** @param array<int,array<string,mixed>> $files @return list<string> */
+    public static function selectorStylesheets(array $files): array
+    {
         $stylesheets = array();
         foreach ($files as $file) {
             $content = $file['content'] ?? null;
@@ -758,12 +782,7 @@ final class ArtifactStylesheets
                 foreach ($document->getElementsByTagName('style') as $style) $stylesheets[] = $style->textContent;
             }
         }
-        $cacheEvidence = array($evidence, $stylesheets);
-        if (null === $this->siteSelectorPruner || $cacheEvidence !== $this->siteSelectorPrunerEvidence) {
-            $this->siteSelectorPrunerEvidence = $cacheEvidence;
-            $this->siteSelectorPruner = new UnreachableSelectorPruner($evidence, true, $stylesheets);
-        }
-        return $this->siteSelectorPruner;
+        return $stylesheets;
     }
 
     /**
