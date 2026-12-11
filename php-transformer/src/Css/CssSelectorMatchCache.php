@@ -144,6 +144,14 @@ final class CssSelectorMatchCache
     /** @var WeakMap<DOMDocument, int> */
     private WeakMap $connectedDocumentKeys;
 
+    /** @var list<DOMElement> Elements keyed by their position; see bindElementKeys(). */
+    private array $boundElements = array();
+
+    /** @var array<int, int> spl_object_id() of a bound element to its position. */
+    private array $boundIds = array();
+
+    private string $boundPrefix = '';
+
     /** @var list<DOMDocument> */
     private array $connectedDocuments = array();
     /** @var array<string,array{node:DOMElement,key:string}> */
@@ -268,8 +276,20 @@ final class CssSelectorMatchCache
         }
 
         ++$this->classTokenBuilds;
-        $class = trim($this->attribute($element, 'class') ?? '');
-        return $this->classTokens[$key] = $this->classTokenLists[$class] ??= preg_split('/[\x09\x0A\x0C\x0D\x20]+/', $class) ?: array();
+        return $this->classTokens[$key] = $this->classTokenList($this->attribute($element, 'class'));
+    }
+
+    /**
+     * The token list of a class attribute value, interned. Unlike
+     * classTokens(), it keeps nothing per element, so indexing every element
+     * of many documents costs one list per distinct value.
+     *
+     * @return list<string>
+     */
+    public function classTokenList(?string $class): array
+    {
+        $class = trim($class ?? '');
+        return $this->classTokenLists[$class] ??= preg_split('/[\x09\x0A\x0C\x0D\x20]+/', $class) ?: array();
     }
 
     public function attribute(DOMElement $element, string $name): ?string
@@ -610,6 +630,8 @@ final class CssSelectorMatchCache
         $this->connectedElementKeys = new WeakMap();
         $this->connectedDocumentKeys = new WeakMap();
         $this->connectedDocuments = array();
+        $this->boundElements = array();
+        $this->boundIds = array();
         $this->connectedPaths = array();
         $this->nextConnectedElementKey = 0;
         $this->nextConnectedDocumentKey = 0;
@@ -810,20 +832,32 @@ final class CssSelectorMatchCache
     }
 
     /**
-     * Give an element a caller-owned key instead of its node-path key. The
-     * caller must keep the wrapper alive for this cache revision and never
-     * mutate its document, so the key always names the same native node. A
-     * deep page's node path costs about a kilobyte per element; a short id
-     * costs a few bytes.
+     * Key each element by its position in a list the caller owns,
+     * `<prefix><position>`, instead of its node-path key. The caller must
+     * never mutate these documents during this cache revision, so a key
+     * always names the same native node. A deep page's node path costs about
+     * a kilobyte per element, and a weak map entry hundreds of bytes; this
+     * costs one object-id slot. Retaining the wrappers keeps PHP from
+     * reusing their object ids.
+     *
+     * @param list<DOMElement> $elements
      */
-    public function bindElementKey(DOMElement $element, string $key): void
+    public function bindElementKeys(array $elements, string $prefix): void
     {
-        $this->connectedElementKeys[$element] = $key;
+        $this->boundElements = $elements;
+        $this->boundPrefix = $prefix;
+        $this->boundIds = array();
+        foreach ($elements as $id => $element) $this->boundIds[spl_object_id($element)] = $id;
     }
 
     /** Element identity within this cache revision, shared by per-element style memos. */
     public function elementKey(DOMElement $element): string
     {
+        $bound = $this->boundIds[spl_object_id($element)] ?? null;
+        if ( null !== $bound && $this->boundElements[$bound] === $element ) {
+            ++$this->connectedElementKeyHits;
+            return $this->boundPrefix . $bound;
+        }
         if ( isset($this->connectedElementKeys[$element]) ) {
             ++$this->connectedElementKeyHits;
             return $this->connectedElementKeys[$element];
