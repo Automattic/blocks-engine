@@ -120,14 +120,13 @@ final class CapturedDialogProjector
                             }
                             if (count($paths) < count($frame['media'] ?? array()) || !$paths) $missing[] = $show['slots'][$index] ?? $frame['id'] ?? (string) $index;
                             if (!$paths) continue;
-                            // Preserve editable captions and other frame content, but not the
-                            // capture's translated/hidden geometry or source media URLs.
+                            // Preserve editable captions and other frame content with the
+                            // source's presentation (classes, author custom properties), but
+                            // not the capture's translated/hidden geometry or source media URLs.
                             $snapshot = HtmlSerialization::parseDocument('<html><body>' . SourceDom::safeFallbackHtmlString(substr((string) ($frame['html'] ?? ''), 0, 524288)) . '</body></html>');
                             $used = 0;
                             foreach (iterator_to_array($snapshot->getElementsByTagName('*')) as $node) {
-                                foreach (iterator_to_array($node->attributes) as $attribute) {
-                                    if (!in_array($attribute->name, array('alt', 'title', 'href'), true)) $node->removeAttribute($attribute->name);
-                                }
+                                $this->keepFramePresentation($node);
                                 if (in_array(strtolower($node->tagName), array('script', 'style', 'iframe', 'source', 'video', 'audio'), true)) {
                                     $node->parentNode?->removeChild($node);
                                 } elseif ('img' === strtolower($node->tagName)) {
@@ -217,6 +216,41 @@ final class CapturedDialogProjector
         }
         $proofs = CapturedComponentStates::omitScripts($files, $retired);
         return array('files' => $files, 'diagnostics' => $diagnostics, 'projected_count' => $count, 'native_runtime_replacements' => $proofs);
+    }
+
+    /**
+     * A captured frame keeps what styles it as authored: its classes, its
+     * accessible names and the inline declarations that are not the slider
+     * runtime's paging geometry or a source media URL. Author CSS keyed on the
+     * frame's classes and custom properties (`--rating`) then still applies.
+     */
+    private function keepFramePresentation(DOMElement $node): void
+    {
+        foreach (iterator_to_array($node->attributes) as $attribute) {
+            $name = strtolower($attribute->name);
+            if ('style' === $name) {
+                $kept = array();
+                foreach (SourceDeclarations::verbatim($attribute->value) as $property => $value) {
+                    if (self::isFramePagingDeclaration(strtolower($property), $value)) continue;
+                    $kept[] = $property . ':' . $value;
+                }
+                if ($kept) $node->setAttribute('style', SourceDeclarations::attributeText(implode(';', $kept)));
+                else $node->removeAttribute('style');
+                continue;
+            }
+            if (!in_array($name, array('alt', 'title', 'href', 'class', 'role', 'aria-label', 'width', 'height'), true)) $node->removeAttribute($attribute->name);
+        }
+    }
+
+    /**
+     * Paging state the slider runtime wrote on a captured frame: its offset,
+     * its visibility, its sized position in the track, and any source media URL.
+     */
+    private static function isFramePagingDeclaration(string $property, string $value): bool
+    {
+        if (str_starts_with($property, '--')) return 1 === preg_match('/\burl\s*\(/i', $value);
+        return 1 === preg_match('/\burl\s*\(/i', $value)
+            || 1 === preg_match('/^(?:transform|translate|rotate|scale|position|inset|top|right|bottom|left|z-index|display|visibility|opacity|transition(?:-[a-z]+)?|(?:min-|max-)?(?:width|height)|margin(?:-[a-z]+)*|flex(?:-basis)?)$/', $property);
     }
 
     /** @param array<string, mixed> $frame */
