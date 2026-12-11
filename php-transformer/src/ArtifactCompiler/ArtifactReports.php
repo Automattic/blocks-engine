@@ -751,6 +751,12 @@ final class ArtifactReports
             $inlineBodyHash = hash('sha256', trim($script['content']));
             $inline = isset($inlineScripts[$selector]) ? $reference($inlineScripts[$selector]) : array('source_kind' => 'inline', 'body_hash' => $inlineBodyHash);
             if ( '' !== $supersededBy ) $inline = array_merge($inline, array('selector' => $selector, 'superseded_by' => $supersededBy, 'body_hash' => $inlineBodyHash));
+            foreach (array(CaptureEvidence::DEVICE_SELECTION, CaptureEvidence::DEVICE_BODY) as $marker) {
+                if ('' === $src && '' !== trim($script['content']) && $this->hasHtmlAttribute($open, $marker)) {
+                    $inline['capture_device_runtime'] = $marker;
+                    break;
+                }
+            }
             $scripts[] = array_merge(array('order' => count($scripts), 'placement' => $script['placement'], 'async' => $async, 'defer' => $defer, 'module' => $module, 'nomodule' => $this->hasHtmlAttribute($open, 'nomodule'), 'effective_loading' => $async ? 'async' : (($defer || $module) ? 'defer' : 'blocking')), $attributes($open, array('type', 'integrity', 'crossorigin', 'referrerpolicy', 'fetchpriority')), '' !== $src ? $reference($src) : $inline);
         }
         $titles = HtmlTagScanner::scan($html, 'title');
