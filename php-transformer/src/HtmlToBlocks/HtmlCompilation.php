@@ -1565,7 +1565,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // resolver's caches.
         $conversionSelectorCache = clone $selectorCache;
         $timer->start('transform.validation.design_usage');
-        $designUsageCollector = new DesignUsageCollector($this->styleResolver);
+        $designUsageCollector = new DesignUsageCollector($this->styleResolver, $this->session->boxTreeWrapperEvidence());
         $designUsage = $designUsageCollector->collect($body, $buttonElements);
         foreach ( $designUsageCollector->schemeColorFindings() as $finding ) {
             $diagnostics[] = ConversionFindingContract::withClassification($finding + array('source' => HtmlTransformer::class));

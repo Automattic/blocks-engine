@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\BoxTreeWrapperEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
@@ -122,7 +123,12 @@ final class DesignUsageCollector
     /** Upper bound on the `light-dark()` values one finding lists. */
     private const SCHEME_COLOR_LIMIT = 10;
 
-    public function __construct(private readonly StyleResolver $resolver)
+    /**
+     * @param BoxTreeWrapperEvidence|null $capture The route's bound capture evidence. Usage is what renders, and a
+     *        subtree the capture observed `display: none` at every viewport rendered nothing, even when the static
+     *        cascade cannot tell (a container style query, a script-set state).
+     */
+    public function __construct(private readonly StyleResolver $resolver, private readonly ?BoxTreeWrapperEvidence $capture = null)
     {
     }
 
@@ -329,12 +335,19 @@ final class DesignUsageCollector
         $tag = strtolower($element->tagName);
         if (in_array($tag, self::SKIPPED_TAGS, true) || $element->hasAttribute('hidden')) return 0;
         $declarations = $this->declarations($element);
-        $display = strtolower(trim($declarations['display'] ?? ''));
-        if ('none' === $display) {
+        if ($this->neverDisplayed($element)) return 0;
+        if ('none' === $this->keyword($declarations['display'] ?? '')) {
             if ($this->shownAtReference($element)) $this->walkReferenceHeadings($element, $parent, $declarations);
             return 0;
         }
         return $this->walkVisible($element, $parent, $declarations, $tag);
+    }
+
+    /** Whether the capture observed the element `display: none` at every viewport. */
+    private function neverDisplayed(DOMElement $element): bool
+    {
+        $display = $this->capture?->usedValues($element, 'display');
+        return null !== $display && array('none') === array_values(array_unique($display));
     }
 
     /**
