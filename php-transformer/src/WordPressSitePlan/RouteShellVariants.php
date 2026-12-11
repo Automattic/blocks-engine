@@ -3,7 +3,9 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
@@ -820,8 +822,14 @@ final class RouteShellVariants
         $markup = preg_replace('/\b(?:id|anchor)="[^"]*"/i', '', $markup) ?? $markup;
         $markup = preg_replace('/"anchor":"[^"]*"/', '', $markup) ?? $markup;
         // A class list is a set: removing a route's current-state class can
-        // leave a repeated token on the selected item only.
-        $markup = preg_replace_callback('/("className"\s*:\s*"|\bclass=")([^"]*)"/', static fn(array $match): string => $match[1] . implode(' ', array_unique(preg_split('/\s+/', trim($match[2])) ?: array())) . '"', $markup) ?? $markup;
+        // leave a repeated token on the selected item only. Which item is
+        // current is route state wherever it is marked: a class naming a
+        // current state outside a navigation block (a device-only copy of a
+        // menu item), or a responsive capture alias, which stands for a class
+        // the capture saw only in the small-viewport document and so falls
+        // on each route's own disclosed panel and current item.
+        $markup = preg_replace_callback('/("className"\s*:\s*"|\bclass=")([^"]*)"/', static fn(array $match): string => $match[1] . implode(' ', array_unique(array_filter(preg_split('/\s+/', trim($match[2])) ?: array(), static fn(string $class): bool => !str_starts_with($class, CaptureEvidence::RESPONSIVE_CLASS_PREFIX) && !SourceClassIdentity::containsCurrentStateToken($class)))) . '"', $markup) ?? $markup;
+        $markup = preg_replace(array('/\s+class=""/', '/,"className":""|"className":"",?/', '/\s*\{\}(?=\s*\/?-->)/'), '', $markup) ?? $markup;
         return hash('sha256', preg_replace('/\s+/', ' ', trim($markup)) ?? trim($markup));
     }
 
