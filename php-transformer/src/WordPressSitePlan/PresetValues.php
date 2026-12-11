@@ -317,6 +317,8 @@ final class PresetValues
      * no `!important` and keeps the declaration where it was, so it renders
      * exactly as before until the token changes in Global Styles. Font sizes
      * use the CSS variable form in attributes too, for core's editor hook.
+     * An `!important` literal outranks every author rule, so the variable
+     * keeps the flag, as a literal value core serializes unchanged.
      *
      * @param list<array{0:string,1:string}> $declarations
      */
@@ -324,10 +326,18 @@ final class PresetValues
     {
         if ('color' === $kind && null === CssColor::parse($this->resolve($literal))) return false;
         $type = 'color' === $kind ? 'color' : $kind;
-        if (!self::replaceDeclaration($declarations, $property, $literal, 'var(--wp--preset--' . $type . '--' . $slug . ')')) return false;
+        $variable = 'var(--wp--preset--' . $type . '--' . $slug . ')';
+        $important = self::isImportant($literal);
+        if ($important) $variable .= ' !important';
+        if (!self::replaceDeclaration($declarations, $property, $literal, $variable)) return false;
         // Core's editor passes custom font sizes straight to inline CSS;
         // its internal preset syntax is only resolved by frontend serialization.
-        $group->{$key} = 'font-size' === $kind ? 'var(--wp--preset--font-size--' . $slug . ')' : 'var:preset|' . $type . '|' . $slug;
+        $group->{$key} = 'font-size' === $kind || $important ? $variable : 'var:preset|' . $type . '|' . $slug;
         return true;
+    }
+
+    public static function isImportant(string $value): bool
+    {
+        return 1 === preg_match('/!\s*important\s*$/i', $value);
     }
 }
