@@ -146,7 +146,7 @@ final class SocialLinksPattern implements PatternRecognizerInterface
                 }
             }
         }
-        // A filled, single-colour glyph on a bare link needs no markup of its
+        // A single-colour glyph (filled or outlined) needs no markup of its
         // own: the native block paints it, so the owner gets Social Icons.
         $nativeArtwork = $sourceArtwork && $this->canPaintArtworkOnNativeLinks($anchors, $context);
         if ($sourceArtwork && !$nativeArtwork && !$this->hasNavigationAncestor($element) && null !== $context->markupContext() && null !== $context->buttonContext()) {
@@ -319,10 +319,13 @@ final class SocialLinksPattern implements PatternRecognizerInterface
     }
 
     /**
-     * Whether every link is a known service with one captured, filled,
-     * single-colour glyph and no box of its own. Anything else (several paints,
-     * strokes, gradients, images, painted tiles, visible text) cannot be
-     * expressed through the block's icon colour, so it keeps its source markup.
+     * Whether every link has one captured, single-colour SVG glyph (filled or
+     * stroked) as its own child. The anchor's box (border, background, padding,
+     * hover paint) moves to the native anchor with its source rules, and the
+     * glyph paints currentColor through a mask, so hover colour stays live.
+     * Several paints, gradients, images, visible text or a wrapped glyph cannot
+     * be expressed through that mask, so they keep their source markup. An
+     * unknown service keeps core's generic glyph slot (`chain`) under the mask.
      *
      * @param array<int,DOMElement> $anchors
      */
@@ -332,27 +335,18 @@ final class SocialLinksPattern implements PatternRecognizerInterface
             $service = self::serviceForUrl($anchor->getAttribute('href')) ?? $this->serviceFromLabel($anchor->getAttribute('aria-label'));
             $svgs = $anchor->getElementsByTagName('svg');
             $svg = $svgs->item(0);
-            if (null === $service || 1 !== $svgs->length || !$svg instanceof DOMElement
+            if ((null === $service && !$this->isUsableSocialUrl(LinkUrlSanitizer::sanitize($anchor->getAttribute('href'))))
+                || 1 !== $svgs->length || !$svg instanceof DOMElement
+                || !$anchor->isSameNode($svg->parentNode)
                 || '' === ($svg->getAttribute('viewBox') ?: $svg->getAttribute('viewbox'))
                 || '' !== $this->visibleText($anchor, $context)
                 || 0 < $anchor->getElementsByTagName('img')->length
                 || '' === $context->capturedGlyphColor($svg)
-                || !SocialSourceStyleProjector::isSingleColourArtwork($svg)
-                || $this->hasOwnBox($anchor, $context)) {
+                || !SocialSourceStyleProjector::isSingleColourArtwork($svg)) {
                 return false;
             }
         }
         return array() !== $anchors;
-    }
-
-    private function hasOwnBox(DOMElement $anchor, PatternContext $context): bool
-    {
-        foreach ($context->socialPresentationDeclarations($anchor) as $property => $value) {
-            $value = strtolower(trim((string) preg_replace('/\s*!important\s*$/i', '', $value)));
-            if (preg_match('/^background(-color|-image)?$/', $property) && !in_array($value, array('', 'none', 'transparent', 'initial', 'unset'), true)) return true;
-            if (preg_match('/^(padding|border)(-(top|right|bottom|left))?(-width)?$/', $property) && 1 !== preg_match('/^(0|0px|none)(\s+(0|0px|none))*$/', $value)) return true;
-        }
-        return false;
     }
 
     /** Core's icon snapshot is evidence of geometry parity, not URL identity. */
