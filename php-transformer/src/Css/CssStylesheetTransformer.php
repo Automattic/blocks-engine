@@ -30,6 +30,9 @@ final class CssStylesheetTransformer
      * The callback receives the complete prelude, including its original whitespace
      * and comments, and must return its replacement. It may optionally return a
      * list of prelude/body pairs when a caller needs to split one source rule.
+     * Ancestor at-rule preludes carry no author comments, as in
+     * {@see self::visitStyleRules()}: a comment before an at-rule is not part
+     * of its condition.
      *
      * @param callable(string, string, list<string>): string|list<array{prelude: string, body: string}> $transformSelectorPrelude
      */
@@ -43,6 +46,8 @@ final class CssStylesheetTransformer
 
     /**
      * Transform complete style rules while retaining at-rule nesting.
+     * Ancestor at-rule preludes carry no author comments, as in
+     * {@see self::visitStyleRules()}.
      *
      * @param callable(string, string): string $transformStyleRule
      */
@@ -2210,7 +2215,7 @@ final class CssStylesheetTransformer
             if (2 === $kind) {
                 if ($walkNested) {
                     $nested = $ancestors;
-                    $nested[] = trim($prelude);
+                    $nested[] = trim(CssSyntaxScanner::withoutComments($prelude));
                     $changed = $this->renderTree($tree, $boundary, $selector, $style, true, $nested);
                     if ($changed !== $body) $replacement = $prelude . '{' . $changed . '}';
                 }
