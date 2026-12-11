@@ -9,8 +9,12 @@ components never contribute generic dialog evidence.
 Ordered frame slots become editable children of the existing authored-carousel.
 Repeated asset references are retained. Explicit loop clones are discarded.
 Media references must resolve to an included asset-evidence record whose path
-exists in the package. Missing media slots are omitted with a
-`captured_slideshow_partial` warning naming the source slots (or frame IDs).
+exists in the package. A frame that recorded no media (a lazy image still
+showing its placeholder) resolves each image by its own `src`, `data-src` or
+`data-lazy-src` instead. Unresolved media is reported with a
+`captured_slideshow_partial` warning naming the source slots (or frame IDs):
+an image-only frame is omitted, and a frame with its own text keeps its text
+without the unresolved image.
 Sanitized frame text/captions remain editable and keep the source frame's
 presentation: element classes, accessible names and inline declarations such as
 author custom properties, so author CSS keyed on them still styles each slide.

@@ -112,26 +112,36 @@ final class CapturedDialogProjector
                         foreach ($show['frames'] ?? array() as $index => $frame) {
                             if ($this->isCloneFrame($frame)) continue;
                             $item = $document->createElement('div');
+                            $prefix = str_repeat('../', max(0, substr_count($file['path'], '/')));
                             $paths = array();
                             foreach ($frame['media'] ?? array() as $media) {
                                 $assetPath = $assets[$media['asset'] ?? ''] ?? null;
                                 if (null === $assetPath) continue;
-                                $paths[] = str_repeat('../', max(0, substr_count($file['path'], '/'))) . $assetPath;
+                                $paths[] = $prefix . $assetPath;
                             }
-                            if (count($paths) < count($frame['media'] ?? array()) || !$paths) $missing[] = $show['slots'][$index] ?? $frame['id'] ?? (string) $index;
-                            if (!$paths) continue;
                             // Preserve editable captions and other frame content with the
                             // source's presentation (classes, author custom properties), but
                             // not the capture's translated/hidden geometry or source media URLs.
                             $snapshot = HtmlSerialization::parseDocument('<html><body>' . SourceDom::safeFallbackHtmlString(substr((string) ($frame['html'] ?? ''), 0, 524288)) . '</body></html>');
+                            // A frame whose capture recorded no media (a lazy image still showing
+                            // its placeholder) resolves each image by the frame's own source URL.
+                            $own = array() === ($frame['media'] ?? array()) ? $this->frameImagePaths($snapshot, $assets, $prefix, (string) ($page['sourceUrl'] ?? '')) : array();
+                            $resolved = array() !== $paths || array() !== array_filter($own);
+                            if (count($paths) < count($frame['media'] ?? array()) || in_array(null, $own, true) || !$resolved) $missing[] = $show['slots'][$index] ?? $frame['id'] ?? (string) $index;
+                            // Unresolved media omits an image-only frame; a frame with its own
+                            // text (a review or testimonial card) stays without that image.
+                            if (!$resolved && '' === trim((string) $snapshot->getElementsByTagName('body')->item(0)?->textContent)) continue;
                             $used = 0;
+                            $ownIndex = 0;
                             foreach (iterator_to_array($snapshot->getElementsByTagName('*')) as $node) {
                                 $this->keepFramePresentation($node);
                                 if (in_array(strtolower($node->tagName), array('script', 'style', 'iframe', 'source', 'video', 'audio'), true)) {
                                     $node->parentNode?->removeChild($node);
                                 } elseif ('img' === strtolower($node->tagName)) {
-                                    if (!isset($paths[$used])) $node->parentNode?->removeChild($node);
-                                    else $node->setAttribute('src', $paths[$used++]);
+                                    $path = array() !== $own ? $own[$ownIndex++] ?? null : $paths[$used] ?? null;
+                                    if (null === $path) $node->parentNode?->removeChild($node);
+                                    else $node->setAttribute('src', $path);
+                                    if (array() === $own && null !== $path) ++$used;
                                 }
                             }
                             $body = $snapshot->getElementsByTagName('body')->item(0);
@@ -216,6 +226,33 @@ final class CapturedDialogProjector
         }
         $proofs = CapturedComponentStates::omitScripts($files, $retired);
         return array('files' => $files, 'diagnostics' => $diagnostics, 'projected_count' => $count, 'native_runtime_replacements' => $proofs);
+    }
+
+    /**
+     * Each frame image's portable path, matched by the image's own source URLs
+     * (`src` and lazy-loading `data-src`/`data-lazy-src`) against included assets.
+     * Same-origin URLs arrive rebased to a root path, so they match by the page origin.
+     *
+     * @param array<string, string> $assets
+     * @return list<?string>
+     */
+    private function frameImagePaths(DOMDocument $snapshot, array $assets, string $prefix, string $sourceUrl): array
+    {
+        $origin = preg_match('~^[a-z][a-z0-9+.-]*://[^/?#]+~i', $sourceUrl, $match) ? $match[0] : '';
+        $paths = array();
+        foreach ($snapshot->getElementsByTagName('img') as $image) {
+            $path = null;
+            foreach (array('src', 'data-src', 'data-lazy-src') as $attribute) {
+                $url = trim($image->getAttribute($attribute));
+                if (str_starts_with($url, '/') && !str_starts_with($url, '//')) $url = $origin . $url;
+                if ('' !== $url && isset($assets[$url])) {
+                    $path = $prefix . $assets[$url];
+                    break;
+                }
+            }
+            $paths[] = $path;
+        }
+        return $paths;
     }
 
     /**
