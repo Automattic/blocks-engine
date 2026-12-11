@@ -65,14 +65,14 @@
             "added p [blocks-engine-synthetic-paragraph]": 10,
             "removed button": 1,
             "removed nav": 2,
-            "removed svg": 15,
+            "removed svg": 14,
             "removed ul": 1,
             "retagged div>p [blocks-engine-lowered-paragraph]": 15,
             "retagged div>p [blocks-engine-synthetic-paragraph]": 4,
             "retagged span>div [blocks-engine-semantic]": 5,
             "retagged span>mark": 6,
             "retagged span>p [blocks-engine-synthetic-paragraph]": 14,
-            "retagged svg>figure [blocks-engine-synthetic-image-figure]": 1,
+            "retagged svg>figure [blocks-engine-synthetic-image-figure]": 2,
             "retagged svg>img": 2
         },
         "14-restaurant": {

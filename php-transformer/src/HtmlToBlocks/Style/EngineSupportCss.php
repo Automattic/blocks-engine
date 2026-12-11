@@ -303,8 +303,11 @@ final class EngineSupportCss
             // percentages keep the source containing block, rather than a
             // cyclic shrink-to-fit basis. Keep the image itself inline too.
             // A `hidden` figure keeps the UA `display:none` at the same weight.
+            // An inline SVG image renders its <svg> in the figure's place with
+            // the figure's geometry carriers, which publishing may merge with
+            // this class: that root is the image's box and must keep it.
             $inlineFigure = ':root .' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS;
-            $parts[] = $inlineFigure . ':where(:not([hidden])){display:contents}'
+            $parts[] = $inlineFigure . ':where(:not([hidden]):not(svg)){display:contents}'
                 // Keep a selectable, shrink-wrapped root in Gutenberg only.
                 // Source positioning belongs to the image's transparent front-end
                 // carrier. Applying it to an editor box can stack block roots on
