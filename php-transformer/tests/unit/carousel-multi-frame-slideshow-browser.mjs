@@ -3,7 +3,9 @@ import { execFileSync } from 'node:child_process';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = new URL('../..', import.meta.url).pathname;
 // A review-card slider captured as three frames per view: the emitted runtime
-// must page three visible cards, never hide every frame.
+// must page three visible cards, never hide every frame, and each projected
+// card keeps the source card's styling (classes and author custom properties)
+// without the slider runtime's inline paging geometry.
 const php = 'require $argv[1]."/vendor/autoload.php"; $files = require $argv[1]."/tests/fixtures/multi-frame-slideshow.php";'
     + ' $projection = (new Automattic\\BlocksEngine\\PhpTransformer\\ArtifactCompiler\\CapturedDialogProjector())->project($files);'
     + ' echo json_encode((new Automattic\\BlocksEngine\\PhpTransformer\\HtmlToBlocks\\HtmlTransformer())->transform($projection["files"][0]["content"])->toArray());';
@@ -43,6 +45,13 @@ try {
                 const box = slide.getBoundingClientRect();
                 return box.width > 0 && box.height > 0 && 'visible' === getComputedStyle(slide).visibility ? [index] : [];
             }),
+            cards: slides.map(slide => {
+                const box = slide.querySelector('.review-box');
+                const text = slide.querySelector('.review-text');
+                const style = box && getComputedStyle(box);
+                return box && text ? { background: style.backgroundColor, padding: style.paddingTop, rating: style.borderLeftWidth,
+                    textHeight: Math.round(text.getBoundingClientRect().height), x: Math.round(slide.getBoundingClientRect().x) } : null;
+            }),
         };
     });
     const initial = await state();
@@ -51,6 +60,17 @@ try {
     assert.deepEqual(initial.active, [0, 1, 2], 'the first view activates three frames');
     assert.deepEqual(initial.painted, [0, 1, 2], 'the three active frames paint');
     assert.ok(initial.height > 40, `the carousel keeps the cards' height: ${initial.height}`);
+    initial.cards.forEach((card, index) => {
+        assert.ok(card, `card ${index} keeps its source box and text classes`);
+        assert.equal(card.background, 'rgb(244, 244, 244)', `card ${index} keeps the source card background`);
+        assert.equal(card.padding, '24px', `card ${index} keeps the source card padding`);
+        assert.equal(card.rating, `${5 - index % 2}px`, `card ${index} keeps its --rating custom property`);
+    });
+    for (const index of initial.active) {
+        assert.ok(initial.cards[index].textHeight <= 72, `card ${index} text keeps the source 3-line clamp: ${initial.cards[index].textHeight}px`);
+    }
+    const xs = initial.active.map(index => initial.cards[index].x);
+    assert.ok(xs.every((x, i) => x >= 0 && (0 === i || x > xs[i - 1])), `the visible cards sit in order inside the carousel, not at the captured offsets: ${xs}`);
     await page.evaluate(() => window.carouselRuntime.actions.next());
     const next = await state();
     assert.deepEqual(next.active, [1, 2, 3], 'next pages one frame');
