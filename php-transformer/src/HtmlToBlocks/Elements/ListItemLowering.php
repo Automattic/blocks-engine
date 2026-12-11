@@ -131,6 +131,7 @@ final class ListItemLowering
             return SourceDom::innerHtmlWithoutTags($item, array( 'ul', 'ol', 'menu' ));
         }
 
+        $this->richTextMaterializer->carryFormatRunColors($item, $content);
         $directLists = array();
         foreach ( $content->childNodes as $child ) {
             if ( $child instanceof DOMElement && in_array(strtolower($child->tagName), array( 'ul', 'ol', 'menu' ), true) ) {
