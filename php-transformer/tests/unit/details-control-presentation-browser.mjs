@@ -7,6 +7,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const fixture = JSON.parse(execFileSync('php', [fileURLToPath(new URL('./details-control-presentation-fixture.php', import.meta.url))], { encoding: 'utf8' }));
 assert.equal(fixture.validity.status, 'pass');
 assert.equal(fixture.responsiveValidity.status, 'pass');
+assert.equal(fixture.conditionalBoxValidity.status, 'pass');
 
 const browser = await chromium.launch();
 try {
@@ -120,6 +121,31 @@ try {
 		delete capture.responsiveCandidate.screenshot;
 		delete capture.responsiveSource.screenshot;
 		responsiveProof[width] = capture;
+	}
+	for (const width of [390, 1440]) {
+		const capture = {};
+		for (const stage of ['conditionalBoxSource', 'conditionalBoxCandidate']) {
+			const page = await browser.newPage({ viewport: { width, height: 400 }, deviceScaleFactor: 1 });
+			await page.setContent(fixture[stage]);
+			capture[stage] = await page.evaluate(() => {
+				const box = (element) => {
+					const rect = element.getBoundingClientRect();
+					return { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) };
+				};
+				const summary = document.querySelector('summary');
+				const walker = document.createTreeWalker(summary, NodeFilter.SHOW_TEXT);
+				let label = null;
+				for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+					if (!node.textContent.trim()) continue;
+					const range = document.createRange();
+					range.selectNodeContents(node);
+					label = box(range);
+				}
+				return { summary: box(summary), icon: box(summary.querySelector('svg')), label };
+			});
+			await page.close();
+		}
+		assert.deepEqual(capture.conditionalBoxCandidate, capture.conditionalBoxSource, `summary content carrier keeps the source's media-conditioned toggle box at ${width}px`);
 	}
 	console.log(JSON.stringify({ name: 'Details control presentation browser regression passed', responsiveProof }));
 } finally {
