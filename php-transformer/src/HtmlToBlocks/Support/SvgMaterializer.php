@@ -1968,12 +1968,15 @@ final class SvgMaterializer implements SvgElementMaterializer
             if ( ! $descendant instanceof DOMElement ) {
                 continue;
             }
-            $declarations = $this->styleResolver->cascade->declarations($descendant);
-            foreach ( array( 'animation', 'animation-name' ) as $property ) {
-                $value = strtolower(trim((string) ($declarations[$property] ?? '')));
-                $value = trim((string) preg_replace('/\s*!important\s*$/i', '', $value));
-                if ( '' !== $value && 1 !== preg_match('/^(?:none|initial|inherit|unset|revert)(?:\s|$)/', $value) ) {
-                    return true;
+            // This is a document-context check, not a reference viewport
+            // calculation: motion preferences and width queries remain live.
+            $animations = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($descendant, array( 'animation', 'animation-name' ));
+            foreach ( $animations as $values ) {
+                foreach ( $values as $declaration ) {
+                    $value = CssValueInspector::comparable($declaration);
+                    if ( '' !== $value && 1 !== preg_match('/^(?:none|initial|inherit|unset|revert)(?:\s|$)/', $value) ) {
+                        return true;
+                    }
                 }
             }
         }
