@@ -67,7 +67,7 @@ final class RouteSelectorMatchIndex
                 $parent = $element->parentNode;
                 $parentId = $parent instanceof DOMElement ? ($ids[$parent] ?? null) : null;
                 if ($this->indexRelativeSelectors && null !== $parentId) $this->parents[$id] = $parentId;
-                $parentChain = $this->ancestry[$parentId] ?? null;
+                $parentChain = null === $parentId ? null : $this->ancestry[$parentId];
                 $chain = ($parent instanceof DOMElement && null === $parentChain ? 'unknown:' . $id : (string) $parentChain) . ':' . $localIds[$id];
                 $this->ancestry[$id] = $chains[$chain] ??= count($chains);
                 // The preorder sequence of ancestor chains fixes the tree.
