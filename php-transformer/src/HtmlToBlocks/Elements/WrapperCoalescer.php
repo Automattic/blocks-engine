@@ -688,7 +688,7 @@ final class WrapperCoalescer
             $childAttrs['style'] = array_replace_recursive($decision['attrs']['style'], $childAttrs['style'] ?? array());
         }
         $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass)));
-        $childAttrs = $this->withFoldedWrapperTextPaint($element, $sourceChild, $childAttrs);
+        $childAttrs = $this->withFoldedWrapperTextPaint($element, $sourceChild, $childAttrs, (string) ($childBlock['blockName'] ?? ''));
         $childAttrs = $this->withoutWrapperDeferringStyle($element, $childAttrs);
         if ('' !== $decision['moved_id']) $childAttrs['anchor'] = $decision['moved_id'];
         // An id that did not survive the fold (the wrapper's, dropped; or the
@@ -732,12 +732,24 @@ final class WrapperCoalescer
      * or vary by state, stays where it is: the wrapper's value reached the
      * child only by inheritance.
      *
+     * A text block that takes the wrapper's place is the text leaf the
+     * wrapper's colour painted, so a context rule's colour on the wrapper
+     * (`.faq .answer`) is the text block's own, as it would be had the rule
+     * matched the block: it moves even when the wrapper is no typography
+     * recipe group. Without it the colour stays in a rule on the block's
+     * class, where no block colour control reaches it.
+     *
      * @param array<string, mixed> $childAttrs
      * @return array<string, mixed>
      */
-    private function withFoldedWrapperTextPaint(DOMElement $wrapper, DOMElement $child, array $childAttrs): array
+    private function withFoldedWrapperTextPaint(DOMElement $wrapper, DOMElement $child, array $childAttrs, string $childName = ''): array
     {
-        $paint = ($this->contextTextPaint ??= new ContextTextPaint($this->styleResolver))->apply('core/group', array(), $wrapper);
+        $this->contextTextPaint ??= new ContextTextPaint($this->styleResolver);
+        $paint = $this->contextTextPaint->apply('core/group', array(), $wrapper);
+        if (! isset($paint['style']['color']['text']) && in_array($childName, array('core/paragraph', 'core/heading'), true)) {
+            $leafColor = $this->contextTextPaint->apply($childName, array(), $wrapper)['style']['color']['text'] ?? null;
+            if (is_string($leafColor)) $paint['style']['color']['text'] = $leafColor;
+        }
         $own = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($child));
         $text = $paint['style']['color']['text'] ?? null;
         if (is_string($text) && ! isset($childAttrs['textColor']) && ! isset($childAttrs['style']['color']['text'])
