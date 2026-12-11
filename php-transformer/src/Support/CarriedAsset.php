@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\Support;
 
-use DOMDocument;
 use DOMElement;
 
 /**
@@ -100,14 +99,8 @@ final class CarriedAsset
     /** Check standalone SVG in its own XML context, not as an HTML fragment. */
     public static function passiveSvg(string $content): bool
     {
-        if ('' === trim($content) || str_contains($content, "\0") || preg_match('/<!\s*(?:doctype|entity)\b/i', $content)) {
-            return false;
-        }
-        $document = new DOMDocument();
-        if (!$document->loadXML($content, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING) || null !== $document->doctype) {
-            return false;
-        }
-        $root = $document->documentElement;
+        $document = str_contains($content, "\0") ? null : SvgDocument::parse($content);
+        $root = $document?->documentElement;
         if (!$root instanceof DOMElement || 'svg' !== $root->localName) {
             return false;
         }
