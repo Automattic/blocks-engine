@@ -796,6 +796,7 @@ final class AuthorStylesheetProjector
             ? ''
             : $svgImagePrelude . '{' . $this->imageProjectionBridgeDeclarations($declarations, true, ! $this->everySubjectStaysOnImage($prelude, $context)) . ('' === $svgLeafDeclarations ? '' : ';' . $svgLeafDeclarations) . '}'
                 . $this->lineImageFigureRule($svgImagePrelude, $declarations, $context);
+        $svgImageRule .= $this->syntheticSvgParagraphImageRule($prelude, $declarations, $context);
         $svgImageRule .= $this->flexItemImageBoxRule(
             $prelude,
             $this->projectAuthorImageSelectorPrelude($prelude, $context, 'svg', $declarations, true),
@@ -2958,6 +2959,47 @@ final class AuthorStylesheetProjector
             $hasTextBranch = $hasTextBranch || ( ! $containsImage && '' !== trim($child->textContent ?? '') );
         }
         return $branchCount >= 2 && $hasImageBranch && $hasTextBranch;
+    }
+
+    /**
+     * An inline SVG alone between blocks becomes an image in a synthetic
+     * paragraph, where the figure arms of an `svg` rule never match. Its
+     * margins, padding and border still size the line box (an icon's
+     * margin-bottom above a heading), and its placement and paint still
+     * apply. Display and the media box stay with the inline-geometry carrier.
+     *
+     * @param array<string, string> $declarations
+     */
+    private function syntheticSvgParagraphImageRule(string $prelude, array $declarations, AuthorStylesheetProjectionContext $context): string
+    {
+        if ( ! str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_SVG_PARAGRAPH_CLASS) ) {
+            return '';
+        }
+        $leaf = array_filter(
+            $this->imageApplicableSvgDeclarations($declarations),
+            static fn (string $property): bool => ! in_array($property, array(
+                'display', 'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height', 'aspect-ratio',
+                'object-fit', 'object-position', 'flex', 'flex-grow', 'flex-shrink', 'flex-basis',
+                'align-self', 'justify-self', 'place-self', 'order',
+            ), true),
+            ARRAY_FILTER_USE_KEY
+        );
+        if ( array() === $leaf ) {
+            return '';
+        }
+        $arms = array();
+        foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+            $parsed = $context->sourceStyles->parsedSelector($selector);
+            if ( ! $parsed['supported'] || array() === $this->selectors->matchingSourceElements($selector, $parsed, $context) ) {
+                continue;
+            }
+            $arm = $this->selectors->projectSyntheticSvgParagraphImageSelector($selector, $parsed);
+            if ( '' !== $arm ) {
+                $arms[] = $arm;
+            }
+        }
+
+        return array() === $arms ? '' : implode(',', $arms) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($leaf) . '}';
     }
 
     /**

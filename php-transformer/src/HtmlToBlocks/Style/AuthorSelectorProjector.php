@@ -2706,6 +2706,30 @@ final class AuthorSelectorProjector
         return implode(',', $projected);
     }
 
+    /**
+     * An `svg` subject whose SVG became an image in a synthetic paragraph.
+     * The paragraph takes the SVG's place in the tree and the image keeps its
+     * classes, so the type is the only part of the selector that changes.
+     * `:where()` keeps the source specificity.
+     *
+     * @param array<string, mixed> $parsed
+     */
+    public function projectSyntheticSvgParagraphImageSelector(string $selector, array $parsed): string
+    {
+        $typeSpan = end($parsed['type_spans']);
+        if ( ! is_array($typeSpan) || 'svg' !== strtolower($typeSpan['name']) || count($parsed['compounds']) - 1 !== $typeSpan['compound'] ) {
+            return '';
+        }
+        $paragraph = ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_SVG_PARAGRAPH_CLASS . ')';
+
+        return implode(',', array_map(
+            fn (string $leaf): string => $this->replaceSelectorSpans($selector, array(
+                (int) $typeSpan['start'] => array( 'end' => (int) $typeSpan['end'], 'value' => $paragraph . $leaf ),
+            )),
+            array( '>img', '>:where(a)>img' )
+        ));
+    }
+
     /** Exclude materialized SVGs from source img subjects without adding specificity. */
     private function sourceImageTypeGuard(AuthorStylesheetProjectionContext $context, bool $figure = false): string
     {
