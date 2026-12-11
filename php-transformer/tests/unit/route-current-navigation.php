@@ -128,11 +128,12 @@ function is_front_page(): bool { return false; }
 function get_post_type(int $id): string { global $navigationPostType; return $navigationPostType; }
 function get_page_uri(int $id): string { return 'unrelated-page'; }
 function get_permalink(int $id): string { global $navigationPermalink; return $navigationPermalink; }
+function get_post_meta(int $id, string $key, bool $single): string { global $navigationIdentity; return '_blocks_engine_reconciliation_identity' === $key ? (string) $navigationIdentity : ''; }
 function apply_filters(string $hook, mixed $value, mixed ...$args): mixed {
     global $navigationServed, $navigationFilterCalls;
     if ('blocks_engine_served_route' !== $hook) return $value;
     $navigationFilterCalls[] = array($value, $args[0]);
-    return $navigationServed;
+    return false === $navigationServed ? $value : $navigationServed;
 }
 $links = array('/', '/accessories/', '/about/');
 foreach (array(
@@ -174,6 +175,39 @@ foreach (array(
             $assert(array() !== $navigationFilterCalls && array_reduce($navigationFilterCalls, static fn(bool $valid, array $call): bool => $valid && $call === array('page' === $navigationPostType ? '/unrelated-page' : null, 42), true), 'served-route filter receives the computed route and document');
         }
     }
+}
+
+// A router marks a section link current on every post under it. The plan
+// types those documents as posts, and their served route is the planned
+// route, so the recorded current sources mark the link on each post.
+$nav = static fn(bool $news): string => '<header><nav><a href="/index.html">Home</a><a href="/news/index.html"' . ($news ? ' aria-current="page" class="active"' : '') . '>News</a><a href="/about/index.html">About</a></nav></header>';
+$post = static fn(string $title, string $date): string => '<html><head><title>' . $title . '</title><meta property="og:type" content="article"><meta property="article:published_time" content="' . $date . '"></head><body>' . $nav(true) . '<main><article><h1>' . $title . '</h1><time datetime="' . $date . '">' . $date . '</time><p>' . str_repeat($title . ' body text. ', 30) . '</p></article></main></body></html>';
+$sectionArtifact = (new \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array(
+    'index.html' => '<html><body>' . $nav(false) . '<main><h1>Home</h1></main></body></html>',
+    'news/index.html' => '<html><body>' . $nav(true) . '<main><h1>News</h1><p><a href="/news/first/index.html">First</a> <a href="/news/second/index.html">Second</a></p></main></body></html>',
+    'about/index.html' => '<html><body>' . $nav(false) . '<main><h1>About</h1></main></body></html>',
+    'news/first/index.html' => $post('First', '2026-03-01T00:00:00Z'),
+    'news/second/index.html' => $post('Second', '2026-02-01T00:00:00Z'),
+)))->toArray();
+$sectionBootstrap = '';
+foreach ($sectionArtifact['source_reports']['wordpress_site_plan']['writes'] as $write) {
+    if ('functions.php' === ($write['target_path'] ?? null)) $sectionBootstrap = $write['payload']['data'];
+}
+$sectionPlan = (new \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan())->fromCompilerResult($sectionArtifact);
+$sectionPages = array_column($sectionPlan['pages'], null, 'source_path');
+preg_match('/<!-- wp:navigation-link (\{[^>]*"label":"News"[^>]*\}) \/-->/', implode("\n", array_column($sectionPlan['menus'], 'block_markup')), $newsBlock);
+$newsAttrs = json_decode($newsBlock[1] ?? '{}', true);
+$registration = strpos($sectionBootstrap, "add_filter( 'render_block_core/navigation-link',");
+$start = strpos($sectionBootstrap, 'static function ( string $content', (int) $registration);
+eval('$sectionLink = ' . substr($sectionBootstrap, $start, strpos($sectionBootstrap, "\n}, 10, ", $start) + 2 - $start) . ';');
+$assert('post' === ($sectionPages['news/first/index.html']['post_type'] ?? null), 'section posts are planned as posts');
+$assert(is_array($newsAttrs['metadata']['blocksEngineCurrentSources'] ?? null), 'the section link records its current sources', json_encode($newsAttrs));
+[$navigationServed, $navigationPostType, $navigationPermalink] = array(false, 'post', 'https://example.test/?p=42');
+foreach (array('news/first/index.html' => true, 'news/second/index.html' => true, 'unplanned' => false) as $source => $expected) {
+    $navigationIdentity = $sectionPages[$source]['reconciliation_identity'] ?? 'unplanned';
+    $item = '<li class="wp-block-navigation-item"><a class="wp-block-navigation-item__content" href="/news/">News</a></li>';
+    $content = $sectionLink($item, array('attrs' => (array) $newsAttrs));
+    $assert($expected === str_contains($content, 'aria-current="page"'), 'the section link is current on its planned posts only: ' . $source, $content);
 }
 
 if ( $failures > 0 ) {
