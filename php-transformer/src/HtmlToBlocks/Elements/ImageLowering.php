@@ -31,6 +31,7 @@ use DOMElement;
 
 final class ImageLowering
 {
+    public const RESPONSIVE_IMAGE_SOURCE_SIZE_CLASS = 'blocks-engine-responsive-image-source-size';
     public const BACKGROUND_IMAGE_CLASS = 'blocks-engine-background-image';
     public const BACKGROUND_IMAGE_HOST_CLASS = 'blocks-engine-background-image-host';
     public const BACKGROUND_IMAGE_SCALE_CLASS_PREFIX = 'blocks-engine-background-image-';
@@ -283,6 +284,22 @@ final class ImageLowering
         if ( '' !== $overflowClass ) {
             $contentElement = clone $element;
             $contentElement->setAttribute('class', SourceDom::mergeClassNames($contentElement->getAttribute('class'), $overflowClass));
+        }
+
+        $sourceImages = array_merge(array($element), SourceDom::descendantElements($element));
+        $contentImages = null;
+        foreach ( $sourceImages as $index => $candidate ) {
+            if ( ! $this->styleResolver->imageBox()->responsiveImageUsesSourceSize($candidate) ) {
+                continue;
+            }
+            if ( null === $contentImages ) {
+                if ( $contentElement === $element ) {
+                    $contentElement = clone $element;
+                }
+                $contentImages = array_merge(array($contentElement), SourceDom::descendantElements($contentElement));
+            }
+            $target = $contentImages[$index];
+            $target->setAttribute('class', SourceDom::mergeClassNames($target->getAttribute('class'), self::RESPONSIVE_IMAGE_SOURCE_SIZE_CLASS));
         }
 
         return $this->blocks->createBlock(
