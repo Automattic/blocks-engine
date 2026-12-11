@@ -223,6 +223,15 @@ final class CssSyntaxScanner
                 }
                 $pending = false;
             }
+            // Copy ordinary bytes in runs. Only lexical transitions,
+            // whitespace and delimiters can change the compactor state.
+            $end = self::inertEnd($value, $offset, $state, " \t\r\n\f{};,:()");
+            if ( $end > $offset ) {
+                $output .= substr($value, $offset, $end - $offset);
+                $delimiter = '';
+                $offset = $end;
+                continue;
+            }
             // A block's last declaration needs no terminating `;`.
             if ( ! $inert && '}' === $character && ';' === $delimiter ) {
                 $output = substr($output, 0, -1);
