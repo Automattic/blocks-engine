@@ -645,8 +645,95 @@ final class AuthorStyleRuleProjector
         if ( $this->isDefiniteBlockSize($height) || $this->isDefiniteBlockSize($minHeight) ) {
             return false;
         }
+        if ( $this->isStretchedBesideGridSibling($element, $declarations, $height) ) {
+            return false;
+        }
 
         return ! $this->receivesDefiniteBlockSize($element, 0, $height, $minHeight);
+    }
+
+    /**
+     * Whether a grid parent stretches `$element` to a row that an in-flow
+     * sibling can make taller than the element's own content.
+     *
+     * A stretched grid item's block size is definite once its row is sized
+     * (CSS Grid 11.1), so its own `fr` rows share the leftover height: a
+     * text column beside a tall image puts its `1fr` row's content at the
+     * column's bottom. A content-sized track would stack that content under
+     * the rows above it instead. With no in-flow sibling the row is exactly
+     * the item's content height and the `fr` row receives nothing either way.
+     *
+     * @param array<string, string> $declarations Merged declarations for `$element`, including the projected rule.
+     */
+    private function isStretchedBesideGridSibling(DOMElement $element, array $declarations, string $height): bool
+    {
+        if ( ! $this->isAutoOrUnsetBlockSize($height) ) {
+            return false;
+        }
+        $alignSelf = strtolower($this->styleResolver->customProperties->resolveCascaded(
+            CssValueInspector::withoutImportant((string) ($declarations['align-self'] ?? '')),
+            $element
+        ));
+        if ( ! in_array($alignSelf, array( '', 'auto', 'normal', 'stretch' ), true) ) {
+            return false;
+        }
+        $display = fn (DOMElement $node): string => strtolower($this->styleResolver->customProperties->resolveCascaded(
+            CssValueInspector::withoutImportant((string) ($this->gridPresentationDeclarations($node)['display'] ?? '')),
+            $node
+        ));
+        $item = $element;
+        $parent = $element->parentNode;
+        for ( $depth = 0; $parent instanceof DOMElement && 'contents' === $display($parent); ++$depth ) {
+            if ( self::MAX_STRETCH_ANCESTOR_DEPTH <= $depth ) {
+                return false;
+            }
+            $item = $parent;
+            $parent = $parent->parentNode;
+        }
+        if ( ! $parent instanceof DOMElement || ! in_array($display($parent), array( 'grid', 'inline-grid' ), true) ) {
+            return false;
+        }
+        $alignItems = strtolower($this->styleResolver->customProperties->resolveCascaded(
+            CssValueInspector::withoutImportant((string) ($this->gridPresentationDeclarations($parent)['align-items'] ?? '')),
+            $parent
+        ));
+        if ( '' === $alignSelf || in_array($alignSelf, array( 'auto', 'normal' ), true) ) {
+            if ( ! in_array($alignItems, array( '', 'normal', 'stretch' ), true) ) {
+                return false;
+            }
+        }
+
+        return $this->hasInFlowGridItemSibling($parent, $item, $display);
+    }
+
+    /** @param callable(DOMElement): string $display */
+    private function hasInFlowGridItemSibling(DOMElement $parent, DOMElement $item, callable $display, int $depth = 0): bool
+    {
+        foreach ( $parent->childNodes as $child ) {
+            if ( ! $child instanceof DOMElement || $child === $item || $child->isSameNode($item) ) {
+                continue;
+            }
+            if ( in_array(strtolower($child->tagName), array( 'base', 'link', 'meta', 'noscript', 'script', 'style', 'template', 'title' ), true) ) {
+                continue;
+            }
+            $childDisplay = $display($child);
+            if ( 'none' === $childDisplay ) {
+                continue;
+            }
+            if ( 'contents' === $childDisplay ) {
+                if ( self::MAX_STRETCH_ANCESTOR_DEPTH > $depth && $this->hasInFlowGridItemSibling($child, $item, $display, $depth + 1) ) {
+                    return true;
+                }
+                continue;
+            }
+            $position = strtolower(CssValueInspector::withoutImportant((string) ($this->gridPresentationDeclarations($child)['position'] ?? '')));
+            if ( in_array($position, array( 'absolute', 'fixed' ), true) ) {
+                continue;
+            }
+            return true;
+        }
+
+        return false;
     }
 
     /** @param array<string, string> $declarations */
@@ -834,9 +921,8 @@ final class AuthorStyleRuleProjector
      * Equal-height cards size the row from content, then stretch each item to
      * that used size. `height:100%` on the item or its descendants resolves
      * against that area even when a section ancestor's own height is auto.
-     * Collapsing it to `height:auto` drops the shared baseline. This is not a
-     * definite size for fractional grid tracks, which still need a definite
-     * container.
+     * Collapsing it to `height:auto` drops the shared baseline. Fractional
+     * grid tracks use their own proof, {@see isStretchedBesideGridSibling}.
      */
     private function percentageHeightFillsStretchedItem(DOMElement $element, ?callable $read = null): bool
     {

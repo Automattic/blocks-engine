@@ -13,7 +13,6 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMateria
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\TransformationProvenanceState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStylesheetProjector;
-use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ContextTextPaint;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
@@ -415,7 +414,6 @@ final class ElementConversionPrelude implements ElementConverter
         // cannot take focus, so the editor could not select its text.
         if (AddressableInlineLayoutLeaf::isPlainTextSpan($element)) {
             $attrs = $this->styleResolver->presentationAttributes($element);
-            $attrs = ( new ContextTextPaint($this->styleResolver) )->claimLeafColor($element, $attrs);
             $attrs['content'] = SourceDom::innerHtml($element);
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS);
             $this->session->authorSelectorProjectionState()->adoptAsSemanticBlock($element->getNodePath() ?? '');

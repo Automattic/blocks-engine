@@ -23,12 +23,15 @@ declare(strict_types=1);
  *   class on the child, and each rule reading it gains the arm naming it.
  * - A child block converted from a deeper element folds when the elements
  *   between are a sole-child chain already folded into it.
+ * - An inline style that only sets custom properties moves onto the child
+ *   when nothing inside sets one or one their values read.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require __DIR__ . '/box-tree-evidence-fixture.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RestatedWrapperFold;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 
@@ -206,6 +209,28 @@ rwf_assert($wrapperKept($compile($html, $insetCss . '.col{position:relative}.inn
 $offset = $relative;
 $offset['w']['styles']['left'] = '4px';
 rwf_assert($wrapperKept($compile($html, $insetCss . '.col{position:relative;left:4px}', $offset)['markup']), 'nonzero relative offsets must refuse');
+// A relative wrapper with no padding over a padded child that shares its
+// border box: the child's padding lies inside its padding box, which is the
+// wrapper's, so positioned descendants keep their containing block. A child
+// border, a `z-index` or an offset that would start to apply keeps it.
+$paddedChild = $neutral;
+$paddedChild['w']['styles'] = array('position' => 'relative');
+$paddedChild['c']['styles'] = array('padding-top' => '34px');
+$paddedChild['p1']['styles'] = array('position' => 'absolute');
+$paddedCss = '.col{position:relative}.col .inner{padding-top:34px}';
+rwf_assert($folded($compile($html, $paddedCss, $paddedChild)['markup']), 'a relative wrapper over a padded child sharing its box should fold');
+foreach (array(
+    'child border' => array('border-top' => '2px solid rgb(0, 0, 0)'),
+    'child z-index' => array('z-index' => '3'),
+    'child offset' => array('top' => '4px'),
+) as $case => $childStyles) {
+    $nodes = $paddedChild;
+    $nodes['c']['styles'] += $childStyles;
+    rwf_assert($wrapperKept($compile($html, $paddedCss, $nodes)['markup']), "relative wrapper over a padded child ({$case}) should be kept");
+}
+$paddedWrapper = $paddedChild;
+$paddedWrapper['w']['styles']['padding-top'] = '4px';
+rwf_assert($wrapperKept($compile($html, $paddedCss . '.col{padding-top:4px}', $paddedWrapper)['markup']), 'a padded relative wrapper over a padded child should be kept');
 foreach (array(':before', '::after', ':not(.y):after', '::placeholder', ':-moz-placeholder') as $pseudo) {
     rwf_assert($folded($compile($html, '.col{margin:0}.col' . $pseudo . '{content:"";background:red}', $neutral)['markup']), 'generated box should move with host: ' . $pseudo);
 }
@@ -232,5 +257,36 @@ foreach (array(
     $markup = $compile($sizedHtml, $sizedCss, $nodes)['markup'];
     rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "sized child ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
 }
+
+// 15. An inline style that only sets custom properties moves onto the child
+//     with the wrapper's classes: custom properties inherit, so every element
+//     that inherited them from the wrapper inherits the same values from the
+//     child. Something inside setting one to other text, or one a value reads
+//     (inline, by rule, or in a device style the capture replays), a registered property,
+//     any other declaration, or a device style replayed on the wrapper itself
+//     keeps the wrapper.
+$customPage = static fn (string $wrapperAttrs, string $leafAttrs = ''): string => str_replace('<p data-blocks-engine-node-id="p1">', '<p class="lead" data-blocks-engine-node-id="p1"' . $leafAttrs . '>', $page($wrapperAttrs, ''));
+$customCss = ':root{--base:#123456}.col .inner{border:0}.lead{color:var(--tone);background:var(--edge)}';
+$customStyle = ' style="--tone: rgb(1, 2, 3); --edge: var(--base)"';
+$deviceStyle = static fn (string $style): string => ' ' . CaptureEvidence::DEVICE_INLINE . '="' . htmlspecialchars((string) json_encode(array('mobile' => $style)), ENT_QUOTES) . '"';
+$customFold = $compile($customPage($customStyle), $customCss, $neutral)['markup'];
+rwf_assert($folded($customFold), 'a wrapper whose inline style only sets custom properties should fold: ' . $customFold);
+rwf_assert(1 === preg_match('/<div[^>]*class="[^"]*\binner\b[^"]*\b(be-inline-geometry-[a-f0-9]+)\b/', $customFold, $carrier) || 1 === preg_match('/<div[^>]*class="[^"]*\b(be-inline-geometry-[a-f0-9]+)\b[^"]*\binner\b/', $customFold, $carrier), 'the folded child should take the wrapper carrier: ' . $customFold);
+$customStyles = implode("\n", $emitted($customPage($customStyle), $customCss, $neutral)['strings']);
+rwf_assert(1 === preg_match('/\.' . preg_quote($carrier[1], '/') . '\s*\{[^}]*--tone:\s*rgb\(1,\s*2,\s*3\)/', $customStyles), 'the carrier on the child should set the wrapper custom property: ' . $customStyles);
+foreach (array(
+    'the child sets one' => array($customPage($customStyle), $customCss . '.inner{--tone:red}'),
+    'a descendant sets one inline' => array($customPage($customStyle, ' style="--tone: red"'), $customCss),
+    'something inside sets one a value reads' => array($customPage($customStyle), $customCss . '.inner{--base:red}'),
+    'a descendant device style sets one' => array($customPage($customStyle, $deviceStyle('--tone: red')), $customCss),
+    'registered' => array($customPage($customStyle), '@property --tone{syntax:"<color>";inherits:false;initial-value:black}' . $customCss),
+    'a non-custom declaration' => array($customPage(' style="--tone: red; color: blue"'), $customCss),
+    'a device style replayed on the wrapper' => array($customPage($customStyle . $deviceStyle('--tone: red')), $customCss),
+) as $case => [$customHtml, $caseCss]) {
+    rwf_assert($wrapperKept($compile($customHtml, $caseCss, $neutral)['markup']), "custom-property style ({$case}) should keep the wrapper");
+}
+rwf_assert($folded($compile($customPage($customStyle, $deviceStyle('margin-top: 4px')), $customCss, $neutral)['markup']), 'a descendant device style that sets none of them should not keep the wrapper');
+// Text identical to the wrapper's resolves alike wherever it lands.
+rwf_assert($folded($compile($customPage($customStyle, ' style="--tone: rgb(1, 2, 3)"'), $customCss, $neutral)['markup']), 'a descendant restating the same text should not keep the wrapper');
 
 echo "restated-wrapper-fold: ok\n";

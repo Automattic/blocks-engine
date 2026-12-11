@@ -68,10 +68,13 @@ final class ContextTextPaint
             || ( ! isset($resting['color']) && ( $classed || ! $paragraph || ! isset($resting['font-family']) ) ) ) {
             return $attrs;
         }
-        // Only a context selector's paint: a class recipe is the site plan's.
+        // Only a context selector's paint: a class recipe is the site plan's,
+        // unless the colour it reads is the instance's own (below).
         $origins = $this->styleResolver->staticRecipeOrigins($sourceElement);
         $wanted = array();
-        if ( isset($resting['color']) && '!context' === ( $origins['color'] ?? null ) && ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text'])
+        $contextColor = '!context' === ( $origins['color'] ?? null )
+            || ( ! $group && isset($resting['color']) && $this->readsInstanceCustomProperty($sourceElement, (string) $resting['color']) );
+        if ( isset($resting['color']) && $contextColor && ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text'])
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'color') ) {
             $wanted['color'] = array( 'color' );
         }
@@ -131,36 +134,27 @@ final class ContextTextPaint
     }
 
     /**
-     * A plain inline leaf promoted to a paragraph is its own text block. Its
-     * paint may have been left to projected selectors by the generic inline
-     * presentation path. Resolve it on the attached leaf: even a bare class
-     * recipe can read a different colour token in each ancestor scope.
-     *
-     * @param array<string, mixed> $attrs
-     * @return array<string, mixed>
+     * Whether a class recipe's colour reads a custom property the element's
+     * own context redefines (`.case{--ink:…}` around `.label{color:var(--ink)}`),
+     * so it renders a different colour than the class gives at the root. The
+     * class then paints one colour per instance: class-list observations
+     * disagree and the site plan cannot bind the class, so the instance's
+     * static colour is the text block's own, like a context selector's. A
+     * token the element defines itself (its own recipe or inline style) is
+     * part of its class or carrier, not of its context, and one the document
+     * root or body redefines (a `.dark` theme class) is the page's.
      */
-    public function claimLeafColor(DOMElement $source, array $attrs): array
+    private function readsInstanceCustomProperty(DOMElement $sourceElement, string $value): bool
     {
-        if ( isset($attrs['textColor']) || isset($attrs['style']['color']['text']) ) {
-            return $attrs;
+        $parent = $sourceElement->parentNode;
+        $page = $sourceElement->ownerDocument?->getElementsByTagName('body')->item(0) ?? $sourceElement->ownerDocument?->documentElement;
+        if ( ! str_contains($value, 'var(') || ! $parent instanceof DOMElement || ! $page instanceof DOMElement
+            || $parent === $page || isset(SourceDeclarations::inline($sourceElement)['color']) ) {
+            return false;
         }
-        $value = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($source))['color'] ?? '';
-        if ( '' === $value || CssValueInspector::isImportant($value)
-            || $this->styleResolver->hasStateStyleFamily($source, 'color')
-            || $this->styleResolver->conditionalStyle()->hasConditionalStyleFamily($source, 'color')
-            || $this->styleResolver->conditionalStyle()->valueReadsDynamicCustomProperty($source, $value) ) {
-            return $attrs;
-        }
-        $resolved = $this->styleResolver->customProperties->resolveCascaded($value, $source);
-        if ( in_array(strtolower(trim($resolved)), array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer', 'currentcolor' ), true)
-            || 1 === preg_match('/var\(\s*--(?!wp--preset--)/i', $resolved) ) {
-            return $attrs;
-        }
-        $mapped = $this->styleResolver->styleAttributeMapper()->map(array( 'color' => $resolved ));
-        if ( isset($mapped['style']['color']['text']) ) {
-            $attrs['style']['color']['text'] = $mapped['style']['color']['text'];
-        }
-        return $attrs;
+        $resolver = $this->styleResolver->customProperties;
+        $inContext = $resolver->resolve($value, $parent);
+        return $resolver->resolve($value, $sourceElement) === $inContext && $inContext !== $resolver->resolve($value, $page);
     }
 
     /**

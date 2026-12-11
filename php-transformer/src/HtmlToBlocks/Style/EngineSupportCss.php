@@ -98,6 +98,13 @@ final class EngineSupportCss
             // including when core/image inserts an anchor around the image.
             $parts[] = ':where(figure.blocks-engine-image > img,figure.blocks-engine-image > a > img){max-width:100%}';
         }
+        $sourceSizeClass = ImageLowering::RESPONSIVE_IMAGE_SOURCE_SIZE_CLASS;
+        if (str_contains($serializedBlocks, $sourceSizeClass)) {
+            // WordPress can add attachment width/height as presentational hints.
+            // Undo those hints without overriding author sizing or its max-width.
+            // core/image carries the class on its figure, around a linked image too.
+            $parts[] = ':where(img.' . $sourceSizeClass . ',figure.' . $sourceSizeClass . ' > img,figure.' . $sourceSizeClass . ' > a > img){width:auto;height:auto}';
+        }
         if (str_contains($serializedBlocks, 'blocks-engine-stacked-buttons')) {
             // Preserve normal block flow even when the authored bar is inline-block.
             $parts[] = '.wp-block-buttons.blocks-engine-stacked-buttons>.wp-block-button{display:block;margin:0}';
@@ -216,6 +223,12 @@ final class EngineSupportCss
             // Other positioned siblings (a centered frame, a corner badge)
             // cover only part of the image and keep their geometry.
             $parts[] = ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::COVERED_FILL_IMAGE_FIGURE_CLASS . '~.block-editor-block-list__block.' . SourceBlockAttributeProjector::IMAGE_COVERING_LAYER_CLASS . '{position:static!important;inset:auto!important}';
+        }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::BEHIND_CONTENT_IMAGE_FIGURE_CLASS) ) {
+            // An image layered behind its parent's later content is covered by
+            // that content's blocks in the canvas. Give it its own place in
+            // editor flow, ahead of them, so a click reaches the image block.
+            $parts[] = ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::BEHIND_CONTENT_IMAGE_FIGURE_CLASS . '.wp-block-image{position:relative!important;inset:auto!important;z-index:auto!important;max-width:100%}';
         }
         if (str_contains($serializedBlocks, SourceBlockAttributeProjector::EDITOR_IMAGE_BACKDROP_CLASS)) {
             // In the canvas, give image-only backdrops their own space ahead

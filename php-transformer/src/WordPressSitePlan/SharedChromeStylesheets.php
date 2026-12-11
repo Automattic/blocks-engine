@@ -682,9 +682,8 @@ final class SharedChromeStylesheets
     {
         $rules = array();
         $transformer = new CssStylesheetTransformer();
-        foreach ($assets as $asset) {
-            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
-            $transformer->visitStyleRules($asset['content'], static function (string $prelude, string $body) use (&$rules): void {
+        foreach (self::candidateStylesheets($assets, '/position/i') as $css) {
+            $transformer->visitStyleRules($css, static function (string $prelude, string $body) use (&$rules): void {
                 if (!self::declaresPosition($body)) return;
                 foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
                     $selector = trim($selector);
@@ -796,9 +795,8 @@ final class SharedChromeStylesheets
         // subject. Its hooks keep the order its matching elements are listed in.
         $index = null;
         $hooksBySelector = array();
-        foreach ($assets as $asset) {
-            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
-            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $selector, string $body, array $context) use ($elements, &$index, &$hooksBySelector, &$result): void {
+        foreach (self::candidateStylesheets($assets, '/min-width/i') as $css) {
+            (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $selector, string $body, array $context) use ($elements, &$index, &$hooksBySelector, &$result): void {
                 $minimum = CssRuleAnalyzer::declarations($body, array('min-width'))[0]['value'] ?? null;
                 if (!is_string($minimum) || 1 === preg_match('/^\s*(?:0[a-z%]*|auto|none|initial|unset|inherit|revert(?:-layer)?)\s*(?:!important\s*)?$/i', $minimum)) return;
                 $rules = array();
@@ -855,9 +853,8 @@ final class SharedChromeStylesheets
         $result = array();
         $index = null;
         $hooksBySelector = array();
-        foreach ($assets as $asset) {
-            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
-            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $selector, string $body, array $context) use ($elements, &$index, &$hooksBySelector, &$result): void {
+        foreach (self::candidateStylesheets($assets, '/overflow/i') as $css) {
+            (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $selector, string $body, array $context) use ($elements, &$index, &$hooksBySelector, &$result): void {
                 $axes = array('x' => null, 'y' => null);
                 foreach (CssRuleAnalyzer::declarations($body, array('overflow', 'overflow-x', 'overflow-y')) as $declaration) {
                     $values = preg_split('/\s+/', strtolower(trim((string) preg_replace('/\s*!important\s*$/i', '', $declaration['value'])))) ?: array();
@@ -913,9 +910,8 @@ final class SharedChromeStylesheets
         // in other assets. Conditional rules only contribute in the same context.
         $layoutRules = array();
         $transformer = new CssStylesheetTransformer();
-        foreach ($assets as $asset) {
-            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
-            $transformer->visitStyleRules($asset['content'], static function (string $selector, string $body, array $context) use (&$layoutRules): void {
+        foreach (self::candidateStylesheets($assets, '/display|flex-direction/i') as $css) {
+            $transformer->visitStyleRules($css, static function (string $selector, string $body, array $context) use (&$layoutRules): void {
                 $declarations = CssRuleAnalyzer::declarations($body, array('display', 'flex-direction'));
                 if (array() === $declarations) return;
                 foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array($selector) as $candidate) {
@@ -934,9 +930,8 @@ final class SharedChromeStylesheets
         $layoutIndex = CssSubjectIndex::buildForSelectorLists(array_values($layoutRules), static fn (array $rule): array => array(array_replace($rule['parsed_selector'], array('pseudo_state_suffix_span' => null))));
         $layoutByElement = $matchesBySelector = $seen = array();
         $remaining = 20000;
-        foreach ($assets as $asset) {
-            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
-            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $selector, string $body, array $context) use ($elements, $index, $layoutIndex, &$result, &$remaining, &$layoutByElement, &$matchesBySelector, &$seen): void {
+        foreach (self::candidateStylesheets($assets, '/min-height/i') as $css) {
+            (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $selector, string $body, array $context) use ($elements, $index, $layoutIndex, &$result, &$remaining, &$layoutByElement, &$matchesBySelector, &$seen): void {
                 if ($remaining < 0) return;
                 $minimum = CssRuleAnalyzer::declarations($body, array('min-height'))[0]['value'] ?? null;
                 if (!is_string($minimum) || 1 !== preg_match('/vh$/Di', $minimum)) return;
@@ -1020,9 +1015,8 @@ final class SharedChromeStylesheets
         // percentage height is common: collect each distinct selector once,
         // in first-seen order, which is the order its elements are recorded in.
         $scrollSelectors = $heightSelectors = array();
-        foreach ($assets as $asset) {
-            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
-            (new CssStylesheetTransformer())->visitStyleRules($asset['content'], static function (string $selector, string $body) use (&$scrollSelectors, &$heightSelectors): void {
+        foreach (self::candidateStylesheets($assets, '/overflow|height/i') as $css) {
+            (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $selector, string $body) use (&$scrollSelectors, &$heightSelectors): void {
                 $scroll = false;
                 foreach (CssRuleAnalyzer::declarations($body, array('overflow', 'overflow-y')) as $declaration) {
                     $values = preg_split('/\s+/', trim((string) preg_replace('/\s*!important\s*$/i', '', $declaration['value']))) ?: array();
@@ -1241,9 +1235,9 @@ final class SharedChromeStylesheets
         // the same rules, so parse and match each distinct rule just once.
         $rules = array();
         $transformer = new CssStylesheetTransformer();
-        foreach ($assets as $asset) {
-            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
-            $transformer->visitStyleRules($asset['content'], static function (string $selector, string $body) use (&$rules, $properties): void {
+        $names = '/' . implode('|', $properties) . '/i';
+        foreach (self::candidateStylesheets($assets, $names) as $css) {
+            $transformer->visitStyleRules($css, static function (string $selector, string $body) use (&$rules, $properties): void {
                 $declarations = CssRuleAnalyzer::declarations($body, $properties);
                 if (array() === $declarations) return;
                 foreach (CssStylesheetTransformer::splitSelectorList($selector) ?? array($selector) as $item) {
@@ -1431,6 +1425,24 @@ final class SharedChromeStylesheets
             }
         }
         return null;
+    }
+
+    /**
+     * Skip entire sheets that cannot supply the requested declarations. This
+     * is only a literal-name prefilter: the declaration reader still decides
+     * whether a match is a property. It does not decode escaped names, and
+     * treats comments inside a declaration as spaces, not as concatenation.
+     * Preserve asset order and don't retain trees or a second rule inventory.
+     *
+     * @param array<int,array<string,mixed>> $assets
+     * @return iterable<string>
+     */
+    private static function candidateStylesheets(array $assets, string $names): iterable
+    {
+        foreach ($assets as $asset) {
+            if ('css' !== ($asset['kind'] ?? null) || !is_string($asset['content'] ?? null)) continue;
+            if (0 !== preg_match($names, $asset['content'])) yield $asset['content'];
+        }
     }
 
     private static function declaresPosition(string $body): bool
