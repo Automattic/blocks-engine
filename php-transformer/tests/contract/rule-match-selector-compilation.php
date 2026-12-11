@@ -197,4 +197,21 @@ rmc_assert(2 === substr_count($result['serialized_blocks'], 'class="b ' . $desce
 rmc_assert(str_contains($emitted, '@media (max-width:600px){.' . $descendant . '.' . $descendant) && ! str_contains($emitted, '.a .b'), 'the emitted rule keeps its @media nesting: ' . $emitted);
 rmc_assert(! str_contains($result['serialized_blocks'], BoxTree::NODE_ATTRIBUTE), 'the node-id carrier is not emitted');
 
+// A comment before an at-rule is not part of its condition: the block's
+// rules compile like those of an uncommented block. Left authored, the
+// commented 1024px rule would keep naming `.a .b` while the 600px rule names
+// the class, and shared chrome lifts the authored hook into a stylesheet
+// enqueued after the route's, reordering the breakpoints.
+$page = sprintf($html, '.a .b{color:red}/* ===== RESPONSIVE ===== */ @media (max-width:1024px){.a .b{color:green}}@media (max-width:600px){.a .b{color:blue}}');
+$tree = rmc_tree($ids, array(
+    array('.a .b', array(array('text' => '.a .b')), array('desktop' => array(array('n4', 'n5')))),
+    array('.a .b', array(array('text' => '.a .b')), array('desktop' => array(array('n4', 'n5'))), array('@media (max-width: 1024px)'), array(1, 0)),
+    array('.a .b', array(array('text' => '.a .b')), array('desktop' => array(array('n4', 'n5'))), array('@media (max-width: 600px)'), array(2, 0)),
+));
+$result = (new HtmlTransformer())->transform($page, array('box_tree' => $tree))->toArray();
+$emitted = implode("\n", array_map(static fn (array $asset): string => (string) ($asset['content'] ?? ''), $result['assets']));
+$tablet = strpos($emitted, '@media (max-width:1024px){.' . $descendant . '.' . $descendant . '{color:green}');
+$phone = strpos($emitted, '@media (max-width:600px){.' . $descendant . '.' . $descendant . '{color:blue}');
+rmc_assert(false !== $tablet && false !== $phone && $tablet < $phone && ! str_contains($emitted, '.a .b'), 'a commented @media block compiles and keeps its source order: ' . $emitted);
+
 echo "rule-match-selector-compilation: ok\n";
