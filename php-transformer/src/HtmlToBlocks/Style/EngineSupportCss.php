@@ -217,6 +217,12 @@ final class EngineSupportCss
             // cover only part of the image and keep their geometry.
             $parts[] = ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::COVERED_FILL_IMAGE_FIGURE_CLASS . '~.block-editor-block-list__block.' . SourceBlockAttributeProjector::IMAGE_COVERING_LAYER_CLASS . '{position:static!important;inset:auto!important}';
         }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::BEHIND_CONTENT_IMAGE_FIGURE_CLASS) ) {
+            // An image layered behind its parent's later content is covered by
+            // that content's blocks in the canvas. Give it its own place in
+            // editor flow, ahead of them, so a click reaches the image block.
+            $parts[] = ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::BEHIND_CONTENT_IMAGE_FIGURE_CLASS . '.wp-block-image{position:relative!important;inset:auto!important;z-index:auto!important;max-width:100%}';
+        }
         if (str_contains($serializedBlocks, SourceBlockAttributeProjector::EDITOR_IMAGE_BACKDROP_CLASS)) {
             // In the canvas, give image-only backdrops their own space ahead
             // of the foreground blocks that cover them on the published page.
