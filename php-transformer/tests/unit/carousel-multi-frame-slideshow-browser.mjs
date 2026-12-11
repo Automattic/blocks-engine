@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const root = new URL('../..', import.meta.url).pathname;
+// A review-card slider captured as three frames per view: the emitted runtime
+// must page three visible cards, never hide every frame.
+const php = 'require $argv[1]."/vendor/autoload.php"; $files = require $argv[1]."/tests/fixtures/multi-frame-slideshow.php";'
+    + ' $projection = (new Automattic\\BlocksEngine\\PhpTransformer\\ArtifactCompiler\\CapturedDialogProjector())->project($files);'
+    + ' echo json_encode((new Automattic\\BlocksEngine\\PhpTransformer\\HtmlToBlocks\\HtmlTransformer())->transform($projection["files"][0]["content"])->toArray());';
+const result = JSON.parse(execFileSync('php', ['-r', php, root], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
+assert.match(result.serialized_blocks, /"capturedViews":\[\{"width":1440,"framesPerView":3\}\]/);
+const carousel = result.source_reports.generated_blocks.find(block => /authored-carousel$/.test(block.block_json?.name ?? ''));
+assert.ok(carousel, 'the slider compiles to an authored carousel');
+const css = [...result.assets.filter(asset => asset.kind === 'css').map(asset => asset.content),
+    ...Object.entries(carousel.assets ?? {}).filter(([name]) => name.endsWith('.css')).map(([, content]) => content)].join('\n');
+// Exercise the emitted runtime with its Interactivity API scope supplied by a
+// small adapter, so this regression needs no running WordPress server.
+const view = carousel.view_js.replace(/^import .*?;\s*/, '');
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true });
+try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    // Reduced motion drops the fade, so each state is measured settled.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setContent(`<!doctype html><style>body{margin:0}${css}</style>${result.serialized_blocks}`);
+    await page.evaluate(script => {
+        const element = document.querySelector('.blocks-engine-authored-carousel');
+        window.carouselContext = JSON.parse(element.dataset.wpContext);
+        const adapter = `const store = (_, value) => { window.carouselRuntime = value; };
+            const getContext = () => window.carouselContext;
+            const getElement = () => ({ ref: document.querySelector('.blocks-engine-authored-carousel') });
+            const withScope = callback => callback;`;
+        Function(adapter + script)();
+        window.carouselRuntime.callbacks.init();
+    }, view);
+    const state = () => page.evaluate(() => {
+        const element = document.querySelector('.blocks-engine-authored-carousel');
+        const slides = [...element.querySelector('.blocks-engine-authored-carousel__track').children];
+        return {
+            height: Math.round(element.getBoundingClientRect().height),
+            count: slides.length,
+            active: slides.flatMap((slide, index) => slide.classList.contains('blocks-engine-authored-carousel__slide--active') ? [index] : []),
+            painted: slides.flatMap((slide, index) => {
+                const box = slide.getBoundingClientRect();
+                return box.width > 0 && box.height > 0 && 'visible' === getComputedStyle(slide).visibility ? [index] : [];
+            }),
+        };
+    });
+    const initial = await state();
+    console.log(JSON.stringify({ initial }));
+    assert.equal(initial.count, 6, 'every review card is a slide');
+    assert.deepEqual(initial.active, [0, 1, 2], 'the first view activates three frames');
+    assert.deepEqual(initial.painted, [0, 1, 2], 'the three active frames paint');
+    assert.ok(initial.height > 40, `the carousel keeps the cards' height: ${initial.height}`);
+    await page.evaluate(() => window.carouselRuntime.actions.next());
+    const next = await state();
+    assert.deepEqual(next.active, [1, 2, 3], 'next pages one frame');
+    assert.deepEqual(next.painted, [1, 2, 3]);
+    await page.evaluate(() => window.carouselRuntime.actions.previous());
+    assert.deepEqual((await state()).painted, [0, 1, 2], 'previous pages back');
+} finally {
+    await browser.close();
+}
