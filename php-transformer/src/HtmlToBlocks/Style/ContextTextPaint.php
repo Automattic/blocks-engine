@@ -68,10 +68,13 @@ final class ContextTextPaint
             || ( ! isset($resting['color']) && ( $classed || ! $paragraph || ! isset($resting['font-family']) ) ) ) {
             return $attrs;
         }
-        // Only a context selector's paint: a class recipe is the site plan's.
+        // Only a context selector's paint: a class recipe is the site plan's,
+        // unless the colour it reads is the instance's own (below).
         $origins = $this->styleResolver->staticRecipeOrigins($sourceElement);
         $wanted = array();
-        if ( isset($resting['color']) && '!context' === ( $origins['color'] ?? null ) && ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text'])
+        $contextColor = '!context' === ( $origins['color'] ?? null )
+            || ( ! $group && isset($resting['color']) && $this->readsInstanceCustomProperty($sourceElement, (string) $resting['color']) );
+        if ( isset($resting['color']) && $contextColor && ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text'])
             && ! $this->styleResolver->hasStateStyleFamily($sourceElement, 'color') ) {
             $wanted['color'] = array( 'color' );
         }
@@ -128,6 +131,30 @@ final class ContextTextPaint
             }
         }
         return $attrs;
+    }
+
+    /**
+     * Whether a class recipe's colour reads a custom property the element's
+     * own context redefines (`.case{--ink:…}` around `.label{color:var(--ink)}`),
+     * so it renders a different colour than the class gives at the root. The
+     * class then paints one colour per instance: class-list observations
+     * disagree and the site plan cannot bind the class, so the instance's
+     * static colour is the text block's own, like a context selector's. A
+     * token the element defines itself (its own recipe or inline style) is
+     * part of its class or carrier, not of its context, and one the document
+     * root or body redefines (a `.dark` theme class) is the page's.
+     */
+    private function readsInstanceCustomProperty(DOMElement $sourceElement, string $value): bool
+    {
+        $parent = $sourceElement->parentNode;
+        $page = $sourceElement->ownerDocument?->getElementsByTagName('body')->item(0) ?? $sourceElement->ownerDocument?->documentElement;
+        if ( ! str_contains($value, 'var(') || ! $parent instanceof DOMElement || ! $page instanceof DOMElement
+            || $parent === $page || isset(SourceDeclarations::inline($sourceElement)['color']) ) {
+            return false;
+        }
+        $resolver = $this->styleResolver->customProperties;
+        $inContext = $resolver->resolve($value, $parent);
+        return $resolver->resolve($value, $sourceElement) === $inContext && $inContext !== $resolver->resolve($value, $page);
     }
 
     /**
