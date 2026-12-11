@@ -1327,6 +1327,10 @@ final class AuthorStyleRuleProjector
         if ( $this->receivesDefiniteBlockSize($element) || $this->percentageHeightFillsStretchedItem($element, $read) ) {
             return false;
         }
+        if ( $this->fillsStretchedItemUnderAuthorDomain($element, $authorStyles, $conditions) ) {
+            $conditionalSize = true;
+            return false;
+        }
         $ancestor = $element->parentNode;
         while ( $ancestor instanceof DOMElement && $ancestor !== $authorStyles->sourceBody() ) {
             if ( $this->isPositionedUnderConditions($ancestor, $conditions) ) {
@@ -1345,6 +1349,46 @@ final class AuthorStyleRuleProjector
             }
             $ancestor = $ancestor->parentNode;
         }
+        return false;
+    }
+
+    /**
+     * An unconditional fill can still resolve against a stretched grid or
+     * row-flex item whose container is laid out only under a condition, such
+     * as a two-column `@media` or `@container` grid. The percentage resolves
+     * there in the source, so it must not be rewritten globally. Read the
+     * stretch chain under each condition stack the author declared on it.
+     *
+     * @param list<string> $conditions
+     */
+    private function fillsStretchedItemUnderAuthorDomain(DOMElement $element, AuthorStyleAnalysis $authorStyles, array $conditions): bool
+    {
+        foreach ( self::restatableConditions($conditions) as $condition ) {
+            if ( '@mediaall' !== $condition ) {
+                return false;
+            }
+        }
+        $domains = array();
+        for ( $node = $element; $node instanceof DOMElement && $node !== $authorStyles->sourceBody(); $node = $node->parentNode ) {
+            foreach ( array( 'display', 'flex-direction', 'flex-flow', 'align-items', 'align-self', 'height', 'min-height', 'flex-grow', 'flex' ) as $property ) {
+                foreach ( $this->styleResolver->conditionalStyle()->declaredPresentation($node, $property)->conditionStacks() as $stack ) {
+                    $domains[serialize($stack)] = array_merge($conditions, $stack);
+                }
+            }
+            if ( $node !== $element && in_array(strtolower($node->tagName), array( 'footer', 'header', 'section' ), true) ) {
+                break;
+            }
+        }
+        if ( count($domains) > 64 ) {
+            return false;
+        }
+        foreach ( $domains as $domain ) {
+            $read = fn (DOMElement $node, string $property): string => $this->presentationValueUnderConditions($node, $property, $domain);
+            if ( $this->percentageHeightFillsStretchedItem($element, $read) ) {
+                return true;
+            }
+        }
+
         return false;
     }
 
