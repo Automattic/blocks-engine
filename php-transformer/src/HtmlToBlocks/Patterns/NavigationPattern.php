@@ -718,17 +718,18 @@ final class NavigationPattern implements PatternRecognizerInterface
             $navigationAttrs['layout'] = array( 'type' => 'flex', 'orientation' => 'vertical' );
         }
         $navigationAttrs = $this->responsive->withNoWrapNavigationRow($navigationAttrs, $cluster, $listSource, $navigationContext);
+        $clusterSpacing = $this->responsive->resolvedNavigationSpacing($navigationContext->resolvedStyle($cluster));
+        $blockGap = trim((string) ($clusterSpacing['blockGap'] ?? ''));
+        if ( '' !== $blockGap ) {
+            // A two-axis authored gap is valid CSS but cannot be inferred
+            // from core/navigation's one-axis default. Keep the exact
+            // cascade winner from the source cluster, whether it is a list
+            // or a row of bare anchors: core renders the gap on its own
+            // item container, which author rules on the cluster never reach.
+            $navigationAttrs['style']['spacing']['blockGap'] = $blockGap;
+            $navigationAttrs = $navigationContext->withBreakpointNavigationGap($navigationAttrs, $cluster);
+        }
         if ( $listSource instanceof DOMElement ) {
-            $clusterSpacing = $this->responsive->resolvedNavigationSpacing($navigationContext->resolvedStyle($cluster));
-            $blockGap = trim((string) ($clusterSpacing['blockGap'] ?? ''));
-            if ( '' !== $blockGap ) {
-                // A two-axis authored gap is valid CSS but cannot be inferred
-                // from core/navigation's one-axis default. Keep the exact
-                // cascade winner from the source list.
-                $navigationAttrs['style']['spacing']['blockGap'] = $blockGap;
-                $navigationAttrs = $navigationContext->withBreakpointNavigationGap($navigationAttrs, $cluster);
-            }
-
             if ( $this->responsive->resolvedStyleDeclaresFamily($navigationContext->resolvedStyle($element), 'padding') ) {
                 $padding = ArrayField::array($clusterSpacing, 'padding');
                 if ( array() !== $padding ) {
