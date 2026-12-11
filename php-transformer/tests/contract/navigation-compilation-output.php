@@ -35,7 +35,7 @@ $html  .= '</body></html>';
 $result = ( new ArtifactCompiler() )->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html, 'style.css' => $css)))->toArray();
 $output = array('serialized_blocks' => $result['serialized_blocks'], 'site_plan' => $result['site_plan'] ?? $result['source_reports']['wordpress_site_plan'] ?? null);
 $hash   = hash('sha256', serialize($output));
-if ('4d50fdda8ef483bcfaa752591859f957484b5ddebb6bb45b7ea0fd238df9a02d' !== $hash) {
+if ('d6819d582b5a744823ea5ab96a699628a9af88a76b80cf2b8f70abe3c2ce164a' !== $hash) {
 	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
 }
 fwrite(STDOUT, "navigation compilation output contract passed\n");
