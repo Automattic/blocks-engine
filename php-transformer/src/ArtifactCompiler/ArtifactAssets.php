@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CaptureReplayScripts;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\ReferenceAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedGlyphColor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\MonochromeGlyphColor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -39,6 +40,11 @@ final class ArtifactAssets
 
     /** Rasters larger than this keep their reference instead of embedding in an SVG image. */
     private const SVG_RASTER_EMBED_MAX_BYTES = 524288;
+
+    /** @var array<string, array{width: int, height: int}|null> */
+    private array $imageDimensionsByHash = array();
+
+    private const IMAGE_DIMENSIONS_MAX_BYTES = 8 * 1024 * 1024;
 
     public ?PayloadReader $glyphPayloadReader = null;
 
@@ -388,7 +394,7 @@ final class ArtifactAssets
     }
 
     /** @param array<string, mixed> $file */
-    private function embeddedFileBytes(array $file): string
+    private function embeddedFileBytes(array $file, int $referenceLimit = 65536): string
     {
         if ( is_string($file['content_base64'] ?? null) && '' !== $file['content_base64'] ) {
             $decoded = base64_decode($file['content_base64'], true);
@@ -407,7 +413,7 @@ final class ArtifactAssets
             return '';
         }
         $declaredBytes = (int) ($reference['bytes'] ?? 0);
-        if ( $declaredBytes < 1 || $declaredBytes > 65536 ) {
+        if ( $declaredBytes < 1 || $declaredBytes > $referenceLimit ) {
             return '';
         }
 
@@ -438,6 +444,7 @@ final class ArtifactAssets
         $candidates = $this->fileIndex->isIndexed() ? $this->fileIndex->imageFiles() : $files;
         $boxFillOriginals = $this->capturedBoxFillOriginals($files, $candidates);
         $svgRasterPaths = $this->svgImageRasterPaths($html, $sourcePath, $files);
+        $widthFamilyPaths = $this->widthFamilyAssetPaths($html, $sourcePath, $files);
         foreach ( $candidates as $file ) {
             if ( ArtifactFileIndex::isMaterializedHtmlDocument($file) ) {
                 continue;
@@ -475,12 +482,64 @@ final class ArtifactAssets
                 }
             }
 
+            if ( isset($widthFamilyPaths[$path]) ) {
+                $dimensions = $this->imageDimensions($file);
+                if ( null !== $dimensions ) {
+                    $asset['image_dimensions'] = $dimensions;
+                }
+            }
+
             foreach ( $this->assetLookupKeysForSource($path, $sourcePath) as $key ) {
                 $metadata[$key] = $asset;
             }
         }
 
         return $metadata;
+    }
+
+    /**
+     * Only width-descriptor images need intrinsic size evidence for choosing
+     * an attachment. Index their references, not every raster in the site.
+     *
+     * @param array<int, array<string, mixed>> $files
+     * @return array<string, true>
+     */
+    private function widthFamilyAssetPaths(string $html, string $sourcePath, array $files): array
+    {
+        if ( false === stripos($html, 'srcset') ) return array();
+        $paths = array();
+        foreach ( HtmlTagScanner::scan($html, 'img') as $image ) {
+            $attributes = HtmlTagScanner::attributes($image['tag']);
+            $candidates = SrcsetParser::parse($attributes['srcset'] ?? '');
+            if ( array() === $candidates ) continue;
+            foreach ( $candidates as $candidate ) {
+                if ( 1 !== preg_match('/^[1-9]\d*w$/i', $candidate['descriptor']) ) continue 2;
+            }
+            foreach ( array_merge(array($attributes['src'] ?? ''), array_column($candidates, 'url')) as $url ) {
+                $asset = $this->fileIndex->findAssetByHtmlReference($url, $sourcePath, $files);
+                if ( is_string($asset['path'] ?? null) ) $paths[$asset['path']] = true;
+            }
+        }
+        return $paths;
+    }
+
+    /**
+     * @param array<string, mixed> $file
+     * @return array{width: int, height: int}|null
+     */
+    private function imageDimensions(array $file): ?array
+    {
+        $hash = (string) ($file['raw_sha256'] ?? $file['payload_reference']['sha256'] ?? '');
+        if ( '' !== $hash && array_key_exists($hash, $this->imageDimensionsByHash) ) {
+            return $this->imageDimensionsByHash[$hash];
+        }
+        $bytes = $this->embeddedFileBytes($file, self::IMAGE_DIMENSIONS_MAX_BYTES);
+        if ( '' === $bytes ) return null;
+        $size = @getimagesizefromstring($bytes);
+        $dimensions = false !== $size && $size[0] > 0 && $size[1] > 0
+            ? array('width' => $size[0], 'height' => $size[1]) : null;
+        if ( '' !== $hash ) $this->imageDimensionsByHash[$hash] = $dimensions;
+        return $dimensions;
     }
 
     /**

@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwners
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorStylesheetProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NativeControlState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
@@ -323,7 +324,9 @@ final class InlineTextWrapperLowering
             if ( ! $child instanceof DOMElement ) {
                 continue;
             }
-            if ( FormControlClassifier::isControlElement($child) ) {
+            // A captured control converts natively, as it does outside a
+            // positioned carrier; only an uncaptured one stays raw HTML.
+            if ( FormControlClassifier::isControlElement($child) && null === NativeControlState::attributes($child) ) {
                 $blocks[] = $this->blocks->htmlPreservationBlock($child);
                 continue;
             }

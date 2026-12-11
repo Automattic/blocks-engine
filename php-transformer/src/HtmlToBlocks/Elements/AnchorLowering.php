@@ -126,6 +126,19 @@ final class AnchorLowering implements ButtonLinkLeftovers
                             $host = $host->parentNode;
                         }
                         if ( $host instanceof DOMElement && null !== SourceDom::imageOnlyCustomElement($host) ) {
+                            // A link without identity of its own scopes no
+                            // author rule, so core/image owns its destination
+                            // as it does for a link straight around the host.
+                            if ( '' !== $href && '' === trim(SourceDom::attr($anchor, 'class') . SourceDom::attr($anchor, 'id')) ) {
+                                $boxes = array();
+                                for ( $node = $host->parentNode; $node instanceof DOMElement && ! $node->isSameNode($anchor); $node = $node->parentNode ) {
+                                    array_unshift($boxes, $node);
+                                }
+                                $media = $this->customImageHosts->linkedNativeImageThroughBoxes($boxes, $host, $image, $anchor);
+                                if ( null !== $media ) {
+                                    return $media;
+                                }
+                            }
                             $media = $this->customImageHosts->nativeImageIn($host, $image);
                             if ( null !== $media ) {
                                 // The custom-host block already retains the host and
@@ -387,9 +400,13 @@ final class AnchorLowering implements ButtonLinkLeftovers
             || str_contains(strtolower(SourceDom::attr($anchor, 'style')), 'text-decoration') ) {
             return false;
         }
+        // Microdata cards keep their source anchor for commerce and listing
+        // recognition, but a heading-only link is just the item's title link
+        // (a Blogger post title), which a native heading link preserves.
+        $headingOnly = null !== SourceDom::onlyChildHeading($anchor);
         for ( $parent = $anchor; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
             if ( in_array(strtolower($parent->tagName), array('header', 'nav', 'footer'), true)
-                || $parent->hasAttribute('itemscope') || $parent->hasAttribute('itemtype') ) {
+                || ( ! $headingOnly && ( $parent->hasAttribute('itemscope') || $parent->hasAttribute('itemtype') ) ) ) {
                 return false;
             }
         }
@@ -442,7 +459,11 @@ final class AnchorLowering implements ButtonLinkLeftovers
         }
         $hasSummary = false;
         foreach ( $anchor->getElementsByTagName('*') as $descendant ) {
-            if ( $descendant->hasAttribute('role') && in_array(strtolower($descendant->getAttribute('role')), array('button', 'link', 'checkbox', 'textbox', 'combobox'), true) ) {
+            // A control role names a separate hitbox only on an element the
+            // keyboard can reach. Without tabindex it is a label inside the
+            // card link (a "Continue Reading" span), which the link owns.
+            if ( ( $descendant->hasAttribute('tabindex') || $descendant->hasAttribute('contenteditable') )
+                && in_array(strtolower($descendant->getAttribute('role')), array('button', 'link', 'checkbox', 'textbox', 'combobox'), true) ) {
                 return false;
             }
             if ( 'p' === strtolower($descendant->tagName)

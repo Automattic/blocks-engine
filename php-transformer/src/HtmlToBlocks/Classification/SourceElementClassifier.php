@@ -723,11 +723,12 @@ final class SourceElementClassifier
         if ( $image instanceof DOMElement ) {
             $path = parse_url(SourceDom::attr($image, 'src'), PHP_URL_PATH);
             $extension = strtolower((string) pathinfo(is_string($path) ? $path : '', PATHINFO_EXTENSION));
-            $imageType = array('jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'avif' => 'image/avif', 'png' => 'image/png', 'webp' => 'image/webp', 'gif' => 'image/gif')[$extension] ?? '';
+            $imageType = array('jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'avif' => 'image/avif', 'png' => 'image/png', 'webp' => 'image/webp', 'gif' => 'image/gif', 'svg' => 'image/svg+xml')[$extension] ?? '';
         }
         // Native image metadata can replay viewport selection without proving
         // equal crops. Keep format negotiation on the companion path: the
-        // fallback must be a known raster and explicit types must match it.
+        // fallback must be a known image type (a raster or SVG, which
+        // core/image renders alike) and explicit types must match it.
         $replayable = '' !== $imageType;
         for ( $parent = $element->parentNode; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
             if ( str_contains($parent->tagName, '-') ) {
@@ -1092,7 +1093,48 @@ final class SourceElementClassifier
         if ( 'x' === $family && '' !== $src && ( null === $oneX || $src === $oneX ) ) {
             return false;
         }
+        // Every candidate naming the `src` file leaves only its density to
+        // the descriptors; the lowering restates the size that density gave.
+        if ( 'w' === $family && $this->hasSameResourceWidthFamily($image) ) {
+            return false;
+        }
         return ! $hasDisplayWidth();
+    }
+
+    /** Whether every candidate is described by a positive resource width. */
+    public function hasWidthDescriptorFamily(DOMElement $image): bool
+    {
+        $candidates = SrcsetParser::parse(SourceDom::attr($image, 'srcset'));
+        foreach ( $candidates as $candidate ) {
+            if ( ! self::isWidthDescriptor($candidate['descriptor']) ) {
+                return false;
+            }
+        }
+        return array() !== $candidates;
+    }
+
+    /**
+     * A w-descriptor srcset whose every candidate is the image's own `src`:
+     * one resource, so the selected descriptor changes only its density.
+     */
+    public function hasSameResourceWidthFamily(DOMElement $image): bool
+    {
+        $src = trim(SourceDom::attr($image, 'src'));
+        $candidates = SrcsetParser::parse(SourceDom::attr($image, 'srcset'));
+        if ( '' === $src || array() === $candidates ) {
+            return false;
+        }
+        foreach ( $candidates as $candidate ) {
+            if ( ! self::isWidthDescriptor($candidate['descriptor']) || $src !== trim($candidate['url']) ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static function isWidthDescriptor(string $descriptor): bool
+    {
+        return 1 === preg_match('/^[1-9]\d*w$/i', $descriptor);
     }
 
     public function hasCapturedMediaContent(DOMElement $element): bool

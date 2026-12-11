@@ -53,6 +53,17 @@ $assert(
     'combined visitor reports nested style rules and vendor-prefixed keyframes'
 );
 
+// A tree may recover from unmatched closers without treating their preludes
+// as selectors. An unmatched closer in a declaration doesn't poison its rule
+// or the next rule, and stripping comments can require lexical revalidation.
+$css = '@media screen{.bad){color:red}.good{--x:url(data:x));}.also-good{color:blue}}./**/{color:green}.//**/*{color:yellow}';
+$visited = array();
+$transformer->visitStyleRules($css, static function (string $prelude) use (&$visited): void {
+    $visited[] = $prelude;
+});
+$assert(array('.good', '.also-good', '.') === $visited, 'recovered visitor validates only selector syntax and strips comments');
+$assert(str_replace('.good{', '.renamed{', $css) === $transformer->transform($css, static fn (string $prelude): string => '.good' === $prelude ? '.renamed' : $prelude), 'recovered transform rewrites valid selectors and preserves invalid rule bytes');
+
 // 5: commas inside nested syntax are not selector-list separators.
 $parts = CssStylesheetTransformer::splitSelectorList(':is(.a,.b), :not([data-x="a,b"]), [title="x,y"]');
 $assert(array( ':is(.a,.b)', ' :not([data-x="a,b"])', ' [title="x,y"]' ) === $parts, 'selector lists split only on top-level commas');

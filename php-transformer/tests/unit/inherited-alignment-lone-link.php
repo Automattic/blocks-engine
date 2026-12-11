@@ -14,9 +14,9 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
  * by default, and a layout-neutral core/buttons wrapper is
  * `display:contents`, so the lifted `textAlign` / `justifyContent` used to
  * apply to no box and the link rendered at the left edge. A carrier that
- * fills an aligned line alone now keeps its block box (the source-box
- * paragraph class, which the boxless rules exclude) and the buttons wrapper
- * keeps the flex box that holds `justifyContent`.
+ * fills an aligned line alone keeps its block box (the source-box paragraph
+ * class, which the boxless rules exclude). Inline-block links lowered to
+ * buttons keep a block-flow alignment carrier instead of a flex row.
  *
  * Links that share the line with siblings, flex items and unaligned
  * wrappers keep today's boxless carriers. The browser half
@@ -84,7 +84,7 @@ foreach ( array(
 	$buttons = $blockFor( $markup, 'buttons', $href );
 	$check( null !== $buttons, "{$href} lowers to core/buttons: {$markup}" );
 	$check( $align === ( $buttons['attrs']['layout']['justifyContent'] ?? '' ), "{$href} restates {$align} as justifyContent: {$markup}" );
-	$check( ! in_array( NEUTRAL_BUTTONS, $classes( $buttons ), true ), "{$href}: the justifying buttons wrapper keeps its flex box: {$markup}" );
+	$check( in_array( 'blocks-engine-buttons-line-box-' . $align, $classes( $buttons ), true ), "{$href}: the buttons wrapper aligns a normal line box: {$markup}" );
 }
 
 // Controls: today's boxless carriers stay where text-align never placed the

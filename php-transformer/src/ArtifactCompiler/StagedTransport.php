@@ -24,6 +24,12 @@ trait StagedTransport
     /** Deterministic work counters for staged regression tests. */
     private int $stagePartitionCount = 0;
 
+    /** @var array<string,mixed>|null The last validated, reference-free plan. */
+    private ?array $verifiedWorkerPlan = null;
+    /** @var list<list<int|string>> */
+    private array $workerPlanZeroPaths = array();
+    private ?PreparedPageAnalysis $workerAnalysis = null;
+
     /**
      * Prepare the immutable, serializable shared portion of an artifact.
      *
@@ -41,6 +47,7 @@ trait StagedTransport
 
     private function prepareSharedWithCssRuleTrees(array $artifact, ?PayloadReader $payloadReader = null): array
     {
+        $this->releaseWorkerAnalysis();
         $artifact = ArtifactInput::composeInputArtifact($artifact);
         if (null !== $payloadReader && $this->containsPayloadReferences($artifact)) {
             return $this->prepareReferencedStage($artifact, 'shared', '', $payloadReader, null);
@@ -110,6 +117,7 @@ trait StagedTransport
 
     private function preparePagesWithCssRuleTrees(array $artifact, array $sharedPlan, ?PayloadReader $payloadReader = null): array
     {
+        $this->releaseWorkerAnalysis();
         $this->assertSharedPlan($sharedPlan);
         $artifact = ArtifactInput::composeInputArtifact($artifact);
         if (null !== $payloadReader && $this->containsPayloadReferences($artifact)) {
@@ -194,7 +202,7 @@ trait StagedTransport
 
     /**
      * Compile multiple independently serializable page plans while retaining
-     * bounded immutable analysis within this worker batch.
+     * bounded shared analysis across calls for the same validated shared plan.
      *
      * @param array<string,mixed> $sharedPlan
      * @param array<int|string,array<string,mixed>> $pagePlans
@@ -207,14 +215,20 @@ trait StagedTransport
 
     private function compilePreparedPagesWithCssRuleTrees(array $sharedPlan, array $pagePlans, ?PayloadReader $payloadReader, ?ChromeJournalStore $chromeJournals): array
     {
-        $this->assertSharedPlan($sharedPlan);
+        $this->verifyWorkerPlan($sharedPlan);
         $stageCompiler = $this->preparedPageCompiler($chromeJournals);
         $receipts = array();
         foreach ($pagePlans as $pagePlan) {
             if (!is_array($pagePlan) || !is_string($pagePlan['page_id'] ?? null) || isset($receipts[$pagePlan['page_id']])) {
                 throw new \InvalidArgumentException('Prepared page batches require unique page plans with string page ids.');
             }
-            $receipts[$pagePlan['page_id']] = $this->pages->cssRuleTrees->runPage(fn () => $this->compilePreparedPageWithCompiler($sharedPlan, $pagePlan, $stageCompiler, $payloadReader, true));
+            try {
+                $receipts[$pagePlan['page_id']] = $this->pages->cssRuleTrees->runPage(fn () => $this->compilePreparedPageWithCompiler($sharedPlan, $pagePlan, $stageCompiler, $payloadReader, true));
+            } finally {
+                // Page-owned files, sidecars and the page's pruner clone end with its receipt.
+                $stageCompiler->pages->resetSourceEvidence();
+                $stageCompiler->stylesheets->resetSiteSelectorPruner();
+            }
         }
         $this->pages->htmlTransformerAnalysisCache = $stageCompiler->pages->htmlTransformerAnalysisCache;
         $this->stylesheets->stylesheetAssetDiscoveryCount = $stageCompiler->stylesheets->stylesheetAssetDiscoveryCount;
@@ -250,23 +264,27 @@ trait StagedTransport
     {
         $startedAt = hrtime(true);
         $initialTransformCount = $stageCompiler->pages->htmlDocumentTransformCount;
-        if (!$sharedPlanVerified) $this->assertSharedPlan($sharedPlan);
+        if (!$sharedPlanVerified) $this->verifyWorkerPlan($sharedPlan);
         $this->assertPagePlan($pagePlan, $sharedPlan);
         $stageCompiler->assets->seedGlyphMemo($sharedPlan['shared_reduction']['glyph_colors'] ?? array());
-        $sharedArtifact = array_merge($sharedPlan['artifact'], array('files' => $this->sharedReductionFiles($sharedPlan, $payloadReader)));
-        $this->retainSharedCssRuleTrees($sharedArtifact['files']);
+        $analysis = $this->preparedPageAnalysis($sharedPlan, $payloadReader);
+        $this->retainSharedCssRuleTrees($analysis->files);
         $pageArtifact = $this->materializePlanArtifact($pagePlan['artifact'], $payloadReader);
         $pageLayoutGeometryProof = ArrayField::array($pagePlan, 'layout_geometry_proof');
         foreach ($pageArtifact['files'] as &$pageFile) {
             if ('html' === ($pageFile['kind'] ?? null)) $pageFile['layout_geometry_proof'] = $pageLayoutGeometryProof;
         }
         unset($pageFile);
-        $files = ArtifactInput::sortedByPath(array_merge($sharedArtifact['files'], $pageArtifact['files']));
+        $files = ArtifactInput::sortedByPath(array_merge($analysis->files, $pageArtifact['files']));
 
         $entryPath = (string) ($sharedPlan['analysis']['entry_path'] ?? '');
         $stageCompiler->assets->generatedAssetRoot = (string) ($sharedPlan['analysis']['generated_asset_root'] ?? '');
-        $stageCompiler->stylesheets->siteSelectorEvidence = $sharedPlan['analysis']['site_selector_evidence'] ?? null;
         $stageCompiler->pages->repeatedSubtrees = ArrayField::array($sharedPlan['analysis'], 'repeated_subtrees');
+
+        $selectorEvidence = $sharedPlan['analysis']['site_selector_evidence'] ?? null;
+        $stageCompiler->stylesheets->resetSiteSelectorPruner(null === $selectorEvidence ? null : static fn () => $analysis->selectorPruner($selectorEvidence, $pageArtifact['files']));
+        $localTrees = new BoxTreeIndex($pageArtifact['files']);
+        $stageCompiler->pages->usePreparedSourceEvidence($analysis->boxTrees(), $localTrees, static fn (): bool => $analysis->purchaseAffordance($pageArtifact['files'], $files, $localTrees));
 
         $compiledDocuments = array();
         $stepTimings = array();
@@ -421,6 +439,7 @@ trait StagedTransport
 
     private function composeWithCssRuleTrees(array $sharedPlan, array $pagePlans, ?PayloadReader $payloadReader = null, ?callable $onProgress = null): TransformerResult
     {
+        $this->releaseWorkerAnalysis();
         $timer = new \Automattic\BlocksEngine\PhpTransformer\Support\StepTimer('compose.receipt_validation');
         // A compiler instance may have performed page work previously; terminal
         // receipt metrics describe this invocation only.
@@ -523,6 +542,7 @@ trait StagedTransport
                 $report($step, $entered, $entered + 1);
             }, $report);
         }
+        $this->pages->resetSourceEvidence();
         $result = $this->finalizeArtifact($terminalReduction['artifact'], $terminalReduction, $timer);
         $this->reportProgress($onProgress, 'finalize_artifact', 1, 1);
         return $result;
@@ -1049,10 +1069,85 @@ trait StagedTransport
         return $this->materializePlanArtifact($sharedPlan['artifact'], $payloadReader)['files'];
     }
 
+    /** @param array<string,mixed> $sharedPlan */
+    private function preparedPageAnalysis(array $sharedPlan, ?PayloadReader $payloadReader): PreparedPageAnalysis
+    {
+        $verified = $this->verifiedWorkerPlan;
+        if ($verified !== $sharedPlan || !$this->sameWorkerPlanZeros($sharedPlan)) {
+            return new PreparedPageAnalysis($this->sharedReductionFiles($sharedPlan, $payloadReader));
+        }
+        if (null !== $this->workerAnalysis) return $this->workerAnalysis;
+        $analysis = new PreparedPageAnalysis($this->sharedReductionFiles($verified, $payloadReader));
+        // Do not suppress reads and integrity checks for plans that rely on
+        // the reader to supply shared text at compile time.
+        if (!is_array($sharedPlan['shared_reduction']['files'] ?? null)) {
+            foreach ($sharedPlan['artifact']['files'] as $file) {
+                if (isset($file['payload_reference']) && !ArtifactNormalizer::isReferenceBackedBinary($file)) return $analysis;
+            }
+        }
+        return $this->workerAnalysis = $analysis;
+    }
+
     /** @param array<string,mixed> $hashInput */
     private function planDigest(array $hashInput): string
     {
         return RuntimeDeclarations::hash($hashInput, self::MAX_PLAN_DIGEST_DEPTH);
+    }
+
+    /**
+     * Drop worker-scoped page analysis. Composition and preparation never read
+     * it, and a host that compiles in process composes on the same instance:
+     * the memoized shared files, sidecar index and selector pruner would
+     * otherwise stay alive on top of composition's own peak.
+     */
+    private function releaseWorkerAnalysis(): void
+    {
+        $this->verifiedWorkerPlan = null;
+        $this->workerAnalysis = null;
+        $this->workerPlanZeroPaths = array();
+    }
+
+    /** @param array<string,mixed> $sharedPlan */
+    private function verifyWorkerPlan(array $sharedPlan): void
+    {
+        // A digest string alone is not proof: callers can change a plan without
+        // updating it. Compare against the validated value, using PHP's COW
+        // fast path when a worker hands back the same array.
+        if ($this->verifiedWorkerPlan === $sharedPlan && $this->sameWorkerPlanZeros($sharedPlan)) return;
+        $this->releaseWorkerAnalysis();
+        $this->assertSharedPlan($sharedPlan);
+        $zeroPaths = array();
+        if (self::canMemoizeWorkerPlan($sharedPlan, array(), $zeroPaths)) {
+            $this->verifiedWorkerPlan = $sharedPlan;
+            $this->workerPlanZeroPaths = $zeroPaths;
+        }
+    }
+
+    /** @param array<mixed> $value @param list<int|string> $path @param list<list<int|string>> $zeroPaths */
+    private static function canMemoizeWorkerPlan(array $value, array $path, array &$zeroPaths): bool
+    {
+        foreach ($value as $key => $item) {
+            if (null !== \ReflectionReference::fromArrayElement($value, $key)) return false;
+            if (0.0 === $item) $zeroPaths[] = array_merge($path, array($key));
+            if (is_array($item) && !self::canMemoizeWorkerPlan($item, array_merge($path, array($key)), $zeroPaths)) return false;
+        }
+        return true;
+    }
+
+    /** @param array<string,mixed> $plan */
+    private function sameWorkerPlanZeros(array $plan): bool
+    {
+        // PHP's strict comparison equates 0.0 and -0.0, but JSON does not.
+        foreach ($this->workerPlanZeroPaths as $path) {
+            $previous = $this->verifiedWorkerPlan;
+            $current = $plan;
+            foreach ($path as $key) {
+                $previous = $previous[$key];
+                $current = $current[$key];
+            }
+            if (fdiv(1.0, $previous) !== fdiv(1.0, $current)) return false;
+        }
+        return true;
     }
 
     /** @param array<string,mixed> $sharedPlan */
@@ -1307,9 +1402,11 @@ trait StagedTransport
         $previousReader = $this->assets->glyphPayloadReader;
         $this->assets->glyphPayloadReader = $payloadReader;
         $this->assets->indexFiles($files);
+        $this->pages->resetSourceEvidence();
         try {
             return $this->pages->compileSharedInlineShells($files, $entryPath, (new CompanionPluginPayload())->blockNamespace($artifact));
         } finally {
+            $this->pages->resetSourceEvidence();
             $this->assets->glyphPayloadReader = $previousReader;
         }
     }
