@@ -286,7 +286,7 @@ final class BoxTreeWrapperEvidence
     /** A relative containing block moves only onto an unpositioned equal padding box. */
     public function positionTransfersTo(DOMElement $wrapper, DOMElement $child): bool
     {
-        if (! $this->insetTransfersTo($wrapper, $child)) return false;
+        if (! $this->insetTransfersTo($wrapper, $child) && ! $this->paddingBoxIsShared($wrapper, $child)) return false;
         $positions = $this->usedValues($wrapper, 'position');
         if (null === $positions) return false;
         foreach ($positions as $position) if ('relative' !== $position) return false;
@@ -298,6 +298,36 @@ final class BoxTreeWrapperEvidence
         // Observe descendants too: missing evidence must not silently establish a new containing block.
         foreach ($wrapper->getElementsByTagName('*') as $descendant) {
             if (null === $this->usedValues($descendant, 'position')) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether the child's padding box is the wrapper's at every captured
+     * viewport, the containing block a relative wrapper gives positioned
+     * descendants: neither has a border, the wrapper has no padding, and
+     * their border boxes coincide. The child's own padding lies inside its
+     * padding box, so it does not move that box. Becoming relative changes
+     * nothing else on the child: it is an in-flow block, and its `z-index`
+     * and offsets are `auto` (or zero), so neither starts to apply.
+     */
+    private function paddingBoxIsShared(DOMElement $wrapper, DOMElement $child): bool
+    {
+        $wrapperNode = $this->node($wrapper);
+        $childNode = $this->node($child);
+        if (null === $wrapperNode || null === $childNode || $child->parentNode !== $wrapper || ! $this->bordersAndPaddingAreZero($wrapper)) return false;
+        foreach ($this->viewports as $viewport) {
+            $outer = self::observation($wrapperNode, $viewport);
+            $inner = self::observation($childNode, $viewport);
+            if (null === $outer || null === $inner || ! self::sameBox($outer['border_box'], $inner['border_box'])) return false;
+            $styles = $inner['used_styles'];
+            if ('block' !== self::style($styles, 'display') || 'static' !== self::style($styles, 'position')
+                || 'none' !== self::style($styles, 'float') || 'auto' !== self::style($styles, 'z-index')) return false;
+            foreach (array('top', 'right', 'bottom', 'left') as $side) {
+                if (! self::noBorder(self::style($styles, 'border-' . $side))) return false;
+                $offset = self::style($styles, $side);
+                if ('auto' !== $offset && ! self::zeroLength($offset)) return false;
+            }
         }
         return true;
     }

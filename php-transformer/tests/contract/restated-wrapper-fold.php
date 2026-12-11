@@ -209,6 +209,28 @@ rwf_assert($wrapperKept($compile($html, $insetCss . '.col{position:relative}.inn
 $offset = $relative;
 $offset['w']['styles']['left'] = '4px';
 rwf_assert($wrapperKept($compile($html, $insetCss . '.col{position:relative;left:4px}', $offset)['markup']), 'nonzero relative offsets must refuse');
+// A relative wrapper with no padding over a padded child that shares its
+// border box: the child's padding lies inside its padding box, which is the
+// wrapper's, so positioned descendants keep their containing block. A child
+// border, a `z-index` or an offset that would start to apply keeps it.
+$paddedChild = $neutral;
+$paddedChild['w']['styles'] = array('position' => 'relative');
+$paddedChild['c']['styles'] = array('padding-top' => '34px');
+$paddedChild['p1']['styles'] = array('position' => 'absolute');
+$paddedCss = '.col{position:relative}.col .inner{padding-top:34px}';
+rwf_assert($folded($compile($html, $paddedCss, $paddedChild)['markup']), 'a relative wrapper over a padded child sharing its box should fold');
+foreach (array(
+    'child border' => array('border-top' => '2px solid rgb(0, 0, 0)'),
+    'child z-index' => array('z-index' => '3'),
+    'child offset' => array('top' => '4px'),
+) as $case => $childStyles) {
+    $nodes = $paddedChild;
+    $nodes['c']['styles'] += $childStyles;
+    rwf_assert($wrapperKept($compile($html, $paddedCss, $nodes)['markup']), "relative wrapper over a padded child ({$case}) should be kept");
+}
+$paddedWrapper = $paddedChild;
+$paddedWrapper['w']['styles']['padding-top'] = '4px';
+rwf_assert($wrapperKept($compile($html, $paddedCss . '.col{padding-top:4px}', $paddedWrapper)['markup']), 'a padded relative wrapper over a padded child should be kept');
 foreach (array(':before', '::after', ':not(.y):after', '::placeholder', ':-moz-placeholder') as $pseudo) {
     rwf_assert($folded($compile($html, '.col{margin:0}.col' . $pseudo . '{content:"";background:red}', $neutral)['markup']), 'generated box should move with host: ' . $pseudo);
 }
