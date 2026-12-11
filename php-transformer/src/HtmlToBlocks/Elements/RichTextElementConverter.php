@@ -524,8 +524,11 @@ final class RichTextElementConverter implements ElementConverter
 
         // A paragraph carrying box chrome around an empty inline child is a
         // styled container, not text. Lower it to a group so the chrome
-        // survives as layout instead of an empty paragraph.
-        if ( $this->context->hasEmptyVisualInlineChild($element) && $this->context->hasBoxChromeWrapperStyling($element) ) {
+        // survives as layout instead of an empty paragraph. A paragraph with
+        // text stays text: its empty inline boxes (a dot, a photo chip) stay
+        // in the line as RichText carriers instead of splitting the sentence
+        // into paragraphs and spacers.
+        if ( ! $this->runtime->hasVisibleText($content) && $this->context->hasEmptyVisualInlineChild($element) && $this->context->hasBoxChromeWrapperStyling($element) ) {
             $children = $this->context->convertChildren($element, $fallbacks, true);
             if ( array() !== $children ) {
                 return $this->createBlock->createBlock('core/group', $this->presentationResolver->presentationAttributes($element), $children, $element);
