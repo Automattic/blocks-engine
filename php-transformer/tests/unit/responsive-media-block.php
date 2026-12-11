@@ -208,7 +208,7 @@ $assert('core/group' === ($wrapped['blocks'][0]['blockName'] ?? null) && str_con
 
 $nestedWrappedSource = '<a href="/profile"><div class="crop" style="overflow:hidden"><media-frame data-image-info="bounded"><img src="profile.png" width="30" height="30" alt="Profile"></media-frame></div></a>';
 $nestedWrapped = ( new HtmlTransformer() )->transform($nestedWrappedSource)->toArray();
-$assert('custom/layout-shell' === ($nestedWrapped['blocks'][0]['blockName'] ?? null) && str_contains($nestedWrapped['serialized_blocks'], 'href="/profile"') && str_contains($nestedWrapped['serialized_blocks'], 'crop') && str_contains($nestedWrapped['serialized_blocks'], 'profile.png'), 'a linked image through an accepted nested custom host lowers natively with its crop class and link');
+$assert('core/group' === ($nestedWrapped['blocks'][0]['blockName'] ?? null) && ! str_contains($nestedWrapped['serialized_blocks'], '/layout-shell') && str_contains($nestedWrapped['serialized_blocks'], 'href="/profile"') && str_contains($nestedWrapped['serialized_blocks'], 'crop') && str_contains($nestedWrapped['serialized_blocks'], 'profile.png'), 'a linked image through an accepted nested custom host lowers natively with its crop class and link');
 $refusedNestedHost = ( new HtmlTransformer() )->transform('<a href="/profile"><div class="crop"><media-frame data-foo="x"><img src="profile.png" width="30" height="30" alt="Profile"></media-frame></div></a>')->toArray();
 $assert('custom/responsive-media' === ($refusedNestedHost['blocks'][0]['blockName'] ?? null), 'a nested custom host refused by native-host policy remains responsive media');
 

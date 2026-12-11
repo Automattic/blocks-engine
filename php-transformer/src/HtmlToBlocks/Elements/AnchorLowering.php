@@ -126,6 +126,19 @@ final class AnchorLowering implements ButtonLinkLeftovers
                             $host = $host->parentNode;
                         }
                         if ( $host instanceof DOMElement && null !== SourceDom::imageOnlyCustomElement($host) ) {
+                            // A link without identity of its own scopes no
+                            // author rule, so core/image owns its destination
+                            // as it does for a link straight around the host.
+                            if ( '' !== $href && '' === trim(SourceDom::attr($anchor, 'class') . SourceDom::attr($anchor, 'id')) ) {
+                                $boxes = array();
+                                for ( $node = $host->parentNode; $node instanceof DOMElement && ! $node->isSameNode($anchor); $node = $node->parentNode ) {
+                                    array_unshift($boxes, $node);
+                                }
+                                $media = $this->customImageHosts->linkedNativeImageThroughBoxes($boxes, $host, $image, $anchor);
+                                if ( null !== $media ) {
+                                    return $media;
+                                }
+                            }
                             $media = $this->customImageHosts->nativeImageIn($host, $image);
                             if ( null !== $media ) {
                                 // The custom-host block already retains the host and

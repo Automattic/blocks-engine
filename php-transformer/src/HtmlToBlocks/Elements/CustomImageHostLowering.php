@@ -157,6 +157,43 @@ final class CustomImageHostLowering implements ElementConverter
     }
 
     /**
+     * Lowers `a > box… > host > img`, where the link has no identity of its
+     * own: the image carries the link (core/image's own href, as for a link
+     * straight around the host) and each presentation box between the link
+     * and the host stays a native container in source order. Returns null,
+     * keeping the retained link shell, when the host has no native image, its
+     * own box would still need a layout shell, or a box is not a plain div.
+     *
+     * @param list<DOMElement> $boxes Outermost first.
+     * @return array<string, mixed>|null
+     */
+    public function linkedNativeImageThroughBoxes(array $boxes, DOMElement $host, DOMElement $image, DOMElement $link): ?array
+    {
+        foreach ($boxes as $box) {
+            if ('div' !== strtolower($box->tagName)) {
+                return null;
+            }
+        }
+        // A linked host without captured image metadata or a picture keeps
+        // its own layout shell ({@see self::nativeImageIn()}); the link shell
+        // around the chain then stays the single retained wrapper.
+        $picture = $image->parentNode;
+        if (! $host->hasAttribute('data-image-info')
+            && ! ($picture instanceof DOMElement && 'picture' === strtolower($picture->tagName) && $picture !== $host)) {
+            return null;
+        }
+        $block = $this->nativeImageIn($host, $image, $link);
+        if (null === $block || ! str_starts_with((string) $block['blockName'], 'core/')) {
+            return null;
+        }
+        foreach (array_reverse($boxes) as $box) {
+            $block = $this->blocks->createBlock('core/group', $this->authorLayoutOwnership->cssOwnedGroupAttributes($box), array($block), $box);
+            $block['_native_custom_wrapper_hook'] = true;
+        }
+        return $block;
+    }
+
+    /**
      * Keep a captured `fill` rendition at its source scale where the box
      * changes aspect ({@see FillRenditionViewBox}).
      *
