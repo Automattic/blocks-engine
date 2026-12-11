@@ -17,10 +17,29 @@ if (1 !== substr_count($markup, '<!-- wp:custom/authored-carousel ') || 5 !== su
     || !str_contains($markup, '"initialSlide":2')) throw new RuntimeException('Slideshow frame/materialization contract failed: ' . $markup);
 $report = json_decode($files[2]['content'], true);
 $report['pages'][0]['components'][0]['status'] = 'partial';
+// A frame that recorded no media resolves its image by the frame's own URL;
+// an image-only frame whose image resolves nowhere is omitted and diagnosed.
 $report['pages'][0]['components'][0]['slideshow']['frames'][1]['media'] = array();
 $files[2]['content'] = json_encode($report);
+$ownUrl = (new CapturedDialogProjector())->project($files);
+if (array() !== $ownUrl['diagnostics'] || 5 !== substr_count($ownUrl['files'][0]['content'], '<img src="../website/assets/')) {
+    throw new RuntimeException('A frame without recorded media should resolve its own image: ' . json_encode($ownUrl['diagnostics']));
+}
+$report['pages'][0]['components'][0]['slideshow']['frames'][1]['html'] = '<div><img src="https://example.org/missing.jpg"></div>';
+$files[2]['content'] = json_encode($report);
 $partial = (new CapturedDialogProjector())->project($files);
-if (!str_contains(json_encode($partial['diagnostics']), 'slide-1')) throw new RuntimeException('Missing slot diagnostic absent');
+if (!str_contains(json_encode($partial['diagnostics']), 'slide-1') || 4 !== substr_count($partial['files'][0]['content'], '<img ')) {
+    throw new RuntimeException('An unresolved image-only frame should be omitted with a slot diagnostic');
+}
+// A frame with its own text (a review card) stays without its unresolved image.
+$report['pages'][0]['components'][0]['slideshow']['frames'][1]['html'] = '<div><img src="https://example.org/missing.jpg"><p>Caption two</p></div>';
+$files[2]['content'] = json_encode($report);
+$captioned = (new CapturedDialogProjector())->project($files);
+$captionedContent = $captioned['files'][0]['content'];
+if (!str_contains(json_encode($captioned['diagnostics']), 'slide-1') || !str_contains($captionedContent, 'Caption two')
+    || 4 !== substr_count($captionedContent, '<img ') || str_contains($captionedContent, 'missing.jpg')) {
+    throw new RuntimeException('A text frame should stay without its unresolved image: ' . $captionedContent);
+}
 $missingFiles = require dirname(__DIR__) . '/fixtures/slideshow-components.php';
 $missingReport = json_decode($missingFiles[2]['content'], true);
 $missingReport['pages'][0]['components'][0]['slideshow']['frames'][4]['media'][0]['asset'] = 'https://example.org/missing.jpg';
