@@ -118,12 +118,17 @@
     ],
     "test:canonical": "@test:scripts",
     "test:scripts": [
+      "@test:ini",
       "Composer\\Config::disableProcessTimeout",
       "php tests/run.php",
       "php tests/contract/shared-trailing-newsletter-overlay.php",
       "php tests/contract/shared-responsive-wordmark.php"
     ],
-    "test:parity": "php tests/parity/run.php",
+    "test:ini": "Automattic\\BlocksEngine\\PhpTransformer\\Tests\\Support\\TestPhpIni::configure",
+    "test:parity": [
+      "@test:ini",
+      "php tests/parity/run.php"
+    ],
     "test:migration:examples": "php tests/migration/examples.php",
     "test:migration:legacy-parity": "BLOCKS_ENGINE_PARITY_LEGACY=1 php tests/parity/run.php --migration-comparison",
     "test:wordpress-integration": [
@@ -137,6 +142,7 @@
       "php tests/integration/render-metadata-types.php"
     ],
     "test:packaging": [
+      "@test:ini",
       "php tests/packaging/dist-shape.php",
       "php tests/packaging/install-proof.php"
     ]
