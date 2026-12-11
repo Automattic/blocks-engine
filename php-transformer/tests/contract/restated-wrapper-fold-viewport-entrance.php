@@ -16,8 +16,10 @@ declare(strict_types=1);
  * - The wrapper's inline style only sets custom properties the entrance
  *   lists: they move onto the paragraph with the wrapper's classes, so the
  *   wrapper still folds.
- * - The paragraph sets one of them itself, or the style sets one the
- *   entrance does not list: the wrapper is kept.
+ * - The paragraph sets one of them itself: the wrapper is kept.
+ * - The style also sets one the entrance does not list: custom properties
+ *   inherit, so it moves onto the paragraph like the listed ones and the
+ *   wrapper still folds (see restated-wrapper-fold.php).
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -107,8 +109,10 @@ rwfve_assert(array() !== $carrier, 'a class on the paragraph should set the wrap
 $overridden = $compile('none', '--lift: 20px', ';--lift:4px');
 rwfve_assert(1 === preg_match('/<!-- wp:group (\{.*?\}) -->\s*<div[^>]*\brich-text\b/s', $overridden), 'a wrapper whose custom property the child sets should be kept: ' . $overridden);
 
-// 5. The inline style sets a custom property the entrance does not list: the wrapper is kept.
+// 5. The inline style also sets a custom property the entrance does not list:
+// it inherits like the listed one, so the wrapper still folds.
 $unlisted = $compile('none', '--lift: 20px; --tint: red');
-rwfve_assert(1 === preg_match('/<!-- wp:group (\{.*?\}) -->\s*<div[^>]*\brich-text\b/s', $unlisted), 'a wrapper with a custom property its entrance does not list should be kept: ' . $unlisted);
+rwfve_assert(! str_contains($unlisted, '<!-- wp:group'), 'a wrapper whose inline style only sets custom properties should fold: ' . $unlisted);
+rwfve_assert(1 === preg_match('/\.be-inline-geometry-[a-f0-9]+\s*\{[^}]*--lift:\s*20px/', $unlisted), 'the paragraph carrier should still set the listed custom property: ' . $unlisted);
 
 echo "restated-wrapper-fold-viewport-entrance: ok\n";
