@@ -98,6 +98,13 @@ final class EngineSupportCss
             // including when core/image inserts an anchor around the image.
             $parts[] = ':where(figure.blocks-engine-image > img,figure.blocks-engine-image > a > img){max-width:100%}';
         }
+        $sourceSizeClass = ImageLowering::RESPONSIVE_IMAGE_SOURCE_SIZE_CLASS;
+        if (str_contains($serializedBlocks, $sourceSizeClass)) {
+            // WordPress can add attachment width/height as presentational hints.
+            // Undo those hints without overriding author sizing or its max-width.
+            // core/image carries the class on its figure, around a linked image too.
+            $parts[] = ':where(img.' . $sourceSizeClass . ',figure.' . $sourceSizeClass . ' > img,figure.' . $sourceSizeClass . ' > a > img){width:auto;height:auto}';
+        }
         if (str_contains($serializedBlocks, 'blocks-engine-stacked-buttons')) {
             // Preserve normal block flow even when the authored bar is inline-block.
             $parts[] = '.wp-block-buttons.blocks-engine-stacked-buttons>.wp-block-button{display:block;margin:0}';

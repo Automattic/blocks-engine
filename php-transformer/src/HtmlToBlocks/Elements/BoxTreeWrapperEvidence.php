@@ -63,6 +63,9 @@ final class BoxTreeWrapperEvidence
     /** @var list<string> */
     private array $viewports = array();
 
+    /** @var array<string, float> Captured viewport widths in CSS px, by name. */
+    private array $viewportWidths = array();
+
     /** @var array<string, array<string, mixed>> */
     private array $nodes = array();
 
@@ -84,9 +87,12 @@ final class BoxTreeWrapperEvidence
         $tree = BoxTree::read($tree);
         if (null === $tree || ! is_array($tree['viewports'] ?? null) || ! is_array($tree['nodes'] ?? null)) return;
         $viewports = array();
+        $widths = array();
         foreach ($tree['viewports'] as $name => $viewport) {
             if (! is_string($name) || '' === $name || ! is_array($viewport)) return;
             $viewports[] = $name;
+            $width = $viewport['width'] ?? null;
+            if ((is_int($width) || is_float($width)) && $width > 0) $widths[$name] = (float) $width;
         }
         if (array() === $viewports) return;
         $nodes = array();
@@ -95,6 +101,7 @@ final class BoxTreeWrapperEvidence
             $nodes[(string) $id] = $node;
         }
         $this->viewports = $viewports;
+        $this->viewportWidths = $widths;
         $this->nodes = $nodes;
     }
 
@@ -412,6 +419,27 @@ final class BoxTreeWrapperEvidence
             $values[$viewport] = self::style($observation['used_styles'], $property);
         }
         return $values;
+    }
+
+    /**
+     * The element's border-box width at every captured viewport, beside that
+     * viewport's width and ordered narrowest first, or null when any viewport
+     * lacks a width, an observation, or a painted box.
+     *
+     * @return list<array{viewport: float, width: float}>|null
+     */
+    public function borderBoxWidths(DOMElement $element): ?array
+    {
+        $node = $this->node($element);
+        if (null === $node) return null;
+        $widths = array();
+        foreach ($this->viewports as $viewport) {
+            $observation = self::observation($node, $viewport);
+            if (! isset($this->viewportWidths[$viewport]) || null === $observation || $observation['border_box']['width'] <= 0.0) return null;
+            $widths[] = array('viewport' => $this->viewportWidths[$viewport], 'width' => $observation['border_box']['width']);
+        }
+        usort($widths, static fn (array $a, array $b): int => $a['viewport'] <=> $b['viewport']);
+        return $widths;
     }
 
     /**
