@@ -314,6 +314,63 @@ foreach (array(
     $markup = $compile($sizedHtml, $caseCss, $nodes)['markup'];
     rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "contested box-sizing ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
 }
+// An uncontested `box-sizing` lands on a child without padding or border,
+// whose box either sizing gives. A descendant may inherit the child's new
+// value, so each one must already use it or have no padding or border too:
+// padded descendants inheriting through the child keep the wrapper.
+$descendantSizing = static function (string $descendant, string $padding) use ($neutral): array {
+    $nodes = $neutral;
+    $nodes['w']['styles'] = array('box-sizing' => 'border-box');
+    foreach (array('p1', 'p2') as $id) $nodes[$id]['styles'] = array('box-sizing' => $descendant, 'padding-left' => $padding, 'padding-right' => $padding);
+    return $nodes;
+};
+foreach (array(
+    'unpadded descendants inherit' => array('.col{box-sizing:border-box}.col .inner{margin:0}.inner p{box-sizing:inherit}', $descendantSizing('content-box', '0px'), true),
+    'padded descendants size their own border box' => array('.col{box-sizing:border-box}.col .inner{margin:0}.inner p{box-sizing:border-box;padding:0 10px}', $descendantSizing('border-box', '10px'), true),
+    'padded descendants inherit' => array('.col{box-sizing:border-box}.col .inner{margin:0}.inner p{box-sizing:inherit;padding:0 10px}', $descendantSizing('content-box', '10px'), false),
+) as $case => [$caseCss, $nodes, $expectFold]) {
+    $markup = $compile($html, $caseCss, $nodes)['markup'];
+    rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "uncontested box-sizing ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
+}
+// A wrapper's `container-type: inline-size` makes the child the query
+// container in its place. Where the child takes the wrapper's place in flow
+// with the same content box, every query and container unit below it reads
+// the same width. Padding on the child, a parent without evidence, or a
+// child that reads a container itself, sizes from its content, changes its
+// writing mode or names itself keeps the wrapper; so does `size`.
+$containerNodes = static function (array $childStyles = array()) use ($sizedNodes): array {
+    $nodes = $sizedNodes;
+    $nodes['c']['styles'] = $childStyles;
+    return $nodes;
+};
+$containerCss = '.col{container-type:inline-size}.col .inner{margin:0}';
+foreach (array(
+    'inline-size' => array($containerCss, $containerNodes(), true),
+    'normal' => array('.col{container-type:normal}.col .inner{margin:0}', $containerNodes(), true),
+    'size' => array('.col{container-type:size}.col .inner{margin:0}', $containerNodes(), false),
+    'padded child' => array($containerCss . '.col .inner{padding:0 10px}', $containerNodes(array('padding-left' => '10px', 'padding-right' => '10px')), false),
+    'no parent evidence' => array($containerCss, $neutral, false),
+    'child rule in a container query' => array($containerCss . '@container (width < 480px){.inner{color:red}}', $containerNodes(), false),
+    'child container unit' => array($containerCss . '.col .inner{font-size:4cqw}', $containerNodes(), false),
+    'child sized from its content' => array($containerCss . '.col .inner{width:fit-content}', $containerNodes(), false),
+    'child writing mode' => array($containerCss . '.col .inner{writing-mode:vertical-rl}', $containerNodes(), false),
+    'child container name' => array($containerCss . '.col .inner{container-name:card}', $containerNodes(), false),
+) as $case => [$caseCss, $nodes, $expectFold]) {
+    $markup = $compile($sizedHtml, $caseCss, $nodes)['markup'];
+    rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "container-type ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
+}
+// A vendor-prefixed alias of an inherited property (`-moz-tab-size`) is
+// inherited like the property it names. It competes with the child's own
+// declaration of that property: one the wrapper's alias would beat keeps
+// the wrapper.
+foreach (array(
+    'prefixed aliases' => array('.col{-moz-tab-size:40px;-o-tab-size:40px;tab-size:40px}', true),
+    'child declaration wins over the alias' => array('.col{-moz-tab-size:40px}.col .inner{tab-size:8}', true),
+    'alias would beat the child declaration' => array('.col{-moz-tab-size:40px !important}.inner{tab-size:8}', false),
+) as $case => [$caseCss, $expectFold]) {
+    $markup = $compile($html, '.col{font-family:serif}.col .inner{padding:1px}' . $caseCss, $neutral)['markup'];
+    rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "vendor-prefixed inherited declaration ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
+}
 
 // 15. An inline style that only sets custom properties moves onto the child
 //     with the wrapper's classes: custom properties inherit, so every element

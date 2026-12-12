@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CaptureReplayScripts;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMDocument;
 use DOMElement;
 use DOMText;
@@ -449,6 +450,36 @@ final class BoxTreeWrapperEvidence
         return true;
     }
 
+    /**
+     * Whether inline-size containment on `$wrapper` acts on `$child` alike,
+     * at every captured viewport, once the child takes the wrapper's place:
+     * the child does so in flow ({@see self::containingBlockTransfers()}),
+     * neither box has padding or border, so the content box a container
+     * query reads is the border box they share, and the child is an in-flow
+     * block-level box without margins. Its inline size then comes from its
+     * containing block, not its content, contained or not. Layout
+     * containment encloses on it what it enclosed on the wrapper: a float or
+     * margin inside already ended within the box they share.
+     */
+    public function inlineSizeContainmentTransfers(DOMElement $wrapper, DOMElement $child): bool
+    {
+        if (! $this->containingBlockTransfers($wrapper, $child) || ! $this->bordersAndPaddingAreZero($wrapper) || ! $this->bordersAndPaddingAreZero($child)) return false;
+        $node = $this->node($child);
+        if (null === $node) return false;
+        foreach ($this->viewports as $viewport) {
+            $observation = self::observation($node, $viewport);
+            if (null === $observation) return false;
+            $styles = $observation['used_styles'];
+            if (! in_array(self::style($styles, 'display'), array('block', 'flow-root', 'list-item', 'flex', 'grid'), true)
+                || ! in_array(self::style($styles, 'position'), array('static', 'relative'), true)
+                || 'none' !== self::style($styles, 'float')) return false;
+            foreach (array('top', 'right', 'bottom', 'left') as $side) {
+                if (! self::zeroLength(self::style($styles, 'margin-' . $side))) return false;
+            }
+        }
+        return true;
+    }
+
     /** Whether used styles take the box out of flow or leave it unrendered. */
     private static function outOfFlow(array $styles): bool
     {
@@ -466,6 +497,37 @@ final class BoxTreeWrapperEvidence
     }
 
     /**
+     * Whether a `box-sizing` of `$value` on `$element` leaves every box below
+     * it as it was, at every captured viewport. A descendant element, or a
+     * generated box of `$element` or of a descendant, may inherit the value
+     * (`* { box-sizing: inherit }`). Each one must either already use
+     * `$value`, so nothing it inherits changes, or have no padding or border,
+     * so either sizing gives the same box. Missing evidence fails.
+     */
+    public function boxSizingChangeIsInert(DOMElement $element, string $value): bool
+    {
+        foreach (array_merge(array($element), SourceDom::descendantElements($element)) as $index => $box) {
+            $node = $this->node($box);
+            if (null === $node) return false;
+            foreach ($this->viewports as $viewport) {
+                $observation = self::observation($node, $viewport);
+                if (null === $observation) return false;
+                $styles = 0 === $index ? array() : array($observation['used_styles']);
+                $pseudo = $node['viewports'][$viewport]['pseudo'] ?? array();
+                if (! is_array($pseudo)) return false;
+                foreach ($pseudo as $generated) {
+                    if (! is_array($generated) || ! is_array($generated['used_styles'] ?? null)) return false;
+                    $styles[] = $generated['used_styles'];
+                }
+                foreach ($styles as $used) {
+                    if ($value !== self::style($used, 'box-sizing') && ! self::paddingAndBorderAreZero($used)) return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
      * Whether `$element` has no padding or border at any captured viewport,
      * so its content and border boxes coincide and `box-sizing` selects
      * nothing. With `$borderBoxSuffices`, a border-box viewport also passes.
@@ -479,12 +541,19 @@ final class BoxTreeWrapperEvidence
             if (null === $observation) return false;
             $styles = $observation['used_styles'];
             if ($borderBoxSuffices && 'border-box' === self::style($styles, 'box-sizing')) continue;
-            foreach (array('padding-top', 'padding-right', 'padding-bottom', 'padding-left') as $property) {
-                if (! self::zeroLength(self::style($styles, $property))) return false;
-            }
-            foreach (array('border-top', 'border-right', 'border-bottom', 'border-left') as $property) {
-                if (! self::noBorder(self::style($styles, $property))) return false;
-            }
+            if (! self::paddingAndBorderAreZero($styles)) return false;
+        }
+        return true;
+    }
+
+    /** @param array<string, mixed> $styles */
+    private static function paddingAndBorderAreZero(array $styles): bool
+    {
+        foreach (array('padding-top', 'padding-right', 'padding-bottom', 'padding-left') as $property) {
+            if (! self::zeroLength(self::style($styles, $property))) return false;
+        }
+        foreach (array('border-top', 'border-right', 'border-bottom', 'border-left') as $property) {
+            if (! self::noBorder(self::style($styles, $property))) return false;
         }
         return true;
     }

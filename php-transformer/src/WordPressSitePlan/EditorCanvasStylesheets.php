@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssPropertyName;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
@@ -200,7 +201,7 @@ final class EditorCanvasStylesheets
             $property = strtolower($match[1]);
             if (str_starts_with($property, '--')) $family = $property;
             else {
-                $property = (string) preg_replace('/^-(?:webkit|moz|ms|o)-/', '', $property);
+                $property = CssPropertyName::unprefixed($property);
                 $family = explode('-', $property)[0];
                 $family = 'all' === $family ? '*' : (self::FAMILY[$family] ?? $family);
             }
