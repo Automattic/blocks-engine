@@ -56,9 +56,10 @@ final class RuleMatchSelectorCompilation
 
     /**
      * Elements whose lowered block carries their class on a wrapper: an image
-     * block on its figure, a button block on its `wp-block-button` wrapper.
+     * or table block on its figure, a button block on its `wp-block-button`
+     * wrapper.
      */
-    private const RELOCATED_CLASS_TAGS = array('img', 'svg', 'picture', 'button');
+    private const RELOCATED_CLASS_TAGS = array('img', 'svg', 'picture', 'button', 'table');
 
     /** Pseudo-classes whose truth is fixed by the captured document's structure. */
     private const STRUCTURAL_PSEUDO_CLASSES = array(
@@ -361,7 +362,9 @@ final class RuleMatchSelectorCompilation
     /**
      * Whether block lowering puts the element's class on a different box, so
      * a class rule would style that box instead: an image's class goes to
-     * its `core/image` figure, a button's to its `core/button` wrapper, and
+     * its `core/image` figure, a table's to its `core/table` figure (where
+     * table-box properties such as padding, which a collapsed-border table
+     * ignores, would apply), a button's to its `core/button` wrapper, and
      * RichText strips a format tag's class onto a carrier nested inside the
      * kept tag, where relative values such as `bolder` or `0.875em` compound.
      * Such an element gets no class; the selector keeps its authored text
