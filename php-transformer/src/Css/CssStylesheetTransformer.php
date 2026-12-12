@@ -1970,7 +1970,7 @@ final class CssStylesheetTransformer
                 $families[ $property ] = true;
                 continue;
             }
-            $root = explode('-', (string) preg_replace('/^-(?:webkit|moz|ms|o)-/', '', $property))[0];
+            $root = explode('-', CssPropertyName::unprefixed($property))[0];
             $families[ 'all' === $root ? '*' : ( $aliases[ $root ] ?? $root ) ] = true;
         }
         return $families;

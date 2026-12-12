@@ -4,7 +4,8 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\Css;
 
 /**
- * Declaration names that cannot be CSS properties.
+ * Declaration names: those that cannot be CSS properties, and the standard
+ * property a vendor-prefixed name stands for.
  *
  * A declaration name must be an identifier. Some generators write broken
  * declarations such as `0: none`; the name starts like a number, so browsers
@@ -22,5 +23,17 @@ final class CssPropertyName
     public static function startsLikeNumber(string $name): bool
     {
         return 1 === preg_match('/^[+-]?\.?[0-9]/', $name);
+    }
+
+    /**
+     * The name without its vendor prefix (`-webkit-`, `-moz-`, `-ms-`,
+     * `-o-`): `-moz-tab-size` gives `tab-size`. A browser that knows the
+     * prefixed name treats it as an alias of that property; one that does not
+     * drops the declaration. Lowercases the name. Custom properties and
+     * unprefixed names are returned as they are.
+     */
+    public static function unprefixed(string $name): string
+    {
+        return (string) preg_replace('/^-(?:webkit|moz|ms|o)-/', '', strtolower($name));
     }
 }

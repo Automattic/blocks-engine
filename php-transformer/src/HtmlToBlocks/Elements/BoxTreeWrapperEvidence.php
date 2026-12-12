@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CaptureReplayScripts;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use DOMDocument;
 use DOMElement;
 use DOMText;
@@ -346,6 +347,10 @@ final class BoxTreeWrapperEvidence
      * same box at every captured viewport. The wrapper is in flow (static or
      * relative) in a block container, has no padding or border, fills that
      * parent's content box, and shares its border box with the child.
+     *
+     * A grid parent qualifies too ({@see self::gridAreaTransfers()}): the
+     * wrapper's containing block is then its grid area, which the child takes
+     * over as the grid's sole item.
      */
     public function containingBlockTransfers(DOMElement $wrapper, DOMElement $child): bool
     {
@@ -359,12 +364,126 @@ final class BoxTreeWrapperEvidence
             $inner = self::observation($childNode, $viewport);
             $container = self::observation($parentNode, $viewport);
             if (null === $outer || null === $inner || null === $container) return false;
+            $display = self::style($container['used_styles'], 'display');
             if (! in_array(self::style($outer['used_styles'], 'position'), array('static', 'relative'), true)
-                || ! in_array(self::style($container['used_styles'], 'display'), array('block', 'flow-root', 'list-item'), true)
                 || ! self::sameBox($outer['border_box'], $inner['border_box'])
                 || ! $this->fillsParentContentBox($wrapper, $outer['border_box'], $viewport)) return false;
+            if (in_array($display, array('block', 'flow-root', 'list-item'), true)) continue;
+            if (! in_array($display, array('grid', 'inline-grid'), true) || ! $this->gridAreaTransfers($wrapper, $child, $viewport)) return false;
         }
         return true;
+    }
+
+    /**
+     * Whether, at the viewport, the child of a wrapper in a grid would sit in
+     * the wrapper's grid area after the fold, so a percentage on it resolves
+     * against the same box. The caller has proven the wrapper in flow,
+     * without padding or border, filling the grid's content box and sharing
+     * its border box with the child.
+     *
+     * - The grid has one column track and one row track (the used track
+     *   lists, implicit tracks included), each as long as the content box
+     *   is: its only grid area is the content box, and every placement lands
+     *   in it.
+     * - The wrapper is the grid's only in-flow item: every other element
+     *   child is out of flow or not rendered, there is no text beside it,
+     *   and no generated box of the grid is in flow.
+     * - The child takes the wrapper's place unchanged: it is block-level, so
+     *   it is not blockified, neither floated nor out of flow, and has no
+     *   margin that the grid would stop collapsing; its line placement and
+     *   self-alignment agree with the wrapper's (`auto` reads the grid's
+     *   `*-items`; `normal` and `stretch` alike fill the area).
+     */
+    private function gridAreaTransfers(DOMElement $wrapper, DOMElement $child, string $viewport): bool
+    {
+        $grid = $wrapper->parentNode;
+        if (! $grid instanceof DOMElement) return false;
+        $gridNode = $this->node($grid);
+        $container = null === $gridNode ? null : self::observation($gridNode, $viewport);
+        $outer = self::observation($this->node($wrapper) ?? array(), $viewport);
+        $inner = self::observation($this->node($child) ?? array(), $viewport);
+        if (null === $container || null === $outer || null === $inner) return false;
+        $gridStyles = $container['used_styles'];
+        $tracks = array();
+        foreach (array('columns' => 'width', 'rows' => 'height') as $axis => $length) {
+            $list = self::style($gridStyles, 'grid-template-' . $axis);
+            $track = 1 === preg_match('/^\S+$/', $list) ? self::pixels($list) : null;
+            if (null === $track) return false;
+            $tracks[$length] = $track;
+        }
+        // The wrapper fills the content box, so tracks of its length span it.
+        if (abs($tracks['width'] - $outer['border_box']['width']) > self::BOX_TOLERANCE
+            || abs($tracks['height'] - $outer['border_box']['height']) > self::BOX_TOLERANCE) return false;
+        foreach ($grid->childNodes as $sibling) {
+            if ($sibling === $wrapper) continue;
+            if ($sibling instanceof DOMText && '' !== trim($sibling->data)) return false;
+            if (! $sibling instanceof DOMElement) continue;
+            $siblingNode = $this->node($sibling);
+            $observation = null === $siblingNode ? null : self::observation($siblingNode, $viewport);
+            if (null === $observation || ! self::outOfFlow($observation['used_styles'])) return false;
+        }
+        $pseudo = $gridNode['viewports'][$viewport]['pseudo'] ?? array();
+        if (! is_array($pseudo)) return false;
+        foreach ($pseudo as $box) {
+            if (! is_array($box) || ! is_array($box['used_styles'] ?? null) || ! self::outOfFlow($box['used_styles'])) return false;
+        }
+        $styles = $inner['used_styles'];
+        if (! in_array(self::style($styles, 'display'), array('block', 'flow-root', 'list-item', 'flex', 'grid'), true)
+            || ! in_array(self::style($styles, 'position'), array('static', 'relative'), true)
+            || 'none' !== self::style($styles, 'float')) return false;
+        foreach (array('top', 'right', 'bottom', 'left') as $side) {
+            if (! self::zeroLength(self::style($styles, 'margin-' . $side))) return false;
+        }
+        foreach (array('grid-row-start', 'grid-row-end', 'grid-column-start', 'grid-column-end') as $property) {
+            if (self::style($outer['used_styles'], $property) !== self::style($styles, $property)) return false;
+        }
+        foreach (array('justify-self' => 'justify-items', 'align-self' => 'align-items') as $property => $items) {
+            $default = trim(str_replace('legacy', '', self::style($gridStyles, $items)));
+            $values = array();
+            foreach (array($outer['used_styles'], $styles) as $itemStyles) {
+                $value = self::style($itemStyles, $property);
+                $value = 'auto' === $value ? $default : $value;
+                $values[] = in_array($value, array('', 'normal', 'stretch'), true) ? 'stretch' : $value;
+            }
+            if ($values[0] !== $values[1]) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether inline-size containment on `$wrapper` acts on `$child` alike,
+     * at every captured viewport, once the child takes the wrapper's place:
+     * the child does so in flow ({@see self::containingBlockTransfers()}),
+     * neither box has padding or border, so the content box a container
+     * query reads is the border box they share, and the child is an in-flow
+     * block-level box without margins. Its inline size then comes from its
+     * containing block, not its content, contained or not. Layout
+     * containment encloses on it what it enclosed on the wrapper: a float or
+     * margin inside already ended within the box they share.
+     */
+    public function inlineSizeContainmentTransfers(DOMElement $wrapper, DOMElement $child): bool
+    {
+        if (! $this->containingBlockTransfers($wrapper, $child) || ! $this->bordersAndPaddingAreZero($wrapper) || ! $this->bordersAndPaddingAreZero($child)) return false;
+        $node = $this->node($child);
+        if (null === $node) return false;
+        foreach ($this->viewports as $viewport) {
+            $observation = self::observation($node, $viewport);
+            if (null === $observation) return false;
+            $styles = $observation['used_styles'];
+            if (! in_array(self::style($styles, 'display'), array('block', 'flow-root', 'list-item', 'flex', 'grid'), true)
+                || ! in_array(self::style($styles, 'position'), array('static', 'relative'), true)
+                || 'none' !== self::style($styles, 'float')) return false;
+            foreach (array('top', 'right', 'bottom', 'left') as $side) {
+                if (! self::zeroLength(self::style($styles, 'margin-' . $side))) return false;
+            }
+        }
+        return true;
+    }
+
+    /** Whether used styles take the box out of flow or leave it unrendered. */
+    private static function outOfFlow(array $styles): bool
+    {
+        return 'none' === self::style($styles, 'display') || in_array(self::style($styles, 'position'), array('absolute', 'fixed'), true);
     }
 
     /**
@@ -375,6 +494,37 @@ final class BoxTreeWrapperEvidence
     public function sizeTransfersTo(DOMElement $leaf): bool
     {
         return $this->bordersAndPaddingAreZero($leaf, true);
+    }
+
+    /**
+     * Whether a `box-sizing` of `$value` on `$element` leaves every box below
+     * it as it was, at every captured viewport. A descendant element, or a
+     * generated box of `$element` or of a descendant, may inherit the value
+     * (`* { box-sizing: inherit }`). Each one must either already use
+     * `$value`, so nothing it inherits changes, or have no padding or border,
+     * so either sizing gives the same box. Missing evidence fails.
+     */
+    public function boxSizingChangeIsInert(DOMElement $element, string $value): bool
+    {
+        foreach (array_merge(array($element), SourceDom::descendantElements($element)) as $index => $box) {
+            $node = $this->node($box);
+            if (null === $node) return false;
+            foreach ($this->viewports as $viewport) {
+                $observation = self::observation($node, $viewport);
+                if (null === $observation) return false;
+                $styles = 0 === $index ? array() : array($observation['used_styles']);
+                $pseudo = $node['viewports'][$viewport]['pseudo'] ?? array();
+                if (! is_array($pseudo)) return false;
+                foreach ($pseudo as $generated) {
+                    if (! is_array($generated) || ! is_array($generated['used_styles'] ?? null)) return false;
+                    $styles[] = $generated['used_styles'];
+                }
+                foreach ($styles as $used) {
+                    if ($value !== self::style($used, 'box-sizing') && ! self::paddingAndBorderAreZero($used)) return false;
+                }
+            }
+        }
+        return true;
     }
 
     /**
@@ -391,12 +541,19 @@ final class BoxTreeWrapperEvidence
             if (null === $observation) return false;
             $styles = $observation['used_styles'];
             if ($borderBoxSuffices && 'border-box' === self::style($styles, 'box-sizing')) continue;
-            foreach (array('padding-top', 'padding-right', 'padding-bottom', 'padding-left') as $property) {
-                if (! self::zeroLength(self::style($styles, $property))) return false;
-            }
-            foreach (array('border-top', 'border-right', 'border-bottom', 'border-left') as $property) {
-                if (! self::noBorder(self::style($styles, $property))) return false;
-            }
+            if (! self::paddingAndBorderAreZero($styles)) return false;
+        }
+        return true;
+    }
+
+    /** @param array<string, mixed> $styles */
+    private static function paddingAndBorderAreZero(array $styles): bool
+    {
+        foreach (array('padding-top', 'padding-right', 'padding-bottom', 'padding-left') as $property) {
+            if (! self::zeroLength(self::style($styles, $property))) return false;
+        }
+        foreach (array('border-top', 'border-right', 'border-bottom', 'border-left') as $property) {
+            if (! self::noBorder(self::style($styles, $property))) return false;
         }
         return true;
     }
