@@ -120,6 +120,9 @@ final class DesignUsageCollector
     /** @var array<string,true> Authored `light-dark()` colour values, by value. */
     private array $schemeColors = array();
 
+    /** Inline elements a run of paragraph text may hold. */
+    private const PHRASING_TAGS = array('a', 'abbr', 'b', 'bdi', 'bdo', 'br', 'cite', 'code', 'data', 'dfn', 'em', 'i', 'kbd', 'mark', 'q', 's', 'samp', 'small', 'span', 'strong', 'sub', 'sup', 'time', 'u', 'var', 'wbr');
+
     /** Upper bound on the `light-dark()` values one finding lists. */
     private const SCHEME_COLOR_LIMIT = 10;
 
@@ -136,7 +139,7 @@ final class DesignUsageCollector
      * @param list<DOMElement> $buttonElements Controls owned by emitted core/button blocks.
      * @return array<string,mixed>
      */
-    public function collect(DOMElement $body, array $buttonElements = array(), ?\Closure $boxEvidence = null, array $viewports = array()): array
+    public function collect(DOMElement $body, array $buttonElements = array()): array
     {
         $this->buttonElements = new \SplObjectStorage();
         foreach ($buttonElements as $element) $this->buttonElements->offsetSet($element);
@@ -144,31 +147,7 @@ final class DesignUsageCollector
         $this->elements = 0;
         $this->proseWidth = null;
         $this->prosePadding = array(0.0, 0.0);
-        $this->proseColumns = $this->proseColumnCandidates = array();
-        // Browser boxes prove columns that max-width alone cannot describe,
-        // including prose in a grid. Keep the widest body paragraph per viewport.
-        if (null !== $boxEvidence) {
-            foreach ($body->getElementsByTagName('p') as $paragraph) {
-                if ('' === trim($paragraph->textContent)) continue;
-                for ($ancestor = $paragraph->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
-                    if (in_array(strtolower($ancestor->tagName), array('header', 'footer', 'aside', 'nav', 'form'), true)) continue 2;
-                }
-                foreach ($boxEvidence($paragraph) as $name => $observation) {
-                    $styles = $observation['used_styles'] ?? array();
-                    if ('none' === ($styles['display'] ?? '') || in_array($styles['visibility'] ?? '', array('hidden', 'collapse'), true)) continue;
-                    $box = $observation['border_box'] ?? array();
-                    $width = (float) ($box['width'] ?? 0);
-                    $left = (float) ($box['x'] ?? 0);
-                    $viewport = (int) ($viewports[$name]['width'] ?? 0);
-                    if ($width <= 0 || $left < 0 || $left + $width > $viewport + 1) continue;
-                    $this->proseColumnCandidates[] = array('viewport' => $viewport, 'left' => $left, 'width' => $width);
-                    if ($width <= ($this->proseColumns[$name]['width'] ?? 0)) continue;
-                    $this->proseColumns[$name] = array('viewport' => $viewport, 'left' => $left, 'width' => $width);
-                }
-            }
-        }
-        if (array() === $viewports) ['columns' => $this->proseColumns, 'candidates' => $this->proseColumnCandidates] = DeclarativeProseColumns::collect($body, $this->resolver);
-        $this->proseColumnCandidates = array_values(array_unique(array_map(static fn(array $column): array => array('viewport' => $column['viewport'], 'left' => self::number($column['left']), 'width' => self::number($column['width'])), $this->proseColumnCandidates), SORT_REGULAR));
+        ['columns' => $this->proseColumns, 'candidates' => $this->proseColumnCandidates] = DeclarativeProseColumns::collect($body, $this->resolver);
         $this->headingTypography = $this->buttonLooks = $this->buttonContextFamilies = $this->schemeColors = array();
         $resolvedRootPx = $this->resolver->typography()->documentRootFontSize($body);
         $this->rootPx = $resolvedRootPx ?? 16.0;
@@ -198,6 +177,12 @@ final class DesignUsageCollector
         $bodyContext = $this->inherit($htmlContext, $body, $bodyDeclarations);
         $bodyContext['background'] = $canvas;
         $mass = $this->walkChildren($body, $bodyContext);
+        // Neither a max-width nor a resolvable layout described the column:
+        // the boxes the capture observed for body text still prove it.
+        if (null === $this->proseWidth && array() === $this->proseColumns && null !== ($captured = $this->capturedProseColumns($body))) {
+            ['columns' => $this->proseColumns, 'candidates' => $this->proseColumnCandidates] = $captured;
+        }
+        $this->proseColumnCandidates = array_values(array_unique(array_map(static fn(array $column): array => array('viewport' => $column['viewport'], 'left' => self::number($column['left']), 'width' => self::number($column['width'])), $this->proseColumnCandidates), SORT_REGULAR));
         $this->addBackground($canvas, 'root', max(1, $mass), $rootBackground ?? $canvas);
         $this->spacingFrom($body, $bodyDeclarations, $bodyContext['size']);
         [$wrapperFamily, $wrapperClasses] = $this->pageWrapperFont($body, $bodyContext);
@@ -341,6 +326,50 @@ final class DesignUsageCollector
             return 0;
         }
         return $this->walkVisible($element, $parent, $declarations, $tag);
+    }
+
+    /**
+     * Body text columns from the capture's boxes: the widest body text box
+     * per captured viewport (`columns`) and every body text box
+     * (`candidates`), or null when the capture observed none. Body text is
+     * what renders as a paragraph: a `p`, or a `div` holding only a run of
+     * text, outside page chrome, forms and controls. A box outside its
+     * viewport is not a column.
+     *
+     * @return array{columns:list<array{viewport:int,left:float,width:float}>,candidates:list<array{viewport:int,left:float,width:float}>}|null
+     */
+    private function capturedProseColumns(DOMElement $body): ?array
+    {
+        if (null === $this->capture || ! $this->capture->hasEvidence()) return null;
+        $columns = $candidates = array();
+        foreach ($body->getElementsByTagName('*') as $element) {
+            if (! $element instanceof DOMElement || ! self::isBodyText($element)) continue;
+            for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
+                if (in_array(strtolower($ancestor->tagName), array('header', 'footer', 'aside', 'nav', 'form', 'a', 'button', 'label'), true)) continue 2;
+            }
+            foreach ($this->capture->renderedBoxes($element) ?? array() as $box) {
+                $viewport = (int) round($box['viewport']);
+                if ($box['left'] < 0 || $box['left'] + $box['width'] > $viewport + 1) continue;
+                $column = array('viewport' => $viewport, 'left' => $box['left'], 'width' => $box['width']);
+                $candidates[] = $column;
+                if ($box['width'] > ($columns[$viewport]['width'] ?? 0)) $columns[$viewport] = $column;
+            }
+        }
+        if (array() === $columns) return null;
+        ksort($columns);
+        return array('columns' => array_values($columns), 'candidates' => $candidates);
+    }
+
+    /** Whether the element renders as a paragraph of body text. */
+    private static function isBodyText(DOMElement $element): bool
+    {
+        $tag = strtolower($element->tagName);
+        if ('' === trim($element->textContent) || ! in_array($tag, array('p', 'div'), true)) return false;
+        if ('p' === $tag) return true;
+        foreach ($element->childNodes as $child) {
+            if ($child instanceof DOMElement && ! in_array(strtolower($child->tagName), self::PHRASING_TAGS, true)) return false;
+        }
+        return true;
     }
 
     /** Whether the capture observed the element `display: none` at every viewport. */
