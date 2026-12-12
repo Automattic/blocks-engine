@@ -35,7 +35,8 @@ $html  .= '</body></html>';
 $result = ( new ArtifactCompiler() )->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html, 'style.css' => $css)))->toArray();
 $output = array('serialized_blocks' => $result['serialized_blocks'], 'site_plan' => $result['site_plan'] ?? $result['source_reports']['wordpress_site_plan'] ?? null);
 $hash   = hash('sha256', serialize($output));
-if ('d6819d582b5a744823ea5ab96a699628a9af88a76b80cf2b8f70abe3c2ce164a' !== $hash) {
+// Landmark-relative navigation identities affect markup, CSS and site-plan asset hashes.
+if ('894963c8d44ea922cc3a597850de54f43882e3a4bd5fefdeb0345a20752f762b' !== $hash) {
 	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
 }
 fwrite(STDOUT, "navigation compilation output contract passed\n");

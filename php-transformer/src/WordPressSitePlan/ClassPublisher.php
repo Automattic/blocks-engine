@@ -33,8 +33,9 @@ use InvalidArgumentException;
  * runtime names is removed from content. A referenced one becomes
  * `<namespace>-<semantic>`, the semantic part taken from a co-occurring
  * source class, then the block's name or landmark, then its block type;
- * collisions take `-2`, `-3`. Long namespaces use a short, slug-derived
- * prefix so every projected selector does not pay for the full theme name.
+ * collisions take `-2`, `-3`. Navigation instances keep their identity
+ * suffix rather than taking a name based on encounter order. Long namespaces
+ * use a short, slug-derived prefix so selectors do not pay for the full theme name.
  * Hooks carried by exactly the same elements share a name when doing so
  * preserves selector specificity ordering.
  * A class runtime declarations or document roots
@@ -228,6 +229,17 @@ final class ClassPublisher
                 $taken[$name] = true;
                 $map[$shim] = $name;
             }
+        }
+        // Reserve instance names before semantic names and carrier folding.
+        // A route projection and an isolated part can carry different sets of
+        // coincident hooks; none of them should rename the instance itself.
+        foreach (array_diff_key($order, $drop, $pinned) as $token => $_) {
+            if (!preg_match('/^blocks-engine-navigation-instance-([a-f0-9]{12}-[0-9]+)$/D', $token, $instance)) continue;
+            $base = $classNamespace . '-nav-instance-' . $instance[1];
+            $name = $base;
+            for ($suffix = 2; isset($taken[$name]); ++$suffix) $name = $base . '-' . $suffix;
+            $taken[$name] = true;
+            $map[$token] = $name;
         }
         $folds = self::folds($carriers, array_diff_key($order, $drop, $pinned, $map), $sheets);
         foreach ($order as $token => $_) {

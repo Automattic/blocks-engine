@@ -26,6 +26,21 @@ if (!preg_match('/<img[^>]+class="([^"]+)"/', $content, $class) || !str_contains
 }
 
 $chrome = HeadlessChrome::find();
+// Report each frame's image width once every image has decoded. Frame
+// load can finish before a srcset candidate is laid out on a busy host.
+$measureWidths = <<<'HTML'
+<script>
+window.onload = () => {
+    const images = Array.from(document.querySelectorAll('iframe'), frame => frame.contentDocument.querySelector('img'));
+    Promise.allSettled(images.map(image => image.decode())).then(() => {
+        const report = document.createElement('pre');
+        report.id = 'widths';
+        report.textContent = JSON.stringify(images.map(image => image.getBoundingClientRect().width));
+        document.body.append(report);
+    });
+};
+</script>
+HTML;
 if ('' !== $chrome) {
     // Core's content filter can add these HTML dimensions to a bound image.
     $bound = str_replace('<img ', '<img width="224" height="224" ', $content);
@@ -47,18 +62,7 @@ if ('' !== $chrome) {
                 $page .= '<iframe src="' . $side . '.html" width="' . $width . '" height="500"></iframe>';
             }
         }
-        $page .= <<<'HTML'
-<script>
-window.onload = () => {
-    const widths = Array.from(document.querySelectorAll('iframe'), frame =>
-        frame.contentDocument.querySelector('img').getBoundingClientRect().width);
-    const report = document.createElement('pre');
-    report.id = 'widths';
-    report.textContent = JSON.stringify(widths);
-    document.body.append(report);
-};
-</script>
-HTML;
+        $page .= $measureWidths;
         file_put_contents($dir . '/measure.html', $page);
         $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --allow-file-access-from-files --force-device-scale-factor=2 --hide-scrollbars --virtual-time-budget=2000 --dump-dom ' . escapeshellarg('file://' . $dir . '/measure.html') . ' 2>/dev/null');
         if (!preg_match('/<pre id="widths">(.*?)<\/pre>/', $output, $measurement)) {
@@ -150,7 +154,7 @@ if ('' !== $chrome) {
                 $page .= '<iframe src="' . $side . '.html" width="' . $width . '" height="500"></iframe>';
             }
         }
-        $page .= '<script>window.onload = () => { const report = document.createElement("pre"); report.id = "widths"; report.textContent = JSON.stringify(Array.from(document.querySelectorAll("iframe"), frame => frame.contentDocument.querySelector("img").getBoundingClientRect().width)); document.body.append(report); };</script>';
+        $page .= $measureWidths;
         file_put_contents($dir . '/measure.html', $page);
         $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --allow-file-access-from-files --force-device-scale-factor=2 --hide-scrollbars --virtual-time-budget=2000 --dump-dom ' . escapeshellarg('file://' . $dir . '/measure.html') . ' 2>/dev/null');
         if (!preg_match('/<pre id="widths">(.*?)<\/pre>/', $output, $measurement)) {
