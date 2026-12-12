@@ -98,6 +98,13 @@ final class DesignUsageCollector
     /** @var array<string,array<string,mixed>> */
     private array $widths = array();
 
+    /**
+     * Body text a page sets in its prose column: paragraphs, and the
+     * addresses that convert to paragraphs too. A page authored later types
+     * its text into paragraphs, so their column is the one it joins.
+     */
+    public const BODY_TEXT_TAGS = array('p', 'address');
+
     private ?float $proseWidth = null;
     /** @var array{0:float,1:float} Inline padding around the prose column, left and right. */
     private array $prosePadding = array(0.0, 0.0);
@@ -332,9 +339,9 @@ final class DesignUsageCollector
      * Body text columns from the capture's boxes: the widest body text box
      * per captured viewport (`columns`) and every body text box
      * (`candidates`), or null when the capture observed none. Body text is
-     * what renders as a paragraph: a `p`, or a `div` holding only a run of
-     * text, outside page chrome, forms and controls. A box outside its
-     * viewport is not a column.
+     * what renders as a paragraph: a `p` or `address`, or a `div` holding
+     * only a run of text, outside page chrome, forms and controls. A box
+     * outside its viewport is not a column.
      *
      * @return array{columns:list<array{viewport:int,left:float,width:float}>,candidates:list<array{viewport:int,left:float,width:float}>}|null
      */
@@ -364,8 +371,9 @@ final class DesignUsageCollector
     private static function isBodyText(DOMElement $element): bool
     {
         $tag = strtolower($element->tagName);
-        if ('' === trim($element->textContent) || ! in_array($tag, array('p', 'div'), true)) return false;
-        if ('p' === $tag) return true;
+        if ('' === trim($element->textContent)) return false;
+        if (in_array($tag, self::BODY_TEXT_TAGS, true)) return true;
+        if ('div' !== $tag) return false;
         foreach ($element->childNodes as $child) {
             if ($child instanceof DOMElement && ! in_array(strtolower($child->tagName), self::PHRASING_TAGS, true)) return false;
         }
@@ -433,7 +441,7 @@ final class DesignUsageCollector
                 $context['prose_padding'] = $inset;
             }
         }
-        if ('p' === $tag && !$context['prose_excluded'] && !$context['prose_grid'] && '' !== trim($element->textContent) && null !== $context['prose_width'] && $context['prose_width'] > ($this->proseWidth ?? 0)) {
+        if (in_array($tag, self::BODY_TEXT_TAGS, true) && !$context['prose_excluded'] && !$context['prose_grid'] && '' !== trim($element->textContent) && null !== $context['prose_width'] && $context['prose_width'] > ($this->proseWidth ?? 0)) {
             $this->proseWidth = $context['prose_width'];
             $this->prosePadding = $context['prose_padding'];
         }
