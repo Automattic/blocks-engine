@@ -353,7 +353,12 @@ final class ThemeTemplates
                     return 'clamp(' . min($start, $end) . 'px,calc(' . round(100 * $slope, 6) . 'vw + ' . round($offset, 6) . 'px),' . max($start, $end) . 'px)';
                 };
                 $left = $margin($first['left'], $last['left']);
-                $right = $margin($first['viewport'] - $first['left'] - $first['width'], $last['viewport'] - $last['left'] - $last['width']);
+                // A column resolved at one viewport keeps its left edge and
+                // width there; elsewhere its right margin yields to what the
+                // containing block leaves, so a narrower viewport narrows it.
+                $right = $first['viewport'] === $last['viewport']
+                    ? 'max(0px,calc(100% - ' . round($last['left'] + $last['width'], 3) . 'px))'
+                    : $margin($first['viewport'] - $first['left'] - $first['width'], $last['viewport'] - $last['left'] - $last['width']);
                 $attrs = json_encode(array('layout' => array('type' => 'default'), 'style' => array('spacing' => array('margin' => array('left' => $left, 'right' => $right)))), JSON_UNESCAPED_SLASHES);
                 $content = '<!-- wp:group ' . $attrs . ' --><div class="wp-block-group" style="margin-right:' . $right . ';margin-left:' . $left . '">' . $title . '<!-- wp:post-content {"layout":{"type":"default"}} /--></div><!-- /wp:group -->';
             }

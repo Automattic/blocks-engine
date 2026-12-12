@@ -443,6 +443,30 @@ final class BoxTreeWrapperEvidence
     }
 
     /**
+     * The element's border box at every captured viewport it rendered a box
+     * at: that viewport's width, the box's left edge and its width. A viewport
+     * where the element is `display: none`, invisible or has no painted area
+     * is left out; null when the element has no evidence.
+     *
+     * @return list<array{viewport: float, left: float, width: float}>|null
+     */
+    public function renderedBoxes(DOMElement $element): ?array
+    {
+        $node = $this->node($element);
+        if (null === $node) return null;
+        $boxes = array();
+        foreach ($this->viewports as $viewport) {
+            $observation = self::observation($node, $viewport);
+            if (! isset($this->viewportWidths[$viewport]) || null === $observation) continue;
+            $box = $observation['border_box'];
+            if ($box['width'] <= 0.0 || $box['height'] <= 0.0 || 'none' === self::style($observation['used_styles'], 'display')
+                || in_array(self::style($observation['used_styles'], 'visibility'), array('hidden', 'collapse'), true)) continue;
+            $boxes[] = array('viewport' => $this->viewportWidths[$viewport], 'left' => $box['x'], 'width' => $box['width']);
+        }
+        return $boxes;
+    }
+
+    /**
      * Whether line-relative alignment (`vertical-align: top` or `bottom`)
      * leaves `$element` where baseline alignment put it, at every captured
      * viewport. A box that is not inline-level ignores `vertical-align`. An
