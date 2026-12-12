@@ -77,7 +77,7 @@ final class DeclarativeProseColumns
                 $pr = $length($s['padding-right'] ?? ($padding[1] ?? $padding[0])) ?? 0;
                 $left += $pl;
                 $width -= $pl + $pr;
-                if ('p' === $tag && '' !== trim($element->textContent) && $width > 0 && $left >= 0 && $left + $width <= $viewport + 1) {
+                if (in_array($tag, DesignUsageCollector::BODY_TEXT_TAGS, true) && '' !== trim($element->textContent) && $width > 0 && $left >= 0 && $left + $width <= $viewport + 1) {
                     $candidates[] = array('viewport' => $viewport, 'left' => $left, 'width' => $width);
                     if ($width > ($best['width'] ?? 0)) $best = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'grid' => $inGrid);
                 }
