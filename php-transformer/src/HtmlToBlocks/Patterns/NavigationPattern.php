@@ -726,7 +726,7 @@ final class NavigationPattern implements PatternRecognizerInterface
                 // from core/navigation's one-axis default. Keep the exact
                 // cascade winner from the source list.
                 $navigationAttrs['style']['spacing']['blockGap'] = $blockGap;
-                $navigationAttrs = $navigationContext->withBreakpointNavigationGap($navigationAttrs, $cluster);
+                $navigationAttrs = $navigationContext->withBreakpointNavigationGap($navigationAttrs, $cluster, $listSource);
             }
 
             if ( $this->responsive->resolvedStyleDeclaresFamily($navigationContext->resolvedStyle($element), 'padding') ) {
@@ -1013,7 +1013,9 @@ final class NavigationPattern implements PatternRecognizerInterface
             $gap = trim((string) ( $this->responsive->resolvedNavigationSpacing($navigationContext->resolvedStyle($row))['blockGap'] ?? '' ));
             if ( '' !== $gap ) {
                 $attrs['style']['spacing']['blockGap'] = $gap;
-                $attrs = $navigationContext->withBreakpointNavigationGap($attrs, $row);
+                // A single run is addressed by the row; split runs share the
+                // row's gap declarations but must not share an instance hook.
+                $attrs = $navigationContext->withBreakpointNavigationGap($attrs, $row, 1 === $itemRuns ? null : $slot['elements'][0]);
             }
             // The items are the row's own children, so the row decides whether they wrap.
             $attrs = $this->responsive->withNoWrapNavigationRow($attrs, $row, null, $navigationContext);

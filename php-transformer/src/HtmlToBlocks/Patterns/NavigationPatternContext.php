@@ -18,6 +18,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProj
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\EngineSupportCss;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LandmarkNavigationIdentity;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SvgMaterializer;
@@ -166,7 +167,7 @@ final class NavigationPatternContext
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
      */
-    public function withBreakpointNavigationGap(array $attrs, DOMElement $row): array
+    public function withBreakpointNavigationGap(array $attrs, DOMElement $row, ?DOMElement $instanceSource = null): array
     {
         if (!$this->sourceTargetProjection instanceof SourceTargetProjectionState
             || '' === trim((string) ($attrs['style']['spacing']['blockGap'] ?? ''))
@@ -192,7 +193,7 @@ final class NavigationPatternContext
         }
 
         preg_match('/(?:^|\s)(blocks-engine-navigation-instance-[a-f0-9]{12}-[0-9]+)(?:\s|$)/', (string) ($attrs['className'] ?? ''), $existing);
-        $scope = $existing[1] ?? $this->session->authorStyleAnalysis()->allocateStableMarker('navigation-instance', $this->navigationSourceIdentity($row) . serialize($variants));
+        $scope = $existing[1] ?? $this->navigationInstance($row, serialize($variants), $instanceSource);
         $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $scope);
         foreach ($variants as [$conditions, $declarations]) {
             $this->sourceTargetProjection->record(SourceDom::elementSelector($row), '.wp-block-navigation.' . $scope, $declarations, $conditions);
@@ -1021,21 +1022,10 @@ final class NavigationPatternContext
                 $this->installLiftedLabelSubjects($liftedLabels, CssIdent::compoundClassSelector(SourceDom::tokens($block['attrs']['className'] ?? '')));
                 continue;
             }
-            // The instance names the resting menu: per-item link colours follow
-            // the served route, and current-item presentation is lifted above.
-            $resting = array_filter($targets, static fn(string $marker): bool => 1 !== preg_match('/^blocks-engine-navigation-(?:current-color|link-color(?:-states)?)-/', $marker), ARRAY_FILTER_USE_KEY);
             // An ancestor may record this same emitted block again. Its first
             // correspondence owns the instance and all subsequent projections.
             preg_match('/(?:^|\s)(blocks-engine-navigation-instance-[a-f0-9]{12}-[0-9]+)(?:\s|$)/', (string) ($block['attrs']['className'] ?? ''), $existing);
-            // Instance identity describes resting subjects, not how many of
-            // their structural addresses collapsed on this captured route.
-            foreach ($resting as $marker => $addresses) {
-                $resting[$marker] = array(' .wp-block-navigation-item' . (str_starts_with($marker, 'blocks-engine-navigation-box-') ? ' .' : '.') . $marker);
-            }
-            // Subjects form a set: swapping the current item can change their
-            // discovery order without changing the menu that shared chrome keeps.
-            ksort($resting);
-            $scope = $existing[1] ?? $this->session->authorStyleAnalysis()->allocateStableMarker('navigation-instance', $this->navigationSourceIdentity($source) . json_encode($resting));
+            $scope = $existing[1] ?? $this->navigationInstance($source, self::restingSubjectIdentity($targets));
             $block['attrs']['className'] = SourceDom::mergeClassNames($block['attrs']['className'] ?? '', $scope);
             $this->session->authorSelectorProjectionState()->installNavigationItemContainer($source->getNodePath() ?? '', '.wp-block-navigation.' . $scope . ' .wp-block-navigation__container');
             // Shared entities retain every reference's subject markers. Editor
@@ -1158,6 +1148,15 @@ final class NavigationPatternContext
         }
     }
 
+    private function navigationInstance(DOMElement $source, string $presentation, ?DOMElement $instanceSource = null): string
+    {
+        return $this->session->authorStyleAnalysis()->allocateStableMarker(
+            'navigation-instance',
+            LandmarkNavigationIdentity::forSource($instanceSource ?? $source, $this->session->authorSelectorProjectionState())
+                ?? $this->navigationSourceIdentity($source) . $presentation
+        );
+    }
+
     /**
      * Chrome can be compiled alone or inside a route, without a landmark.
      * Name its menu by source-owned identity, never sibling offsets. Stop at
@@ -1179,6 +1178,20 @@ final class NavigationPatternContext
             if (in_array($tag, array('header', 'footer'), true) || in_array($role, array('banner', 'contentinfo'), true)) break;
         }
         return (string) json_encode($identity);
+    }
+
+    /** @param array<string, list<string>> $targets */
+    private static function restingSubjectIdentity(array $targets): string
+    {
+        // Outside shared chrome, keep the resting cascade in the scope's
+        // identity, without captured current-item colours or address order.
+        $resting = array();
+        foreach (array_keys($targets) as $marker) {
+            if (preg_match('/^blocks-engine-navigation-(?:current-color|link-color(?:-states)?)-/', $marker)) continue;
+            $resting[$marker] = array(' .wp-block-navigation-item' . (str_starts_with($marker, 'blocks-engine-navigation-box-') ? ' .' : '.') . $marker);
+        }
+        ksort($resting);
+        return (string) json_encode($resting);
     }
 
     /** @var array<string, array{content: string, reset: string, state_mask: int}> Current-item presentation by item marker. */
@@ -2447,7 +2460,7 @@ final class NavigationPatternContext
             if (array() !== array_diff($pending['classes'], $classes)) continue;
             if ('' === $scope) {
                 preg_match('/(?:^|\s)(blocks-engine-navigation-instance-[a-f0-9]{12}-[0-9]+)(?:\s|$)/', (string) ($block['attrs']['className'] ?? ''), $existing);
-                $scope = $existing[1] ?? $this->session->authorStyleAnalysis()->allocateStableMarker('navigation-instance', $this->navigationSourceIdentity($source) . $pending['declarations']);
+                $scope = $existing[1] ?? $this->navigationInstance($source, $pending['declarations']);
                 $block['attrs']['className'] = SourceDom::mergeClassNames($block['attrs']['className'] ?? '', $scope);
             }
             $this->recordInheritedNavigationPresentationRules($pending, '.wp-block-navigation.' . $scope . ' .wp-block-navigation-item__content');
