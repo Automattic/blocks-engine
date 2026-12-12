@@ -258,6 +258,30 @@ final class ThemeTemplates
         return round($value, 3) . 'px';
     }
 
+    /**
+     * The shared part whose source paths cover the most listing source
+     * documents (date, taxonomy and author archives, and pages served by a
+     * listing template), or null on a tie or when none covers any.
+     *
+     * @param list<array<string,mixed>> $candidates
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<int,array<string,mixed>> $taxonomyEntities
+     * @return array<string,mixed>|null
+     */
+    private static function listingShell(array $candidates, array $pages, array $taxonomyEntities): ?array
+    {
+        $sources = array();
+        foreach ($taxonomyEntities as $entity) if (is_string($entity['archive']['source_path'] ?? null)) $sources[$entity['archive']['source_path']] = true;
+        foreach ($pages as $page) if (is_string($page['source_path'] ?? null) && in_array($page['route_template'] ?? null, array('index', 'archive', 'date', 'search'), true)) $sources[$page['source_path']] = true;
+        $best = null; $bestCount = 0; $tied = false;
+        foreach ($candidates as $candidate) {
+            $count = count(array_intersect_key($sources, array_flip(array_filter($candidate['placement']['source_paths'] ?? array(), 'is_string'))));
+            if ($count > $bestCount) { $best = $candidate; $bestCount = $count; $tied = false; }
+            elseif ($count === $bestCount && $count > 0) $tied = true;
+        }
+        return $tied ? null : $best;
+    }
+
     /** Captured landmarks remain content-owned until shell extraction removes them. */
     public static function contentCarriesChrome(string $markup, string $area): bool
     {
@@ -296,12 +320,14 @@ final class ThemeTemplates
          });
          $hasCapturedPosts = (bool) array_filter($pages, static fn(array $page): bool => 'post' === ($page['post_type'] ?? null));
          $hasCommentForm = (bool) array_filter($pages, static fn(array $page): bool => !empty($page['metadata']['native_comment_form']));
-         // With no lifecycle-bound parts, a single shared part for an area
-         // can also supply that area in the generic listing templates.
+         // With no lifecycle-bound parts, a shared part for an area can also
+         // supply that area in the generic listing templates: the only one,
+         // or else the one covering the most listing source documents.
          $fallbackShells = array();
          if (array() === $bound) foreach (array('header', 'footer') as $area) {
              $candidates = array_values(array_filter($parts, static fn(array $part): bool => $area === $part['area'] && 'inline_shared_shell' === ($part['placement']['kind'] ?? null)));
-             if (1 === count($candidates)) $fallbackShells[] = $candidates[0];
+             $fallback = 1 === count($candidates) ? $candidates[0] : self::listingShell($candidates, $pages, $taxonomyEntities);
+             if (null !== $fallback) $fallbackShells[] = $fallback;
          }
          $fallbackBindings = array();
          $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin): string {
