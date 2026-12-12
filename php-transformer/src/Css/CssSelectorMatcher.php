@@ -101,9 +101,10 @@ final class CssSelectorMatcher
     );
 
     /**
+     * @param bool $cache Whether to insert a new parse into the shared cache.
      * @return array{supported: bool, reason: string|null, compounds: list<array<string, mixed>>, combinators: list<string>, type_spans: list<array{start: int, end: int, name: string, compound: int}>, rightmost_compound_span: array{start: int, end: int}|null, pseudo_state_suffix_span: array{start: int, end: int}|null, rightmost_rewrite_end: int|null}
      */
-    public static function parse(string $selector): array
+    public static function parse(string $selector, bool $cache = true): array
 	{
 		if ( strlen($selector) > self::MAX_SELECTOR_BYTES ) {
 			return self::unsupported('selector-limit');
@@ -112,6 +113,11 @@ final class CssSelectorMatcher
 			return self::$parsed[$selector];
 		}
 		$parsed = self::withinNestingLimit($selector) ? self::parseUncached($selector) : self::unsupported('selector-limit');
+		// Callers that retain their own match data need not also populate
+		// the shared cache with a second representation of it.
+		if ( ! $cache ) {
+			return $parsed;
+		}
 		$bytes = strlen(serialize($parsed));
 		if ( $bytes > self::PARSE_CACHE_BYTE_BUDGET ) {
 			return $parsed;

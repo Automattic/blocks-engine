@@ -6,6 +6,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DesignSystem;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PresetBinding;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PresetCascade;
 
 $systemFor = static function (string $color): DesignSystem {
     $system = DesignSystem::fromUsage(array('index.html' => array(
@@ -78,6 +79,61 @@ foreach (array(
         $assert($expected['totalRefusals'] === array_sum($binding->refusals(array($markup))), 'Unexpected total refusal count.');
     }
 }
+
+// #8402: candidate selection must cover both the original and bound tag,
+// while an undecidable reader still uses the original conservative checks.
+$reader = '[style*="color:red"]';
+foreach (array(
+    'new preset class' => array('.has-accent' . $reader, '<p>', 'lead', array('has-accent'), true, 'style_selector'),
+    'unknown start tag cannot match new class' => array('.has-accent' . $reader, '<p>', 'lead', array('has-accent'), false, null),
+    'id represented by anchor class' => array('#anchor' . $reader, '<p>', 'blocks-engine-editor-anchor-anchor', array(), true, 'style_selector'),
+    'alternative with no required token' => array(':is(.other,[data-copy])' . $reader, '<p data-copy="">', 'lead', array(), true, 'style_selector'),
+    'second required-token alternative' => array(':is(.other,.lead)' . $reader, '<p>', 'lead', array(), true, 'style_selector'),
+    'structural fallback keeps original type guard' => array('span.lead:first-child' . $reader, '<p>', 'lead', array(), true, null),
+    'structural fallback keeps original exclusions' => array('.lead:first-child:not(.excluded)' . $reader, '<p>', 'lead', array('excluded'), true, null),
+    'unsupported exact attribute falls back' => array('p.lead[data-mode="wide"]' . $reader, '<p>', 'not-lead', array(), true, 'style_selector'),
+    'ancestor style reader remains universal' => array('.other' . $reader . ' span', '<p>', 'lead', array(), true, 'style_selector'),
+    'memo distinguishes a present attribute' => array('.lead[data-copy]' . $reader, '<p data-copy="">', 'lead', array(), true, 'style_selector'),
+    'state refusal takes precedence' => array('.lead:hover' . $reader, '<p>', 'lead', array(), true, 'state_variant'),
+) as $name => [$selector, $tag, $classes, $added, $known, $expectedReason]) {
+    $cascade = new PresetCascade(array());
+    $cascade->indexRule($selector, 'color:red');
+    $cascade->safe('color', $cascade->tagTokens('<p>', $classes, $known), $added);
+    // Run twice so the same case also checks a warm memo.
+    for ($i = 0; $i < 2; $i++) {
+        $reason = 'initial';
+        $safe = $cascade->safe('color', $cascade->tagTokens($tag, $classes, $known), $added, reason: $reason);
+        if ($expectedReason !== $reason || (null === $expectedReason) !== $safe) {
+            throw new RuntimeException($name . ': Unexpected style-text decision: ' . var_export(array($safe, $reason), true));
+        }
+    }
+}
+$cascade = new PresetCascade(array());
+$cascade->indexRule('.lead[style*="color"]', 'color:red');
+$tokens = $cascade->tagTokens('<p>', 'lead', true);
+if (!$cascade->safe('color', $tokens, array(), staysInline: true) || $cascade->safe('color', $tokens, array(), staysInline: true, addsDeclaration: true)) {
+    throw new RuntimeException('An inline preset may keep a presence test true, but may not add the tested declaration.');
+}
+$cascade->indexRule('.lead[style*="color"]' . $reader, 'color:red');
+if ($cascade->safe('color', $tokens, array(), staysInline: true) || !$cascade->safe('color', $tokens, array(), preservesStyleText: true)) {
+    throw new RuntimeException('A value test still blocks inline binding unless the style text is preserved.');
+}
+
+// Unrelated readers must not reach the matcher, and a stream of distinct
+// start tags must not make the run-local match memo grow with the site.
+$cascade = new PresetCascade(array());
+$cascade->indexRule('.lead' . $reader, 'color:red');
+for ($i = 0; $i < 64; $i++) $cascade->indexRule('.unrelated-' . $i . $reader, 'color:red');
+$memo = new ReflectionProperty(PresetCascade::class, 'styleReaderMemo');
+$cascade->safe('color', $cascade->tagTokens('<p>', 'absent', true), array());
+if (array() !== $memo->getValue($cascade)) throw new RuntimeException('Unrelated style readers reached the matcher.');
+for ($i = 0; $i < 4096; $i++) {
+    if ($cascade->safe('color', $cascade->tagTokens('<p data-copy="' . $i . '">', 'lead', true), array())) {
+        throw new RuntimeException('Memo eviction must not change the binding decision.');
+    }
+}
+$memoSize = count($memo->getValue($cascade));
+if (0 === $memoSize || $memoSize > 2048) throw new RuntimeException('Expected a populated but bounded style reader memo.');
 
 // #7227: a projected hover rule names its own control's wrapper; it must
 // not count as a hover colour for other button links.
