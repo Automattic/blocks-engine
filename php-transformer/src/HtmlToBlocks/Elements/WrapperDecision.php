@@ -1135,7 +1135,7 @@ final class WrapperDecision
             $guards[] = array(self::STAGE_RESTATEMENT, $failure, fn (): bool => $proofFails($failure), self::UNTIL_FIRST_REFUSAL);
         }
         $kept = function (WrapperDisposition $disposition, array $refusing = array()) use ($wrapper, &$sourceChild, &$attrs): array {
-            return array('disposition' => $this->refuse(self::PATH_RESTATED_WRAPPER_FOLD, $wrapper, $disposition, $refusing), 'source_child' => $sourceChild, 'moved_id' => '', 'moved_attributes' => array(), 'projected_attributes' => array(), 'folded_chain' => array(), 'attrs' => $attrs, 'arms' => array(), 'restates_nothing' => false);
+            return array('disposition' => $this->refuse(self::PATH_RESTATED_WRAPPER_FOLD, $wrapper, $disposition, $refusing), 'source_child' => $sourceChild, 'moved_id' => '', 'moved_attributes' => array(), 'projected_attributes' => array(), 'folded_chain' => array(), 'attrs' => $attrs, 'arms' => array(), 'exclusions' => array(), 'restates_nothing' => false);
         };
         // The first refusal decides; the guards after it run for the ledger
         // only (#8254), as in firstRefusal(), and what the decision returns
@@ -1173,8 +1173,8 @@ final class WrapperDecision
         }
         // Restating nothing leaves no carrier for wrapper geometry or for the
         // selector arms that would name the child.
-        if ($restatesNothing && (isset($attrs['style']) || array() !== $proven()['arms'])) {
-            return $kept(WrapperDisposition::preserve('child_block_cannot_take_class', self::STAGE_RESTATEMENT)->withDetail(isset($attrs['style']) ? 'style' : 'selector_arms'));
+        if ($restatesNothing && (isset($attrs['style']) || array() !== $proven()['arms'] || array() !== $proven()['exclusions'])) {
+            return $kept(WrapperDisposition::preserve('child_block_cannot_take_class', self::STAGE_RESTATEMENT)->withDetail(isset($attrs['style']) ? 'style' : (array() !== $proven()['arms'] ? 'selector_arms' : 'declaration_exclusions')));
         }
 
         return array(
@@ -1186,6 +1186,7 @@ final class WrapperDecision
             'folded_chain' => $chain['elements'],
             'attrs' => $attrs,
             'arms' => $proven()['arms'],
+            'exclusions' => $proven()['exclusions'],
             'restates_nothing' => $restatesNothing,
         );
     }
