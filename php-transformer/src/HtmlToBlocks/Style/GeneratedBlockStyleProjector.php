@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonStyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LandmarkNavigationIdentity;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use DOMElement;
@@ -91,9 +92,13 @@ final class GeneratedBlockStyleProjector
                     }
                 }
                 if ( '' === $scope ) {
+                    // Use the same list address as item projection when the
+                    // native nav stands in for both a landmark and its list.
+                    $instanceSource = $this->session->navigationProjectionState()->model($sourceElement)?->listSource ?? $sourceElement;
                     $scope = $this->session->authorStyleAnalysis()->allocateStableMarker(
                         'navigation-instance',
-                        ($sourceElement->getNodePath() ?? '') . $sourceElement->ownerDocument->saveHTML($sourceElement) . $declarations
+                        LandmarkNavigationIdentity::forSource($instanceSource, $this->session->authorSelectorProjectionState())
+                            ?? ($sourceElement->getNodePath() ?? '') . $sourceElement->ownerDocument->saveHTML($sourceElement) . $declarations
                     );
                     $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $scope);
                 }
