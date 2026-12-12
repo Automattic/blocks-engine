@@ -280,6 +280,22 @@ final class AuthorSelectorProjectionState
         }
     }
 
+    /** @var array<string, array{element:DOMElement, host:string, part:string}> Native parts that replace direct children of a lowered host. */
+    private array $innerHostChildren = array();
+
+    public function installInnerHostChild(DOMElement $element, string $host, string $part): void
+    {
+        $path = $element->getNodePath() ?? '';
+        $this->installInnerSubject($path, $host . ' ' . $part);
+        $this->innerHostChildren[$path] = array( 'element' => $element, 'host' => $host, 'part' => $part );
+    }
+
+    /** @return array<string, array{element:DOMElement, host:string, part:string}> */
+    public function innerHostChildren(): array
+    {
+        return $this->innerHostChildren;
+    }
+
     /** @return array{selector:string, pseudo_element:string, author_precedence:bool, universal_reached:bool}|null */
     public function innerSubject(string $path): ?array
     {
