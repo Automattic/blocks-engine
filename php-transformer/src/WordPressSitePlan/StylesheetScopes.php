@@ -272,6 +272,10 @@ final class StylesheetScopes
             if ($layerOrder((string) $first['asset']['content']) !== $layerOrder((string) $second['asset']['content'])) return false;
             foreach ($shared as $owner) {
                 $a = $footprint($first, $owner);
+                // A fixed stylesheet need not be inspected when the moving
+                // contribution has a proven empty footprint. Keep the more
+                // conservative ordering between contributions being bundled.
+                if ($second['fixed'] && array() === $a) continue;
                 $b = null === $a ? null : $footprint($second, $owner);
                 if (null === $b || CssStylesheetTransformer::cascadeFootprintsOverlap($a, $b)) return false;
             }

@@ -55,4 +55,20 @@ $assets[1]['content'] = '.panel[data-slot="23"]{color:green}';
 if ($assets !== $blocked) {
     throw new RuntimeException('The fold crossed an author rule styling the same shared panel.');
 }
+// A dynamic block makes its class selector opaque to the static index.
+// That opacity does not block moving a rule whose own footprint is empty.
+$dynamic = array('index.html' => array('canonical_block_markup' => '<!-- wp:navigation {"className":"dynamic-menu"} /--><main>Content</main>'));
+$assets = array(
+    $sheet('engine-support-first', 'main{color:red}'),
+    $sheet('shared-chrome', '.dynamic-menu{color:green}'),
+    $sheet('engine-support-last', '.absent{color:blue}'),
+);
+$folded = StylesheetScopes::foldSupport($assets, $dynamic, array_keys($dynamic));
+if (2 !== count($folded) || 'main{color:red}.absent{color:blue}' !== $folded[0]['content'] || $assets[1] !== $folded[1]) {
+    throw new RuntimeException('An empty footprint should not split support around opaque shared chrome.');
+}
+$assets[2]['content'] = 'main{color:blue}';
+if ($assets !== StylesheetScopes::foldSupport($assets, $dynamic, array_keys($dynamic))) {
+    throw new RuntimeException('A nonempty footprint still cannot cross opaque shared chrome.');
+}
 echo "Support fold shared chrome passed\n";

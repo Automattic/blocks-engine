@@ -22,7 +22,7 @@ $page = static fn (string $route, string $header): string => '<!doctype html><ht
     . ('a' === $route ? '<header class="site-header ' . $header . ' entering" data-blocks-engine-capture-runtime-state-classes="entering">'
         : '<header class="site-header ' . $header . '">')
     . '<h1>Site</h1><nav><a class="nav-logo" href="/">Site logo</a>'
-    . '<ul class="tabs ' . $counterpart . '">' . $items . '</ul></nav></header><main><h2>' . $route . '</h2></main></div></body></html>';
+    . '<ul class="tabs be-fold-' . $header . ' ' . $counterpart . '">' . $items . '</ul></nav></header><main><h2>' . $route . '</h2></main></div></body></html>';
 $device = ':where([data-blocks-engine-capture-device-document="mobile"]) ';
 $firstFour = $device . 'li.tab:nth-child(-n+4){display:inline-block}';
 $plan = (new ArtifactCompiler())->compile(array(
@@ -33,6 +33,7 @@ $plan = (new ArtifactCompiler())->compile(array(
         'b.html' => $page('b', 'standard'),
         'index.html' => $page('c', 'alternate'),
         'tabs.css' => 'nav{display:flex;align-items:center;justify-content:space-between}.tabs{display:flex;gap:20px}'
+            . '.be-fold-standard{outline-style:solid}.be-fold-alternate{outline-style:dotted}'
             . 'li{display:list-item}' . $device . 'li.tab:nth-child(5){display:inline-block}',
         // Only the route compiles see these responsive gaps and the first four
         // item overrides. The gap projection can be first to claim the instance.
@@ -72,9 +73,10 @@ foreach ($plan['pages'] as $route) {
     $carried = array_values(array_intersect(explode(' ', $classes), $publishedInstances));
     $assert(1 === count($carried), "$source renders one published navigation instance.");
     $instance = $carried[0] ?? '';
-    $marker = array_search($instance, $publishedInstances, true);
-    $assert(is_string($marker) && $instance === 'fixture-nav-instance-' . substr($marker, strlen('blocks-engine-navigation-instance-')),
-        "$source publishes the instance by identity rather than encounter order.");
+    // Each variant's carrier always accompanies its generated instance. It
+    // should also carry the instance rules, not ship a second published hook.
+    $carrier = 'index.html' === $source ? 'be-fold-alternate' : 'be-fold-standard';
+    $assert('' !== $instance && $instance === ($plan['published_class_names'][$carrier] ?? null), "$source folds its instance into the stable carrier.");
     if ('' !== $instance && isset($part['slug'])) $instances[$part['slug']] = $instance;
 
     $css = $localCss = '';
@@ -87,7 +89,8 @@ foreach ($plan['pages'] as $route) {
             break;
         }
     }
-    $assert(str_contains($css, '.wp-block-navigation:where(.fixture-tabs) .wp-block-navigation-item{display:list-item'), "$source loads the engine list-navigation base.");
+    preg_match_all('/\.wp-block-navigation:where\(\.([\w-]+)\) \.wp-block-navigation-item\{display:list-item/', $css, $listBase);
+    $assert(array() !== array_intersect(explode(' ', $classes), $listBase[1]), "$source loads the engine list-navigation base for its rendered navigation.");
     $arms = array();
     (new CssStylesheetTransformer())->transform($css, static function (string $prelude, string $body) use (&$arms, $instance): string {
         if ('' !== $instance && str_contains($body, 'display:inline-block')

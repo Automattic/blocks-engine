@@ -280,9 +280,10 @@ final class TaxonomyProjection
         foreach ($sections as $route => $members) {
             sort($members, SORT_STRING);
             foreach ($entities as $entity) {
+                if ('category' !== ($entity['taxonomy'] ?? null)) continue;
                 $existing = $entity['membership_source_paths'];
                 sort($existing, SORT_STRING);
-                if ('category' === ($entity['taxonomy'] ?? null) && $existing === $members) {
+                if ($existing === $members) {
                     $result[$route] = $entity;
                     continue 2;
                 }
