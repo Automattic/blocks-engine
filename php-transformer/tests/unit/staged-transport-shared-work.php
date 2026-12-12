@@ -67,6 +67,14 @@ foreach ($plans as $id => $plan) {
 }
 $assert(0 === $glyphInspections($worker), 'Separate worker reuses portable colours across multiple compilePreparedPages calls.');
 
+// An in-process host composes on the compiling instance. Composition never reads
+// the page memo, so it must not hold shared files, sidecars or pruners on top of
+// composition's own peak.
+$worker->compose($shared, $receipts, $reader);
+$assert(null === $get($worker, 'workerAnalysis') && null === $get($worker, 'verifiedWorkerPlan'), 'Composition releases worker-scoped page analysis.');
+$worker->compilePreparedPages($shared, array($plans['page-0.html']), $reader);
+$assert(null !== $get($worker, 'workerAnalysis'), 'A later page batch rebuilds the released memo.');
+
 $tampered = $shared;
 $tampered['analysis']['site_selector_evidence'][] = 'forged';
 try {

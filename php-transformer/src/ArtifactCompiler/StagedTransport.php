@@ -47,6 +47,7 @@ trait StagedTransport
 
     private function prepareSharedWithCssRuleTrees(array $artifact, ?PayloadReader $payloadReader = null): array
     {
+        $this->releaseWorkerAnalysis();
         $artifact = ArtifactInput::composeInputArtifact($artifact);
         if (null !== $payloadReader && $this->containsPayloadReferences($artifact)) {
             return $this->prepareReferencedStage($artifact, 'shared', '', $payloadReader, null);
@@ -116,6 +117,7 @@ trait StagedTransport
 
     private function preparePagesWithCssRuleTrees(array $artifact, array $sharedPlan, ?PayloadReader $payloadReader = null): array
     {
+        $this->releaseWorkerAnalysis();
         $this->assertSharedPlan($sharedPlan);
         $artifact = ArtifactInput::composeInputArtifact($artifact);
         if (null !== $payloadReader && $this->containsPayloadReferences($artifact)) {
@@ -220,7 +222,13 @@ trait StagedTransport
             if (!is_array($pagePlan) || !is_string($pagePlan['page_id'] ?? null) || isset($receipts[$pagePlan['page_id']])) {
                 throw new \InvalidArgumentException('Prepared page batches require unique page plans with string page ids.');
             }
-            $receipts[$pagePlan['page_id']] = $this->pages->cssRuleTrees->runPage(fn () => $this->compilePreparedPageWithCompiler($sharedPlan, $pagePlan, $stageCompiler, $payloadReader, true));
+            try {
+                $receipts[$pagePlan['page_id']] = $this->pages->cssRuleTrees->runPage(fn () => $this->compilePreparedPageWithCompiler($sharedPlan, $pagePlan, $stageCompiler, $payloadReader, true));
+            } finally {
+                // Page-owned files, sidecars and the page's pruner clone end with its receipt.
+                $stageCompiler->pages->resetSourceEvidence();
+                $stageCompiler->stylesheets->resetSiteSelectorPruner();
+            }
         }
         $this->pages->htmlTransformerAnalysisCache = $stageCompiler->pages->htmlTransformerAnalysisCache;
         $this->stylesheets->stylesheetAssetDiscoveryCount = $stageCompiler->stylesheets->stylesheetAssetDiscoveryCount;
@@ -431,6 +439,7 @@ trait StagedTransport
 
     private function composeWithCssRuleTrees(array $sharedPlan, array $pagePlans, ?PayloadReader $payloadReader = null, ?callable $onProgress = null): TransformerResult
     {
+        $this->releaseWorkerAnalysis();
         $timer = new \Automattic\BlocksEngine\PhpTransformer\Support\StepTimer('compose.receipt_validation');
         // A compiler instance may have performed page work previously; terminal
         // receipt metrics describe this invocation only.
@@ -1085,6 +1094,19 @@ trait StagedTransport
         return RuntimeDeclarations::hash($hashInput, self::MAX_PLAN_DIGEST_DEPTH);
     }
 
+    /**
+     * Drop worker-scoped page analysis. Composition and preparation never read
+     * it, and a host that compiles in process composes on the same instance:
+     * the memoized shared files, sidecar index and selector pruner would
+     * otherwise stay alive on top of composition's own peak.
+     */
+    private function releaseWorkerAnalysis(): void
+    {
+        $this->verifiedWorkerPlan = null;
+        $this->workerAnalysis = null;
+        $this->workerPlanZeroPaths = array();
+    }
+
     /** @param array<string,mixed> $sharedPlan */
     private function verifyWorkerPlan(array $sharedPlan): void
     {
@@ -1092,9 +1114,7 @@ trait StagedTransport
         // updating it. Compare against the validated value, using PHP's COW
         // fast path when a worker hands back the same array.
         if ($this->verifiedWorkerPlan === $sharedPlan && $this->sameWorkerPlanZeros($sharedPlan)) return;
-        $this->verifiedWorkerPlan = null;
-        $this->workerAnalysis = null;
-        $this->workerPlanZeroPaths = array();
+        $this->releaseWorkerAnalysis();
         $this->assertSharedPlan($sharedPlan);
         $zeroPaths = array();
         if (self::canMemoizeWorkerPlan($sharedPlan, array(), $zeroPaths)) {
