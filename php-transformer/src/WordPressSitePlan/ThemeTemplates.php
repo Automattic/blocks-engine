@@ -22,6 +22,8 @@ final class ThemeTemplates
      */
     public const AUTHORED_PAGE = 'authored-page';
 
+    private const LISTING_TEMPLATES = array('index', 'archive', 'search');
+
     /**
      * Whether the new-page template renders a post as single.html would: it
      * shows the post title over the post content, and no single template is
@@ -258,6 +260,31 @@ final class ThemeTemplates
         return round($value, 3) . 'px';
     }
 
+    /**
+     * The shared part whose source paths cover the most listing source
+     * documents (date, taxonomy and author archives, and pages served by a
+     * listing template), or null on a tie or when none covers any.
+     *
+     * @param list<array<string,mixed>> $candidates
+     * @param array<int,array<string,mixed>> $pages
+     * @param array<int,array<string,mixed>> $archiveEntities Taxonomy, author and date archive entities.
+     * @return array<string,mixed>|null
+     */
+    private static function listingShell(array $candidates, array $pages, array $archiveEntities): ?array
+    {
+        $sources = array();
+        foreach ($archiveEntities as $entity) if (is_string($entity['archive']['source_path'] ?? null)) $sources[$entity['archive']['source_path']] = true;
+        $listingRoutes = array_merge(self::LISTING_TEMPLATES, array('date'));
+        foreach ($pages as $page) if (is_string($page['source_path'] ?? null) && in_array($page['route_template'] ?? null, $listingRoutes, true)) $sources[$page['source_path']] = true;
+        $best = null; $bestCount = 0; $tied = false;
+        foreach ($candidates as $candidate) {
+            $count = count(array_intersect_key($sources, array_flip(array_filter($candidate['placement']['source_paths'] ?? array(), 'is_string'))));
+            if ($count > $bestCount) { $best = $candidate; $bestCount = $count; $tied = false; }
+            elseif ($count === $bestCount && $count > 0) $tied = true;
+        }
+        return $tied ? null : $best;
+    }
+
     /** Captured landmarks remain content-owned until shell extraction removes them. */
     public static function contentCarriesChrome(string $markup, string $area): bool
     {
@@ -273,7 +300,7 @@ final class ThemeTemplates
      * @param array<int,array<string,mixed>> $parts
      * @param array<int,array<string,mixed>> $surfaces
      * @param array<int,array<string,mixed>> $tokens
-     * @param array<int,array<string,mixed>> $taxonomyEntities
+     * @param array<int,array<string,mixed>> $taxonomyEntities Archive entities, including date archives before they split into the plan's date_archives field.
      * @param array<string,array<string,mixed>> $frames
      * @param array<string,string> $documentChrome Shared document chrome by template slug.
      * @param array{prose_width?:float|int|null,prose_padding?:list<float|int>|null,prose_columns?:list<array<string,mixed>>,separate?:bool} $authoredPage
@@ -296,10 +323,26 @@ final class ThemeTemplates
          });
          $hasCapturedPosts = (bool) array_filter($pages, static fn(array $page): bool => 'post' === ($page['post_type'] ?? null));
          $hasCommentForm = (bool) array_filter($pages, static fn(array $page): bool => !empty($page['metadata']['native_comment_form']));
-         $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin): string {
+         // Only an explicit binding to a generic listing template reserves
+         // its area; unrelated single/page bindings don't affect the fallback.
+         $listingAreas = array();
+         foreach ($bound as $part) foreach (self::LISTING_TEMPLATES as $slug) {
+             if (TemplateSlugs::partBindsTemplate($part, $slug)) $listingAreas[$part['area']] = true;
+         }
+         $fallbackShells = array();
+         foreach (array('header', 'footer') as $area) {
+             if (isset($listingAreas[$area])) continue;
+             $candidates = array_values(array_filter($parts, static fn(array $part): bool => $area === $part['area'] && 'inline_shared_shell' === ($part['placement']['kind'] ?? null)));
+             if (array() === $candidates) continue;
+             $fallback = 1 === count($candidates) ? $candidates[0] : self::listingShell($candidates, $pages, $taxonomyEntities);
+             if (null !== $fallback) $fallbackShells[] = $fallback;
+         }
+         $fallbackBindings = array();
+         $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin): string {
              $before = ''; $after = '';
              $container = null;
-             foreach ($bound as $part) if (TemplateSlugs::partBindsTemplate($part, $templateSlug)
+             $listingFallback = in_array($templateSlug, self::LISTING_TEMPLATES, true) ? $fallbackShells : array();
+             foreach (array_merge($bound, $listingFallback) as $part) if (TemplateSlugs::partBindsTemplate($part, $templateSlug) || in_array($part, $listingFallback, true)
                  || ('archive' === $templateSlug && 'header' === $part['area'] && in_array('index', $part['placement']['template_slugs'] ?? array(), true) && !in_array($part['slug'], $frames['archive']['shells'] ?? array(), true))) {
                  // A lifecycle may bind chrome only after its captured content
                  // relinquishes that area, including responsive document copies.
@@ -307,14 +350,18 @@ final class ThemeTemplates
                  foreach ($pages as $page) if (TemplateSlugs::forPage($page) === $templateSlug && self::contentCarriesChrome($page['canonical_block_markup'], $part['area'])) $retainsChrome = true;
                  if ($retainsChrome) continue;
                  // The lifecycle's shared frame may already render this area.
-                 if (isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells'] && self::contentCarriesChrome($frames[$templateSlug]['opening'] . $frames[$templateSlug]['closing'], (string) $part['area'])) continue;
+                 if (isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells']) {
+                     $frame = $frames[$templateSlug];
+                     if (self::contentCarriesChrome($frame['opening'] . $frame['closing'], (string) $part['area']) || in_array($part['slug'], $frame['shells'], true)) continue;
+                 }
+                 if (in_array($part, $listingFallback, true)) $fallbackBindings[$templateSlug][] = $part['slug'];
                  if (is_array($part['placement']['container'] ?? null)) $container = $part['placement']['container'];
                  $reference = '<!-- wp:template-part {"slug":"' . $part['slug'] . '","area":"' . $part['area'] . '","tagName":"' . $part['tag_name'] . '","className":"blocks-engine-shell-transport"} /-->' . "\n";
                  $wrapper = $part['placement']['template_wrappers'][$templateSlug] ?? null;
                  if (is_array($wrapper) && is_string($wrapper['opening'] ?? null) && is_string($wrapper['closing'] ?? null)) $reference = $wrapper['opening'] . "\n" . $reference . $wrapper['closing'] . "\n";
                  if ('footer' === $part['area']) $after .= $reference; else $before .= $reference;
              }
-              if (in_array($templateSlug, array('index', 'search', 'archive'), true)) {
+              if (in_array($templateSlug, self::LISTING_TEMPLATES, true)) {
                   // Each title renders only in its own context, so one listing
                   // serves the home, archive and search lifecycles alike.
                   $query = '<!-- wp:query-title {"type":"archive"} /-->' . "\n" . '<!-- wp:query-title {"type":"search"} /-->' . "\n"
@@ -413,7 +460,11 @@ final class ThemeTemplates
         }
         unset($template);
         $templates = self::withoutRedundant($templates, $pages);
-        foreach ($templates as &$template) if (isset($frames[$lifecycle = self::AUTHORED_PAGE === $template['slug'] ? 'page' : $template['slug']])) $template['shell_frame'] = $frames[$lifecycle]['shells']; unset($template);
+        foreach ($templates as &$template) {
+            $lifecycle = self::AUTHORED_PAGE === $template['slug'] ? 'page' : $template['slug'];
+            if (isset($frames[$lifecycle]) || isset($fallbackBindings[$lifecycle])) $template['shell_frame'] = array_merge($frames[$lifecycle]['shells'] ?? array(), $fallbackBindings[$lifecycle] ?? array());
+        }
+        unset($template);
          $explicitSlugs = array_fill_keys(array_map(static fn(array $surface): string => $surface['template_surface']['slug'], $surfaces), true);
          $templates = array_values(array_filter($templates, static fn(array $template): bool => !isset($explicitSlugs[$template['slug']])));
          foreach ($surfaces as $surface) {
@@ -422,8 +473,19 @@ final class ThemeTemplates
             $content = is_null($references) ? (string) $surface['block_markup'] : $links->markup($references->content((string) $surface['block_markup'], (string) $surface['source_path']), (string) $surface['source_path']);
              $templates[] = array('slug' => $slug, 'target_path' => $target, 'canonical_block_markup' => $content, 'source_path' => $surface['source_path'], 'template_surface' => $declaration, 'provenance' => $surface['provenance'] ?? array(), 'reconciliation_identity' => WordPressSitePlan::identity('template', $surface['source_path'], $target), 'content_hash' => WordPressSitePlan::contentHash($content));
          }
+         // The same date template serves every date query. Without a live
+         // capture, keep the native archive/index fallback rather than
+         // replacing the listing with one date's static markup.
+         $dateSource = null;
+         if (!isset($explicitSlugs['date'])) foreach ($taxonomyEntities as $entity) {
+             if ('date' !== $entity['kind'] || !isset($entity['archive']['presentation_markup'])) continue;
+             if (str_contains($entity['archive']['presentation_markup'], '<!-- wp:query ')) {
+                 $dateSource = $entity['archive']['source_path'];
+                 break;
+             }
+         }
          foreach ($taxonomyEntities as $entity) {
-             if (!isset($entity['archive']) || !array_key_exists('presentation_markup', $entity['archive'])) continue;
+             if (!isset($entity['archive']['presentation_markup']) || ('date' === $entity['kind'] && $dateSource !== $entity['archive']['source_path'])) continue;
              $slug = TemplateSlugs::forArchive($entity);
              $target = 'templates/' . $slug . '.html';
              if (array_filter($templates, static fn(array $template): bool => $template['slug'] === $slug)) throw new InvalidArgumentException('A native archive template collides with a declared template.');
@@ -447,7 +509,7 @@ final class ThemeTemplates
              $template = $make($slug, $target, $content);
              $template['source_path'] = $entity['archive']['source_path'];
              if ('author' === $entity['kind']) $template['author_archive'] = array('slug' => $entity['slug'], 'source_route' => $entity['archive']['source_route']);
-             else $template['taxonomy_archive'] = array('taxonomy' => $entity['taxonomy'], 'slug' => $entity['slug'], 'source_route' => $entity['archive']['source_route']);
+             elseif ('taxonomy_term' === $entity['kind']) $template['taxonomy_archive'] = array('taxonomy' => $entity['taxonomy'], 'slug' => $entity['slug'], 'source_route' => $entity['archive']['source_route']);
              $template['reconciliation_identity'] = WordPressSitePlan::identity('template', $template['source_path'], $target);
              $template['content_hash'] = WordPressSitePlan::contentHash($content);
              $templates[] = $template;
@@ -626,13 +688,17 @@ final class ThemeTemplates
                 if (TemplateSlugs::partBindsTemplate($part, $slug)) $boundTemplates[] = $slug;
             }
         }
-        if (in_array('archive', $part['placement']['template_slugs'] ?? array(), true)) foreach (array_merge($plan['taxonomy_entities'], $plan['author_entities']) as $entity) {
+        $archives = array_merge($plan['taxonomy_entities'], $plan['author_entities']);
+        foreach ($plan['templates'] as $template) if ('date' === $template['slug'] && !isset($template['template_surface'])) {
+            foreach ($plan['date_archives'] ?? array() as $entity) if ($entity['archive']['source_path'] === ($template['source_path'] ?? null)) $archives[] = $entity + array('kind' => 'date');
+        }
+        if (in_array('archive', $part['placement']['template_slugs'] ?? array(), true)) foreach ($archives as $entity) {
             if (!isset($entity['archive'])) continue;
             $boundTemplates[] = TemplateSlugs::forArchive($entity);
             if ('author' === $entity['kind']) $boundTemplates[] = 'author';
         }
         if ('inline_shared_shell' === ($part['placement']['kind'] ?? null)) foreach ($plan['templates'] as $template) if (in_array($part['slug'], $template['shell_frame'] ?? array(), true)) $boundTemplates[] = $template['slug'];
-        if ('inline_shared_shell' === ($part['placement']['kind'] ?? null)) foreach (array_merge($plan['taxonomy_entities'], $plan['author_entities']) as $entity) if (isset($entity['archive']) && in_array($entity['archive']['source_path'], $part['placement']['source_paths'] ?? array(), true)) foreach ($plan['templates'] as $template) if ((TemplateSlugs::forArchive($entity) === ($template['slug'] ?? null) || ('author' === $entity['kind'] && 'author' === ($template['slug'] ?? null) && $template['source_path'] === $entity['archive']['source_path'])) && str_contains($template['canonical_block_markup'], '"slug":"' . $part['slug'] . '"')) $boundTemplates[] = $template['slug'];
+        if ('inline_shared_shell' === ($part['placement']['kind'] ?? null)) foreach ($archives as $entity) if (isset($entity['archive']) && in_array($entity['archive']['source_path'], $part['placement']['source_paths'] ?? array(), true)) foreach ($plan['templates'] as $template) if (($template['source_path'] ?? null) === $entity['archive']['source_path'] && (TemplateSlugs::forArchive($entity) === ($template['slug'] ?? null) || ('author' === $entity['kind'] && 'author' === ($template['slug'] ?? null))) && str_contains($template['canonical_block_markup'], '"slug":"' . $part['slug'] . '"')) $boundTemplates[] = $template['slug'];
         // The new-page template renders the page lifecycle's chrome.
         if (in_array('page', $boundTemplates, true)) $boundTemplates[] = self::AUTHORED_PAGE;
         // A shell reference held by shared frame chrome renders where the

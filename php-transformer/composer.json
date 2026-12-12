@@ -124,6 +124,11 @@
       "php tests/contract/shared-trailing-newsletter-overlay.php",
       "php tests/contract/shared-responsive-wordmark.php"
     ],
+    "test:unit": [
+      "@test:ini",
+      "Composer\\Config::disableProcessTimeout",
+      "php tests/run.php tests/unit"
+    ],
     "test:ini": "Automattic\\BlocksEngine\\PhpTransformer\\Tests\\Support\\TestPhpIni::configure",
     "test:parity": [
       "@test:ini",

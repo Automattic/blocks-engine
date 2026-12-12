@@ -45,7 +45,7 @@ final class ArchiveEntities
     /** The largest archive presentation a plan carries; larger archives use the theme's default archive template. */
     public const PRESENTATION_MAX_BYTES = 1000000;
 
-    private static function validPresentation(array $archive): bool
+    public static function validPresentation(array $archive): bool
     {
         if (!array_key_exists('presentation_markup', $archive)) return true;
         $markup = $archive['presentation_markup'];

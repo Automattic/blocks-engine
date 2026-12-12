@@ -195,7 +195,7 @@ final class UnreferencedEngineClasses
     private static function units(array $plan): array
     {
         $units = array();
-        foreach (array('pages', 'template_parts', 'templates', 'synced_patterns', 'menus', 'taxonomy_entities', 'author_entities') as $group) {
+        foreach (array('pages', 'template_parts', 'templates', 'synced_patterns', 'menus', 'taxonomy_entities', 'author_entities', 'date_archives') as $group) {
             if (is_array($plan[$group] ?? null)) $units[$group] = array_values($plan[$group]);
         }
         return $units;

@@ -19,7 +19,7 @@ use InvalidArgumentException;
  * The decision reads the whole site, not one document: explicit declarations
  * win, then structured and visible publication evidence, then listing pages
  * that date the entries they link to, then the site's dominant permalink shape.
- * Date archives stay out of the inference entirely; WordPress owns them.
+ * Native date archive captures bypass publication inference.
  */
 final class ContentDecisions
 {
@@ -206,11 +206,6 @@ final class ContentDecisions
     public static function documents(mixed $documents): array
     {
         if (!is_array($documents)) throw new InvalidArgumentException('Compiled site documents must be an array.');
-        // WordPress owns year/month/day archives natively. Their visible dates,
-        // article metadata and dated paths describe a query, not a publication.
-        // Keep the capture in the source catalog, but out of content, route and
-        // taxonomy inference entirely (including listing-card date inference).
-        $documents = array_values(array_filter($documents, static fn(mixed $document): bool => !is_array($document) || !self::isDateArchive($document)));
         $entryRoot = PageRoute::entryRoot($documents);
         $routes = array();
         $evidenceByIndex = array();

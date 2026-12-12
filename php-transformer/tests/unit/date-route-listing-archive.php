@@ -45,7 +45,10 @@ foreach (array(
         $assert('post' === $pages["posts/{$slug}/index.html"]['post_type'], "{$name}: real post {$slug} remains a post");
     }
     $expected = $native ? array(array('archive' => array('source_path' => $path, 'source_route' => '/' . $route, 'query' => array_merge(array_merge(array('year' => 2026), 'year archive body classes' === $name ? array() : array('monthnum' => 10)), 'day archive' === $name ? array('day' => 16) : array())))) : array();
-    $assert($expected === $plan['date_archives'], "{$name}: native date query retains its source route and date parts");
+    $declarations = $plan['date_archives'];
+    foreach ($declarations as &$declaration) unset($declaration['archive']['presentation_markup']);
+    unset($declaration);
+    $assert($expected === $declarations, "{$name}: native date query retains its source route and date parts");
     WordPressSitePlan::assertValid($plan);
     if ($native) {
         foreach (array('missing query' => null, 'wrong month' => array('year' => 2026, 'monthnum' => 11), 'string year' => array('year' => '2026', 'monthnum' => 10)) as $mutation => $query) {
