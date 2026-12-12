@@ -6,9 +6,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTree;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
-use Automattic\BlocksEngine\PhpTransformer\Css\RouteSelectorMatchIndex;
+use Automattic\BlocksEngine\PhpTransformer\Css\PackedCascadeFootprint;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
-use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use InvalidArgumentException;
 
 /**
@@ -235,49 +234,28 @@ final class StylesheetScopes
      * @param array<string,array<string,mixed>> $documentsBySource
      * @param list<string> $canonicalSources
      * @param (callable(int):void)|null $observeRelativeChecks Receives the number of relative match candidates visited by the fold.
+     * @param (callable(array{parses:int,structures:int,computed:int,requested:int,packed_bytes:int}):void)|null $observeFootprints Receives fold work counters.
      * @return array<int,array<string,mixed>>
      */
-    public static function foldSupport(array $assets, array $documentsBySource, array $canonicalSources, string $sharedMarkup = '', ?callable $observeRelativeChecks = null): array
+    public static function foldSupport(array $assets, array $documentsBySource, array $canonicalSources, string $sharedMarkup = '', ?callable $observeRelativeChecks = null, ?callable $observeFootprints = null): array
     {
-        $index = null;
-        $matchIndex = static function () use (&$index, $documentsBySource, $canonicalSources, $sharedMarkup): RouteSelectorMatchIndex {
-            if (null !== $index) return $index;
-            $documents = array();
-            foreach ($canonicalSources as $source) {
-                // A document without emitted markup (a WordPress-rendered
-                // archive) is never evidence about its cascade.
-                if (!is_string($documentsBySource[$source]['canonical_block_markup'] ?? null) || '' === trim($documentsBySource[$source]['canonical_block_markup'])) continue;
-                $dom = HtmlSerialization::parseDocument('<html><body>' . $documentsBySource[$source]['canonical_block_markup'] . "\n" . $sharedMarkup . '</body></html>');
-                foreach (array('html' => 'root_attributes', 'body' => 'body_attributes') as $tag => $key) {
-                    $element = $dom->getElementsByTagName($tag)->item(0);
-                    foreach ($documentsBySource[$source]['document_metadata'][$key] ?? array() as $name => $value) $element?->setAttribute((string) $name, (string) $value);
-                }
-                $documents[$source] = $dom;
-            }
-            return $index = new RouteSelectorMatchIndex($documents, indexRelativeSelectors: true);
-        };
-        $transformer = new CssStylesheetTransformer();
-        $footprints = array();
-        $footprint = static function (array $member, string $owner) use (&$footprints, $matchIndex, $transformer): ?array {
-            if (!array_key_exists($owner, $footprints[$member['id']] ?? array())) $footprints[$member['id']][$owner] = $transformer->cascadeFootprint((string) $member['asset']['content'], $matchIndex(), $owner);
-            return $footprints[$member['id']][$owner];
-        };
+        $footprints = new SupportCascadeFootprints($documentsBySource, $canonicalSources, $sharedMarkup, null !== $observeFootprints);
         $layerOrder = static fn(string $css): string => 1 === preg_match('/^(?:\s*@layer\s+[\w-]+(?:\s*,\s*[\w-]+)*\s*;)+/', $css, $match) ? (string) preg_replace('/\s+/', '', $match[0]) : '';
         // Whether two members can trade places without changing the cascade
         // of any route that loads both.
-        $commute = static function (array $first, array $second) use ($canonicalSources, $footprint, $layerOrder): bool {
+        $commute = static function (array $first, array $second) use ($canonicalSources, $footprints): bool {
             $owners = static fn(array $member): array => null === $member['owners'] ? $canonicalSources : $member['owners'];
             $shared = array_intersect($owners($first), $owners($second));
             if (array() === $shared) return true;
-            if ($layerOrder((string) $first['asset']['content']) !== $layerOrder((string) $second['asset']['content'])) return false;
+            if ($first['layer'] !== $second['layer']) return false;
             foreach ($shared as $owner) {
-                $a = $footprint($first, $owner);
+                $a = $footprints->get($first['id'], $owner);
                 // A fixed stylesheet need not be inspected when the moving
                 // contribution has a proven empty footprint. Keep the more
                 // conservative ordering between contributions being bundled.
-                if ($second['fixed'] && array() === $a) continue;
-                $b = null === $a ? null : $footprint($second, $owner);
-                if (null === $b || CssStylesheetTransformer::cascadeFootprintsOverlap($a, $b)) return false;
+                if ($second['fixed'] && '' === $a) continue;
+                $b = null === $a ? null : $footprints->get($second['id'], $owner);
+                if (null === $b || PackedCascadeFootprint::overlaps($a, $b)) return false;
             }
             return true;
         };
@@ -340,15 +318,16 @@ final class StylesheetScopes
         };
         // Whether a member may move ahead of an item without changing the
         // cascade of any route that loads both.
-        $passes = static function (array $member, array $item) use ($buckets, $commute): bool {
+        $isOpaque = static fn(array $asset): bool => isset($asset['stylesheet_replays']) || isset($asset['stylesheet_parts']) || isset($asset['stylesheet_parent']) || !empty($asset['frame_fallback']) || !is_string($asset['content'] ?? null);
+        $passes = static function (array $member, array $item) use ($isOpaque, $commute): bool {
             $asset = $item['asset'];
-            if (array() === array_intersect($buckets($member['asset']), $buckets($asset))) return true;
+            if (array() === array_intersect($member['buckets'], $item['buckets'])) return true;
             if (!$item['fixed']) return $commute($member, $item);
-            if (isset($asset['stylesheet_replays']) || isset($asset['stylesheet_parts']) || isset($asset['stylesheet_parent']) || !empty($asset['frame_fallback']) || !is_string($asset['content'] ?? null)) return false;
+            if ($isOpaque($asset)) return false;
             // A stylesheet with document instances loads on its routes between
             // the before and after rows; only its native-route fallback, an
             // after row of a global stylesheet, sits among global support.
-            if (!empty($asset['stylesheet_instances'])) return null !== $member['owners'] || null !== $item['owners'] || !in_array('after', $buckets($member['asset']), true);
+            if (!empty($asset['stylesheet_instances'])) return null !== $member['owners'] || null !== $item['owners'] || !in_array('after', $member['buckets'], true);
             return $commute($member, $item);
         };
         $slots = $groups = $open = array();
@@ -359,14 +338,28 @@ final class StylesheetScopes
             }
             return true;
         };
+        $membersById = $firstDelivery = array();
         foreach ($assets as $id => $asset) {
-            if ('css' !== ($asset['kind'] ?? null)) { $slots[] = array('asset' => $asset); continue; }
+            if ('css' !== ($asset['kind'] ?? null)) continue;
             $global = in_array('global', array_column($asset['scopes'] ?? array(array('kind' => 'global')), 'kind'), true);
             $owners = $global ? null : array_values(array_unique(array_column($asset['scopes'], 'source_path')));
             if (null !== $owners) sort($owners);
-            $member = array('id' => $id, 'asset' => $asset, 'owners' => $owners, 'copy' => false, 'original' => $asset, 'source_owners' => $owners, 'fixed' => false);
             $key = $delivery($asset);
-            if (null === $key) { $slots[] = array('asset' => $asset, 'item' => array('fixed' => true) + $member); continue; }
+            $member = array('id' => $id, 'asset' => $asset, 'owners' => $owners, 'copy' => false, 'original' => $asset, 'source_owners' => $owners, 'fixed' => null === $key, 'buckets' => $buckets($asset), 'layer' => $layerOrder(is_string($asset['content'] ?? null) ? $asset['content'] : ''));
+            if (null !== $key) {
+                // Both bundle formation and identical-bundle merging require
+                // an earlier member of the same delivery and scope kind.
+                $deliveryKind = $key . (null === $owners ? "\0global" : "\0scoped");
+                $member['first_slot'] = $firstDelivery[$deliveryKind] ??= $id;
+            }
+            $membersById[$id] = array($member, $key);
+            if (null !== $key || (!$isOpaque($asset) && empty($asset['stylesheet_instances']))) $footprints->add($member);
+        }
+        foreach ($assets as $id => $asset) {
+            if (!isset($membersById[$id])) { $slots[] = array('asset' => $asset); continue; }
+            [$member, $key] = $membersById[$id];
+            if (null === $key) { $slots[] = array('asset' => $asset, 'item' => $member); continue; }
+            $owners = $member['owners'];
             // The bundles this member joins: the global resource, its route's
             // bundle, each owner route's bundle for a subset sheet, or its own
             // owner set's resource for a subset sheet too large to copy.
@@ -425,7 +418,8 @@ final class StylesheetScopes
             $result[] = 1 === count(array_unique(array_column($members, 'id'))) && $owners === $members[0]['source_owners']
                 ? $members[0]['original'] : $identify($folded[$i], $scopesOf($members));
         }
-        if (null !== $observeRelativeChecks) $observeRelativeChecks($index?->relativeMatchChecks() ?? 0);
+        if (null !== $observeRelativeChecks) $observeRelativeChecks($footprints->relativeChecks);
+        if (null !== $observeFootprints) $observeFootprints($footprints->workCounts());
         return $result;
     }
 
