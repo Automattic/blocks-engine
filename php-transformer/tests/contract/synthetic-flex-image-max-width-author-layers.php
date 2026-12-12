@@ -36,15 +36,14 @@ if (1 !== preg_match('/<figure class="[^"]*\bicon\b[^"]*blocks-engine-synthetic-
 $css = implode("\n", array_column(array_filter($result['assets'], static fn (array $a): bool => 'css' === ($a['kind'] ?? '')), 'content'));
 $dir = sys_get_temp_dir() . '/synthetic-flex-image-author-layers-' . bin2hex(random_bytes(6));
 mkdir($dir);
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v google-chrome || command -v chromium'));
-if ('' === $chrome) throw new RuntimeException('Browser required for synthetic flex image author-layer contract.');
+$chrome = HeadlessChrome::find(true);
 try {
     // Core's block-library image reset is unlayered.
     file_put_contents($dir . '/test.html', '<!doctype html><style>body{margin:0;font:16px/20px sans-serif}</style><style>' . $css . '</style>'
         . '<style>.wp-block-image img{max-width:100%;height:auto}</style>' . $markup
         . '<script>const i=document.querySelector("figure.icon>img");document.body.dataset.probe=getComputedStyle(i).maxWidth+"|"+i.getBoundingClientRect().width</script>');
-    $output = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome)
-        . ' --headless --no-sandbox --disable-gpu --user-data-dir=' . escapeshellarg($dir . '/profile')
+    $output = shell_exec(HeadlessChrome::command($chrome)
+        . ' --user-data-dir=' . escapeshellarg($dir . '/profile')
         . ' --window-size=800,600 --dump-dom --virtual-time-budget=1000 '
         . escapeshellarg('file://' . $dir . '/test.html') . ' 2>/dev/null');
     if (1 !== preg_match('/data-probe="([^"|]*)\|([^"]*)"/', (string) $output, $match)) {

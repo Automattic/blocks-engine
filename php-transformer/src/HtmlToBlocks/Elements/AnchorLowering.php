@@ -126,6 +126,19 @@ final class AnchorLowering implements ButtonLinkLeftovers
                             $host = $host->parentNode;
                         }
                         if ( $host instanceof DOMElement && null !== SourceDom::imageOnlyCustomElement($host) ) {
+                            // A link without identity of its own scopes no
+                            // author rule, so core/image owns its destination
+                            // as it does for a link straight around the host.
+                            if ( '' !== $href && '' === trim(SourceDom::attr($anchor, 'class') . SourceDom::attr($anchor, 'id')) ) {
+                                $boxes = array();
+                                for ( $node = $host->parentNode; $node instanceof DOMElement && ! $node->isSameNode($anchor); $node = $node->parentNode ) {
+                                    array_unshift($boxes, $node);
+                                }
+                                $media = $this->customImageHosts->linkedNativeImageThroughBoxes($boxes, $host, $image, $anchor);
+                                if ( null !== $media ) {
+                                    return $media;
+                                }
+                            }
                             $media = $this->customImageHosts->nativeImageIn($host, $image);
                             if ( null !== $media ) {
                                 // The custom-host block already retains the host and
@@ -375,9 +388,10 @@ final class AnchorLowering implements ButtonLinkLeftovers
     }
 
     /**
-     * Editorial cards and headingless media cards can expose their destination
-     * on native RichText. Media-led heading cards need a separate visual
-     * container; direct-image listings keep their specialized lowering paths.
+     * Heading-only links, editorial cards and headingless media cards can
+     * expose their destination on native RichText. Media-led heading cards
+     * need a separate visual region; direct-image listings keep their
+     * specialized lowering paths.
      */
     private function isStretchedLinkCard(DOMElement $anchor): bool
     {
@@ -411,9 +425,9 @@ final class AnchorLowering implements ButtonLinkLeftovers
                 if ( $visual instanceof DOMElement && 'picture' === strtolower($visual->tagName) ) {
                     $visual = $visual->parentNode;
                 }
-                // A span that holds only the image (an aspect or hover-scale
-                // frame) is part of the same visual region, not phrasing.
-                if ( $visual instanceof DOMElement && 'span' === strtolower($visual->tagName)
+                // Image-only frames and gallery figures belong to the visual
+                // region. Captioned figures still carry content of their own.
+                if ( $visual instanceof DOMElement && in_array(strtolower($visual->tagName), array('span', 'figure'), true)
                     && $this->wrapsOnlyMedia($visual) ) {
                     $visual = $visual->parentNode;
                 }
@@ -439,12 +453,6 @@ final class AnchorLowering implements ButtonLinkLeftovers
                 }
             }
         }
-        foreach ( $anchor->childNodes as $child ) {
-            if ( $child instanceof DOMElement && ! in_array(strtolower($child->tagName), array('div', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'img', 'picture'), true)
-                && ! ($hasHeading && $this->isTextCueSpan($child)) ) {
-                return false;
-            }
-        }
         $hasSummary = false;
         foreach ( $anchor->getElementsByTagName('*') as $descendant ) {
             if ( $descendant->hasAttribute('role') && in_array(strtolower($descendant->getAttribute('role')), array('button', 'link', 'checkbox', 'textbox', 'combobox'), true) ) {
@@ -455,9 +463,20 @@ final class AnchorLowering implements ButtonLinkLeftovers
                 $hasSummary = true;
             }
         }
-        return $hasSummary && ($hasHeading || $hasImage
+        if ( ! $hasSummary ) {
+            // A single heading is already a complete link label. Leave other
+            // summary-less shapes to their existing lowering paths.
+            return $hasHeading && null !== SourceDom::onlyChildHeading($anchor);
+        }
+        foreach ( $anchor->childNodes as $child ) {
+            if ( $child instanceof DOMElement && ! in_array(strtolower($child->tagName), array('div', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'img', 'picture'), true)
+                && ! ($hasHeading && $this->isTextCueSpan($child)) ) {
+                return false;
+            }
+        }
+        return $hasHeading || $hasImage
             || (null !== SourceDom::firstChildElement($anchor, 'div')
-                && null !== SourceDom::firstChildElement($anchor, 'p')));
+                && null !== SourceDom::firstChildElement($anchor, 'p'));
     }
 
     /**
@@ -474,7 +493,7 @@ final class AnchorLowering implements ButtonLinkLeftovers
     }
 
     /**
-     * Whether a phrasing frame contains nothing but one image or picture.
+     * Whether a visual frame contains nothing but one image or picture.
      */
     private function wrapsOnlyMedia(DOMElement $frame): bool
     {

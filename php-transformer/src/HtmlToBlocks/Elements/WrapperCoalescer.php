@@ -99,12 +99,21 @@ final class WrapperCoalescer
             $metrics = (new EditabilityReport())->fromBlocks($blocks)['metrics'];
             $this->wrapperBudgetExceeded = $metrics['wrapper_to_content_ratio'] > EditabilityPolicy::THRESHOLDS['wrapper_to_content_ratio'];
         }
-        return array_values(array_map(fn (array $block): array => $this->normalizeWrapperChain($block, $depth), $blocks));
+        // Folding one sibling's chain lowers their parent only when every
+        // sibling can come within the budget too, so siblings share the
+        // height of the tallest of them at its most compressed.
+        $siblingHeight = 1 < count($blocks) ? max(array_map(fn (array $block): int => $this->compressedBlockHeight($block), $blocks)) : null;
+        return array_values(array_map(fn (array $block): array => $this->normalizeWrapperChain($block, $depth, $siblingHeight), $blocks));
     }
 
-    /** @param array<string, mixed> $block @return array<string, mixed> */
-    private function normalizeWrapperChain(array $block, int $depth = 1): array
+    /**
+     * @param array<string, mixed> $block
+     * @param ?int $siblingHeight The compressed height of the block's tallest sibling, itself included.
+     * @return array<string, mixed>
+     */
+    private function normalizeWrapperChain(array $block, int $depth = 1, ?int $siblingHeight = null): array
     {
+        $compressedHeight = $siblingHeight ?? $this->compressedBlockHeight($block);
         // Spend shared ancestry once before charging its depth to each branch.
         $ancestorChain = array();
         $cursor = $block;
@@ -134,7 +143,7 @@ final class WrapperCoalescer
         // below could bring this branch within the document budget.
         if (WrapperDecision::ancestorChainCompression($nativeNavigationChain, count($ancestorChain), fn (): bool => ($wrapperHeight > $depthBudget
                 || count($ancestorChain) >= self::MAX_NATIVE_WRAPPER_DEPTH)
-                && $depth - 1 + $this->compressedBlockHeight($block) <= self::MAX_NATIVE_WRAPPER_DEPTH)->isFold()) {
+                && $depth - 1 + $compressedHeight <= self::MAX_NATIVE_WRAPPER_DEPTH)->isFold()) {
             return $this->foldWrapperChain($ancestorChain, $this->normalizeWrapperChain($cursor, $depth + 1));
         }
 
@@ -150,7 +159,7 @@ final class WrapperCoalescer
         // A branch that stays over budget once every chain in it folds gains
         // nothing from a shell: native nesting is within budget for it.
         $withinDepthBudget = $depth + count($chain) - 1 + $this->nativeBlockHeight($terminal) <= EditabilityPolicy::THRESHOLDS['max_nesting_depth']
-            || $depth - 1 + $this->compressedBlockHeight($block) > EditabilityPolicy::THRESHOLDS['max_nesting_depth'];
+            || $depth - 1 + $compressedHeight > EditabilityPolicy::THRESHOLDS['max_nesting_depth'];
         $nativeGroupTree = (('core/freeform' === $terminalName
                 && (array() === ($terminal['innerBlocks'] ?? array())
                     || array() !== array_filter($terminal['innerBlocks'] ?? array(), static fn (array $child): bool => 'core/group' === ($child['blockName'] ?? null))))
@@ -679,7 +688,7 @@ final class WrapperCoalescer
             $childAttrs['style'] = array_replace_recursive($decision['attrs']['style'], $childAttrs['style'] ?? array());
         }
         $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass)));
-        $childAttrs = $this->withFoldedWrapperTextPaint($element, $sourceChild, $childAttrs);
+        $childAttrs = $this->withFoldedWrapperTextPaint($element, $sourceChild, $childAttrs, (string) ($childBlock['blockName'] ?? ''));
         $childAttrs = $this->withoutWrapperDeferringStyle($element, $childAttrs);
         if ('' !== $decision['moved_id']) $childAttrs['anchor'] = $decision['moved_id'];
         // An id that did not survive the fold (the wrapper's, dropped; or the
@@ -723,12 +732,24 @@ final class WrapperCoalescer
      * or vary by state, stays where it is: the wrapper's value reached the
      * child only by inheritance.
      *
+     * A text block that takes the wrapper's place is the text leaf the
+     * wrapper's colour painted, so a context rule's colour on the wrapper
+     * (`.faq .answer`) is the text block's own, as it would be had the rule
+     * matched the block: it moves even when the wrapper is no typography
+     * recipe group. Without it the colour stays in a rule on the block's
+     * class, where no block colour control reaches it.
+     *
      * @param array<string, mixed> $childAttrs
      * @return array<string, mixed>
      */
-    private function withFoldedWrapperTextPaint(DOMElement $wrapper, DOMElement $child, array $childAttrs): array
+    private function withFoldedWrapperTextPaint(DOMElement $wrapper, DOMElement $child, array $childAttrs, string $childName = ''): array
     {
-        $paint = ($this->contextTextPaint ??= new ContextTextPaint($this->styleResolver))->apply('core/group', array(), $wrapper);
+        $this->contextTextPaint ??= new ContextTextPaint($this->styleResolver);
+        $paint = $this->contextTextPaint->apply('core/group', array(), $wrapper);
+        if (! isset($paint['style']['color']['text']) && in_array($childName, array('core/paragraph', 'core/heading'), true)) {
+            $leafColor = $this->contextTextPaint->apply($childName, array(), $wrapper)['style']['color']['text'] ?? null;
+            if (is_string($leafColor)) $paint['style']['color']['text'] = $leafColor;
+        }
         $own = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($child));
         $text = $paint['style']['color']['text'] ?? null;
         if (is_string($text) && ! isset($childAttrs['textColor']) && ! isset($childAttrs['style']['color']['text'])

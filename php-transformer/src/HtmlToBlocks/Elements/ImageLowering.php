@@ -31,6 +31,7 @@ use DOMElement;
 
 final class ImageLowering
 {
+    public const RESPONSIVE_IMAGE_SOURCE_SIZE_CLASS = 'blocks-engine-responsive-image-source-size';
     public const BACKGROUND_IMAGE_CLASS = 'blocks-engine-background-image';
     public const BACKGROUND_IMAGE_HOST_CLASS = 'blocks-engine-background-image-host';
     public const BACKGROUND_IMAGE_SCALE_CLASS_PREFIX = 'blocks-engine-background-image-';
@@ -283,6 +284,22 @@ final class ImageLowering
         if ( '' !== $overflowClass ) {
             $contentElement = clone $element;
             $contentElement->setAttribute('class', SourceDom::mergeClassNames($contentElement->getAttribute('class'), $overflowClass));
+        }
+
+        $sourceImages = array_merge(array($element), SourceDom::descendantElements($element));
+        $contentImages = null;
+        foreach ( $sourceImages as $index => $candidate ) {
+            if ( ! $this->styleResolver->imageBox()->responsiveImageUsesSourceSize($candidate) ) {
+                continue;
+            }
+            if ( null === $contentImages ) {
+                if ( $contentElement === $element ) {
+                    $contentElement = clone $element;
+                }
+                $contentImages = array_merge(array($contentElement), SourceDom::descendantElements($contentElement));
+            }
+            $target = $contentImages[$index];
+            $target->setAttribute('class', SourceDom::mergeClassNames($target->getAttribute('class'), self::RESPONSIVE_IMAGE_SOURCE_SIZE_CLASS));
         }
 
         return $this->blocks->createBlock(
@@ -753,6 +770,21 @@ final class ImageLowering
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $frameOverflow);
         }
 
+        // A srcset naming only `src` sizes the image by the selected density.
+        // The selection replays on the front end; the class undoes attachment
+        // dimension hints, and captured widths restate the size the editor,
+        // which has no srcset, cannot derive.
+        if ( null === $picture
+            && $this->sourceElementClassifier->hasSameResourceWidthFamily($image)
+            && $this->styleResolver->imageBox()->responsiveImageUsesSourceSize($image)
+            && ! $hasDisplayWidth() ) {
+            $attrs['className'] = SourceDom::mergeClassNames(
+                (string) ($attrs['className'] ?? ''),
+                self::RESPONSIVE_IMAGE_SOURCE_SIZE_CLASS,
+                $this->observedSourceSizeClassName($image)
+            );
+        }
+
         if ( $figure instanceof DOMElement ) {
             $caption = SourceDom::firstChildElement($figure, 'figcaption');
             if ( $caption instanceof DOMElement ) {
@@ -1186,6 +1218,38 @@ final class ImageLowering
         }
 
         return array_filter($attrs, static fn ($value): bool => is_array($value) ? array() !== $value : '' !== trim((string) $value));
+    }
+
+    /**
+     * A carrier restating the captured border-box width of a density-sized
+     * image as a share of each captured viewport, narrowest first. Viewports
+     * whose observation the previous share already reproduces add no rule.
+     */
+    private function observedSourceSizeClassName(DOMElement $image): string
+    {
+        $observations = $this->session->boxTreeWrapperEvidence()->borderBoxWidths($image);
+        if ( null === $observations ) {
+            return '';
+        }
+        $ranges = array();
+        $share = null;
+        foreach ( $observations as $observation ) {
+            if ( null !== $share && abs($share * $observation['viewport'] / 100 - $observation['width']) <= 0.5 ) {
+                continue;
+            }
+            $share = round($observation['width'] / $observation['viewport'] * 100, 4);
+            $ranges[] = array( array() === $ranges ? 0.0 : $observation['viewport'], $share );
+        }
+        $geometry = $this->session->layoutGeometryState();
+        $carrier = $geometry->allocateCarrier('responsive-image-source-size' . "\n" . json_encode($ranges));
+        $rules = array();
+        foreach ( $ranges as [ $minWidth, $value ] ) {
+            $rule = ':root figure.' . $carrier . ' img{width:' . rtrim(rtrim(sprintf('%.4F', $value), '0'), '.') . 'vw}';
+            $rules[] = 0.0 === $minWidth ? $rule : '@media (min-width:' . $this->cssPixelValue($minWidth) . '){' . $rule . '}';
+        }
+        $geometry->registerRule($carrier, implode("\n", $rules));
+
+        return $carrier;
     }
 
     private function cssPixelValue(float $pixels): string

@@ -288,6 +288,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     private array $retainedCustomWrapperHooks = array();
 
     private readonly ElementConversionPrelude $elementPrelude;
+    private readonly InertScaffoldingSuppressor $inertScaffolding;
     /** Element conversion steps, in dispatch order. */
     private readonly OrderedElementConverterRegistry $elementConverters;
 
@@ -376,7 +377,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->sourceInterItemSpaces = new SourceInterItemSpaces($this->styleResolver, $this->sourceElementClassifier);
         $this->imageUrls = new ImageUrlResolver($this->session);
         $mediaLowering = new Elements\MediaLowering($this, $this->styleResolver, $this->imageUrls);
-        $this->imageDimensions = new ImageDimensionResolver($this->styleResolver);
+        $this->imageDimensions = new ImageDimensionResolver($this->styleResolver, $this->session);
         $this->svgMaterializer = new SvgMaterializer($this, $this->session, $this->sourceElementClassifier,
             $this->styleResolver,
             $this->runtime
@@ -481,6 +482,13 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->renderNeutral,
             $styledClassBoundaries,
             $this->generatedComponents
+        );
+        $this->inertScaffolding = new InertScaffoldingSuppressor(
+            $this->styleResolver,
+            $this->runtimeIslands,
+            $this->sourceElementClassifier,
+            $this->emptyVisualRetention->soleElementChild(...),
+            $this->emptyVisualRetention->shouldPreserveEmptyVisualElement(...)
         );
         $this->layoutShells = new Elements\LayoutShellLowering($this, $this->session, $this->styleResolver, $this->runtimeIslands);
         $this->sourceProvenance = new SourceProvenance(
@@ -905,13 +913,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this->styleResolver,
                 $this
             ),
-            new InertScaffoldingSuppressor(
-                $this->styleResolver,
-                $this->runtimeIslands,
-                $this->sourceElementClassifier,
-                $this->emptyVisualRetention->soleElementChild(...),
-                $this->emptyVisualRetention->shouldPreserveEmptyVisualElement(...)
-            ),
+            $this->inertScaffolding,
             $this->projectedNavigation,
             new PhrasingSvgConverter($this->svgMaterializer, $this, $inertElements),
              $capturedDialogConverter,
@@ -1565,7 +1567,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // resolver's caches.
         $conversionSelectorCache = clone $selectorCache;
         $timer->start('transform.validation.design_usage');
-        $designUsageCollector = new DesignUsageCollector($this->styleResolver);
+        $designUsageCollector = new DesignUsageCollector($this->styleResolver, $this->session->boxTreeWrapperEvidence());
         $designUsage = $designUsageCollector->collect($body, $buttonElements);
         foreach ( $designUsageCollector->schemeColorFindings() as $finding ) {
             $diagnostics[] = ConversionFindingContract::withClassification($finding + array('source' => HtmlTransformer::class));
@@ -1864,7 +1866,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this->runtimeIslands,
                 $this->session->sourceTargetProjectionState(),
                 $this->svgMaterializer,
-                $this->projectedNavigation
+                $this->projectedNavigation,
+                isHiddenPresentationScaffolding: fn (DOMElement $element): bool => $this->inertScaffolding->isHiddenPresentationScaffolding($element, insideNavigation: true)
             ),
             new MediaPatternContext($this->styleResolver, $this->imageUrls, $this->imageDimensions, $this->session),
             new ColumnsPatternContext($this->styleResolver),
@@ -1990,7 +1993,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             navigationContext: new NavigationPatternContext(
                 $this->styleResolver,
                 $this->session,
-                publishesSubjects: false
+                publishesSubjects: false,
+                isHiddenPresentationScaffolding: fn (DOMElement $element): bool => $this->inertScaffolding->isHiddenPresentationScaffolding($element, insideNavigation: true)
             ),
             markupContext: new MarkupPatternContext(
                 $this->session,

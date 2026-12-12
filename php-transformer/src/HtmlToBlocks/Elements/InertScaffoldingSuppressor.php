@@ -336,7 +336,7 @@ final class InertScaffoldingSuppressor implements ElementConverter
      * Do not generalize this to arbitrary hidden content: controls, addressed
      * panels, captured state and conditional CSS can reveal meaningful content.
      */
-    public function isHiddenPresentationScaffolding(DOMElement $element): bool
+    public function isHiddenPresentationScaffolding(DOMElement $element, bool $insideNavigation = false): bool
     {
         if ( ! in_array(strtolower($element->tagName), array( 'div', 'span' ), true) ) {
             return false;
@@ -349,8 +349,14 @@ final class InertScaffoldingSuppressor implements ElementConverter
             $hiddenOutOfFlow = 'hidden' === CssValueInspector::comparable($declarations['visibility'] ?? '')
                 && in_array(CssValueInspector::comparable($declarations['position'] ?? ''), array( 'absolute', 'fixed' ), true);
         }
-        if ( ! $hiddenOutOfFlow && 'none' !== CssValueInspector::comparable((string) (SourceDeclarations::inline($element)['display'] ?? '')) ) {
-            return false;
+        if ( ! $hiddenOutOfFlow ) {
+            // Only navigation extraction needs to omit hidden copies detected by the cascade.
+            $displayNone = $insideNavigation
+                ? $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport($element)
+                : 'none' === CssValueInspector::comparable((string) (SourceDeclarations::inline($element)['display'] ?? ''));
+            if ( ! $displayNone ) {
+                return false;
+            }
         }
 
         // Captured runtime owners can reveal anonymous descendants as well.
@@ -359,15 +365,23 @@ final class InertScaffoldingSuppressor implements ElementConverter
                 || in_array(strtolower($ancestor->tagName), array( 'dialog', 'details' ), true) ) {
                 return false;
             }
-            foreach ( $ancestor->attributes as $attribute ) {
-                if ( str_starts_with(strtolower($attribute->name), 'data-') ) {
-                    return false;
+            // An anonymous subtree may belong to a data-addressed runtime
+            // owner. Keep it in ordinary conversion, but don't lift its
+            // hidden links out of their wrapper into the visible menu.
+            if ( ! $insideNavigation ) {
+                foreach ( $ancestor->attributes as $attribute ) {
+                    if ( str_starts_with(strtolower($attribute->name), 'data-') ) {
+                        return false;
+                    }
                 }
             }
         }
 
         foreach ( SourceDom::subtreeElements($element) as $candidate ) {
-            if ( ! in_array(strtolower($candidate->tagName), array( 'div', 'span', 'svg', 'g', 'circle', 'path', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'animatetransform' ), true)
+            $tag = strtolower($candidate->tagName);
+            // Navigation extraction must not lift links from a hidden measuring tree.
+            $allowListContent = $insideNavigation && in_array($tag, array( 'ul', 'ol', 'li', 'a' ), true);
+            if ( ( ! $allowListContent && ! in_array($tag, array( 'div', 'span', 'svg', 'g', 'circle', 'path', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'animatetransform' ), true) )
                 || $this->runtimeIslands->isRuntimeDomTarget($candidate)
                 || array() !== SourceDom::eventMetadata($candidate)
                 || $this->sourceElementClassifier->hasMotionStructureToken($candidate)
@@ -391,12 +405,15 @@ final class InertScaffoldingSuppressor implements ElementConverter
                     }
                 }
             }
-            if ( 'svg' === strtolower($candidate->tagName) && ! SourceDom::isAriaHidden($candidate) ) {
+            if ( 'svg' === $tag && ! SourceDom::isAriaHidden($candidate) ) {
                 return false;
             }
             foreach ( $candidate->attributes as $attribute ) {
                 $name = strtolower($attribute->name);
                 if ( 'role' === $name && $hiddenOutOfFlow && in_array(strtolower(trim($attribute->value)), array( 'presentation', 'none' ), true) ) {
+                    continue;
+                }
+                if ( 'href' === $name && 'a' === $tag && $allowListContent ) {
                     continue;
                 }
                 if ( in_array($name, array( 'id', 'role', 'title', 'tabindex', 'href', 'xlink:href', 'name' ), true)

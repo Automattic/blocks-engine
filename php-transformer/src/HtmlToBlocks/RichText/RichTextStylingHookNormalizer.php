@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
@@ -279,26 +280,41 @@ final class RichTextStylingHookNormalizer
     }
 
     /**
-     * Whether the source element of a semantic carrier has no author rule
-     * (at any viewport or interaction state) or inline style declaring its
-     * color, i.e. it inherits.
+     * Find the attached source; the RichText fragment no longer has the
+     * ancestors that contextual selectors and custom properties depend on.
      */
-    private function semanticSourceInheritsColor(DOMElement $element): bool
+    private function semanticSource(DOMElement $element): ?DOMElement
     {
         $projections = $this->session->authorSelectorProjectionState();
         foreach ( preg_split('/\s+/', SourceDom::attr($element, 'class'), -1, PREG_SPLIT_NO_EMPTY) ?: array() as $class ) {
             if ( 'semantic' !== EngineMarker::markerKind($class) ) {
                 continue;
             }
-            $source = $projections->semanticSourceElement($class);
-            if ( null === $source ) {
-                return false;
-            }
-            return array() === $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($source, array( 'color', '-webkit-text-fill-color' ))
-                && ! $this->styleResolver->hasStateStyleFamily($source, 'color');
+            return $projections->semanticSourceElement($class);
         }
 
-        return false;
+        return null;
+    }
+
+    /** A text-only span can store its own invariant colour as a RichText format. */
+    private function semanticSpanColor(DOMElement $source): ?string
+    {
+        if ( 'span' !== strtolower($source->tagName) || 0 !== $source->childElementCount || '' === trim($source->textContent) ) {
+            return null;
+        }
+        $conditional = $this->styleResolver->conditionalStyle();
+        $style = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($source));
+        $value = $style['color'] ?? '';
+        if ( '' === $value || CssValueInspector::isImportant($value)
+            || $this->styleResolver->hasStateStyleFamily($source, 'color')
+            || $conditional->hasConditionalStyleFamily($source, 'color')
+            || $conditional->valueReadsDynamicCustomProperty($source, $value)
+            || array() !== $conditional->authorDeclaredValuesAtAnyViewport($source, array( '-webkit-text-fill-color', 'animation', 'animation-name' )) ) {
+            return null;
+        }
+
+        $resolved = $this->styleResolver->customProperties->resolveCascaded($value, $source);
+        return null === CssColor::lightDark($resolved) && null !== CssColor::parse($resolved) ? $resolved : null;
     }
 
     /** Inherited text styling a descendant carrier reproduces exactly. */
@@ -383,10 +399,20 @@ final class RichTextStylingHookNormalizer
                 $declarations = $existingDeclarations;
             }
         }
-        if ( SourceDom::hasClass($element, 'blocks-engine-role-semantic') ) {
-            // Semantic carriers answer the projected source cascade. Matching
-            // base classes on this detached fragment would freeze losing values.
+        $semanticCarrier = SourceDom::hasClass($element, 'blocks-engine-role-semantic');
+        $semanticSource = $semanticCarrier ? $this->semanticSource($element) : null;
+        $inlineColor = null;
+        if ( $semanticCarrier ) {
+            // Read the attached source, never the detached fragment. Keep a
+            // span's independent paint on its own RichText colour control, not
+            // on the surrounding paragraph/group or only in projected CSS.
             $declarations = $existingDeclarations;
+            if ( '' === $marker && ! isset($declarations['color']) && null !== $semanticSource ) {
+                $inlineColor = $this->semanticSpanColor($semanticSource);
+                if ( null !== $inlineColor ) {
+                    $declarations['color'] = $inlineColor;
+                }
+            }
         }
         if ( '' !== $marker ) {
             $declarations['--blocks-engine-richtext-marker'] = $marker;
@@ -400,11 +426,12 @@ final class RichTextStylingHookNormalizer
             && ! ( $carrierReplacesSource && $this->authorRulesPaintBackground($element) ) ) {
             $declarations['background-color'] = 'transparent';
         }
-        // A semantic carrier answers the projected source cascade, so an
-        // author rule that colours its source keeps winning. Without one the
-        // source simply inherited; restate that over the user-agent mark color.
+        // When projected rules still own colour, leave them in charge. When
+        // the source simply inherited, restate that over the UA mark colour.
         if ( '' === $marker && ! isset($declarations['color'])
-            && ( ! SourceDom::hasClass($element, 'blocks-engine-role-semantic') || $this->semanticSourceInheritsColor($element) ) ) {
+            && ( ! $semanticCarrier || ( null !== $semanticSource
+                && array() === $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($semanticSource, array( 'color', '-webkit-text-fill-color' ))
+                && ! $this->styleResolver->hasStateStyleFamily($semanticSource, 'color') ) ) ) {
             $declarations['color'] = 'inherit';
         }
 
@@ -434,9 +461,9 @@ final class RichTextStylingHookNormalizer
         while ( null !== $element->firstChild ) {
             $mark->appendChild($element->firstChild);
         }
-        // RichText discards an empty element unless it matches a registered
-        // format, and core's inline color format is `mark.has-inline-color`.
-        if ( '' === trim($mark->textContent ?? '') && 0 === $mark->getElementsByTagName('img')->length ) {
+        // Core recognizes `mark.has-inline-color` as editable inline paint.
+        // The same format also keeps empty decoration carriers on save.
+        if ( null !== $inlineColor || ( '' === trim($mark->textContent ?? '') && 0 === $mark->getElementsByTagName('img')->length ) ) {
             $mark->setAttribute('class', SourceDom::mergeClassNames($mark->getAttribute('class'), 'has-inline-color'));
         }
 

@@ -68,6 +68,9 @@ final class ReadableFormBlockBuilder
     /** @var array<string, true> Node paths of the labels that name a control. */
     private array $controlLabels = array();
 
+    /** @var array<string, true> Node paths of inline elements carried by inferred captions. */
+    private array $inferredLabelCopy = array();
+
     /** @var array<string, true> Node paths of trap-owned labels and field containers. */
     private array $honeypotCopy = array();
 
@@ -178,6 +181,7 @@ final class ReadableFormBlockBuilder
         $this->controlIndices = array();
         $this->presentedControls = array();
         $this->controlLabels = array();
+        $this->inferredLabelCopy = array();
         $this->honeypotCopy = array();
         foreach ( FormControlClassifier::honeypotCopyElements($form) as $element ) {
             $this->honeypotCopy[(string) $element->getNodePath()] = true;
@@ -203,6 +207,11 @@ final class ReadableFormBlockBuilder
             $label = $this->metadataBuilder->labelElement($control);
             if ( null !== $label ) {
                 $this->controlLabels[(string) $label->getNodePath()] = true;
+            }
+            foreach ( $this->metadataBuilder->precedingLabel($control)['nodes'] ?? array() as $node ) {
+                if ( $node instanceof DOMElement ) {
+                    $this->inferredLabelCopy[(string) $node->getNodePath()] = true;
+                }
             }
             if ( array() !== SourceDom::eventMetadata($control) || ! FormControlClassifier::isReadableControl($control) ) {
                 return null;
@@ -314,7 +323,8 @@ final class ReadableFormBlockBuilder
             }
             // Excluded controls must not come back as ordinary authored flow
             // content, nor may their labels and private field containers.
-            if ( isset($this->honeypotCopy[(string) $node->getNodePath()])
+            if ( isset($this->inferredLabelCopy[(string) $node->getNodePath()])
+                || isset($this->honeypotCopy[(string) $node->getNodePath()])
                 || (FormControlClassifier::isControlElement($node) && FormControlClassifier::isHoneypotControl($node)) ) {
                 continue;
             }
@@ -950,7 +960,8 @@ final class ReadableFormBlockBuilder
         $label = $this->metadataBuilder->labelElement($control);
         $readableControlBlock['form_field'] = array(
             'kind' => 'control',
-            'label' => null !== $label ? $this->controlBlockConverter->labelMarkup($label) : '',
+            'label' => null !== $label ? $this->controlBlockConverter->labelMarkup($label)
+                : htmlspecialchars($this->metadataBuilder->precedingLabel($control)['text'] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
         );
         $index = $readableControlBlock['form_control_index'];
         $this->annotateBox($readableControlBlock, '_form_field_box', $this->fieldBoxes[$index] ?? array());

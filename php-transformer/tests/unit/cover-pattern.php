@@ -559,6 +559,23 @@ foreach ( array( 'responsive' => array( '@media (min-width:1024px){.hero{min-hei
     $assertTrue(str_contains($assetCss($responsiveResult), '.' . CoverPattern::FILL_CLASS . '>.wp-block-cover__inner-container{flex:1 1 auto'), $name . ' fill support rule ships.');
 }
 
+// A boxed hero declares its flex layout through a custom property
+// (`display:var(--display)`) and bottom-aligns a growing inner row. The
+// computed display, not the literal token, decides that the cover lays out
+// a stacked flex column: the inner container fills the hero so the growing
+// row reaches the bottom edge, exactly as with a literal `display:flex`.
+$tokenHero = static fn (string $display): string => '<style>.box{--display:flex;' . $display . ';flex-direction:column;min-height:380px;padding:0 20px;background-image:url(https://example.com/hero.jpg);background-size:cover}'
+    . '.box>.inner{display:flex;flex:1 1 auto;align-items:flex-end;padding-bottom:50px}</style>'
+    . '<main><div class="box"><div class="inner"><div class="title"><span>Area</span><h1>Service in Town</h1></div></div></div></main>';
+foreach ( array( 'literal display' => 'display:flex', 'custom-property display' => 'display:var(--display)' ) as $name => $display ) {
+    $tokenResult = $transformHtml($tokenHero($display));
+    $tokenCover = $tokenResult['blocks'][0] ?? array();
+    $assertSame('core/cover', $tokenCover['blockName'] ?? null, $name . ' boxed hero becomes core/cover.');
+    $assertSame('top center', $tokenCover['attrs']['contentPosition'] ?? null, $name . ' boxed hero keeps the stacked column position.');
+    $assertTrue(str_contains((string) ($tokenCover['attrs']['className'] ?? ''), CoverPattern::FILL_CLASS), $name . ' boxed hero fills the cover so its growing row reaches the bottom.');
+    $assertSame('vertical', $tokenCover['innerBlocks'][0]['attrs']['layout']['orientation'] ?? null, $name . ' stacked children sit in the vertical wrapper group that fills the inner container.');
+}
+
 echo "cover pattern ok\n";
 
 exit(0 === $failures ? 0 : 1);

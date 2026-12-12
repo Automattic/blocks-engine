@@ -993,7 +993,7 @@ final class WrapperDecision
             foreach (\Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree::authoredAttributes($wrapper) as $attribute) {
                 $name = strtolower($attribute->nodeName);
                 if (in_array($name, array('class', 'id'), true)) continue;
-                if (RestatedWrapperIdentity::DROP !== $identity->attributeUse($wrapper, $name)[0]) return $carriesNothing = false;
+                if (RestatedWrapperIdentity::DROP !== $identity->attributeUse($wrapper, $name, false)[0]) return $carriesNothing = false;
             }
             return $carriesNothing = true;
         };
@@ -1236,16 +1236,18 @@ final class WrapperDecision
      * `$coreCarriesHidden`, the question is whether the state needs a layout
      * shell: a Core block keeps a native `hidden` in its runtime attribute
      * metadata and its `id` and `class` as attributes, so a wrapper carrying
-     * nothing else does not.
+     * nothing else does not. `$coreCarriesDevice` (default: the same as
+     * `$coreCarriesHidden`) asks only about a folded device variant's tag,
+     * which every Core block carries, whatever becomes of `hidden`.
      */
-    public static function scriptState(EmptyVisualRetentionPolicy $signals, DOMElement $element, bool $coreCarriesHidden = false): WrapperDisposition
+    public static function scriptState(EmptyVisualRetentionPolicy $signals, DOMElement $element, bool $coreCarriesHidden = false, ?bool $coreCarriesDevice = null): WrapperDisposition
     {
         // A Core block carries a folded device variant's tag itself, as core
         // block visibility or a device class (BlockMaterializer), so the tag
         // alone does not need a layout shell.
         // A captured document root still does, and so does a variant holding
         // a page landmark: shared chrome pairs those variants by their shell.
-        $coreCarriesDevice = $coreCarriesHidden && SourceDom::isDeviceVisibilityCarrier($element)
+        $coreCarriesDevice = ($coreCarriesDevice ?? $coreCarriesHidden) && SourceDom::isDeviceVisibilityCarrier($element)
             && !($element->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && SourceDom::isDocumentVariantRoot($element))
             && EngineMarker::deviceVisibilityIsClassCarried($element)
             && !self::holdsGlobalShellLandmark($element);
@@ -1261,8 +1263,16 @@ final class WrapperDecision
         if (null !== $fold) {
             return $fold;
         }
+        // An author data attribute no script reads is not state: a Core block
+        // drops it unless author CSS selects it, which the render filter then
+        // restores (RuntimeIslandAnalyzer::runtimeAttributesCarriedBy()), as
+        // it does on a wrapper without `hidden`.
+        $runtimeTarget = $signals->isRuntimeDomTarget($element);
         $coreCarried = $coreCarriesHidden
-            && array() === array_diff(array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes ?? array(), false)), array_merge(array( 'hidden', 'id', 'class' ), $coreCarriesDevice ? array( CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE ) : array()));
+            && array() === array_filter(
+                array_diff(array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes ?? array(), false)), array_merge(array( 'hidden', 'id', 'class' ), $coreCarriesDevice ? array( CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE ) : array())),
+                static fn (string $name): bool => $runtimeTarget || ! str_starts_with($name, 'data-') || str_starts_with($name, 'data-blocks-engine-')
+            );
         foreach ( $element->attributes ?? array() as $attribute ) {
             $name = strtolower($attribute->nodeName);
             $preserve = self::firstMatch(array(

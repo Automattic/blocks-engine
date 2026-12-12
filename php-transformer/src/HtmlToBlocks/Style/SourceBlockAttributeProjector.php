@@ -80,6 +80,8 @@ final class SourceBlockAttributeProjector
     /** A positioned sibling layer whose box covers an earlier fill image's whole box. */
     public const IMAGE_COVERING_LAYER_CLASS = 'blocks-engine-image-covering-layer';
     public const EDITOR_IMAGE_BACKDROP_CLASS = 'blocks-engine-editor-image-backdrop';
+    /** An out-of-flow image its author stacked behind the later in-flow content of its parent. */
+    public const BEHIND_CONTENT_IMAGE_FIGURE_CLASS = 'blocks-engine-behind-content-image';
     public const SYNTHETIC_FILL_VIDEO_FIGURE_CLASS = 'blocks-engine-synthetic-video-figure-fill';
     /** A core/video figure that took over the source video's authored aspect-ratio box. */
     public const SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS = 'blocks-engine-synthetic-video-figure-ratio';
@@ -139,6 +141,7 @@ final class SourceBlockAttributeProjector
             self::LAYER_FILL_IMAGE_FIGURE_CLASS,
             self::FILL_LAYER_IMAGE_FIGURE_CLASS,
             self::COVERED_FILL_IMAGE_FIGURE_CLASS,
+            self::BEHIND_CONTENT_IMAGE_FIGURE_CLASS,
             self::SYNTHETIC_IMAGE_GAP_CLASS,
             self::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS,
         ),
@@ -177,6 +180,7 @@ final class SourceBlockAttributeProjector
         $attrs = $this->withHostRenderedFormIdentity($name, $attrs, $sourceElement, $context);
         $attrs = $this->withSyntheticImageFigureClasses($name, $attrs, $sourceElement, $sourceTagName, $facts);
         $attrs = $this->withImageCoveringLayerClass($attrs, $sourceElement);
+        $attrs = $this->withBehindContentImageClass($name, $attrs, $sourceElement);
         if ('core/group' === $name && 'div' === $sourceTagName
             && null !== SourceDom::documentVariantRoot($sourceElement)
             && $this->isImageBackdrop($sourceElement)) {
@@ -787,6 +791,63 @@ final class SourceBlockAttributeProjector
             }
         }
         return false;
+    }
+
+    /**
+     * An absolutely positioned image with a negative z-index (a decorative
+     * outline behind a page title) paints under its parent's later in-flow
+     * content on the front end. In the editor that content is a block whose
+     * box covers the image's centre, so every click on the image selects the
+     * text above it and the image can never be selected or replaced. Mark the
+     * image so the editor gives it its own place in flow; the front end keeps
+     * the authored layer. Fill images and full-bleed layers (a backdrop that
+     * covers its containing block) have their own editor handling.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    private function withBehindContentImageClass(string $name, array $attrs, DOMElement $sourceElement): array
+    {
+        if ( 'core/image' !== $name ) {
+            return $attrs;
+        }
+        $tokens = SourceDom::tokens((string) ($attrs['className'] ?? ''));
+        if ( in_array(self::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS, $tokens, true) || in_array(self::FILL_LAYER_IMAGE_FIGURE_CLASS, $tokens, true) ) {
+            return $attrs;
+        }
+        if ( ! in_array($this->declaredPosition($sourceElement), array( 'absolute', 'fixed' ), true)
+            || $this->styleResolver->positionedLayerCoversContainingBlock($sourceElement) ) {
+            return $attrs;
+        }
+        $zIndex = $this->declaredStructuralValue($sourceElement, 'z-index');
+        if ( 1 !== preg_match('/^-\d+$/', $zIndex) ) {
+            return $attrs;
+        }
+        for ( $sibling = $sourceElement->nextSibling; null !== $sibling; $sibling = $sibling->nextSibling ) {
+            if ( $sibling instanceof DOMElement
+                && ! in_array($this->declaredPosition($sibling), array( 'absolute', 'fixed' ), true)
+                && 'none' !== $this->declaredStructuralValue($sibling, 'display') ) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::BEHIND_CONTENT_IMAGE_FIGURE_CLASS);
+                break;
+            }
+        }
+        return $attrs;
+    }
+
+    private function declaredPosition(DOMElement $element): string
+    {
+        return $this->declaredStructuralValue($element, 'position');
+    }
+
+    private function declaredStructuralValue(DOMElement $element, string $property): string
+    {
+        foreach ( array( $this->styleResolver->structuralPresentationDeclarations($element), $this->styleResolver->authorStructuralDeclarations($element) ) as $declarations ) {
+            $value = CssValueInspector::comparable($this->styleResolver->customProperties->resolve((string) ($declarations[$property] ?? ''), $element));
+            if ( '' !== $value ) {
+                return $value;
+            }
+        }
+        return '';
     }
 
     private function isImageBackdrop(DOMElement $sourceElement): bool

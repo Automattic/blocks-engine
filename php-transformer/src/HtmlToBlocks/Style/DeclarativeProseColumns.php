@@ -59,11 +59,17 @@ final class DeclarativeProseColumns
                 // non-auto horizontal margins.
                 $width = isset($s['width']) ? $length($s['width']) : $available - ('auto' === $ml ? 0 : ($length($ml) ?? 0)) - ('auto' === $mr ? 0 : ($length($mr) ?? 0));
                 if (null === $width) return;
-                // Native paragraphs occupy their containing block's column; a
-                // max-width a bare paragraph also gets styles authored ones in
-                // place. One its own source classes give it narrows the column.
-                if (isset($s['max-width']) && null !== ($max = $length($s['max-width']))) {
-                    if ('p' !== $tag || null === $bare || ($resolver->authorViewport->atViewport($bare, array('max-width'), $viewport)['max-width'] ?? null) !== $s['max-width']) $width = min($width, $max);
+                // A cap that also styles bare paragraphs will apply to native
+                // paragraphs in the authored page. Infer the containing column
+                // without it. Any other cap must be measurable to use this box
+                // or infer the available width of its children.
+                $cap = CssValueInspector::declared($s, 'max-width');
+                if (!in_array($cap, array('', 'none', 'initial', 'unset'), true)
+                    && ('p' !== $tag || null === $bare || $cap !== CssValueInspector::declared($resolver->authorViewport->atViewport($bare, array('max-width'), $viewport), 'max-width'))
+                ) {
+                    $max = $length($cap);
+                    if (null === $max) return;
+                    $width = min($width, $max);
                 }
                 $left += 'auto' === $ml ? max(0, ($available - $width) / 2) : ($length($ml) ?? 0);
                 $padding = preg_split('/\s+/', trim($s['padding'] ?? '0'));

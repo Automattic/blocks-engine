@@ -3,13 +3,14 @@ declare(strict_types=1);
 
 require getenv('BLOCKS_ENGINE_AUTOLOAD') ?: dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 
 // Two routes are sufficient for the editor leak. Four exercise route-set
 // compaction and two members per inline header group. The final case keeps
 // that sharing but adds an asymmetric group, as in the original #4671 capture.
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v chromium || command -v google-chrome || true'));
+$chrome = HeadlessChrome::find();
 $frames = '';
 $expectedDisplays = array();
 foreach (array(
@@ -109,7 +110,7 @@ if ('' !== $chrome) {
                 document.querySelectorAll("iframe").forEach(frame => frame.remove());
             });
         </script>');
-        $output = (string) shell_exec(escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --dump-dom ' . escapeshellarg('file://' . $temp) . ' 2>/dev/null');
+        $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --dump-dom ' . escapeshellarg('file://' . $temp) . ' 2>/dev/null');
         if (1 !== preg_match('/<body data-displays="([^"]+)"/', $output, $match)) throw new RuntimeException('Missing browser header display results.');
         $displays = explode(',', $match[1]);
         foreach (array_keys($expectedDisplays) as $index => $case) {

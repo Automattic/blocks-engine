@@ -564,7 +564,7 @@ final class NavigationPattern implements PatternRecognizerInterface
                 continue;
             }
 
-            if ( $this->discovery->isCollapsedNavigationDuplicate($child, $scope, $navigationContext) ) {
+            if ( $this->discovery->shouldSkipNavigationChild($child, $scope, $navigationContext) ) {
                 continue;
             }
 

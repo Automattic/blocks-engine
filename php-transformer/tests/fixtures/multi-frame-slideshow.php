@@ -1,0 +1,33 @@
+<?php
+// A review-card slider that shows three of its six cards per view: the capture
+// records it as a slideshow paging three frames at a time.
+$names = array('Ada', 'Ben', 'Cleo', 'Dirk', 'Eva', 'Finn');
+$cards = '';
+$frames = array();
+$assets = array();
+foreach ($names as $index => $name) {
+    $avatar = 'https://example.org/avatar-' . strtolower($name) . '.png';
+    $card = '<div class="review"><div class="review-box"><img class="review-avatar" src="' . $avatar . '" alt="" width="44" height="44"><a class="review-name" href="/reviews/' . strtolower($name) . '/">' . $name . '</a>'
+        . '<div class="review-time">' . ($index + 1) . ' months ago</div><span class="review-stars" role="img" aria-label="Rating: 5 of 5"></span>'
+        . '<div class="review-text"><span>Review text written by ' . $name . ' about the installation.</span></div></div></div>';
+    $cards .= $card;
+    $frames[] = array('id' => 'slide-' . $index, 'html' => $card, 'media' => array(array('asset' => $avatar)));
+    $assets[] = array('id' => $avatar, 'retrieval' => 'retrieved', 'portable' => 'included', 'path' => 'website/assets/avatar-' . strtolower($name) . '.png');
+}
+$page = '<html><head><style>body{margin:0}.reviews{position:relative;padding:0 40px}.reviews-track{display:flex;overflow:hidden;gap:24px}'
+    . '.review{flex:0 0 calc((100% - 48px)/3)}.review-box{padding:24px;border-radius:8px;background:#f4f4f4}.review-name{font-weight:700}'
+    . '.reviews-prev,.reviews-next{position:absolute;top:50%;width:32px;height:32px}.reviews-prev{left:0}.reviews-next{right:0}</style></head>'
+    . '<body><main><h2>What customers say</h2><div id="reviews" class="reviews"><button type="button" class="reviews-prev" aria-label="Previous"></button>'
+    . '<div class="reviews-track">' . $cards . '</div><button type="button" class="reviews-next" aria-label="Next"></button></div>'
+    . '<p>After the reviews</p></main></body></html>';
+$component = array('selector' => '#reviews', 'kind' => 'carousel', 'function' => 'slideshow', 'status' => 'partial',
+    'slideshow' => array('initial' => 0, 'frames' => $frames, 'navigation' => array(array('mode' => 'arrows')),
+        'views' => array(array('width' => 1440, 'framesPerView' => 3))));
+$files = array(
+    array('path' => 'website/index.html', 'content' => $page),
+    array('path' => 'capture-receipt.json', 'content' => json_encode(array('schema' => 'blocks-engine-capture/capture-receipt/v1', 'routes' => array(array('url' => 'https://example.org/', 'path' => 'website/index.html'))))),
+    array('path' => 'interaction-states.json', 'content' => json_encode(array('schema' => 'blocks-engine-capture/captured-interactions/v2', 'pages' => array(array('sourceUrl' => 'https://example.org/', 'components' => array($component)))))),
+);
+$files[] = array('path' => 'asset-evidence.json', 'content' => json_encode(array('assets' => $assets)));
+foreach ($assets as $asset) $files[] = array('path' => $asset['path'], 'content' => 'fixture');
+return $files;

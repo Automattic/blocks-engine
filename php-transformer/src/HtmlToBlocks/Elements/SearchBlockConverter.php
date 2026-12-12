@@ -110,19 +110,29 @@ final class SearchBlockConverter implements ElementConverter
 
         $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . $this->registerSearchControlPresentation($textInput, $submitControl));
 
-        // core/search cannot store source classes on its input or button, so
-        // source rules addressing them are re-targeted onto the native parts.
+        // core/search replaces the source controls and the form child that
+        // wraps the input. Keep each source subject on its own native part.
         $marker = 'blocks-engine-search-subject-' . substr(hash('sha256', $textInput->getNodePath() ?? ''), 0, 12);
         $attrs['className'] = trim($attrs['className'] . ' ' . $marker);
         $target = '.wp-block-search.' . $marker;
-        ($this->session->authorSelectorProjectionState()->installInnerSubject($textInput->getNodePath() ?? '', $target . ' :where(.wp-block-search__input)', ''));
+        $projections = $this->session->authorSelectorProjectionState();
+        $projections->installInnerSubject($textInput->getNodePath() ?? '', $target . ' :where(.wp-block-search__input)');
+        $inputChild = self::formChildContaining($form, $textInput);
+        if ( $inputChild instanceof DOMElement ) {
+            $projections->installInnerHostChild($inputChild, $target, $inputChild->isSameNode($textInput)
+                ? ':where(.wp-block-search__input)' : ':where(.wp-block-search__inside-wrapper)');
+        }
         if ( $submitControl instanceof DOMElement ) {
-            $this->session->authorSelectorProjectionState()->installInnerSubject($submitControl->getNodePath() ?? '', $target . ' :where(.wp-block-search__button)', '');
+            $part = ':where(.wp-block-search__button)';
+            $projections->installInnerSubject($submitControl->getNodePath() ?? '', $target . ' ' . $part);
+            $submitChild = self::formChildContaining($form, $submitControl);
+            if ( $submitChild instanceof DOMElement && (null === $inputChild || ! $submitChild->isSameNode($inputChild)) ) {
+                $projections->installInnerHostChild($submitChild, $target, $part);
+            }
         }
         if ( $paintedSibling instanceof DOMElement && $paintedIcon instanceof DOMElement ) {
             $attrs['buttonUseIcon'] = true;
             $button = $target . ' :where(.wp-block-search__button)';
-            ($this->session->authorSelectorProjectionState()->installInnerSubject($paintedSibling->getNodePath() ?? '', $button, ''));
             // The source icon paints the button in place of core's SVG.
             $css = $target . ' .wp-block-search__button>svg{display:none}';
             if ( $paintedIcon !== $paintedSibling ) {
@@ -162,6 +172,16 @@ final class SearchBlockConverter implements ElementConverter
         return $this->createBlock->createBlock('core/group', array(
             'className' => self::HIDDEN_FORM_HEADING_WRAPPER_CLASS,
         ), $blocks);
+    }
+
+    private static function formChildContaining(DOMElement $form, DOMElement $control): ?DOMElement
+    {
+        for ( $node = $control; $node->parentNode instanceof DOMElement; $node = $node->parentNode ) {
+            if ( $node->parentNode->isSameNode($form) ) {
+                return $node;
+            }
+        }
+        return null;
     }
 
     private const HIDDEN_CLASS_PATTERN = '/(?:^|\s)(?:sr-only|screen-reader-text|screen-reader-only|visually-hidden|element-invisible)(?:\s|$)/i';
