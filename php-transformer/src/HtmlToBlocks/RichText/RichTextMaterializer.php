@@ -762,18 +762,29 @@ final class RichTextMaterializer implements RichTextMaterialization
             return;
         }
 
-        $declarations = $this->inlineVisualDeclarations($sourceButton);
-        if ( ! isset($declarations['background-color']) && ! isset($declarations['background']) ) {
-            $declarations['background-color'] = 'transparent';
-        }
-        if ( ! isset($declarations['color']) ) {
-            $declarations['color'] = 'inherit';
-        }
-
         $mark = $document->createElement('mark');
-        $mark->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
-        $mark->setAttribute('role', 'button');
-        $mark->setAttribute('tabindex', '0');
+        if ( $this->styleResolver->hiddenState()->isVisuallyHiddenAtRest($sourceButton) ) {
+            // The source paints nothing here at rest (a focus-revealed control
+            // such as an `sr-only` pause button). The mark has no behavior and
+            // an inline style cannot reveal it on focus, so it stays a visually
+            // hidden carrier: its resolved box (the source's focused look)
+            // would paint and take a line, and a tab stop would be invisible.
+            // `role="none"` keeps it from reading as highlighted text, as on
+            // every other mechanical carrier.
+            $mark->setAttribute('style', SourceDom::VISUALLY_HIDDEN_STYLE);
+            $mark->setAttribute('role', 'none');
+        } else {
+            $declarations = $this->inlineVisualDeclarations($sourceButton);
+            if ( ! isset($declarations['background-color']) && ! isset($declarations['background']) ) {
+                $declarations['background-color'] = 'transparent';
+            }
+            if ( ! isset($declarations['color']) ) {
+                $declarations['color'] = 'inherit';
+            }
+            $mark->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
+            $mark->setAttribute('role', 'button');
+            $mark->setAttribute('tabindex', '0');
+        }
 
         while ( null !== $targetButton->firstChild ) {
             $mark->appendChild($targetButton->firstChild);
