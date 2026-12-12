@@ -50,6 +50,9 @@ final class SourceDom
 
     private static int $labelScanVisits = 0;
 
+    /** Inline declarations that keep content readable but unpainted and out of flow. */
+    public const VISUALLY_HIDDEN_STYLE = 'position:absolute;top:0;left:0;width:1px;height:1px;padding:0;margin:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0';
+
     /**
      * A text label that is read but not painted. It gives a text-less control
      * its accessible name as content, which core blocks require to render.
@@ -60,7 +63,7 @@ final class SourceDom
      */
     public static function visuallyHiddenLabel(string $label): string
     {
-        return '<span class="screen-reader-text" style="position:absolute;top:0;left:0;width:1px;height:1px;padding:0;margin:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">'
+        return '<span class="screen-reader-text" style="' . self::VISUALLY_HIDDEN_STYLE . '">'
             . htmlspecialchars($label, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</span>';
     }
 

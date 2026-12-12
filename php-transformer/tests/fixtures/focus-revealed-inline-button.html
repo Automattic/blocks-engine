@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Focus-revealed inline button</title>
+<style>
+.ticker{position:relative;background:#234;color:#fff;font-size:32px;line-height:1.2}
+.ticker-text{display:inline-block}
+.pause{position:absolute;top:50%;left:50%;width:24px;height:24px;display:flex;border-radius:50%;background-color:#fff;color:#000}
+.sr-only:not(:focus):not(:active){clip:rect(0 0 0 0);white-space:nowrap;opacity:0;pointer-events:none;border:0;width:1px;height:auto;margin:0;padding:0;position:absolute;overflow:hidden}
+</style></head><body><main>
+<section><p class="ticker"><span class="ticker-text">NEWS • WEATHER • SPORTS</span><button class="pause sr-only" aria-label="Pause animation"><svg viewBox="0 0 18 18" width="18" height="18"><path d="M6 5h2v8H6zM10 5h2v8h-2z"/></svg></button></p></section>
+</main></body></html>
