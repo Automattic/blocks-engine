@@ -36,8 +36,19 @@ final class PresetCascade
 
     /** @var array<string,list<array{tokens:list<string>,negated:list<string>,attributes:list<array{0:string,1:string|null}>,outranks_preset_class:bool}>> `!important` rules per property family. */
     private array $importantRules = array();
-    /** @var array<string,list<array{tokens:list<string>|null,negated:list<string>,fragment:string,subject:string|null}>> `[style*=…]` selectors per family; null tokens reach any element, and `subject` is the compound reading the subject's own style text. */
+    /** @var array<string,list<array{id:int,parsed:string|null,negated:array<string,int>,presence_only:bool}>> Style-text readers by property family. */
     private array $styleTextRules = array();
+    /** @var array<string,array<string,list<int>>> Per-family buckets for decidable readers. */
+    private array $styleReaderBuckets = array();
+    /** @var array<string,array<string,list<int>>> Per-family buckets for undecidable readers. */
+    private array $styleFallbackBuckets = array();
+    /** @var array<string,array<string,list<int>>> Fallback buckets for otherwise decidable readers, used without a usable start tag. */
+    private array $styleReaderFallbackBuckets = array();
+    private int $nextStyleReader = 0;
+    private const STYLE_MEMO_ENTRIES = 2048;
+    private const STYLE_MEMO_KEY_BYTES = 512;
+    /** @var array<string,bool|null> Bounded, run-local results, oldest first. */
+    private array $styleReaderMemo = array();
     /** @var array<string,array<string,list<array{0:string,1:string}>>> Per button box family (`border-radius`, `padding`), the declarations of rules naming each control marker. */
     private array $controlBoxRules = array();
     /** @var array<string,list<array{tokens:list<string>,negated:list<string>,attributes:list<array{0:string,1:string|null}>,compound?:array<string,mixed>}>> Subjects of interaction-state rules, per family. */
@@ -108,28 +119,14 @@ final class PresetCascade
     {
         $finalClasses = $tokens;
         foreach ($addedClasses as $class) $finalClasses['class:' . $class] = true;
+        $elements = null;
         foreach (self::families($property) as $family) {
             $reason = 'state_variant';
             if (!$statesRendered && $this->stateMatches($family, $tokens)) return false;
             $reason = 'style_selector';
             // A class-only handoff leaves style="..." byte-for-byte intact,
             // including the presence/absence tested by reset selectors.
-            foreach ($preservesStyleText ? array() : ($this->styleTextRules[$family] ?? array()) as $rule) {
-                // The element's own start tag decides a subject the matcher
-                // reads, before binding or after it adds classes.
-                $reads = null === $rule['subject'] ? null : self::styleReaderMatches($rule['subject'], $tokens);
-                if (false === $reads && $finalClasses !== $tokens) $reads = self::styleReaderMatches($rule['subject'], $finalClasses);
-                if (false === $reads) continue;
-                if (null === $reads) {
-                    // A shared engine class is not enough to make a selector for
-                    // another element type read this element's style attribute.
-                    $tags = array_values(array_filter($rule['tokens'] ?? array(), static fn(string $token): bool => str_starts_with($token, 'tag:')));
-                    if (array() !== $tags && array() === array_intersect_key(array_flip($tags), $tokens)) continue;
-                    if (null !== $rule['tokens'] && array() === array_intersect_key(array_flip($rule['tokens']), $tokens)) continue;
-                    if (array() !== array_intersect_key(array_flip($rule['negated']), $finalClasses)) continue;
-                }
-                if (!$staysInline || $addsDeclaration || 1 !== preg_match('/^[a-z-]*:?$/', strtolower(trim($rule['fragment'], ' ;')))) return false;
-            }
+            if (!$preservesStyleText && isset($this->styleTextRules[$family]) && $this->styleTextBlocks($family, $tokens, $finalClasses, $staysInline && !$addsDeclaration, $elements)) return false;
             if ($staysInline) continue;
             $reason = 'important';
             foreach ($this->importantRules[$family] ?? array() as $rule) {
@@ -250,16 +247,7 @@ final class PresetCascade
         }
         foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
             if (preg_match_all('/\[\s*style\s*[*^$~|]?=\s*["\']?([^"\'\]]*)/i', $selector, $matches)) {
-                // Only a selector reading the subject's own style text is
-                // limited to the subject's tokens; one on an ancestor could
-                // read any block's.
-                $subject = 1 === preg_match('/\[\s*style\b/i', self::subjectCompound($selector)) ? self::subjectTokens($selector) : null;
-                $tokens = null === $subject || array() === $subject['tokens'] ? null : $subject['tokens'];
-                foreach ($matches[1] as $fragment) foreach (array('color', 'background', 'font-size', 'font-family', 'padding', 'margin') as $family) {
-                    if ('' === $fragment || str_contains(strtolower($fragment), $family) || str_contains($family, strtolower(trim($fragment, ' :;')))) {
-                        $this->styleTextRules[$family][] = array('tokens' => $tokens, 'negated' => $subject['negated'] ?? array(), 'fragment' => (string) $fragment, 'subject' => null === $subject ? null : self::subjectCompound($selector));
-                    }
-                }
+                $this->indexStyleReader($selector, $matches[1]);
             }
             if (!str_contains($selector, 'blocks-engine-richtext-marker') && in_array('tag:mark', self::subjectTokens($selector)['tokens'] ?? array(), true)) $this->markRules = true;
             // A rule projected onto a control outranks the theme's
@@ -345,13 +333,24 @@ final class PresetCascade
             }
             $this->subjectBuckets[$kind][$family] = $buckets;
         }
-        $buckets = $this->subjectBuckets[$kind][$family];
+        $indexes = self::bucketIndexes($this->subjectBuckets[$kind][$family], $tokens);
+        ksort($indexes);
+        return array_map(static fn(int $index): array => $rules[$index], array_keys($indexes));
+    }
+
+    /**
+     * @param array<string,list<int>> $buckets
+     * @param array<string,true> $tokens
+     * @return array<int,int>
+     */
+    private static function bucketIndexes(array $buckets, array $tokens): array
+    {
+        if (array() === $buckets) return array();
         $indexes = array_flip($buckets[''] ?? array());
         foreach ($tokens as $token => $_) {
             if (isset($buckets[$token])) $indexes += array_flip($buckets[$token]);
         }
-        ksort($indexes);
-        return array_map(static fn(int $index): array => $rules[$index], array_keys($indexes));
+        return $indexes;
     }
 
     /**
@@ -361,17 +360,22 @@ final class PresetCascade
      * @param array<string,mixed>|null $compound
      * @return list<string>|null
      */
-    private static function requiredSubjectTokens(?array $compound): ?array
+    private static function requiredSubjectTokens(?array $compound, bool $styleReader = false): ?array
     {
         if (null === $compound) return null;
-        if (array() !== ($compound['classes'] ?? array())) return array('class:' . reset($compound['classes']));
-        if (array() !== ($compound['ids'] ?? array())) return array('id:' . reset($compound['ids']));
+        // Projected style readers commonly list shared role classes before
+        // their specific subject class. Prefer the latter for those readers.
+        if (array() !== ($compound['classes'] ?? array())) return array('class:' . ($styleReader ? end($compound['classes']) : reset($compound['classes'])));
+        if (array() !== ($compound['ids'] ?? array())) {
+            $id = reset($compound['ids']);
+            return $styleReader ? array('id:' . $id, 'class:' . EngineMarker::editorAnchorClass($id)) : array('id:' . $id);
+        }
         if (is_string($compound['type'] ?? null)) return array('tag:' . strtolower($compound['type']));
         foreach ($compound['any'] ?? array() as $group) {
             $tokens = array();
             foreach ($group['alternatives'] as $alternative) {
                 $subjects = $alternative['compounds'];
-                $required = array() === $subjects ? null : self::requiredSubjectTokens($subjects[array_key_last($subjects)]);
+                $required = array() === $subjects ? null : self::requiredSubjectTokens($subjects[array_key_last($subjects)], $styleReader);
                 if (null === $required) continue 2;
                 array_push($tokens, ...$required);
             }
@@ -475,27 +479,122 @@ final class PresetCascade
         return array($weight['ids'], $weight['classes'], $weight['types']) < array(0, 1, 0);
     }
 
-    /**
-     * Whether a subject compound that reads the style text (`[style*=color]`)
-     * selects an element with these tokens for some style text, or null when
-     * that is not decidable here. Subject tokens alone cannot say: an `:is()`
-     * alternative or a `:not()` argument names classes the subject need not
-     * carry (a span reader's `:is(span:not(:where(.x)),:where(.y))`). The
-     * matcher decides on the element's own start tag, with the style test
-     * holding and failing in turn. It is undecidable without a known start
-     * tag, with more than one style test or an attribute value test, or when
-     * the compound reads more than its subject.
-     *
-     * @param array<string,true> $tokens
-     */
-    private static function styleReaderMatches(string $compound, array $tokens): ?bool
+    /** @param list<string> $fragments */
+    private function indexStyleReader(string $selector, array $fragments): void
     {
-        if (!isset($tokens[self::KNOWN_ATTRIBUTES]) || !preg_match_all('/\[\s*style\b[^\]]*\]/i', $compound, $readers) || 1 !== count(array_unique($readers[0]))) return null;
+        // One selector may read several fragments of a family. It blocks an
+        // inline handoff if any of those fragments tests more than presence.
+        $families = array();
+        foreach ($fragments as $fragment) {
+            $lower = strtolower($fragment);
+            $trimmed = trim($lower, ' :;');
+            $presenceOnly = 1 === preg_match('/^[a-z-]*:?$/', trim($lower, ' ;'));
+            foreach (array('color', 'background', 'font-size', 'font-family', 'padding', 'margin') as $family) {
+                if (str_contains($lower, $family) || str_contains($family, $trimmed)) {
+                    $families[$family] = ($families[$family] ?? true) && $presenceOnly;
+                }
+            }
+        }
+        if (array() === $families) return;
+        $compound = self::subjectCompound($selector);
+        // A reader on an ancestor, or an unrecognised subject, keeps the
+        // conservative fallback. When it has a type token the fallback
+        // requires it; otherwise it requires any one of the loose tokens.
+        $subject = 1 === preg_match('/\[\s*style\b/i', $compound) ? self::subjectTokens($selector) : null;
+        $tokens = $subject['tokens'] ?? array();
+        $tags = array_values(array_filter($tokens, static fn(string $token): bool => str_starts_with($token, 'tag:')));
+        $fallback = array() === $tags ? array_values(array_unique($tokens)) : $tags;
+        $parsed = null === $subject ? null : self::parseStyleReader($compound);
+        $required = null === $parsed ? null : self::requiredSubjectTokens($parsed['compounds'][0], true);
+        // Keep the match data compact instead of pinning the full parse trees
+        // after the selector matcher's shared parse cache evicts them.
+        $matchData = null === $parsed ? null : serialize(array('supported' => true, 'compounds' => $parsed['compounds'], 'combinators' => array()));
+        $reader = array('id' => $this->nextStyleReader++, 'parsed' => $matchData, 'negated' => array_flip($subject['negated'] ?? array()));
+        foreach ($families as $family => $presenceOnly) {
+            $index = count($this->styleTextRules[$family] ?? array());
+            $this->styleTextRules[$family][] = $reader + array('presence_only' => $presenceOnly);
+            foreach ($fallback ?: array('') as $token) {
+                if (null === $parsed) $this->styleFallbackBuckets[$family][$token][] = $index;
+                else $this->styleReaderFallbackBuckets[$family][$token][] = $index;
+            }
+            if (null !== $parsed) {
+                foreach ($required ?? array('') as $token) $this->styleReaderBuckets[$family][$token][] = $index;
+            }
+        }
+    }
+
+    /** @return array<string,mixed>|null */
+    private static function parseStyleReader(string $compound): ?array
+    {
+        if (!preg_match_all('/\[\s*style\b[^\]]*\]/i', $compound, $readers) || 1 !== count(array_unique($readers[0]))) return null;
         $compound = str_replace($readers[0][0], '[data-be-style-reader]', $compound);
         // Start-tag tokens keep attribute values lowercased only.
         if (1 === preg_match('/\[[^\]]*=/', $compound)) return null;
-        $parsed = CssSelectorMatcher::parse($compound);
-        if (!CssSelectorMatcher::dependsOnlyOnSubject($parsed)) return null;
+        $parsed = CssSelectorMatcher::parse($compound, cache: false);
+        if (null !== $parsed['pseudo_state_suffix_span'] || !CssSelectorMatcher::dependsOnlyOnSubject($parsed)) return null;
+        return $parsed;
+    }
+
+    /**
+     * @param array<string,true> $tokens
+     * @param array<string,true> $finalClasses
+     * @param array{?\DOMElement,?\DOMElement,array<string,true>,?string,?string}|null $elements Matched elements and memo keys shared across property families.
+     */
+    private function styleTextBlocks(string $family, array $tokens, array $finalClasses, bool $allowsPresenceTest, ?array &$elements): bool
+    {
+        $exact = $this->styleReaderBuckets[$family] ?? array();
+        if (array() !== $exact && null === $elements) {
+            [$before, $beforeKey] = self::styleReaderElement($tokens);
+            [$after, $afterKey] = $finalClasses === $tokens ? array($before, $beforeKey) : self::styleReaderElement($finalClasses);
+            $elements = array(
+                $before,
+                $after,
+                self::styleElementTokens($before) + ($before === $after ? array() : self::styleElementTokens($after)),
+                $beforeKey,
+                $afterKey,
+            );
+        }
+        [$before, $after, $subjectTokens, $beforeKey, $afterKey] = $elements ?? array(null, null, array(), null, null);
+        $fallback = self::bucketIndexes($this->styleFallbackBuckets[$family] ?? array(), $tokens);
+        $readerFallback = null === $before || null === $after ? self::bucketIndexes($this->styleReaderFallbackBuckets[$family] ?? array(), $tokens) : null;
+        $indexes = $fallback + ($readerFallback ?? array());
+        // A supported start-tag-only matcher can return null only if the
+        // match step budget is exhausted. With no relations, each visit
+        // consumes selector syntax, and the parse byte limit is smaller
+        // than that budget. Failed synthetic tags still use the fallback.
+        if (null !== $before) $indexes += self::bucketIndexes($exact, $subjectTokens);
+        // Unlike the cascade itself, this guard is existential: any blocker
+        // gives the same reason, so the buckets need not be sorted.
+        foreach ($indexes as $index => $_) {
+            $rule = $this->styleTextRules[$family][$index];
+            if ($allowsPresenceTest && $rule['presence_only']) continue;
+            $reads = null;
+            if (null !== $rule['parsed'] && null !== $before) {
+                $reads = $this->styleReaderMatches($rule['id'], $rule['parsed'], $before, $beforeKey);
+                if (false === $reads && $before !== $after) {
+                    $reads = null === $after ? null : $this->styleReaderMatches($rule['id'], $rule['parsed'], $after, $afterKey);
+                }
+            }
+            if (false === $reads) continue;
+            if (null === $reads) {
+                if (null !== $rule['parsed']) {
+                    $readerFallback ??= self::bucketIndexes($this->styleReaderFallbackBuckets[$family] ?? array(), $tokens);
+                    if (!isset($readerFallback[$index])) continue;
+                }
+                if (array() !== array_intersect_key($rule['negated'], $finalClasses)) continue;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * @param array<string,true> $tokens
+     * @return array{?\DOMElement,?string}
+     */
+    private static function styleReaderElement(array $tokens): array
+    {
+        if (!isset($tokens[self::KNOWN_ATTRIBUTES])) return array(null, null);
         $tag = null;
         $attributes = array('class' => array());
         foreach (array_keys($tokens) as $token) {
@@ -508,20 +607,54 @@ final class PresetCascade
                 if (!in_array($name, array('class', 'id', 'style'), true)) $attributes[$name] = $attribute;
             }
         }
-        if (null === $tag) return null;
+        if (null === $tag) return array(null, null);
+        $attributes['class'] = implode(' ', $attributes['class']);
+        $bytes = strlen($tag);
         try {
             $element = (new \DOMDocument())->createElement($tag);
-            foreach ($attributes as $name => $value) $element->setAttribute($name, is_array($value) ? implode(' ', $value) : $value);
+            foreach ($attributes as $name => $value) {
+                $element->setAttribute($name, $value);
+                // Allow room for the serialized lengths and delimiters too.
+                $bytes += strlen($name) + strlen($value) + 20;
+            }
         } catch (\DOMException) {
-            return null;
+            return array(null, null);
         }
-        foreach (array(false, true) as $reads) {
-            if ($reads) $element->setAttribute('data-be-style-reader', '');
+        $key = $bytes <= self::STYLE_MEMO_KEY_BYTES - 24 ? serialize(array($tag, $attributes)) : null;
+        return array($element, $key);
+    }
+
+    /** @return array<string,true> */
+    private static function styleElementTokens(?\DOMElement $element): array
+    {
+        if (null === $element) return array();
+        $tokens = array('tag:' . strtolower($element->tagName) => true, 'id:' . $element->getAttribute('id') => true);
+        // Match the selector matcher's class splitting, even when a single
+        // input token contributes several class names to the synthetic tag.
+        foreach (preg_split('/[\x09\x0A\x0C\x0D\x20]+/', trim($element->getAttribute('class'))) ?: array() as $class) $tokens['class:' . $class] = true;
+        return $tokens;
+    }
+
+    private function styleReaderMatches(int $id, string $matchData, \DOMElement $element, ?string $tokenKey): ?bool
+    {
+        $key = null === $tokenKey ? null : $id . ':' . $tokenKey;
+        if (null !== $key && array_key_exists($key, $this->styleReaderMemo)) return $this->styleReaderMemo[$key];
+        $parsed = unserialize($matchData, array('allowed_classes' => false));
+        $match = CssSelectorMatcher::matches($element, $parsed);
+        if ($match['supported'] && !$match['matches']) {
+            $hadMarker = $element->hasAttribute('data-be-style-reader');
+            $marker = $element->getAttribute('data-be-style-reader');
+            $element->setAttribute('data-be-style-reader', '');
             $match = CssSelectorMatcher::matches($element, $parsed);
-            if (!$match['supported']) return null;
-            if ($match['matches']) return true;
+            if ($hadMarker) $element->setAttribute('data-be-style-reader', $marker);
+            else $element->removeAttribute('data-be-style-reader');
         }
-        return false;
+        $reads = $match['supported'] ? $match['matches'] : null;
+        if (null !== $key) {
+            if (count($this->styleReaderMemo) >= self::STYLE_MEMO_ENTRIES) unset($this->styleReaderMemo[array_key_first($this->styleReaderMemo)]);
+            $this->styleReaderMemo[$key] = $reads;
+        }
+        return $reads;
     }
 
     /** The selector's last compound, after its final combinator. */
