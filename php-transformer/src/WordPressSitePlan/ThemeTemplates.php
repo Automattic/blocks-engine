@@ -22,6 +22,8 @@ final class ThemeTemplates
      */
     public const AUTHORED_PAGE = 'authored-page';
 
+    private const LISTING_TEMPLATES = array('index', 'archive', 'search');
+
     /**
      * Whether the new-page template renders a post as single.html would: it
      * shows the post title over the post content, and no single template is
@@ -265,14 +267,15 @@ final class ThemeTemplates
      *
      * @param list<array<string,mixed>> $candidates
      * @param array<int,array<string,mixed>> $pages
-     * @param array<int,array<string,mixed>> $taxonomyEntities
+     * @param array<int,array<string,mixed>> $archiveEntities Taxonomy, author and date archive entities.
      * @return array<string,mixed>|null
      */
-    private static function listingShell(array $candidates, array $pages, array $taxonomyEntities): ?array
+    private static function listingShell(array $candidates, array $pages, array $archiveEntities): ?array
     {
         $sources = array();
-        foreach ($taxonomyEntities as $entity) if (is_string($entity['archive']['source_path'] ?? null)) $sources[$entity['archive']['source_path']] = true;
-        foreach ($pages as $page) if (is_string($page['source_path'] ?? null) && in_array($page['route_template'] ?? null, array('index', 'archive', 'date', 'search'), true)) $sources[$page['source_path']] = true;
+        foreach ($archiveEntities as $entity) if (is_string($entity['archive']['source_path'] ?? null)) $sources[$entity['archive']['source_path']] = true;
+        $listingRoutes = array_merge(self::LISTING_TEMPLATES, array('date'));
+        foreach ($pages as $page) if (is_string($page['source_path'] ?? null) && in_array($page['route_template'] ?? null, $listingRoutes, true)) $sources[$page['source_path']] = true;
         $best = null; $bestCount = 0; $tied = false;
         foreach ($candidates as $candidate) {
             $count = count(array_intersect_key($sources, array_flip(array_filter($candidate['placement']['source_paths'] ?? array(), 'is_string'))));
@@ -297,7 +300,7 @@ final class ThemeTemplates
      * @param array<int,array<string,mixed>> $parts
      * @param array<int,array<string,mixed>> $surfaces
      * @param array<int,array<string,mixed>> $tokens
-     * @param array<int,array<string,mixed>> $taxonomyEntities
+     * @param array<int,array<string,mixed>> $taxonomyEntities Archive entities, including date archives before they split into the plan's date_archives field.
      * @param array<string,array<string,mixed>> $frames
      * @param array<string,string> $documentChrome Shared document chrome by template slug.
      * @param array{prose_width?:float|int|null,prose_padding?:list<float|int>|null,prose_columns?:list<array<string,mixed>>,separate?:bool} $authoredPage
@@ -320,12 +323,17 @@ final class ThemeTemplates
          });
          $hasCapturedPosts = (bool) array_filter($pages, static fn(array $page): bool => 'post' === ($page['post_type'] ?? null));
          $hasCommentForm = (bool) array_filter($pages, static fn(array $page): bool => !empty($page['metadata']['native_comment_form']));
-         // With no lifecycle-bound parts, a shared part for an area can also
-         // supply that area in the generic listing templates: the only one,
-         // or else the one covering the most listing source documents.
+         // Only an explicit binding to a generic listing template reserves
+         // its area; unrelated single/page bindings don't affect the fallback.
+         $listingAreas = array();
+         foreach ($bound as $part) foreach (self::LISTING_TEMPLATES as $slug) {
+             if (TemplateSlugs::partBindsTemplate($part, $slug)) $listingAreas[$part['area']] = true;
+         }
          $fallbackShells = array();
-         if (array() === $bound) foreach (array('header', 'footer') as $area) {
+         foreach (array('header', 'footer') as $area) {
+             if (isset($listingAreas[$area])) continue;
              $candidates = array_values(array_filter($parts, static fn(array $part): bool => $area === $part['area'] && 'inline_shared_shell' === ($part['placement']['kind'] ?? null)));
+             if (array() === $candidates) continue;
              $fallback = 1 === count($candidates) ? $candidates[0] : self::listingShell($candidates, $pages, $taxonomyEntities);
              if (null !== $fallback) $fallbackShells[] = $fallback;
          }
@@ -333,7 +341,7 @@ final class ThemeTemplates
          $markup = static function (string $templateSlug, bool $authored = false) use ($bound, $fallbackShells, &$fallbackBindings, $singleContent, $hasCapturedPosts, $frames, $hasCommentForm, $postTemplates, $pages, $fallbackProseWidth, $fallbackProsePadding, $fallbackProseColumns, $authoredTitle, $preserveParagraphMargin): string {
              $before = ''; $after = '';
              $container = null;
-             $listingFallback = in_array($templateSlug, array('index', 'archive', 'search'), true) ? $fallbackShells : array();
+             $listingFallback = in_array($templateSlug, self::LISTING_TEMPLATES, true) ? $fallbackShells : array();
              foreach (array_merge($bound, $listingFallback) as $part) if (TemplateSlugs::partBindsTemplate($part, $templateSlug) || in_array($part, $listingFallback, true)
                  || ('archive' === $templateSlug && 'header' === $part['area'] && in_array('index', $part['placement']['template_slugs'] ?? array(), true) && !in_array($part['slug'], $frames['archive']['shells'] ?? array(), true))) {
                  // A lifecycle may bind chrome only after its captured content
@@ -353,7 +361,7 @@ final class ThemeTemplates
                  if (is_array($wrapper) && is_string($wrapper['opening'] ?? null) && is_string($wrapper['closing'] ?? null)) $reference = $wrapper['opening'] . "\n" . $reference . $wrapper['closing'] . "\n";
                  if ('footer' === $part['area']) $after .= $reference; else $before .= $reference;
              }
-              if (in_array($templateSlug, array('index', 'search', 'archive'), true)) {
+              if (in_array($templateSlug, self::LISTING_TEMPLATES, true)) {
                   // Each title renders only in its own context, so one listing
                   // serves the home, archive and search lifecycles alike.
                   $query = '<!-- wp:query-title {"type":"archive"} /-->' . "\n" . '<!-- wp:query-title {"type":"search"} /-->' . "\n"
