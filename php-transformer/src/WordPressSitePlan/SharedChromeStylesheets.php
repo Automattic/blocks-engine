@@ -153,7 +153,7 @@ final class SharedChromeStylesheets
      * @param array{class:array<string,true>,id:array<string,true>} $context
      * @param array<int,string> $roots
      * @param array<string,array<string,true>> $stateRoutes Stamped route classes by route-state ancestor class.
-     * @param (callable(string,list<string>):list<string>)|null $subjectRoots Roots of the detached parts carrying an element the subject selects, within the named device documents.
+     * @param (callable(?string,list<string>):list<string>)|null $subjectRoots Roots of the detached parts carrying an element the subject selects (every root when null), within the named device documents.
      */
     private static function reanchoredDetachedContextSelector(string $selector, array $context, array $roots, bool $inheritedSubject = false, array $stateRoutes = array(), ?callable $subjectRoots = null): string
     {
@@ -228,10 +228,13 @@ final class SharedChromeStylesheets
         // through ancestors that no longer enclose the part. Re-anchoring every
         // such rule repeats the arm on rules for elements no part carries, so
         // only a subject a detached part carries gets one, naming that part.
+        // A declaration the ancestor itself carries is inherited by every
+        // part root it enclosed, so it names the roots in the device documents
+        // the scope names.
         if (null === $stateGate && null !== $devices) {
-            if ($inheritedSubject || null === $subjectRoots) return $inheritedSubject ? '' : $selector;
-            $roots = array_values(array_intersect($roots, $subjectRoots(implode(' ', array_slice($compounds, $run)), $devices)));
-            if (array() === $roots) return $selector;
+            if (null === $subjectRoots) return $inheritedSubject ? '' : $selector;
+            $roots = array_values(array_intersect($roots, $subjectRoots($inheritedSubject ? null : implode(' ', array_slice($compounds, $run)), $devices)));
+            if (array() === $roots) return $inheritedSubject ? '' : $selector;
         }
         $gate = $gates > 0 ? implode(' ', array_slice($compounds, 0, $gates)) . ' ' : '';
         // The editor canvas renders the part without the root's id; the root
@@ -1689,9 +1692,9 @@ final class SharedChromeStylesheets
         // same rules.
         $partElements = null;
         $subjectRootsMemo = array();
-        $subjectRoots = static function (string $subject, array $devices) use ($detachedMarkup, &$partElements, &$subjectRootsMemo): array {
+        $subjectRoots = static function (?string $subject, array $devices) use ($detachedMarkup, &$partElements, &$subjectRootsMemo): array {
             $partElements ??= self::detachedPartElements($detachedMarkup);
-            return $subjectRootsMemo[implode(',', $devices) . "\0" . $subject] ??= self::detachedSubjectRoots($partElements, $subject, $devices);
+            return $subjectRootsMemo[implode(',', $devices) . "\0" . ($subject ?? "\1")] ??= self::detachedSubjectRoots($partElements, $subject, $devices);
         };
         // Past the route-kept hook, such a rule may also name the chrome's
         // shared hooks (`#container .menu .navbar`, where only `.menu` stays on
@@ -1785,7 +1788,7 @@ final class SharedChromeStylesheets
                 $gate = ':where(:root:is(.' . implode(',.', $assetRoutes) . '))';
                 $assetReanchor = static fn (string $selector): string => $targetsChrome($selector) || self::routeGated($selector) ? $reanchor($selector) : $reanchor($gate . ' ' . trim($selector));
             }
-            $shared = self::sharedChromeRules($asset['content'], $liftsToChrome, $assetReanchor, $assetInheritedContexts, $liveElementMarkers, $classMatcher, $liftsGated($asset));
+            $shared = self::sharedChromeRules($asset['content'], $liftsToChrome, $assetReanchor, $assetInheritedContexts, $liveElementMarkers, $classMatcher, $liftsGated($asset), $subjectRoots);
             if (null === $shared) {
                 $keep($asset);
                 continue;
@@ -2111,12 +2114,13 @@ final class SharedChromeStylesheets
      * @param list<array{declared:list<string>,roots:array<string,\DOMElement>,devices:array<string,string>,elements:list<array{0:\DOMElement,1:string}>,index:array<string,array<string,array<int,int>>>}> $parts
      * @return list<string>
      */
-    private static function detachedSubjectRoots(array $parts, string $subject, array $devices): array
+    private static function detachedSubjectRoots(array $parts, ?string $subject, array $devices): array
     {
         $inScope = static fn (array $part, string $root): bool => !isset($part['devices'][$root]) || in_array($part['devices'][$root], $devices, true);
         $all = array();
         foreach ($parts as $part) foreach ($part['declared'] as $root) if ($inScope($part, $root)) $all[$root] = true;
         $all = array_keys($all);
+        if (null === $subject) return $all;
         for ($offset = 0; false !== ($start = strpos($subject, ':where(:root', $offset));) {
             $close = self::closingParenthesis($subject, $start + strlen(':where('));
             if (null === $close) return $all;
@@ -2258,14 +2262,15 @@ final class SharedChromeStylesheets
      * @param callable(string):string $reanchor
      * @param list<array{0:array<string,mixed>,1:list<string>,2:array<string,array<string,true>>}> $inheritedContexts
      * @param array<string,mixed> $classMatcher
+     * @param (callable(?string,list<string>):list<string>)|null $subjectRoots Detached roots within the named device documents.
      */
-    private static function sharedChromeRules(string $css, callable $liftsToChrome, callable $reanchor, array $inheritedContexts, ?array $liveElementMarkers, array $classMatcher, ?callable $liftsGated = null): ?string
+    private static function sharedChromeRules(string $css, callable $liftsToChrome, callable $reanchor, array $inheritedContexts, ?array $liveElementMarkers, array $classMatcher, ?callable $liftsGated = null, ?callable $subjectRoots = null): ?string
     {
         $matched = false;
         $unparseable = false;
         $shared = (new CssStylesheetTransformer())->transformStyleRules(
             $css,
-            static function (string $prelude, string $body) use ($liftsToChrome, $reanchor, $inheritedContexts, $liveElementMarkers, $classMatcher, $liftsGated, &$matched, &$unparseable): string {
+            static function (string $prelude, string $body) use ($liftsToChrome, $reanchor, $inheritedContexts, $liveElementMarkers, $classMatcher, $liftsGated, $subjectRoots, &$matched, &$unparseable): string {
                 $selectors = CssStylesheetTransformer::splitSelectorList($prelude);
                 if (null === $selectors) {
                     $unparseable = true;
@@ -2290,7 +2295,7 @@ final class SharedChromeStylesheets
                 if (array() !== $declarations) {
                     $subjects = array();
                     foreach ($inheritedContexts as [$ancestorHooks, $roots, $partStateRoutes]) foreach ($selectors as $selector) {
-                        $subject = self::reanchoredDetachedContextSelector(trim($selector), $ancestorHooks, $roots, true, $partStateRoutes);
+                        $subject = self::reanchoredDetachedContextSelector(trim($selector), $ancestorHooks, $roots, true, $partStateRoutes, $subjectRoots);
                         if ('' !== $subject) $subjects[$subject] = true;
                     }
                     if (array() !== $subjects) {
