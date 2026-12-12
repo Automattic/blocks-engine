@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
 
@@ -35,16 +37,17 @@ final class PostBlocks
         return '<!-- wp:post-title' . (array() === $attrs ? '' : ' ' . BlockAttributes::encode($attrs)) . ' /-->';
     }
 
-    public static function date(string $slice): string
+    public static function date(string $slice, bool $listingCard = false): string
     {
         // A date-bearing leaf can also carry an authored label and icon. Split
         // only the date (including its link), never discard the surrounding copy.
-        $labelled = self::labelledDate($slice);
+        $labelled = self::labelledDate($slice, $listingCard);
         if (null !== $labelled) return $labelled;
         $attrs = array();
         $blockAttrs = self::sourceAttributes($slice);
         if (true === ($blockAttrs['isLink'] ?? false)) $attrs['isLink'] = true;
         if (is_array($blockAttrs['style'] ?? null)) $attrs['style'] = $blockAttrs['style'];
+        if ($listingCard) self::keepDateTextColor($attrs, $blockAttrs, $slice);
         $format = PublicationDate::visibleFormat(trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($slice), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? ''));
         if (null !== $format) {
             $attrs['format'] = $format;
@@ -77,7 +80,7 @@ final class PostBlocks
      * Keep inline ancestors balanced on either side of the dynamic date. The
      * outer paragraph becomes a row, so post-date is never nested in RichText.
      */
-    private static function labelledDate(string $slice): ?string
+    private static function labelledDate(string $slice, bool $listingCard): ?string
     {
         if (!preg_match('/<time\b[^>]*datetime=/i', $slice)) return null;
         $document = self::document($slice);
@@ -94,7 +97,7 @@ final class PostBlocks
             if ($element->hasAttribute('class')) $dateClasses[] = $element->getAttribute('class');
         }
         $dateSource = array('className' => implode(' ', array_unique($dateClasses)), 'isLink' => 'a' === $target->tagName);
-        $date = self::date('<!-- wp:paragraph ' . BlockAttributes::encode($dateSource) . ' -->' . self::serializer($slice, $document)($target) . '<!-- /wp:paragraph -->');
+        $date = self::date('<!-- wp:paragraph ' . BlockAttributes::encode($dateSource) . ' -->' . self::serializer($slice, $document)($target) . '<!-- /wp:paragraph -->', $listingCard);
         return self::splitAround($slice, $document, $target, $date);
     }
 
@@ -318,6 +321,39 @@ final class PostBlocks
     private static function keepBlockVisibility(array &$attrs, array $source): void
     {
         if (isset($source['metadata']['blockVisibility'])) $attrs['metadata']['blockVisibility'] = $source['metadata']['blockVisibility'];
+    }
+
+    /**
+     * core/post-date renders its own <time>, so a colour painted on the
+     * source's date element would survive only through author classes and
+     * leave the owner without a colour control. Carry it as the block's
+     * native text colour: the source block's preset, else the inline colour
+     * of the sole <time> that holds the whole date.
+     *
+     * @param array<string,mixed> $attrs
+     * @param array<string,mixed> $source
+     */
+    private static function keepDateTextColor(array &$attrs, array $source, string $slice): void
+    {
+        if (is_string($source['textColor'] ?? null) && '' !== $source['textColor']) {
+            $attrs['textColor'] = $source['textColor'];
+            return;
+        }
+        if ('' !== trim((string) ($attrs['style']['color']['text'] ?? ''))) return;
+        if (!preg_match('/\bstyle\s*=/i', $slice)) return;
+        $document = self::document($slice);
+        $text = static fn(string $value): string => trim(preg_replace('/\s+/u', ' ', $value) ?? '');
+        $whole = $text(html_entity_decode(strip_tags($slice), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        if ('' === $whole) return;
+        $found = null;
+        $times = $document->getElementsByTagName('time');
+        $time = 1 === $times->length ? $times->item(0) : null;
+        if (!$time instanceof \DOMElement || $text($time->textContent) !== $whole) return;
+        foreach (CssRuleAnalyzer::declarations($time->getAttribute('style'), array('color')) as ['value' => $color]) $found = $color;
+        // WordPress keeps only hex and var() colours through safecss_filter_attr():
+        // a literal oklch() or rgb() renders `has-text-color` with no colour.
+        $hex = null === $found ? null : CssColor::hex(trim($found));
+        if (null !== $hex) $attrs['style']['color']['text'] = $hex;
     }
 
     private static function headingLevel(string $slice): int
