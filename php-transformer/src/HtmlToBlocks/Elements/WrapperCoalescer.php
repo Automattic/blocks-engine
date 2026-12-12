@@ -684,7 +684,10 @@ final class WrapperCoalescer
         // child: the rule spares the element carrying this marker.
         $exclusionClass = '';
         if (array() !== $decision['exclusions']) {
-            $exclusionClass = $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-exclusion:' . ($element->getNodePath() ?? ''));
+            // Named by what it spares, never by where the child sits: a shared
+            // part compiled with every page must carry one marker for its
+            // template part and every route's sheet to agree on.
+            $exclusionClass = $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-exclusion:' . json_encode($decision['exclusions'], JSON_UNESCAPED_SLASHES));
             foreach ($decision['exclusions'] as $selector => $properties) $projections->addRestatedSelectorExclusion($selector, $properties, $exclusionClass);
         }
         // What moves lands on the source child too, so every later reader of

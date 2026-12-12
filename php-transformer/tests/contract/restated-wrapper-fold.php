@@ -395,6 +395,11 @@ $shadowedStyles = implode("\n", $emitted($html, $shadowCss, $shadowNodes())['str
 rwf_assert(1 === preg_match('/class="[^"]*\binner\b[^"]*\b(blocks-engine-attribute-[a-f0-9]+-\d+)\b/', $shadowed['markup'], $spared)
     && 1 === preg_match('/\.col:where\(:not\(\.' . preg_quote($spared[1], '/') . '\)\)\{[^}]*font-size:16px/', $shadowedStyles)
     && 1 !== preg_match('/\.col\{[^}]*font-size/', $shadowedStyles), 'the wrapper rule should spare the folded child: ' . $shadowed['markup'] . $shadowedStyles);
+// The marker names what is spared, not where the child sits: a shared part
+// at another depth on another page carries the same marker its sheet names.
+$deeperHtml = str_replace('<p>Intro</p>', '<p>Intro</p><div><p>More</p></div>', $html);
+$deeper = $compile($deeperHtml, $shadowCss, $shadowNodes());
+rwf_assert(str_contains($deeper['markup'], $spared[1]), 'the spared child marker should not depend on its document position: ' . $deeper['markup']);
 foreach (array(
     'relative child font size' => array('.inner{font-size:1.75em;line-height:36px}.col{font-size:16px;line-height:1.5}', $shadowNodes(), false),
     'child value that is not the used value' => array('.inner{font-size:20px;line-height:36px}.col{font-size:16px;line-height:1.5}', $shadowNodes(), false),
