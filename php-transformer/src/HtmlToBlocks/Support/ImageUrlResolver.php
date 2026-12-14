@@ -62,6 +62,74 @@ final class ImageUrlResolver
     }
 
     /**
+     * Pick the attachment for a width family whose used width will be replayed
+     * separately. A width descriptor proves resolution, not the crop's shape.
+     *
+     * @param list<array{viewport: float, width: float, height: float}> $boxes
+     * @return string Candidate URL, or '' when the source family must be kept.
+     */
+    public function observedWidthFamilySource(DOMElement $image, array $boxes): string
+    {
+        $src = trim(SourceDom::attr($image, 'src'));
+        $rendered = SourceDom::capturedImageRendition($image);
+        $srcRatio = $this->intrinsicAspectRatio($src);
+        $srcInFamily = false;
+        $largest = $matching = '';
+        $largestWidth = $matchingWidth = 0;
+        $commonRatio = null;
+        $allRatiosKnown = true;
+        $differentRatios = false;
+        $srcConflicts = false;
+        foreach ( SrcsetParser::parse(SourceDom::attr($image, 'srcset')) as $candidate ) {
+            $url = $candidate['url'];
+            if ( ! SourceDom::safeFallbackUrl($url, 'srcset', 'img') || '' === $this->safeUrl($url) ) continue;
+            if ( '' !== $rendered && ($rendered === $url || $this->resolvedAssetUrl($rendered) === $this->resolvedAssetUrl($url)) ) return $url;
+            $srcInFamily = $srcInFamily || $src === $url;
+            $width = (int) $candidate['descriptor'];
+            $ratio = $this->intrinsicAspectRatio($url);
+            $commonRatio ??= $ratio;
+            $allRatiosKnown = $allRatiosKnown && null !== $ratio;
+            $differentRatios = $differentRatios || (null !== $ratio && ! self::ratiosMatch($ratio, $commonRatio));
+            $srcConflicts = $srcConflicts || (null !== $srcRatio && null !== $ratio && ! self::ratiosMatch($srcRatio, $ratio));
+            if ( $width > $largestWidth ) {
+                $largest = $url;
+                $largestWidth = $width;
+            }
+            if ( null !== $ratio && $width > $matchingWidth && self::matchesRenderedShape($ratio, $boxes) ) {
+                $matching = $url;
+                $matchingWidth = $width;
+            }
+        }
+
+        if ( $srcInFamily && ! $srcConflicts && ! $differentRatios ) return $src;
+        // A uniform family has no aspect-ratio switch, even when CSS forces
+        // its content into a box that does not match its intrinsic ratio.
+        return $allRatiosKnown && ! $differentRatios ? $largest : $matching;
+    }
+
+    private function intrinsicAspectRatio(string $url): ?float
+    {
+        $size = $this->assetMetadata($url)['image_dimensions'] ?? null;
+        if ( ! is_array($size) || ! is_int($size['width'] ?? null) || ! is_int($size['height'] ?? null)
+            || $size['width'] <= 0 || $size['height'] <= 0 ) return null;
+        return $size['width'] / $size['height'];
+    }
+
+    private static function ratiosMatch(float $a, float $b): bool
+    {
+        return abs($a - $b) <= 0.01 * max($a, $b);
+    }
+
+    /** @param list<array{viewport: float, width: float, height: float}> $boxes */
+    private static function matchesRenderedShape(float $ratio, array $boxes): bool
+    {
+        foreach ( $boxes as $box ) {
+            if ( $box['height'] <= 0 || ! self::ratiosMatch($ratio, $box['width'] / $box['height']) ) return false;
+        }
+        return array() !== $boxes;
+    }
+
+    /**
      * Rewrite every source image's `src` to its resolved source URL.
      *
      * Uses a static node set: indexed iteration of a live DOMNodeList can

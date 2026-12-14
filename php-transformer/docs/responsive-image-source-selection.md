@@ -13,10 +13,15 @@ size depends on the chosen candidate's descriptor (a `w` family renders at its
 `sizes` slot, which the src-derived dimensions core adds would override).
 For a plain width-descriptor family with different resources, complete
 box-tree width observations can supply that otherwise unknown width. The
-editable block uses `src`, restates the measured widths through a responsive
-CSS carrier, and leaves candidate generation to WordPress. Missing viewport
-observations do not change the fallback, and this exception does not apply
-to `<picture>` source selection.
+editable block restates the measured widths through a responsive CSS carrier
+and leaves candidate generation to WordPress. It uses a captured `currentSrc`
+when it identifies a candidate. Without that evidence, it keeps `src` if it
+belongs to the family and no known candidate ratio contradicts it. Otherwise
+it uses the largest candidate from a uniform-ratio family, or the largest
+candidate matching the observed box ratio when the ratios differ. Missing
+viewport or rendition evidence can leave the original `responsive-media`
+fallback in place. This exception does not apply to `<picture>` source
+selection.
 
 Art direction in a raster `<picture>` now lowers natively too: ordered sources
 replay the authored viewport switch, including crops, without needing pixel

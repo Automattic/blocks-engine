@@ -593,8 +593,8 @@ final class ImageLowering
             return $this->responsiveMediaBlock($link ?? $figure ?? $picture ?? $image);
         }
         // Outside <picture>, HTML defines a w-descriptor srcset as one image at
-        // several resolutions, so core/image may regenerate candidates from its
-        // attachment. Preserve x families (whose rendered width depends on
+        // several resolutions, but real pages can list crops unlike src.
+        // Preserve x families (whose rendered width depends on
         // density without a known display width) and other non-lowerable sources.
         $hasDisplayWidth = fn (): bool => $this->imageDimensions->hasAuthorDisplayWidth($image);
         // Independent gallery figures are editable images, not responsive
@@ -605,13 +605,17 @@ final class ImageLowering
             && $this->sourceElementClassifier->hasGalleryMediaItems($mediaParent)
             && ! $this->sourceElementClassifier->hasResponsiveMediaAlternatives($mediaParent);
         $observedWidths = null;
+        $observedSource = '';
         if ( ! $nativeImage && ! $independentGalleryImage && $this->sourceElementClassifier->requiresResponsiveImageCarrier($image, $hasDisplayWidth) ) {
             // Complete box evidence can replace the size a width family derived
             // from candidate selection. The attachment can then own selection.
             if ( null === $picture && '' !== trim(SourceDom::attr($image, 'src')) && $this->sourceElementClassifier->hasWidthDescriptorFamily($image) ) {
                 $observedWidths = $this->session->boxTreeWrapperEvidence()->borderBoxWidths($image);
+                if ( null !== $observedWidths ) {
+                    $observedSource = $this->imageUrls->observedWidthFamilySource($image, $observedWidths);
+                }
             }
-            if ( null === $observedWidths ) {
+            if ( '' === $observedSource ) {
                 return $this->responsiveMediaBlock($link ?? $figure ?? $picture ?? $image);
             }
         }
@@ -625,7 +629,7 @@ final class ImageLowering
             $figure = $picture;
         }
 
-        $originalUrl = $this->imageUrls->sourceUrl($image);
+        $originalUrl = '' !== $observedSource ? $observedSource : $this->imageUrls->sourceUrl($image);
         $url = $this->imageUrls->resolvedAssetUrl($originalUrl);
         if ( '' === $url ) {
             return null;
@@ -1239,7 +1243,7 @@ final class ImageLowering
      * image as a share of each captured viewport, narrowest first. Viewports
      * whose observation the previous share already reproduces add no rule.
      *
-     * @param list<array{viewport: float, width: float}>|null $observations
+     * @param list<array{viewport: float, width: float, height: float}>|null $observations
      */
     private function observedSourceSizeClassName(?array $observations): string
     {
