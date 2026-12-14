@@ -842,6 +842,8 @@ final class TypographyResolver implements TypographyPresentation
             'text-align',
             'text-transform',
             'white-space',
+            'white-space-collapse',
+            'word-spacing',
         ), true) ) {
             return $none;
         }

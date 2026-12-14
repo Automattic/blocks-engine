@@ -198,6 +198,19 @@ final class AuthorSelectorProjectionState
      */
     private array $navigationSourcePaths = array();
 
+    /** @var array<string, true> */
+    private array $inlineFlowNavigationLists = array();
+
+    public function markInlineFlowNavigationList(string $path): void
+    {
+        $this->inlineFlowNavigationLists[$path] = true;
+    }
+
+    public function isInlineFlowNavigationList(string $path): bool
+    {
+        return isset($this->inlineFlowNavigationLists[$path]);
+    }
+
     /** @var array<string, true> Source menus whose navigation absorbed an equivalent device copy. */
     private array $mergedDeviceNavigationPaths = array();
 
