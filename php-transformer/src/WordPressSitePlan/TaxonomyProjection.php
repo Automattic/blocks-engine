@@ -413,9 +413,7 @@ final class TaxonomyProjection
                     continue 2;
                 }
                 if (!str_contains((string) ($page['canonical_block_markup'] ?? ''), '<!-- wp:query ')) {
-                    $message = 'date' === $taxonomyEntity['kind']
-                        ? 'The captured presentation could not be converted to an inherited native query loop, so it cannot supply the shared date template.'
-                        : 'The archive renders its captured presentation and static cards rather than a live query because the listing could not be converted to an inherited native query loop.';
+                    $message = 'The archive renders its captured presentation and static cards rather than a live query because the listing could not be converted to an inherited native query loop.';
                     $projection['diagnostics'][] = array('code' => 'wordpress_site_plan_' . self::archiveDiagnosticKind($taxonomyEntity) . '_archive_presentation_static', 'severity' => 'warning', 'message' => $message, 'source_path' => $taxonomyEntity['archive']['source_path'], 'source_route' => $taxonomyEntity['archive']['source_route']);
                 }
                 if (strlen((string) $page['canonical_block_markup']) > ArchiveEntities::PRESENTATION_MAX_BYTES) {
