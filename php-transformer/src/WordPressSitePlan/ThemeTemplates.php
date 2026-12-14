@@ -473,19 +473,8 @@ final class ThemeTemplates
             $content = is_null($references) ? (string) $surface['block_markup'] : $links->markup($references->content((string) $surface['block_markup'], (string) $surface['source_path']), (string) $surface['source_path']);
              $templates[] = array('slug' => $slug, 'target_path' => $target, 'canonical_block_markup' => $content, 'source_path' => $surface['source_path'], 'template_surface' => $declaration, 'provenance' => $surface['provenance'] ?? array(), 'reconciliation_identity' => WordPressSitePlan::identity('template', $surface['source_path'], $target), 'content_hash' => WordPressSitePlan::contentHash($content));
          }
-         // The same date template serves every date query. Without a live
-         // capture, keep the native archive/index fallback rather than
-         // replacing the listing with one date's static markup.
-         $dateSource = null;
-         if (!isset($explicitSlugs['date'])) foreach ($taxonomyEntities as $entity) {
-             if ('date' !== $entity['kind'] || !isset($entity['archive']['presentation_markup'])) continue;
-             if (str_contains($entity['archive']['presentation_markup'], '<!-- wp:query ')) {
-                 $dateSource = $entity['archive']['source_path'];
-                 break;
-             }
-         }
          foreach ($taxonomyEntities as $entity) {
-             if (!isset($entity['archive']['presentation_markup']) || ('date' === $entity['kind'] && $dateSource !== $entity['archive']['source_path'])) continue;
+             if (!isset($entity['archive']['presentation_markup']) || ('date' === $entity['kind'] && isset($explicitSlugs['date']))) continue;
              $slug = TemplateSlugs::forArchive($entity);
              $target = 'templates/' . $slug . '.html';
              if (array_filter($templates, static fn(array $template): bool => $template['slug'] === $slug)) throw new InvalidArgumentException('A native archive template collides with a declared template.');
@@ -510,6 +499,7 @@ final class ThemeTemplates
              $template['source_path'] = $entity['archive']['source_path'];
              if ('author' === $entity['kind']) $template['author_archive'] = array('slug' => $entity['slug'], 'source_route' => $entity['archive']['source_route']);
              elseif ('taxonomy_term' === $entity['kind']) $template['taxonomy_archive'] = array('taxonomy' => $entity['taxonomy'], 'slug' => $entity['slug'], 'source_route' => $entity['archive']['source_route']);
+             elseif ('date' === $entity['kind']) $template['date_archive'] = array_intersect_key($entity['archive'], array('source_route' => true, 'query' => true));
              $template['reconciliation_identity'] = WordPressSitePlan::identity('template', $template['source_path'], $target);
              $template['content_hash'] = WordPressSitePlan::contentHash($content);
              $templates[] = $template;
@@ -689,16 +679,17 @@ final class ThemeTemplates
             }
         }
         $archives = array_merge($plan['taxonomy_entities'], $plan['author_entities']);
-        foreach ($plan['templates'] as $template) if ('date' === $template['slug'] && !isset($template['template_surface'])) {
-            foreach ($plan['date_archives'] ?? array() as $entity) if ($entity['archive']['source_path'] === ($template['source_path'] ?? null)) $archives[] = $entity + array('kind' => 'date');
+        $dateTemplates = array_column(array_filter($plan['templates'], static fn(array $template): bool => isset($template['date_archive']) || ('date' === $template['slug'] && !isset($template['template_surface']))), 'slug', 'source_path');
+        foreach ($plan['date_archives'] ?? array() as $entity) {
+            if (isset($dateTemplates[$entity['archive']['source_path']])) $archives[] = $entity + array('kind' => 'date');
         }
         if (in_array('archive', $part['placement']['template_slugs'] ?? array(), true)) foreach ($archives as $entity) {
             if (!isset($entity['archive'])) continue;
-            $boundTemplates[] = TemplateSlugs::forArchive($entity);
+            $boundTemplates[] = $dateTemplates[$entity['archive']['source_path']] ?? TemplateSlugs::forArchive($entity);
             if ('author' === $entity['kind']) $boundTemplates[] = 'author';
         }
         if ('inline_shared_shell' === ($part['placement']['kind'] ?? null)) foreach ($plan['templates'] as $template) if (in_array($part['slug'], $template['shell_frame'] ?? array(), true)) $boundTemplates[] = $template['slug'];
-        if ('inline_shared_shell' === ($part['placement']['kind'] ?? null)) foreach ($archives as $entity) if (isset($entity['archive']) && in_array($entity['archive']['source_path'], $part['placement']['source_paths'] ?? array(), true)) foreach ($plan['templates'] as $template) if (($template['source_path'] ?? null) === $entity['archive']['source_path'] && (TemplateSlugs::forArchive($entity) === ($template['slug'] ?? null) || ('author' === $entity['kind'] && 'author' === ($template['slug'] ?? null))) && str_contains($template['canonical_block_markup'], '"slug":"' . $part['slug'] . '"')) $boundTemplates[] = $template['slug'];
+        if ('inline_shared_shell' === ($part['placement']['kind'] ?? null)) foreach ($archives as $entity) if (isset($entity['archive']) && in_array($entity['archive']['source_path'], $part['placement']['source_paths'] ?? array(), true)) foreach ($plan['templates'] as $template) if (($template['source_path'] ?? null) === $entity['archive']['source_path'] && (($dateTemplates[$entity['archive']['source_path']] ?? TemplateSlugs::forArchive($entity)) === ($template['slug'] ?? null) || ('author' === $entity['kind'] && 'author' === ($template['slug'] ?? null))) && str_contains($template['canonical_block_markup'], '"slug":"' . $part['slug'] . '"')) $boundTemplates[] = $template['slug'];
         // The new-page template renders the page lifecycle's chrome.
         if (in_array('page', $boundTemplates, true)) $boundTemplates[] = self::AUTHORED_PAGE;
         // A shell reference held by shared frame chrome renders where the

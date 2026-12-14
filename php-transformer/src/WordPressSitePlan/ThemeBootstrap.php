@@ -652,6 +652,8 @@ PHP;
             $lines[] = "    return \$templates;";
             $lines[] = "} );";
         }
+        $dateHierarchy = DateArchives::templateHierarchy($templates);
+        if ('' !== $dateHierarchy) $lines[] = $dateHierarchy;
         // Route-owned single chrome fills slots in the shared template frame.
         if (self::markupContains($templates, 'blocksEngineSingleChrome')) $lines[] = EntryContentTemplates::bootstrap();
         self::serve($lines, $served, $units, 'template_frame');

@@ -136,10 +136,14 @@ Year archives omit `monthnum` and `day`; month archives omit `day`. Sources must
 be captured documents absent from materialized pages, and source paths and
 routes are unique. Consumers serve the source route using WordPress's native
 date query; no post membership is declared. The plan retains captured
-presentation using the taxonomy archive projection. WordPress uses a single
-`templates/date.html` for all date queries. When no date template is explicitly
-declared, the plan uses the first capture with an inherited Query Loop; if none
-qualifies, the native archive/index fallback renders the listing instead.
+presentation using the taxonomy archive projection, including its static-card
+fallback when a live loop cannot reproduce the capture. Unless `date.html` is
+explicitly declared, the plan writes a template per capture (for example,
+`templates/date-2026-10.html`). The generated theme selects it in WordPress's
+date template hierarchy using the native date query, preferring the requested
+source route when several captures share the same date. Live loops inherit that
+query, including pagination. Dates without a matching capture use the native
+fallback hierarchy.
 Date-only month/day routes with at least one dated card linking to another route
 are native archives, as are documents with the existing `archive date` body
 classes. A lone article without an outward dated card remains content.

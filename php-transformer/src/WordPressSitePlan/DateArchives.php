@@ -64,6 +64,45 @@ final class DateArchives
         return $declarations;
     }
 
+    /** Give each capture its own template without changing the native date query. */
+    public static function templateSlug(array $archive): string
+    {
+        $route = $archive['source_route'];
+        $period = sprintf('%04d', $archive['query']['year']);
+        if (isset($archive['query']['monthnum'])) $period .= sprintf('-%02d', $archive['query']['monthnum']);
+        if (isset($archive['query']['day'])) $period .= sprintf('-%02d', $archive['query']['day']);
+        return 'date-' . $period . ('/' . str_replace('-', '/', $period) === $route ? '' : '-' . substr(hash('sha256', $route), 0, 12));
+    }
+
+    /**
+     * Core has only date.html. Prepend the matching capture to that hierarchy
+     * without changing the main query (or the inherited loop's pagination).
+     */
+    public static function templateHierarchy(array $templates): string
+    {
+        $byPeriod = array();
+        foreach ($templates as $template) {
+            $archive = $template['date_archive'] ?? null;
+            if (!is_array($archive)) continue;
+            $query = $archive['query'];
+            $period = implode(':', array($query['year'], $query['monthnum'] ?? 0, $query['day'] ?? 0));
+            $byPeriod[$period][rawurldecode($archive['source_route'])] = $template['slug'] . '.php';
+        }
+        if (array() === $byPeriod) return '';
+        $code = <<<'PHP'
+add_filter( 'date_template_hierarchy', static function ( array $templates ): array {
+    $period = implode( ':', array( (int) get_query_var( 'year' ), (int) get_query_var( 'monthnum' ), (int) get_query_var( 'day' ) ) );
+    $captures = CAPTURED_DATE_TEMPLATES[ $period ] ?? array();
+    if ( ! $captures ) return $templates;
+    $request = '/' . trim( rawurldecode( (string) ( $GLOBALS['wp']->request ?? '' ) ), '/' );
+    if ( (int) get_query_var( 'paged' ) > 1 ) $request = preg_replace( '~/page/[0-9]+$~', '', $request );
+    array_unshift( $templates, $captures[ $request ] ?? reset( $captures ) );
+    return $templates;
+} );
+PHP;
+        return str_replace('CAPTURED_DATE_TEMPLATES', BootstrapData::literal($byPeriod), $code);
+    }
+
     /** Test the publication's local calendar date, as WordPress's date query does. */
     public static function includesPost(array $query, array $post): bool
     {
