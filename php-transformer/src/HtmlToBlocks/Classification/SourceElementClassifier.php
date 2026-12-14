@@ -1100,6 +1100,18 @@ final class SourceElementClassifier
         return ! $hasDisplayWidth();
     }
 
+    /** Whether every candidate is described by a positive resource width. */
+    public function hasWidthDescriptorFamily(DOMElement $image): bool
+    {
+        $candidates = SrcsetParser::parse(SourceDom::attr($image, 'srcset'));
+        foreach ( $candidates as $candidate ) {
+            if ( ! self::isWidthDescriptor($candidate['descriptor']) ) {
+                return false;
+            }
+        }
+        return array() !== $candidates;
+    }
+
     /**
      * A w-descriptor srcset whose every candidate is the image's own `src`:
      * one resource, so the selected descriptor changes only its density.
@@ -1112,11 +1124,16 @@ final class SourceElementClassifier
             return false;
         }
         foreach ( $candidates as $candidate ) {
-            if ( 1 !== preg_match('/^[1-9]\d*w$/i', $candidate['descriptor']) || $src !== trim($candidate['url']) ) {
+            if ( ! self::isWidthDescriptor($candidate['descriptor']) || $src !== trim($candidate['url']) ) {
                 return false;
             }
         }
         return true;
+    }
+
+    private static function isWidthDescriptor(string $descriptor): bool
+    {
+        return 1 === preg_match('/^[1-9]\d*w$/i', $descriptor);
     }
 
     public function hasCapturedMediaContent(DOMElement $element): bool
