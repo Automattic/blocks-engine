@@ -5,7 +5,10 @@ declare(strict_types=1);
 // Its links are menu items even when the source pads and rounds each one
 // like a button: they lower to core/navigation inside the adopted panel, not
 // to a core/buttons row. The panel can name itself a menu (`id="menu-panel"`)
-// or its toggle can declare `aria-haspopup="menu"`.
+// or its toggle can declare `aria-haspopup="menu"`. WordPress copies the
+// panel's classes onto the menu's inner list, and the reset that keeps the
+// panel's padding stated once must still match when the toggle opens the
+// panel and its runtime drops the resting `hidden` class.
 
 require_once __DIR__ . '/../fixtures/captured-components.php';
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -20,7 +23,7 @@ $assert = static function (bool $condition, string $message, string $detail = ''
     fwrite(STDERR, 'FAIL: ' . $message . ('' !== $detail ? ' - ' . $detail : '') . PHP_EOL);
 };
 
-$compile = static function (string $panelId, string $popup): string {
+$compile = static function (string $panelId, string $popup): array {
     $links = '<a href="#one" class="block item">First section</a><a href="#two" class="block item">Second section</a><a href="#three" class="block item">Third section</a>';
     $opened = array('style' => 'display: block ; visibility: visible !important;', 'class' => 'lg:hidden panel data-blocks-engine-capture-dialog data-blocks-engine-capture-dropdown');
     $panelState = htmlspecialchars(json_encode(array('html' => $links) + $opened, JSON_THROW_ON_ERROR), ENT_QUOTES);
@@ -45,7 +48,15 @@ $compile = static function (string $panelId, string $popup): string {
         'interaction-states.json' => json_encode(array('schema' => 'blocks-engine-capture/captured-interactions/v2', 'pages' => array(array('sourceUrl' => 'https://example.test/', 'components' => $components)))),
     ));
 
-    return (string) ((new ArtifactCompiler())->compile($input)->toArray()['serialized_blocks'] ?? '');
+    $result = (new ArtifactCompiler())->compile($input)->toArray();
+    $resets = array();
+    foreach ($result['assets'] ?? array() as $asset) {
+        if (preg_match_all('/([^{}]*\.panel[^{}]*\.wp-block-navigation__container)\s*\{[^}]*padding:\s*0\s*!important/', (string) ($asset['content'] ?? ''), $matches)) {
+            array_push($resets, ...array_map('trim', $matches[1]));
+        }
+    }
+
+    return array((string) ($result['serialized_blocks'] ?? ''), $resets);
 };
 
 $find = static function (array $blocks, callable $match) use (&$find): ?array {
@@ -69,7 +80,7 @@ foreach (array(
     'menu-named panel' => array('menu-panel', ''),
     'aria-haspopup="menu" toggle' => array('sheet', ' aria-haspopup="menu"'),
 ) as $case => [$panelId, $popup]) {
-    $markup = $compile($panelId, $popup);
+    [$markup, $resets] = $compile($panelId, $popup);
     $blocks = (new Runtime())->parseBlocks($markup);
     $shell = $find($blocks, static fn(array $block): bool => true === ($block['attrs']['metadata']['blocksEngineDialog']['adopt'] ?? null));
     $assert(null !== $shell && $panelId === ($shell['attrs']['metadata']['blocksEngineDialog']['attributes']['id'] ?? null) && 'authored' === ($shell['attrs']['metadata']['blocksEngineDialog']['attributes']['data-blocks-engine-resting'] ?? null), $case . ': the panel is adopted in place at its authored rest', $markup);
@@ -77,6 +88,10 @@ foreach (array(
     $assert(in_array('core/navigation', $inside, true) && 3 === count(array_keys($inside, 'core/navigation-link', true)), $case . ': the panel links are navigation inside the adopted panel', implode(', ', $inside));
     $assert(! in_array('core/buttons', $inside, true) && ! in_array('core/button', $inside, true), $case . ': the panel links are not a buttons row', implode(', ', $inside));
     $assert(str_contains($markup, 'Second section'), $case . ': the panel labels survive');
+    $assert(array() !== $resets, $case . ': the inner list sheds the padding the panel states', $markup);
+    foreach ($resets as $selector) {
+        $assert(! preg_match('/\.hidden(?![\w-])/', $selector), $case . ': the inner list reset matches the opened panel, not only its resting class', $selector);
+    }
 }
 
 if ($failures > 0) exit(1);
