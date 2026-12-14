@@ -16,6 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DisclosureControlP
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 
 final class PatternContext
@@ -32,6 +33,7 @@ final class PatternContext
      * @param LogoPatternContext|null $logoContext
      * @param ImageLowering|null $images
      * @param Closure(DOMElement): string|null $richTextContent
+     * @param TabTriggerPresentation|null $tabTriggers
      */
     public function __construct(
         private readonly ElementPresentationResolver $presentation,
@@ -49,8 +51,20 @@ final class PatternContext
         private readonly ?DisclosureControlPresentation $disclosure = null,
         private readonly ?StyleResolver $styles = null,
         private readonly ?HtmlTransformerSession $session = null,
-        private readonly ?Closure $richTextContent = null
+        private readonly ?Closure $richTextContent = null,
+        private readonly ?TabTriggerPresentation $tabTriggers = null
     ) {
+    }
+
+    /**
+     * Class carrying the source tab triggers' look onto core/tab-list, which
+     * saves bare buttons. `$activeIndex` is the trigger selected at rest.
+     *
+     * @param list<DOMElement> $triggers
+     */
+    public function tabTriggerClass(array $triggers, int $activeIndex): string
+    {
+        return $this->tabTriggers?->className($triggers, $activeIndex) ?? '';
     }
 
     /**

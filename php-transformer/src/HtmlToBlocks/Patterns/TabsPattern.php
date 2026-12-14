@@ -80,9 +80,18 @@ final class TabsPattern implements PatternRecognizerInterface
         }
 
         $tabListSource = $tabList ?? $element;
-        $tabListPresentation = $tabList instanceof DOMElement ? $context->presentationAttributes($tabList) : array();
-        unset($tabListPresentation['anchor']);
-        $tabListAttributes = array_merge($tabListPresentation, array( 'tabs' => $labels ));
+        $tabListAttributes = array( 'tabs' => $labels );
+        if ( $tabList instanceof DOMElement ) {
+            $tabListPresentation = $context->presentationAttributes($tabList);
+            unset($tabListPresentation['anchor']);
+            // core/tab-list saves bare buttons, so the source tab classes match
+            // nothing; their look travels as a class on the tab list.
+            $triggerClass = $context->tabTriggerClass(array_column($controls, 'element'), $activeIndex);
+            if ( '' !== $triggerClass ) {
+                $tabListPresentation['className'] = trim((string) ( $tabListPresentation['className'] ?? '' ) . ' ' . $triggerClass);
+            }
+            $tabListAttributes = array_merge($tabListPresentation, $tabListAttributes);
+        }
         $ariaLabel = $this->trimmedAttribute($tabListSource, 'aria-label');
         if ( '' !== $ariaLabel ) {
             $tabListAttributes['ariaLabel'] = $ariaLabel;
@@ -164,7 +173,7 @@ final class TabsPattern implements PatternRecognizerInterface
         return null;
     }
 
-    /** @return list<array{label: string, target: string, active: bool}> */
+    /** @return list<array{label: string, target: string, active: bool, element: DOMElement}> */
     private function ariaControls(DOMElement $tabList): array
     {
         $controls = array();
@@ -174,6 +183,7 @@ final class TabsPattern implements PatternRecognizerInterface
                     'label' => $this->labelHtml($candidate),
                     'target' => $this->trimmedAttribute($candidate, 'aria-controls') ?: $this->trimmedAttribute($candidate, 'data-tab'),
                     'active' => 'true' === strtolower($this->trimmedAttribute($candidate, 'aria-selected')),
+                    'element' => $candidate,
                 );
             }
         }
