@@ -70,8 +70,21 @@ final class TabsPattern implements PatternRecognizerInterface
             if ( array() === $children ) {
                 return null;
             }
+            $panelPresentation = $context->presentationAttributes($panel);
+            // A source gap only spaces grid or flex items. On a tab panel left
+            // in core's flow layout, blockGap would become child margins added
+            // to the gap the source panel class still gives its grid.
+            if ( in_array((string) ( $panelPresentation['layout']['type'] ?? 'default' ), array( 'default', 'constrained' ), true) ) {
+                unset($panelPresentation['style']['spacing']['blockGap']);
+                if ( empty($panelPresentation['style']['spacing']) ) {
+                    unset($panelPresentation['style']['spacing']);
+                }
+                if ( empty($panelPresentation['style']) ) {
+                    unset($panelPresentation['style']);
+                }
+            }
             $panelBlocks[] = $this->createBlock->createBlock('core/tab-panel', array_filter(array_merge(
-                $context->presentationAttributes($panel),
+                $panelPresentation,
                 array(
                     'anchor' => $this->trimmedAttribute($panel, 'id'),
                     'label' => $labels[$index]['label'],
