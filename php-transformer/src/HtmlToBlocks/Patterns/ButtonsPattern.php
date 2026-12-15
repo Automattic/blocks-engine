@@ -1437,18 +1437,7 @@ final class ButtonsPattern
             return null;
         }
 
-        $type = strtolower(trim($surface->getAttribute('type')));
-        if ( ! in_array($type, array( '', 'button' ), true) || ( '' === $type && FormControlClassifier::hasFormAncestor($surface) ) ) {
-            return null;
-        }
-
-        foreach ( array( 'disabled', 'form', 'formaction', 'formenctype', 'formmethod', 'formnovalidate', 'formtarget', 'popovertarget', 'popovertargetaction', 'command', 'commandfor' ) as $attribute ) {
-            if ( $surface->hasAttribute($attribute) ) {
-                return null;
-            }
-        }
-
-        return $surface;
+        return FormControlClassifier::hasWrappedButtonAction($surface) ? null : $surface;
     }
 
     /**
