@@ -36,6 +36,7 @@ final class AuthoredFormControlBlockConverter
     /**
      * @param Closure(DOMElement): array<string, mixed>                                                     $authoredPresentationDeclarations
      * @param Closure(DOMElement): ?DOMElement                                                               $projectSourceTags
+     * @param (Closure(DOMElement): ?DOMElement)|null                                                        $projectRuntimeControlContent
      * @param Closure(DOMElement): string|null                                                                $richTextLabelContent
      * @param Closure(DOMElement): string|null                                                                $editableLabelContent
      */
@@ -50,7 +51,8 @@ final class AuthoredFormControlBlockConverter
         ?Closure $richTextLabelContent = null,
         ?Closure $editableLabelContent = null,
         private readonly ?WrapperCoalescer $wrapperCoalescer = null,
-        private readonly ?Closure $controlTextColor = null
+        private readonly ?Closure $controlTextColor = null,
+        private readonly ?Closure $projectRuntimeControlContent = null
     ) {
         $this->richTextLabelContent = $richTextLabelContent ?? static fn (DOMElement $label): string => '';
         $this->editableLabelContent = $editableLabelContent ?? $this->richTextLabelContent;
@@ -702,6 +704,9 @@ final class AuthoredFormControlBlockConverter
     private function isCssDrawnControl(DOMElement $element): bool
     {
         if ('svg' === strtolower($element->tagName)) {
+            // The inline image render filter cannot keep sprite references.
+            // Let the authored control materialize these as standalone images.
+            if (0 < $element->getElementsByTagName('use')->length) return false;
             $html = SourceDom::outerHtml($element);
             return SourceDom::isSafeSvgContent($html) && !preg_match('/<(?:script|foreignObject)\b|\son[a-z]+\s*=/i', $html);
         }
@@ -754,7 +759,7 @@ final class AuthoredFormControlBlockConverter
         if ( ! in_array($type, array( 'button', 'reset', 'submit' ), true) ) {
             $type = 'submit';
         }
-        $projected = $this->projectedControlContent($button);
+        $projected = $this->projectedControlContent($button, true);
         $parts = AuthoredButtonBlockGenerator::contentParts($projected);
         $safeAttributes = AuthoredButtonBlockGenerator::sourceSafeAttributes($button);
         $ariaLabel = SourceDom::attr($button, 'aria-label');
@@ -791,9 +796,10 @@ final class AuthoredFormControlBlockConverter
      * The control's saved source markup: its descendants keep their source
      * classes plus their author-selector tag markers.
      */
-    private function projectedControlContent(DOMElement $control): DOMElement
+    private function projectedControlContent(DOMElement $control, bool $runtime = false): DOMElement
     {
-        $projected = ($this->projectSourceTags)($control);
+        $project = $runtime ? ($this->projectRuntimeControlContent ?? $this->projectSourceTags) : $this->projectSourceTags;
+        $projected = $project($control);
         // Keep serialization changes off the source DOM.
         if (!$projected instanceof DOMElement || $projected->isSameNode($control)) {
             $projected = $control->cloneNode(true);

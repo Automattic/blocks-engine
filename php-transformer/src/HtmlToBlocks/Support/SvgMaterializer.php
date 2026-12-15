@@ -698,6 +698,30 @@ final class SvgMaterializer implements SvgElementMaterializer
         return $markup;
     }
 
+    /** Materialize referenced artwork before serializing a retained control's content. */
+    public function materializeControlSpriteImages(DOMElement $source, DOMElement $clone): void
+    {
+        // Snapshot the copies before replacing any of them. Resolve CSS and
+        // sprite definitions on the attached source node, not its detached copy.
+        $copies = iterator_to_array($clone->getElementsByTagName('svg'), false);
+        foreach ($source->getElementsByTagName('svg') as $index => $svg) {
+            $copy = $copies[$index] ?? null;
+            if (!$copy instanceof DOMElement || !$clone->contains($copy) || 0 === $svg->getElementsByTagName('use')->length) continue;
+            $markup = $this->inlineSvgRichTextImageMarkup($svg, false);
+            if (null === $markup || '' === $markup) continue;
+            $image = HtmlSerialization::parseFragment($markup)->getElementsByTagName('img')->item(0);
+            if (!$image instanceof DOMElement) continue;
+            $replacement = $clone->ownerDocument->importNode($image, true);
+            foreach ($copy->attributes as $attribute) {
+                $name = $attribute->nodeName;
+                if (preg_match('/^(?:id|role|title|aria-[\w-]+|data-[\w:-]+)$/i', $name)) {
+                    $replacement->setAttribute($name, $attribute->nodeValue ?? '');
+                }
+            }
+            $copy->parentNode->replaceChild($replacement, $copy);
+        }
+    }
+
     private function collapsedRestingRichTextPresentation(DOMElement $element): bool
     {
         $container = null;
