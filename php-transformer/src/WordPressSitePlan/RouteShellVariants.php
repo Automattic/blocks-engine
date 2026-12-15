@@ -1236,8 +1236,9 @@ final class RouteShellVariants
         $names = static fn (array $attrs, string $route): bool => $urlPath($attrs) === $route;
         $namesAncestor = static fn (array $attrs, string $route): bool => !in_array($urlPath($attrs), array(null, '/'), true) && str_starts_with($route, $urlPath($attrs) . '/');
         // An item's attributes as the shell identity sees them, without
-        // generated markers (a label's per-document semantic class).
-        $asIdentity = static fn (array $attrs): array => json_decode(preg_replace('/^<!-- wp:navigation-submenu (.*) -->$/s', '$1', ChromeIdentity::markup('<!-- wp:navigation-submenu ' . BlockAttributes::encode($attrs) . ' -->')) ?? '', true) ?: array();
+        // generated markers (a label's per-document semantic class) or the
+        // rule-match classes only some routes compiled.
+        $asIdentity = static fn (array $attrs): array => json_decode(preg_replace('/^<!-- wp:navigation-submenu (.*) -->$/s', '$1', ChromeIdentity::withoutRuleMatchClasses(ChromeIdentity::markup('<!-- wp:navigation-submenu ' . BlockAttributes::encode($attrs) . ' -->'))) ?? '', true) ?: array();
         // Each menu item of a candidate, in order: its key, attributes, comment
         // range, and whether it names the route or (a submenu) holds one that does.
         $items = static function (string $markup, string $area, string $route) use ($item, $names, $asIdentity): array {
