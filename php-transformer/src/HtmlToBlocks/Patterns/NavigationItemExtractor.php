@@ -1256,6 +1256,19 @@ final class NavigationItemExtractor
     }
 
     /**
+     * Whether a list item's link carries classes of its own: not WordPress
+     * core's navigation classes and not capture or engine markers.
+     */
+    private function isClassedListItemLink(DOMElement $item, DOMElement $anchor): bool
+    {
+        if ('li' !== strtolower($item->tagName)) return false;
+        foreach (SourceDom::tokens($anchor->getAttribute('class')) as $className) {
+            if ('' !== $className && 1 !== preg_match('/^(?:wp-block-navigation|(?:data-)?blocks-engine-)/', $className)) return true;
+        }
+        return false;
+    }
+
+    /**
      * @param array<string, mixed> $baseAttrs
      * @return array<string, mixed>
      */
@@ -1277,9 +1290,12 @@ final class NavigationItemExtractor
         // Submenu toggles (buttons, or links declared as buttons) have their
         // own rendered content subject, just like ordinary links. A linked
         // submenu does too once its link sits inside wrapper boxes, so it keeps
-        // the boxes its sibling links keep; a link placed directly in its item
-        // stays on the plain linked-submenu path.
-        $subjectMarker = $item->isSameNode($anchor) || (null !== $submenuContainer && ! $this->isSubmenuToggleControl($anchor) && $anchor->parentNode?->isSameNode($item)) ? '' : ($navigationContext?->navigationAnchorSubjectMarker($anchor, $item) ?? '');
+        // the boxes its sibling links keep. A link placed directly in its item
+        // stays on the plain linked-submenu path, unless it is a list item's
+        // link with classes of its own: that path merges the link's classes
+        // onto the item, so rules written for the link
+        // (`.dropdown-toggle{padding:…}`) would style the item instead.
+        $subjectMarker = $item->isSameNode($anchor) || (null !== $submenuContainer && ! $this->isSubmenuToggleControl($anchor) && $anchor->parentNode?->isSameNode($item) && ! $this->isClassedListItemLink($item, $anchor)) ? '' : ($navigationContext?->navigationAnchorSubjectMarker($anchor, $item) ?? '');
         if ('' !== $subjectMarker) {
             $navigationContext->observeItemBoxOn($anchor, $item);
             // Boxes that render again undo their folds before the anchor reads its box.
