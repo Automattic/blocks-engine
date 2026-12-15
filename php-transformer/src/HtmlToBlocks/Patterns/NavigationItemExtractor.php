@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocab
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\InertScaffoldingSuppressor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\RuleMatchSelectorCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
@@ -1248,6 +1249,14 @@ final class NavigationItemExtractor
      * a button, or a link that declares itself one (`role="button"`, or a
      * popup it opens).
      */
+    private function carriesCompiledRuleClass(DOMElement $element): bool
+    {
+        foreach ( SourceDom::tokens($element->getAttribute('class')) as $class ) {
+            if ( str_starts_with($class, RuleMatchSelectorCompilation::CLASS_PREFIX) ) return true;
+        }
+        return false;
+    }
+
     private function isSubmenuToggleControl(DOMElement $anchor): bool
     {
         if ( 'button' === strtolower($anchor->tagName) ) return true;
@@ -1278,8 +1287,12 @@ final class NavigationItemExtractor
         // own rendered content subject, just like ordinary links. A linked
         // submenu does too once its link sits inside wrapper boxes, so it keeps
         // the boxes its sibling links keep; a link placed directly in its item
-        // stays on the plain linked-submenu path.
-        $subjectMarker = $item->isSameNode($anchor) || (null !== $submenuContainer && ! $this->isSubmenuToggleControl($anchor) && $anchor->parentNode?->isSameNode($item)) ? '' : ($navigationContext?->navigationAnchorSubjectMarker($anchor, $item) ?? '');
+        // stays on the plain linked-submenu path, unless the capture compiled
+        // the link's own rules to classes: those name the link alone, and on
+        // the plain path they would land on core's `<li>` beside its link.
+        $plainLinkedSubmenu = null !== $submenuContainer && ! $this->isSubmenuToggleControl($anchor) && $anchor->parentNode?->isSameNode($item)
+            && ! $this->carriesCompiledRuleClass($anchor);
+        $subjectMarker = $item->isSameNode($anchor) || $plainLinkedSubmenu ? '' : ($navigationContext?->navigationAnchorSubjectMarker($anchor, $item) ?? '');
         if ('' !== $subjectMarker) {
             $navigationContext->observeItemBoxOn($anchor, $item);
             // Boxes that render again undo their folds before the anchor reads its box.
