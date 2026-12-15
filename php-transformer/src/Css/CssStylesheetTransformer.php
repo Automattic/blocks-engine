@@ -1011,53 +1011,26 @@ final class CssStylesheetTransformer
     }
 
     /**
-     * What a stylesheet may set on one route's document: the cascade families
-     * (see cascadePropertyFamilies) it declares on each element it may style,
-     * or null when that cannot be proven — malformed CSS, an unreadable
-     * selector or an arm the index cannot evaluate. Two stylesheets whose
-     * footprints do not overlap can trade places on that route without
-     * changing its cascade.
+     * Prepare the rule units for cascade proofs. A malformed sheet is opaque.
      *
-     * @return array<int|string, array<string, true>>|null
+     * @return list<array{arms:array<string|int,string>, families:array<string,true>}>|null
      */
-    public function cascadeFootprint(string $css, RouteSelectorMatchIndex $matchIndex, string $owner): ?array
+    public function cascadeFootprintRules(string $css): ?array
     {
         if ( ! $this->isWellFormedStylesheet($css) ) {
             return null;
         }
         $units = array();
         $this->collectRuleUnits($css, array(), $units);
-        $footprint = array();
+        $rules = array();
         foreach ( $units as $unit ) {
             $families = self::cascadePropertyFamilies($unit['text']);
-            if ( array() === $families ) {
-                continue;
-            }
-            $targets = self::cascadeTargets($matchIndex, $owner, $unit['text']);
-            if ( null === $targets ) {
-                return null;
-            }
-            foreach ( array_keys($targets) as $id ) {
-                $footprint[ $id ] = ( $footprint[ $id ] ?? array() ) + $families;
-            }
+            if (array() === $families) continue;
+            $arms = self::cascadeArms($unit['text']);
+            if (is_int($arms)) return null;
+            $rules[] = array('arms' => $arms, 'families' => $families);
         }
-        return $footprint;
-    }
-
-    /**
-     * Whether two cascade footprints set an overlapping family on one target.
-     *
-     * @param array<int|string, array<string, true>> $first
-     * @param array<int|string, array<string, true>> $second
-     */
-    public static function cascadeFootprintsOverlap(array $first, array $second): bool
-    {
-        foreach ( array_intersect_key($first, $second) as $id => $families ) {
-            if ( self::cascadeFamiliesOverlap($families, $second[ $id ]) ) {
-                return true;
-            }
-        }
-        return false;
+        return $rules;
     }
 
     /**
@@ -1069,7 +1042,15 @@ final class CssStylesheetTransformer
      */
     private static function cascadeTargets(RouteSelectorMatchIndex $matchIndex, string $owner, string $rule): ?array
     {
+        $arms = self::cascadeArms($rule);
+        return is_int($arms) ? null : self::cascadeArmTargets($matchIndex, $owner, $arms);
+    }
+
+    /** @return array<string|int,string>|int */
+    private static function cascadeArms(string $rule): array|int
+    {
         // A shared rule recurs on every route: read its arms once per pass.
+        /** @var array<string|int,string>|int $arms */
         $arms = CssRuleTreeCache::memo('cascade-target-arms', $rule, static function () use ($rule): array|int {
             // Keyframes compete only with keyframes of the same name.
             if ( 1 === preg_match('/^@(?:-[a-z]+-)?keyframes\s+([^\s{]+)\s*\{/i', ltrim(CssSyntaxScanner::withoutComments($rule)), $keyframes) ) {
@@ -1077,12 +1058,16 @@ final class CssStylesheetTransformer
             }
             return self::cascadeSelectorArms($rule) ?? 0;
         });
-        if ( is_int($arms) ) {
-            return null;
-        }
+        return $arms;
+    }
+
+    /** @param array<string|int,string> $arms @return array<int|string,true>|null */
+    public static function cascadeArmTargets(RouteSelectorMatchIndex $matchIndex, string $owner, array $arms): ?array
+    {
         if ( isset($arms['keyframes']) ) {
             return array( $arms['keyframes'] => true );
         }
+        if (1 === count($arms)) return $matchIndex->matchedElements(reset($arms), $owner);
         $targets = array();
         foreach ( $arms as $arm ) {
             $matched = $matchIndex->matchedElements($arm, $owner);
