@@ -674,6 +674,10 @@ PHP;
             $lines[] = NavigationContainerRuntime::source();
         }
         self::serve($lines, $served, $units, 'navigation_container');
+        if (self::markupContains($documentsWithMenus, 'blocks-engine-navigation-space-after')) {
+            $lines[] = NavigationItemWhitespaceRuntime::source();
+        }
+        self::serve($lines, $served, $units, 'navigation_item_whitespace');
         $navigationBlocks = array();
         if (self::markupContains($documents, 'blocksEngineNavigationOpener')) {
             $lines[] = NavigationOpenerRuntime::source();

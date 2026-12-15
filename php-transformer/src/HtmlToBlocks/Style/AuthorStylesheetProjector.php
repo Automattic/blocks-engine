@@ -3562,7 +3562,11 @@ final class AuthorStylesheetProjector
                 $suffix = null === $parsed['pseudo_state_suffix_span'] ? '' : substr($selector, $parsed['pseudo_state_suffix_span']['start']);
                 $display = $this->navigationListBoxDisplay($box['display'] ?? null, $context->selectorProjections->navigationListShownDisplay($path));
                 $rendered = '' === $display ? $box : array('display' => $display) + $box;
-                if ('' !== $packing && $this->packsInlineItems($element)) $rendered['justify-content'] = $packing;
+                if ($context->selectorProjections->isInlineFlowNavigationList($path)) {
+                    if (isset($declarations['text-align'])) $rendered['text-align'] = $declarations['text-align'];
+                } elseif ('' !== $packing && $this->packsInlineItems($element)) {
+                    $rendered['justify-content'] = $packing;
+                }
                 if (array() === $rendered) continue;
                 $groups[$this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($rendered)][] = ':root ' . $target . $this->selectors->selectorSpecificityShims($parsed, $context) . $suffix;
             }
@@ -3718,11 +3722,13 @@ final class AuthorStylesheetProjector
                 )));
             }
             foreach ( $placements as $placed ) {
-                if ( $this->sourceItemsAreSpaceSeparated($placed['items'], $context) && ! $this->authorsItemAfterContent($placed['items'], $context) ) {
+                $legacyItems = array_filter($placed['items'], static fn (DOMElement $node): bool => ! $context->selectorProjections->isInlineFlowNavigationList($node->parentNode?->getNodePath() ?? ''));
+                if ( array() !== $legacyItems && $this->sourceItemsAreSpaceSeparated($legacyItems, $context) && ! $this->authorsItemAfterContent($legacyItems, $context) ) {
+                    $guard = $legacyItems === $placed['items'] ? '' : ':where(:not(.blocks-engine-navigation-inline-flow *))';
                     foreach ( $placed['display'] as $carrier ) {
-                        $carriers[] = $carrier . ':not(:last-child)';
+                        $carriers[] = $carrier . $guard . ':not(:last-child)';
                     }
-                    $spaces[] = $placed['rendered'] . ':not(:last-child)::after';
+                    $spaces[] = $placed['rendered'] . $guard . ':not(:last-child)::after';
                 }
             }
         }
