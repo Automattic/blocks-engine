@@ -12,6 +12,8 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 // (`.navbar-collapse.collapse{display:block!important}`) must style the root
 // only: on the container they beat the list's own `display:inline-block`, so
 // the list stops containing its floated items and is no longer centred.
+// For the same reason the engine's flex row for a responsive navigation's
+// container must not replace the list's own display either.
 
 $html = '<!doctype html><html><head><meta charset="utf-8"><title>Example Shop</title><style>'
     . 'body{margin:0}.container{width:1170px;margin:0 auto}.col{text-align:center}'
@@ -58,6 +60,17 @@ foreach ( array( 'display:block!important', 'display:none', 'text-align:center' 
 // The list's own rule still reaches the container.
 if ( ! in_array('.navbar .navbar-nav', $selectors('display:inline-block'), true) ) {
     $fail('the list rule changed: ' . json_encode($selectors('display:inline-block')));
+}
+
+// The engine's flex row skips the container of a wrapper-rooted navigation.
+if ( 1 !== preg_match('/<!-- wp:navigation \{"className":"[^"]*\bblocks-engine-list-wrapper-navigation\b/', $markup) ) {
+    $fail('the wrapper-rooted navigation has no list-wrapper marker');
+}
+foreach ( $selectors('display:flex}') as $selector ) {
+    if ( str_ends_with($selector, '.wp-block-navigation__container') && str_contains($selector, 'blocks-engine-native-responsive-navigation')
+        && ! str_contains($selector, ':not(.blocks-engine-list-wrapper-navigation)') ) {
+        $fail('the engine flex row reaches the list container: ' . $selector);
+    }
 }
 
 echo "Merged collapse wrapper rules stay on the navigation root passed\n";
