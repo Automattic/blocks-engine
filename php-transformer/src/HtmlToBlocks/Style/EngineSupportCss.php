@@ -461,6 +461,14 @@ final class EngineSupportCss
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::INLINE_FLOW_WRAPPER_CLASS) ) {
             $parts[] = ':where(.' . SourceBlockAttributeProjector::INLINE_FLOW_WRAPPER_CLASS . '){display:contents}';
         }
+        if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::BUTTONS_LINE_BOX_CLASS) ) {
+            // A solitary inline-block uses a normal line (including its strut
+            // and baseline), not the flex row implied by Core's layout support.
+            foreach ( array( 'left', 'center', 'right' ) as $alignment ) {
+                $class = SourceBlockAttributeProjector::BUTTONS_LINE_BOX_CLASS . '-' . $alignment;
+                $parts[] = '.wp-block-buttons.' . $class . '{display:block!important;text-align:' . $alignment . '}';
+            }
+        }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::LAYOUT_NEUTRAL_BUTTONS_CLASS) ) {
             // A synthesized core/buttons wrapper is required for validity, but it
             // did not exist in the source. Flatten it so the next real box is the
