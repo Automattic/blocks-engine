@@ -205,7 +205,13 @@ final class ChromeIdentity
     public static function withoutRuleMatchClasses(string $markup): string
     {
         if (!str_contains($markup, BoxTree::RULE_MATCH_CLASS_PREFIX)) return $markup;
-        $classes = static fn(string $value): string => trim((string) preg_replace('/\s+/', ' ', (string) preg_replace(self::RULE_MATCH_CLASS, '', $value)));
+        // A subject class restating a rule-match class
+        // ({@see EngineMarker::subjectClassClass()}) goes with it, also on a
+        // wrapper that carries it for the element wearing the class.
+        preg_match_all(self::RULE_MATCH_CLASS, $markup, $matches);
+        $subjects = array_fill_keys(array_map(static fn(string $class): string => EngineMarker::subjectClassClass($class), array_unique($matches[0])), true);
+        $classes = static fn(string $value): string => implode(' ', array_filter(preg_split('/\s+/', trim((string) preg_replace(self::RULE_MATCH_CLASS, '', $value)), -1, PREG_SPLIT_NO_EMPTY) ?: array(), static fn(string $class): bool => !isset($subjects[$class])));
+        $named = static fn(string $value): bool => str_contains($value, BoxTree::RULE_MATCH_CLASS_PREFIX) || array() !== array_intersect_key($subjects, array_flip(preg_split('/[\s"]+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: array()));
         // An attribute map left holding only empty values once its compiled
         // classes are gone was written for those classes alone.
         $walk = static function (array $attrs) use (&$walk, $classes): ?array {
@@ -221,14 +227,14 @@ final class ChromeIdentity
             }
             return $stripped && array() === array_filter($attrs, static fn(mixed $value): bool => '' !== $value) ? null : $attrs;
         };
-        $markup = preg_replace_callback('/<!--\s*wp:(\S+)\s+(\{.*?\})\s*(\/?)-->/s', static function (array $match) use ($walk): string {
+        $markup = preg_replace_callback('/<!--\s*wp:(\S+)\s+(\{.*?\})\s*(\/?)-->/s', static function (array $match) use ($walk, $named): string {
             $attrs = json_decode($match[2], true);
-            if (!is_array($attrs) || !str_contains($match[2], BoxTree::RULE_MATCH_CLASS_PREFIX)) return $match[0];
+            if (!is_array($attrs) || !$named($match[2])) return $match[0];
             $attrs = $walk($attrs) ?? array();
             $encoded = array() === $attrs ? '' : BlockAttributes::encode($attrs);
             return '<!-- wp:' . $match[1] . ('' === $encoded ? '' : ' ' . $encoded) . ' ' . ($match[3] ? '/' : '') . '-->';
         }, $markup) ?? $markup;
-        return preg_replace_callback('/\sclass="([^"]*' . BoxTree::RULE_MATCH_CLASS_PREFIX . '[^"]*)"/', static fn(array $match): string => '' === $classes($match[1]) ? '' : ' class="' . $classes($match[1]) . '"', $markup) ?? $markup;
+        return preg_replace_callback('/\sclass="([^"]*)"/', static fn(array $match): string => !$named($match[1]) ? $match[0] : ('' === $classes($match[1]) ? '' : ' class="' . $classes($match[1]) . '"'), $markup) ?? $markup;
     }
 
     /**
