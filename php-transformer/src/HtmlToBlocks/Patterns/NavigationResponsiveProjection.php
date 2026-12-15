@@ -45,6 +45,13 @@ final class NavigationResponsiveProjection
     /** Marks responsive navigation whose items are direct anchor children. */
     public const ANCHOR_ITEMS_NAVIGATION_CLASS = 'blocks-engine-anchor-items-navigation';
 
+    /**
+     * Marks responsive navigation whose root is a wrapper around the source
+     * list (a collapse panel the toggle targets): Core's inner container is
+     * that list's own box, so it keeps the list's authored display.
+     */
+    public const LIST_WRAPPER_NAVIGATION_CLASS = 'blocks-engine-list-wrapper-navigation';
+
     /** The navigation that took over an absorbed menu dialog. */
     private const MENU_FOLD_NAVIGATION_CLASS = 'blocks-engine-menu-fold-navigation';
 

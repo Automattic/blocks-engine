@@ -34,6 +34,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RestatedWrapperFold;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
 function rwf_assert(bool $condition, string $message): void
 {
@@ -402,5 +403,29 @@ foreach (array(
 rwf_assert($folded($compile($customPage($customStyle, $deviceStyle('margin-top: 4px')), $customCss, $neutral)['markup']), 'a descendant device style that sets none of them should not keep the wrapper');
 // Text identical to the wrapper's resolves alike wherever it lands.
 rwf_assert($folded($compile($customPage($customStyle, ' style="--tone: rgb(1, 2, 3)"'), $customCss, $neutral)['markup']), 'a descendant restating the same text should not keep the wrapper');
+
+// 15. The proof reads each selector once per truth assignment of the dynamic
+//     states it names: a fold whose rules name none is proven once, so its
+//     reads of the shared selector cache are half those of a fold over the
+//     same page with a state rule, which is proven under both assignments.
+$proofReads = static function (string $css, bool $withEvidence) use ($neutral, $folded): int {
+    $items = '';
+    $nodes = $neutral;
+    for ($i = 0; $i < 12; $i++) {
+        $items .= '<p class="item" data-blocks-engine-node-id="i' . $i . '">Item ' . $i . '</p>';
+        $nodes['i' . $i] = array();
+    }
+    $html = '<html><body><main><p>Intro</p><div class="col" data-blocks-engine-node-id="w"><div class="inner" data-blocks-engine-node-id="c">' . $items . '</div></div></main></body></html>';
+    $options = array('source' => 'proof-reads', 'static_css' => $css);
+    if ($withEvidence) $options['box_tree'] = json_decode(box_tree_fixture_sidecar('index.html', $html, $nodes)['content'], true, 512, JSON_THROW_ON_ERROR);
+    $result = (new HtmlTransformer())->transform($html, $options)->toArray();
+    rwf_assert(! $withEvidence || $folded((string) $result['serialized_blocks']), 'the proof-read wrapper should fold: ' . $result['serialized_blocks']);
+    return (int) $result['metrics']['selector_match_cache_hits'];
+};
+$stateless = '.col{margin:0}.col .inner{padding:1px}.item{color:red}';
+$stateful = $stateless . '.col:hover .inner{color:blue}';
+$statelessReads = $proofReads($stateless, true) - $proofReads($stateless, false);
+$statefulReads = $proofReads($stateful, true) - $proofReads($stateful, false);
+rwf_assert($statelessReads > 0 && 2 * $statelessReads <= $statefulReads, "a fold naming no dynamic state should be proven once ({$statelessReads} reads, {$statefulReads} with a state rule)");
 
 echo "restated-wrapper-fold: ok\n";

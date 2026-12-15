@@ -21,7 +21,9 @@ $cases = array(
     'media card' => array('<img src="cover.png" alt=""><h3>Title</h3><p>Summary</p>', '', true),
     'icon row' => array('<svg viewBox="0 0 24 24"></svg><h3>Title</h3><p>Summary</p>', '', true),
     'headingless cue' => array('<div class="visual"></div><p>Text</p><span>→</span>', '', true),
-    'role control' => array('<h3>Title</h3><p>Summary</p><span role="button">Choose</span>', '', true),
+    'role control' => array('<h3>Title</h3><p>Summary</p><span role="button" tabindex="0">Choose</span>', '', true),
+    // A control role the keyboard cannot reach is a label the card link owns.
+    'role label' => array('<div class="visual"><div role="img"></div></div><div><p>10 February 2025</p><h4 role="heading" aria-level="4">Title</h4><p>Summary</p><div><span role="button" aria-haspopup="menu">Continue Reading</span></div></div>', 'h4', false),
 );
 foreach ($cases as $name => [$content, $carrier, $shell]) {
     $card = '<a class="group block" id="card" href="/x/" target="_blank" rel="noopener">' . $content . '</a>';

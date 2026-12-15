@@ -7,7 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 use Automattic\BlocksEngine\PhpTransformer\VisualParity\StaticStyleParityRunner;
 
-$html = <<<'HTML'
+$head = <<<'HTML'
 <!doctype html>
 <meta charset="utf-8">
 <style>
@@ -17,16 +17,18 @@ body { margin: 0; font: 20px/23px sans-serif }
 .tabs li { display:inline-block; margin:0 8px }
 .tabs a { display:inline-block; padding:12px 8px }
 </style>
-<nav><div class="overflowable-container"><div class="overflowable-contents"><div class="container">
-  <ul class="tabs">
+HTML;
+$list = <<<'HTML'
+<ul class="tabs">
     <li class="overflowable-item"><a href="/">Home</a></li>
     <li class="overflowable-item"><a href="/about">About</a></li>
     <li class="overflowable-item"><a href="/contact">Contact us</a></li>
     <li class="overflowable-item"><a href="/privacy">Privacy policy</a></li>
     <li class="overflowable-item"><a href="/disclaimer">Disclaimer</a></li>
-  </ul>
-</div></div></div></nav>
+</ul>
 HTML;
+$listBox = '<div class="overflowable-contents"><div class="container">' . $list . '</div></div>';
+$html = $head . '<nav><div class="overflowable-container">' . $listBox . '</div></nav>';
 
 $result = (new ArtifactCompiler())->compile(array(
     'entrypoint' => 'index.html',
@@ -37,6 +39,30 @@ if (!str_contains($markup, '<!-- wp:navigation ')) {
     throw new RuntimeException('Expected an editable core/navigation block.');
 }
 $css = implode("\n", array_column(array_filter($result['assets'], static fn (array $asset): bool => 'css' === $asset['kind']), 'content'));
+
+// A retained header can contain both a measuring copy inside the clip and
+// a separate hidden popup. Neither copy should interfere with list lowering.
+$inContent = $head . <<<HTML
+<style>.centered { display:grid }</style>
+<div class="page_body"><div class="centered">
+  <header><nav><div class="menu-content">
+    <div class="overflowable-container">
+      {$listBox}
+      <div style="position:absolute;visibility:hidden" aria-hidden="true"><div>{$list}</div></div>
+    </div>
+    <div data-popup style="display:none"><div>{$list}</div></div>
+  </div></nav></header>
+  <main><h1>Contact</h1><p>Get in touch.</p></main>
+</div></div>
+HTML;
+$plan = (new ArtifactCompiler())->compile(array(
+    'entrypoint' => 'index.html',
+    'files' => array('index.html' => '<main><h1>Home</h1></main>', 'contact.html' => $inContent),
+))->toWordPressSitePlanView()['wordpress_site_plan'];
+$contact = array_column($plan['pages'], 'canonical_block_markup', 'source_path')['contact.html'];
+if (!preg_match('/<header\b[^>]*>.*?<div\b[^>]*class="[^"]*\boverflowable-container\b[^"]*">\s*<!-- wp:navigation\b.*?<\/header>/s', $contact)) {
+    throw new RuntimeException('Expected the clipping group around core/navigation in the route content header.');
+}
 
 $chrome = HeadlessChrome::find();
 if ('' === $chrome) {

@@ -15,9 +15,13 @@ namespace Automattic\BlocksEngine\PhpTransformer\Css;
  * `transparent`. `light-dark(<light>, <dark>)` reads as its light argument:
  * a WordPress theme renders the light scheme unless the visitor's preference
  * selects another, so the light value is the colour a design token carries
- * (lightDark() exposes both arguments). Any other notation (`color-mix()`,
- * `currentColor`, system colours, relative colour syntax) is null: it is
- * either not a design token or cannot be resolved without a rendering engine.
+ * (lightDark() exposes both arguments). `color-mix(in <space>, <colour> p%,
+ * transparent)` (Tailwind v4's opacity modifier, `bg-white/10`) reads as the
+ * colour at alpha p: premultiplied interpolation with a transparent operand
+ * keeps the colour's channels in every space and scales only its alpha. Any
+ * other notation (another `color-mix()`, `currentColor`, system colours,
+ * relative colour syntax) is null: it is either not a design token or cannot
+ * be resolved without a rendering engine.
  *
  * Perceptual distance is CIE76 ΔE*ab in CIELAB (D65). A ΔE of about 2.3 is
  * the commonly cited just-noticeable difference.
@@ -70,6 +74,7 @@ final class CssColor
         if ('transparent' === $value) return array(0.0, 0.0, 0.0, 0.0);
         $schemes = self::lightDark($value);
         if (null !== $schemes) return self::parse($schemes[0]);
+        if (str_starts_with($value, 'color-mix(')) return self::transparentMix($value);
         if (isset(self::NAMED[$value])) $value = '#' . self::NAMED[$value];
         if (1 === preg_match('/^#([0-9a-f]{3,8})$/', $value, $match)) {
             $hex = $match[1];
@@ -236,6 +241,46 @@ final class CssColor
         if (3 !== count($parts)) return null;
         foreach ($parts as $part) if (1 !== preg_match('/^-?(?:\d+\.?\d*|\.\d+)(?:%|deg)?$/', $part)) return null;
         return array($parts, $alpha);
+    }
+
+    /**
+     * A `color-mix()` of one colour with `transparent`, as that colour with
+     * its alpha scaled by its share: the transparent operand's channels carry
+     * no weight once premultiplied, and a percentage sum under 100% scales
+     * the alpha the same way. Null for any other mix.
+     *
+     * @return array{0:float,1:float,2:float,3:float}|null
+     */
+    private static function transparentMix(string $value): ?array
+    {
+        if (1 !== preg_match('/^color-mix\((.*)\)$/s', $value, $match) || !CssValueSplitter::hasBalancedParens($match[1])) return null;
+        $arguments = CssValueSplitter::splitTopLevel($match[1], array(','));
+        if (3 !== count($arguments) || 1 !== preg_match('/^in\s+[a-z-]+(?:\s+(?:shorter|longer|increasing|decreasing)\s+hue)?$/', trim($arguments[0]))) return null;
+        $operands = array();
+        foreach (array($arguments[1], $arguments[2]) as $operand) {
+            $parts = CssValueSplitter::splitTopLevelWhitespace(trim($operand));
+            $percent = null;
+            foreach ($parts as $i => $part) {
+                if (1 !== preg_match('/^(\d+\.?\d*|\.\d+)%$/', $part, $number)) continue;
+                $percent = (float) $number[1];
+                unset($parts[$i]);
+                break;
+            }
+            if (1 !== count($parts) || (null !== $percent && $percent > 100)) return null;
+            $operands[] = array(trim((string) reset($parts)), $percent);
+        }
+        $transparent = array_keys(array_filter($operands, static fn(array $operand): bool => 'transparent' === $operand[0]));
+        if (1 !== count($transparent)) return null;
+        [$color, $share] = $operands[1 - $transparent[0]];
+        $other = $operands[$transparent[0]][1];
+        $color = self::parse($color);
+        if (null === $color) return null;
+        if (null === $share) $share = null === $other ? 50.0 : 100 - $other;
+        $sum = $share + ($other ?? 100 - $share);
+        if ($sum <= 0) return null;
+        // Normalized weight times the sum's alpha multiplier (1 at or above 100%).
+        $color[3] = round($color[3] * $share / max($sum, 100), 4);
+        return $color;
     }
 
     private static function alpha(string $value): ?float

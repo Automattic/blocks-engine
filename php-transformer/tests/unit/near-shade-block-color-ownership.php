@@ -8,7 +8,9 @@ declare(strict_types=1);
 // representative preset. Without it the text stays painted by imported CSS
 // that neither the block's colour support nor Global Styles reaches (#7228),
 // and an inline panel background stays a literal that ignores a palette
-// edit. A background an author class paints keeps its stylesheet derivation.
+// edit. So does a card block that repeats its author class's background in
+// its own style: that declaration masks the class rule's derivation. A
+// background only an author class paints keeps its stylesheet derivation.
 // The palette gains no independent colour, and the default render stays exact.
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -25,12 +27,16 @@ body{margin:0;background:#fff;color:#111;font-family:sans-serif}
 .note{color:#151515;font-style:italic}
 .footer p{color:#151515}
 .band{background:#151515;color:#fff;padding:24px}
+:root{--surface:#fdfbf2}
+.bg-surface{background-color:var(--surface)}
+.p-6{padding:24px}
 </style></head><body><main>
 <p>' . $copy . '</p><p>' . $copy . '</p>
 <p class="note">Class-painted note.</p>
 <div class="footer"><p>Context-painted footer.</p></div>
 <div class="band"><p>Band copy.</p></div>
 <div class="panel" style="margin:0 auto;width:640px;background-color:#fdfbf2"><h2>Awards</h2><p>Panel copy.</p></div>
+<div class="card bg-surface p-6"><h3>Card</h3><p>Card copy.</p></div>
 </main><footer><p>' . $copy . '</p></footer></body></html>';
 
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan'];
@@ -61,6 +67,11 @@ $assert(1 === preg_match('/<!-- wp:group (\{(?:(?!-->).)*"className":"panel[ "](
 $attributes = json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
 $assert($panelShade === ($attributes['backgroundColor'] ?? null) && !isset($attributes['style']['color']['background']), 'The panel background names the derived near-shade token, not a literal (' . $match[1] . ').');
 $assert(str_contains($match[2], 'has-' . $panelShade . '-background-color') && !str_contains($match[2], 'background-color:'), 'The panel background is owned by its preset class (' . $match[2] . ').');
+// The card block carries its class's background itself, which would mask
+// the class rule's derivation: it names the same derived token.
+$assert(1 === preg_match('/<!-- wp:group (\{"className":"card bg-surface p-6"(?:(?!-->).)*\}) --><div([^>]*)>/', $markup, $match), 'The card stays a native group.');
+$attributes = json_decode($match[1], true, 512, JSON_THROW_ON_ERROR);
+$assert($panelShade === ($attributes['backgroundColor'] ?? null) && !isset($attributes['style']['color']['background']), 'The card background names the derived near-shade token, not a literal (' . $match[1] . ').');
 $assert(!str_contains($markup, '#fdfbf2'), 'No block keeps the off-white literal.');
 $assert(!str_contains($markup, 'rgb(from'), 'No block markup carries a relative colour.');
 

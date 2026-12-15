@@ -35,9 +35,9 @@ $html  .= '</body></html>';
 $result = ( new ArtifactCompiler() )->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html, 'style.css' => $css)))->toArray();
 $output = array('serialized_blocks' => $result['serialized_blocks'], 'site_plan' => $result['site_plan'] ?? $result['source_reports']['wordpress_site_plan'] ?? null);
 $hash   = hash('sha256', serialize($output));
-// Landmark-relative navigation identities affect markup, CSS and site-plan asset hashes.
+// The singular root fallback changes functions.php and its derived hashes only.
 // A toggle probe no longer leaves a list-box arm that no emitted navigation carries.
-if ('fe011a1312b63ce1740bb6d9bc90754e226bfb238a348454910fa5c182e0f9eb' !== $hash) {
+if ('f418a7732e77b81d71d2754fe0c669eb19cb0b8d48597ac19b437fc7a8cd2282' !== $hash) {
 	throw new RuntimeException('Generated fixture differs from pinned blocks/site plan: ' . $hash);
 }
 fwrite(STDOUT, "navigation compilation output contract passed\n");
