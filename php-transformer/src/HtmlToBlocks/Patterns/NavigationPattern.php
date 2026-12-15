@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ImageLowering;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
@@ -12,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LoweredLinkHost;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleRecognizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use DOMElement;
 
 final class NavigationPattern implements PatternRecognizerInterface
@@ -374,6 +376,10 @@ final class NavigationPattern implements PatternRecognizerInterface
         }
         $this->items->recordNavigationSources($links, $directAnchors, $listItems, $navigationSource, $navigationContext);
 
+        if ( $listSource instanceof DOMElement && 'never' === $navigationAttrs['overlayMenu'] ) {
+            $navigation = $this->wrapClippedList($navigation, $element, $listSource, $listItems, $directAnchors, $context, $navigationContext);
+        }
+
         if ( ! $label instanceof DOMElement ) {
             if ( $splitLandmarkOwnership ) {
                 return new PatternRecognitionResult(
@@ -404,6 +410,61 @@ final class NavigationPattern implements PatternRecognizerInterface
         return new PatternRecognitionResult(
             $createBlock('core/group', array_merge($presentationAttributes($element), array( 'tagName' => 'div' )), array( $labelBlock, $navigation ), $element)
         );
+    }
+
+    /**
+     * Keep a height-limited clip as one box around the complete list, not as
+     * styles copied onto each item. Only wrap when the box enclosed the whole
+     * emitted menu: a clip around one branch must not clip unrelated links.
+     *
+     * @param array<string, mixed> $navigation
+     * @param list<DOMElement> $listItems
+     * @param list<DOMElement> $directAnchors
+     * @return array<string, mixed>
+     */
+    private function wrapClippedList(array $navigation, DOMElement $landmark, DOMElement $list, array $listItems, array $directAnchors, PatternContext $context, NavigationPatternContext $navigationContext): array
+    {
+        if ( array() === $listItems || ! $this->discovery->containsNode($landmark, $list) ) {
+            return $navigation;
+        }
+        $author = $navigationContext->styleResolver()->authorViewport;
+        $properties = array('max-height', 'overflow', 'overflow-y');
+        $items = array_merge($listItems, $directAnchors);
+        for ( $wrapper = $list->parentNode; $wrapper instanceof DOMElement && ! $wrapper->isSameNode($landmark); $wrapper = $wrapper->parentNode ) {
+            // The author cascade includes overflow even when the block's
+            // presentation attributes do not. Keep the source box so its
+            // stylesheet can still turn clipping on or off by breakpoint.
+            if ( ! self::clipsListHeight($author->collapsed($wrapper, $properties))
+                && ! self::clipsListHeight($author->reference($wrapper, $properties)) ) {
+                continue;
+            }
+            foreach ( $items as $item ) {
+                if ( ! $this->discovery->containsNode($wrapper, $item) ) {
+                    continue 2;
+                }
+            }
+            $navigation = $this->createBlock->createBlock('core/group', $context->presentationAttributes($wrapper), array($navigation), $wrapper);
+        }
+        return $navigation;
+    }
+
+    /** @param array<string, string> $declarations In cascade order, weakest first. */
+    private static function clipsListHeight(array $declarations): bool
+    {
+        if ( in_array(CssValueInspector::declared($declarations, 'max-height'), array('', 'none'), true) ) {
+            return false;
+        }
+        $overflowY = '';
+        foreach ( $declarations as $property => $value ) {
+            $value = CssValueInspector::comparable($value);
+            if ( 'overflow' === $property ) {
+                $axes = CssValueSplitter::splitTopLevelWhitespace($value);
+                $overflowY = $axes[1] ?? $axes[0] ?? '';
+            } elseif ( 'overflow-y' === $property ) {
+                $overflowY = $value;
+            }
+        }
+        return in_array($overflowY, array('hidden', 'clip'), true);
     }
 
     public function recognizeLabeledSection(DOMElement $element, PatternContext $context): ?PatternRecognitionResult
