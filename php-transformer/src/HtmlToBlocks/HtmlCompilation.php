@@ -654,7 +654,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->richTextStylingHooks->inlineContent(...),
             $this->wrapperCoalescer,
             $this->styleResolver->classRecipeTextColor(...),
-            fn (DOMElement $control): ?DOMElement => $this->sourceTagProjectedClone($control, $this->svgMaterializer->materializeControlSpriteImages(...))
+            fn (DOMElement $control): ?DOMElement => $this->sourceTagProjectedClone($control, $this->svgMaterializer->materializeControlSpriteImages(...)),
+            $this->svgMaterializer->controlSpriteImageBlock(...)
         );
         $this->projectedNavigation = new ProjectedNavigationConverter(
             $this->navigationToggleSuppressor,

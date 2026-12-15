@@ -698,6 +698,19 @@ final class SvgMaterializer implements SvgElementMaterializer
         return $markup;
     }
 
+    /**
+     * Carry sprite artwork in a native control tree without relying on the
+     * front-end inline SVG filter, which cannot keep its symbol references.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function controlSpriteImageBlock(DOMElement $element): ?array
+    {
+        $html = $this->sanitizeInlineSvgMarkup($element);
+        if (!SourceDom::isSafeSvgContent($html)) return null;
+        return $this->inlineSvgImageBlockFromMarkup($element, $this->materializeSanitizedSvgMarkup($html, $element));
+    }
+
     /** Materialize referenced artwork before serializing a retained control's content. */
     public function materializeControlSpriteImages(DOMElement $source, DOMElement $clone): void
     {
