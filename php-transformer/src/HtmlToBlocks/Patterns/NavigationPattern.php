@@ -377,7 +377,7 @@ final class NavigationPattern implements PatternRecognizerInterface
         $this->items->recordNavigationSources($links, $directAnchors, $listItems, $navigationSource, $navigationContext);
 
         if ( $listSource instanceof DOMElement && 'never' === $navigationAttrs['overlayMenu'] ) {
-            $navigation = $this->wrapClippedList($navigation, $element, $listSource, $listItems, $directAnchors, $context, $navigationContext);
+            $navigation = $this->wrapListBoxes($navigation, $element, $listSource, $listItems, $directAnchors, $context, $navigationContext);
         }
 
         if ( ! $label instanceof DOMElement ) {
@@ -413,16 +413,16 @@ final class NavigationPattern implements PatternRecognizerInterface
     }
 
     /**
-     * Keep a height-limited clip as one box around the complete list, not as
-     * styles copied onto each item. Only wrap when the box enclosed the whole
-     * emitted menu: a clip around one branch must not clip unrelated links.
+     * Keep the boxes that space or clip the complete list in source order.
+     * Combining them would change margin collapse and the clip's content
+     * area. A box around only one branch cannot wrap the entire emitted menu.
      *
      * @param array<string, mixed> $navigation
      * @param list<DOMElement> $listItems
      * @param list<DOMElement> $directAnchors
      * @return array<string, mixed>
      */
-    private function wrapClippedList(array $navigation, DOMElement $landmark, DOMElement $list, array $listItems, array $directAnchors, PatternContext $context, NavigationPatternContext $navigationContext): array
+    private function wrapListBoxes(array $navigation, DOMElement $landmark, DOMElement $list, array $listItems, array $directAnchors, PatternContext $context, NavigationPatternContext $navigationContext): array
     {
         if ( array() === $listItems || ! $this->discovery->containsNode($landmark, $list) ) {
             return $navigation;
@@ -431,11 +431,11 @@ final class NavigationPattern implements PatternRecognizerInterface
         $properties = array('max-height', 'overflow', 'overflow-y');
         $items = array_merge($listItems, $directAnchors);
         for ( $wrapper = $list->parentNode; $wrapper instanceof DOMElement && ! $wrapper->isSameNode($landmark); $wrapper = $wrapper->parentNode ) {
-            // The author cascade includes overflow even when the block's
-            // presentation attributes do not. Keep the source box so its
-            // stylesheet can still turn clipping on or off by breakpoint.
+            // Keep each source box so its stylesheet can still change
+            // spacing or clipping at a breakpoint.
             if ( ! self::clipsListHeight($author->collapsed($wrapper, $properties))
-                && ! self::clipsListHeight($author->reference($wrapper, $properties)) ) {
+                && ! self::clipsListHeight($author->reference($wrapper, $properties))
+                && ! self::wrapperDeclaresSpacing($wrapper, $navigationContext) ) {
                 continue;
             }
             foreach ( $items as $item ) {
@@ -446,6 +446,42 @@ final class NavigationPattern implements PatternRecognizerInterface
             $navigation = $this->createBlock->createBlock('core/group', $context->presentationAttributes($wrapper), array($navigation), $wrapper);
         }
         return $navigation;
+    }
+
+    private static function wrapperDeclaresSpacing(DOMElement $wrapper, NavigationPatternContext $context): bool
+    {
+        // Use conditional declarations for recognition only. The retained
+        // group's source identity lets the author stylesheet own the cascade.
+        $declared = $context->styleResolver()->conditionalStyle()->authorDeclaredValuesAtAnyViewport($wrapper, null);
+        foreach ( $declared as $property => $values ) {
+            if ( ! preg_match('/^(?:margin|padding)(?:-|$)/', $property)
+                && ! preg_match('/^border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-(?:width|style))?$/', $property) ) {
+                continue;
+            }
+            foreach ( $values as $value ) {
+                $value = CssValueInspector::comparable($value);
+                if ( str_starts_with($property, 'border') ) {
+                    $tokens = CssValueSplitter::splitTopLevelWhitespace($value);
+                    if ( str_ends_with($property, '-style') ) {
+                        if ( array() === array_diff($tokens, array('none', 'hidden')) ) {
+                            continue;
+                        }
+                    } elseif ( ! str_ends_with($property, '-width') ) {
+                        // A shorthand sets one width and style for the box
+                        // or side. Inert resets like `border:0 solid` own no space.
+                        foreach ( $tokens as $token ) {
+                            if ( in_array($token, array('none', 'hidden'), true) || ! CssValueInspector::isNonZero($token) ) {
+                                continue 2;
+                            }
+                        }
+                    }
+                }
+                if ( CssValueInspector::isNonZero($value) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** @param array<string, string> $declarations In cascade order, weakest first. */
