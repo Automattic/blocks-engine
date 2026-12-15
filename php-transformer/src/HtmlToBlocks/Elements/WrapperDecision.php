@@ -2128,9 +2128,8 @@ final class WrapperDecision
     {
         return self::firstMatch(array(
             array(self::STAGE_GEOMETRY, 'positioned_control', fn (): bool => $participation->positioned),
-            // An inline control that fills an aligned line alone keeps the
-            // wrapper's flex box: it is the only box left to hold the
-            // restated justifyContent.
+            // A lone inline control on an aligned line keeps a wrapper box
+            // to carry source alignment, either as flex or as a line box.
             array(self::STAGE_GEOMETRY, 'inline_control_without_aligned_line', fn (): bool => $participation->isInline() && ! $participation->ownsAlignedLine),
             array(self::STAGE_GEOMETRY, 'native_control_layout_item', fn (): bool => self::innerSaveWrapper($participation)->isCssOwned()),
         ), WrapperDisposition::cssOwned(...))

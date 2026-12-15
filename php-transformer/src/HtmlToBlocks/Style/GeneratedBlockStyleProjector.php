@@ -258,6 +258,7 @@ final class GeneratedBlockStyleProjector
         // copy froze the imported paint and silently defeated the owner's own
         // button controls in the editor and on the frontend.
         if ( $sourceControl instanceof DOMElement ) {
+            $participation = LayoutParticipation::resolve($sourceControl, $this->styleResolver);
             $sourceDeclarations = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($sourceControl));
             // Core makes native buttons inherit page typography. Revert only
             // unauthored font longhands to the button's UA values; inline
@@ -388,9 +389,9 @@ final class GeneratedBlockStyleProjector
             } elseif ( $controlOwnsHeight ) {
                 // The positioned or padded control owns this size, not its carriers.
                 $declarations[] = 'box-sizing:' . $sourceBoxSizing;
-            } elseif ( LayoutParticipation::resolve($sourceControl, $this->styleResolver)->neutralizeButtonWrapper() ) {
-                // Both save wrappers are flattened, so no carrier box exists to
-                // hold the size: the link is the box and keeps the authored height.
+            } elseif ( $participation->neutralizeButtonWrapper() ) {
+                // The inner save wrapper is flattened. The link keeps its
+                // authored height rather than filling a carrier.
             } elseif ( preg_match('/^(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|vh|vw)$/', $height) ) {
                 $wrapperDeclarations[] = 'height:100%';
                 $declarations[] = 'height:100%!important';
@@ -440,15 +441,16 @@ final class GeneratedBlockStyleProjector
                     $declarations[] = 'border-radius:0!important';
                 }
             }
-        }
-        if ( $sourceControl instanceof DOMElement ) {
+
             // Native supports consume paint, and author CSS projects class-owned
             // layout. Inline control layout has no stylesheet rule to project;
             // keep it on the saved link, not its synthetic formatting wrappers.
-            $inlineLayout = array_intersect_key(
-                SourceDeclarations::parse($sourceControl->getAttribute('style')),
-                array_flip(array( 'display', 'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'gap', 'column-gap', 'row-gap', 'width', 'min-width', 'max-width', 'min-height' ))
-            );
+            $inlineProperties = array( 'display', 'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'gap', 'column-gap', 'row-gap', 'width', 'min-width', 'max-width', 'min-height' );
+            if ( $participation->needsAlignedButtonLineBox() ) {
+                // These declarations affect the line through the link's margin box.
+                array_push($inlineProperties, 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left');
+            }
+            $inlineLayout = array_intersect_key(SourceDeclarations::inline($sourceControl), array_flip($inlineProperties));
             if ( array() !== $inlineLayout ) {
                 $inlineLayout = array_intersect_key(
                     $this->styleResolver->conditionalStyle()->authoredControlPresentation($sourceControl, array_keys($inlineLayout))[''] ?? array(),

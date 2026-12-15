@@ -93,6 +93,7 @@ final class SourceBlockAttributeProjector
     public const CSS_OWNED_INLINE_FLOW_CLASS = 'blocks-engine-css-owned-inline-flow';
     public const CSS_OWNED_LAYOUT_ITEM_CLASS = 'blocks-engine-css-owned-layout-item';
     public const LAYOUT_NEUTRAL_BUTTONS_CLASS = 'blocks-engine-layout-neutral-buttons';
+    public const BUTTONS_LINE_BOX_CLASS = 'blocks-engine-buttons-line-box';
     /** A group standing in for an inline wrapper around flow content; it generates no box. */
     public const INLINE_FLOW_WRAPPER_CLASS = 'blocks-engine-inline-flow-wrapper';
     public const LAYOUT_NEUTRAL_BUTTON_CLASS = 'blocks-engine-layout-child-button';
@@ -1058,8 +1059,20 @@ final class SourceBlockAttributeProjector
         $participation = in_array($name, array( 'core/button', 'core/buttons' ), true)
             ? LayoutParticipation::resolve($logicalControl, $this->styleResolver)
             : null;
-        if ( $participation instanceof LayoutParticipation && $participation->neutralizeButtonsWrapper() && 'core/buttons' === $name ) {
-            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::LAYOUT_NEUTRAL_BUTTONS_CLASS);
+        if ( $participation instanceof LayoutParticipation && 'core/buttons' === $name ) {
+            if ( $participation->neutralizeButtonsWrapper() ) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::LAYOUT_NEUTRAL_BUTTONS_CLASS);
+            } elseif ( $sourceElement === $logicalControl && $participation->needsAlignedButtonLineBox() ) {
+                $alignment = $attrs['layout']['justifyContent'] ?? '';
+                if ( in_array($alignment, array( 'left', 'center', 'right' ), true) ) {
+                    $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::BUTTONS_LINE_BOX_CLASS . '-' . $alignment);
+                    // The link participates in this line. Its margins must not
+                    // also become external margins on the alignment carrier.
+                    unset($attrs['style']['spacing']['margin']);
+                    if ( array() === ($attrs['style']['spacing'] ?? null) ) unset($attrs['style']['spacing']);
+                    if ( array() === ($attrs['style'] ?? null) ) unset($attrs['style']);
+                }
+            }
         }
         if ( $participation instanceof LayoutParticipation && $participation->neutralizeButtonWrapper() && 'core/button' === $name ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::LAYOUT_NEUTRAL_BUTTON_CLASS);
