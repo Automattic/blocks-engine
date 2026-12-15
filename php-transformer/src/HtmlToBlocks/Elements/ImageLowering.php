@@ -593,8 +593,8 @@ final class ImageLowering
             return $this->responsiveMediaBlock($link ?? $figure ?? $picture ?? $image);
         }
         // Outside <picture>, HTML defines a w-descriptor srcset as one image at
-        // several resolutions, so core/image may regenerate candidates from its
-        // attachment. Preserve x families (whose rendered width depends on
+        // several resolutions, but real pages can list crops unlike src.
+        // Preserve x families (whose rendered width depends on
         // density without a known display width) and other non-lowerable sources.
         $hasDisplayWidth = fn (): bool => $this->imageDimensions->hasAuthorDisplayWidth($image);
         // Independent gallery figures are editable images, not responsive
@@ -604,8 +604,20 @@ final class ImageLowering
         $independentGalleryImage = $mediaParent instanceof DOMElement
             && $this->sourceElementClassifier->hasGalleryMediaItems($mediaParent)
             && ! $this->sourceElementClassifier->hasResponsiveMediaAlternatives($mediaParent);
+        $observedWidths = null;
+        $observedSource = '';
         if ( ! $nativeImage && ! $independentGalleryImage && $this->sourceElementClassifier->requiresResponsiveImageCarrier($image, $hasDisplayWidth) ) {
-            return $this->responsiveMediaBlock($link ?? $figure ?? $picture ?? $image);
+            // Complete box evidence can replace the size a width family derived
+            // from candidate selection. The attachment can then own selection.
+            if ( null === $picture && '' !== trim(SourceDom::attr($image, 'src')) && $this->sourceElementClassifier->hasWidthDescriptorFamily($image) ) {
+                $observedWidths = $this->session->boxTreeWrapperEvidence()->borderBoxWidths($image);
+                if ( null !== $observedWidths ) {
+                    $observedSource = $this->imageUrls->observedWidthFamilySource($image, $observedWidths);
+                }
+            }
+            if ( '' === $observedSource ) {
+                return $this->responsiveMediaBlock($link ?? $figure ?? $picture ?? $image);
+            }
         }
         // core/image saves no <picture>. Without a source figure or link, its
         // <figure> is the box that stands in for the picture, so the picture's
@@ -617,7 +629,7 @@ final class ImageLowering
             $figure = $picture;
         }
 
-        $originalUrl = $this->imageUrls->sourceUrl($image);
+        $originalUrl = '' !== $observedSource ? $observedSource : $this->imageUrls->sourceUrl($image);
         $url = $this->imageUrls->resolvedAssetUrl($originalUrl);
         if ( '' === $url ) {
             return null;
@@ -770,18 +782,21 @@ final class ImageLowering
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $frameOverflow);
         }
 
-        // A srcset naming only `src` sizes the image by the selected density.
-        // The selection replays on the front end; the class undoes attachment
-        // dimension hints, and captured widths restate the size the editor,
-        // which has no srcset, cannot derive.
-        if ( null === $picture
+        if ( null !== $observedWidths ) {
+            $attrs['className'] = SourceDom::mergeClassNames(
+                (string) ($attrs['className'] ?? ''),
+                $this->observedSourceSizeClassName($observedWidths)
+            );
+        } elseif ( null === $picture
             && $this->sourceElementClassifier->hasSameResourceWidthFamily($image)
             && $this->styleResolver->imageBox()->responsiveImageUsesSourceSize($image)
             && ! $hasDisplayWidth() ) {
+            // A same-resource family replays its selected density on the front
+            // end. Restate the captured size for the editor, which has no srcset.
             $attrs['className'] = SourceDom::mergeClassNames(
                 (string) ($attrs['className'] ?? ''),
                 self::RESPONSIVE_IMAGE_SOURCE_SIZE_CLASS,
-                $this->observedSourceSizeClassName($image)
+                $this->observedSourceSizeClassName($this->session->boxTreeWrapperEvidence()->borderBoxWidths($image))
             );
         }
 
@@ -894,7 +909,7 @@ final class ImageLowering
             }
         }
 
-        $selection = $this->authoredImageSelection($image, (string) $attrs['url'], $picture, $figure === $picture);
+        $selection = $this->authoredImageSelection($image, (string) $attrs['url'], $picture, $figure === $picture, null === $observedWidths);
         if ( array() !== $selection ) {
             $attrs['metadata'] = array_merge(ArrayField::array($attrs, 'metadata'), array( 'blocksEngineImageSelection' => $selection ));
         }
@@ -988,17 +1003,20 @@ final class ImageLowering
      *
      * @return array<string, mixed>
      */
-    private function authoredImageSelection(DOMElement $image, string $src, ?DOMElement $picture = null, bool $pictureIsFigure = false): array
+    private function authoredImageSelection(DOMElement $image, string $src, ?DOMElement $picture, bool $pictureIsFigure, bool $replayCandidates): array
     {
         $loading       = strtolower(trim(SourceDom::attr($image, 'loading')));
         $loading       = in_array($loading, array( 'lazy', 'eager' ), true) ? $loading : '';
         $fetchpriority = strtolower(trim(SourceDom::attr($image, 'fetchpriority')));
         $fetchpriority = in_array($fetchpriority, array( 'high', 'low', 'auto' ), true) ? $fetchpriority : '';
-        // A captured rendition is the browser's resolved selection: there is
-        // nothing left to replay but the loading hints.
+        // Captured renditions and observation-sized families don't replay
+        // candidates, but retain their authored loading hints.
         $rendered = null !== $picture && '' !== SourceDom::capturedPictureRendition($image);
-        if ( $rendered || (null === $picture && array() === SrcsetParser::parse(SourceDom::attr($image, 'srcset'))) ) {
-            if ( '' === $loading && '' === $fetchpriority ) {
+        if ( ! $replayCandidates || $rendered || (null === $picture && array() === SrcsetParser::parse(SourceDom::attr($image, 'srcset'))) ) {
+            // Keep src-only selection metadata for observed families even
+            // without loading hints: the single-source runtime otherwise
+            // suppresses WordPress's generated candidates.
+            if ( $replayCandidates && '' === $loading && '' === $fetchpriority ) {
                 return array();
             }
             return array_filter(array(
@@ -1224,10 +1242,11 @@ final class ImageLowering
      * A carrier restating the captured border-box width of a density-sized
      * image as a share of each captured viewport, narrowest first. Viewports
      * whose observation the previous share already reproduces add no rule.
+     *
+     * @param list<array{viewport: float, width: float, height: float}>|null $observations
      */
-    private function observedSourceSizeClassName(DOMElement $image): string
+    private function observedSourceSizeClassName(?array $observations): string
     {
-        $observations = $this->session->boxTreeWrapperEvidence()->borderBoxWidths($image);
         if ( null === $observations ) {
             return '';
         }

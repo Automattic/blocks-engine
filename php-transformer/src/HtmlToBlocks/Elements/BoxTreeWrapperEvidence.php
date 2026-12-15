@@ -579,11 +579,11 @@ final class BoxTreeWrapperEvidence
     }
 
     /**
-     * The element's border-box width at every captured viewport, beside that
-     * viewport's width and ordered narrowest first, or null when any viewport
-     * lacks a width, an observation, or a painted box.
+     * The element's observed border-box width and height at every captured
+     * viewport, ordered narrowest first, or null when any viewport lacks
+     * a width, an observation, or a positive box width.
      *
-     * @return list<array{viewport: float, width: float}>|null
+     * @return list<array{viewport: float, width: float, height: float}>|null
      */
     public function borderBoxWidths(DOMElement $element): ?array
     {
@@ -593,7 +593,7 @@ final class BoxTreeWrapperEvidence
         foreach ($this->viewports as $viewport) {
             $observation = self::observation($node, $viewport);
             if (! isset($this->viewportWidths[$viewport]) || null === $observation || $observation['border_box']['width'] <= 0.0) return null;
-            $widths[] = array('viewport' => $this->viewportWidths[$viewport], 'width' => $observation['border_box']['width']);
+            $widths[] = array('viewport' => $this->viewportWidths[$viewport], 'width' => $observation['border_box']['width'], 'height' => $observation['border_box']['height']);
         }
         usort($widths, static fn (array $a, array $b): int => $a['viewport'] <=> $b['viewport']);
         return $widths;

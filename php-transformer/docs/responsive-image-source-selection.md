@@ -10,8 +10,20 @@ selects nothing, so that image lowers like any plain `img`. Mixed or unparseable
 families and other families whose rendered width is unknown keep the existing `responsive-media` block and
 `blocks-engine/responsive-media/v1` renderer. In that last case the intrinsic
 size depends on the chosen candidate's descriptor (a `w` family renders at its
-`sizes` slot, which the src-derived dimensions core adds would override). Art
-direction in a raster `<picture>` now lowers natively too: ordered sources
+`sizes` slot, which the src-derived dimensions core adds would override).
+For a plain width-descriptor family with different resources, complete
+box-tree width observations can supply that otherwise unknown width. The
+editable block restates the measured widths through a responsive CSS carrier
+and leaves candidate generation to WordPress. It uses a captured `currentSrc`
+when it identifies a candidate. Without that evidence, it keeps `src` if it
+belongs to the family and no known candidate ratio contradicts it. Otherwise
+it uses the largest candidate from a uniform-ratio family, or the largest
+candidate matching the observed box ratio when the ratios differ. Missing
+viewport or rendition evidence can leave the original `responsive-media`
+fallback in place. This exception does not apply to `<picture>` source
+selection.
+
+Art direction in a raster `<picture>` now lowers natively too: ordered sources
 replay the authored viewport switch, including crops, without needing pixel
 measurements. Explicit source types must match the fallback raster type;
 format negotiation and custom-element hosts keep the companion boundary to
@@ -38,7 +50,8 @@ the first fetch fixes the image's density.
 - The producer retains the source family, order, descriptors (including absent
   descriptors), `sizes`, authored dimensions, presentation, and URL identity in
   the responsive-media content attribute or the `core/image` selection
-  metadata. Existing source sanitization applies.
+  metadata, except when observed widths replace candidate-derived sizing as
+  described above. Existing source sanitization applies.
 - Artifact asset analysis and plan canonicalization bind each URL through the
   existing asset reference/token mechanism. Fallback attachment metadata alone
   does not replace the family's independent source references.
