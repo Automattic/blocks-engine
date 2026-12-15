@@ -49,7 +49,7 @@ use DOMElement;
  */
 final class RuleMatchSelectorCompilation
 {
-    public const CLASS_PREFIX = 'be-m-';
+    public const CLASS_PREFIX = BoxTree::RULE_MATCH_CLASS_PREFIX;
 
     /** At-rules whose content keeps a selector's meaning. `@scope` does not. */
     private const TRANSPARENT_AT_RULES = array('media', 'supports', 'layer', 'container');

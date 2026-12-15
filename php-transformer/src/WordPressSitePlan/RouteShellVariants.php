@@ -638,11 +638,16 @@ final class RouteShellVariants
                 $ranges[$index] = self::edgeRange($edges[$index], $group['length']);
                 if (array() !== $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $pages[$index], array($ranges[$index]))['refs']) continue 2;
             }
-            $first = $group['indexes'][0];
-            $sourceMarkup = substr((string) $pages[$first]['canonical_block_markup'], $ranges[$first]['offset'], $ranges[$first]['length']);
+            // Edge identity ignores rule-match classes; take the copy that
+            // carries the group's most common set of them.
+            $copies = array();
+            foreach ($ranges as $index => $range) $copies[$index] = substr((string) $pages[$index]['canonical_block_markup'], $range['offset'], $range['length']);
+            $copy = ChromeIdentity::commonRuleMatchCopies($copies)[0];
+            $sourceMarkup = $copies[$copy];
             // A route-local landmark is already compiled in its resting page
             // context. Edge normalization would strip its authored paint.
-            $markup = null !== $routeSlug || 1 === count($group['indexes']) ? $sourceMarkup : ShellCandidateDiscovery::landmarkPartMarkup(self::withoutEdgeCurrentState($sourceMarkup, $pages[$first]), $area);
+            $markup = null !== $routeSlug || 1 === count($group['indexes']) ? $sourceMarkup : ShellCandidateDiscovery::landmarkPartMarkup(self::withoutEdgeCurrentState($sourceMarkup, $pages[$copy]), $area);
+            $first = $group['indexes'][0];
             $reference = '<!-- wp:template-part {"slug":"' . $slug . '","area":"' . $area . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';
             // Replace from the end of each page so earlier offsets stay valid.
             foreach ($group['indexes'] as $index) {
@@ -877,7 +882,7 @@ final class RouteShellVariants
 
     private static function deriveEdgeBlockIdentity(string $block): string
     {
-        $markup = ChromeIdentity::markup(RestingNavigation::markup($block, true));
+        $markup = ChromeIdentity::withoutRuleMatchClasses(ChromeIdentity::markup(RestingNavigation::markup($block, true)));
         $markup = preg_replace('/\b(?:id|anchor)="[^"]*"/i', '', $markup) ?? $markup;
         $markup = preg_replace('/"anchor":"[^"]*"/', '', $markup) ?? $markup;
         // A class list is a set: removing a route's current-state class can
