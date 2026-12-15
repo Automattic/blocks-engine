@@ -336,6 +336,9 @@ final class EngineSupportCss
                 // editor-only override must also outrank those source carriers.
                 . ':root .editor-styles-wrapper .wp-block-group:has(>figure.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . '){height:auto!important;min-height:0!important}'
                 . $inlineFigure . ' img{display:inline}'
+                // Keep the linked leaf on its baseline without restyling the
+                // anchor or overriding authored image alignment.
+                . 'figure.wp-block-image:where(.' . SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS . ') > :where(a) > img{vertical-align:baseline}'
                 // A box-less figure positions nothing, so the image is the box
                 // that its source offsets (e.g. stacked icon layers pinned by
                 // `position:absolute;inset:0`) must move. Inherit them at zero
