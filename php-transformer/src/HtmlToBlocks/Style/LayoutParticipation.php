@@ -249,10 +249,15 @@ final class LayoutParticipation
      * declarations are therefore important. Author `!important` sizes that
      * arrive later still win. The width and height resets live in
      * EngineSupportCss axis rules, which spare author-sized buttons.
+     *
+     * Core's link `word-break:break-word` (`overflow-wrap:anywhere` in newer
+     * releases) makes every character a wrap opportunity, so a squeezed row
+     * shrinks the link below its longest word. The source control inherits
+     * its line breaking, so the link does too.
      */
     public static function transferredItemDeclarations(): string
     {
-        return 'display:inline!important;word-break:normal!important';
+        return 'display:inline!important;word-break:normal!important;overflow-wrap:inherit!important';
     }
 
     /**
@@ -265,7 +270,7 @@ final class LayoutParticipation
      */
     public static function transferredFlexContainerDeclarations(): string
     {
-        return 'display:flex!important;align-items:inherit;justify-content:inherit;flex-direction:inherit;flex-wrap:inherit;gap:inherit;column-gap:inherit;row-gap:inherit;word-break:normal!important';
+        return 'display:flex!important;align-items:inherit;justify-content:inherit;flex-direction:inherit;flex-wrap:inherit;gap:inherit;column-gap:inherit;row-gap:inherit;word-break:normal!important;overflow-wrap:inherit!important';
     }
 
     /**
@@ -310,7 +315,7 @@ final class LayoutParticipation
      */
     public static function retainedWrapperLinkDeclarations(): string
     {
-        return 'display:block;word-break:normal';
+        return 'display:block;word-break:normal;overflow-wrap:inherit';
     }
 
     /**

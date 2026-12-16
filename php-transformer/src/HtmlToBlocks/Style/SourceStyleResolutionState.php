@@ -52,6 +52,14 @@ final class SourceStyleResolutionState
     /** @var array<int, array<string, mixed>> */
     private array $cascadedValueRules = array();
 
+    /**
+     * Interaction-state rules that read custom properties, keyed by their
+     * resting selector (state pseudo-classes removed).
+     *
+     * @var array<int, array<string, mixed>>
+     */
+    private array $stateCustomPropertyReaderRules = array();
+
     /** @var array<string, string> */
     private array $customProperties = array();
 
@@ -147,6 +155,7 @@ final class SourceStyleResolutionState
         $this->imageShapeRules = $analysis['image_shape'];
         $this->pseudoElementRules = $analysis['pseudo'];
         $this->cascadedValueRules = $analysis['cascaded_values'] ?? array();
+        $this->stateCustomPropertyReaderRules = $analysis['state_custom_property_readers'] ?? array();
         $this->cascadedDeclarations = array();
         $this->matchedRules = array();
         $this->cascadedCustomProperties = array();
@@ -352,6 +361,7 @@ final class SourceStyleResolutionState
             'static-conditional' => array_merge($this->staticRules, $this->conditionalRules),
             'static-conditional-pseudo' => array_merge($this->staticRules, $this->conditionalRules, $this->pseudoElementRules),
             'cascaded-values' => $this->cascadedValueRules,
+            'state-custom-property-readers' => $this->stateCustomPropertyReaderRules,
             'image-shape' => $this->imageShapeRules,
             // Interaction-state rules indexed by their resting selector, each
             // carrying the property families it declares.

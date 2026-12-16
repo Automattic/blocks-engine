@@ -45,6 +45,13 @@ foreach (array(0, 2, 3) as $index) {
 }
 $assert(! isset($slides[1]['attrs']['metadata']['blocksEngineRuntimeAttributes']['inert']), 'The current slide gains no inert state');
 $assert('slide' === ($slides[2]['attrs']['metadata']['blocksEngineRuntimeAttributes']['aria-roledescription'] ?? null), 'An inert slide keeps its slide role description');
+$assert(! str_contains($saved, ' inert='), 'Saved block elements stay interactive in the editor');
+
+$runtimeTarget = (new HtmlTransformer())->transform(
+    '<div class="script-slide" inert><p>Still owned by the script.</p></div>',
+    array('runtime_dom_selectors' => array('.script-slide'))
+)->toArray()['serialized_blocks'];
+$assert(str_contains($runtimeTarget, 'wp:custom/layout-shell'), 'A script-targeted inert slide retains its layout shell');
 
 // Execute the shipped render filter with a minimal WordPress HTML API stand-in.
 class WP_HTML_Tag_Processor
@@ -70,4 +77,5 @@ $dom = new DOMDocument();
 @$dom->loadHTML('<?xml encoding="utf-8"?>' . $GLOBALS['inertSlideRenderFilter']($slides[2]['innerHTML'], $slides[2]));
 $slide = $dom->getElementsByTagName('div')->item(0);
 $assert($slide instanceof DOMElement && $slide->hasAttribute('inert') && 'true' === $slide->getAttribute('aria-hidden') && 'group' === $slide->getAttribute('role'), 'The rendered slide starts inert, hidden from assistive technology, with its role');
+$assert('2/3' === $slide->getAttribute('aria-label') && 'slide' === $slide->getAttribute('aria-roledescription'), 'The rendered slide keeps its label and role description');
 echo "Inert carousel slides stay Groups with their resting state.\n";

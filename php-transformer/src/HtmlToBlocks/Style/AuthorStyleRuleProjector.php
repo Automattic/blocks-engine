@@ -396,6 +396,12 @@ final class AuthorStyleRuleProjector
             if ( ! isset($declarations[ $property ]) ) {
                 continue;
             }
+            // A custom property (`max-width:var(--container)`) usually holds a
+            // length. If it holds a keyword instead, box-sizing does not change
+            // the box, so restating the source content-box model is still safe.
+            if ( str_contains(strtolower($declarations[ $property ]), 'var(') ) {
+                return true;
+            }
             $definite = str_ends_with($property, 'width')
                 ? CssValueInspector::hasDefiniteWidth('width:' . $declarations[ $property ])
                 : CssValueInspector::hasDefiniteHeight('height:' . $declarations[ $property ]);

@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Css\UnreachableSelectorPruner;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\CssUrlRewriter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
@@ -856,6 +857,21 @@ final class ArtifactStylesheets
             // the source declared) would otherwise keep each unused token alive.
             // BEM-style names such as `card--active` stay intact.
             if (ArtifactNormalizer::CAPTURE_REPORT_ROLE === ($file['role'] ?? null) && is_string($text)) $text = (string) preg_replace('/(?<![\w-])--[\w-]+/', '', $text);
+            // A box tree's rule-match table lists every author rule, matched
+            // or not: its selector text is the sheets' own inventory. Only
+            // selectors that matched a captured element are subject evidence.
+            if (BoxTree::isSidecarPath((string) ($file['path'] ?? '')) && is_string($text) && is_array($tree = json_decode($text, true)) && null !== ($rules = BoxTree::ruleMatches($tree))) {
+                $matched = array();
+                foreach ($rules as $rule) {
+                    foreach ($rule['selectors'] as $index => $selector) {
+                        foreach ($rule['matches'] as $ids) {
+                            if (array() !== ($ids[$index] ?? array())) { $matched[] = $selector['text']; break; }
+                        }
+                    }
+                }
+                $tree['rule_matches'] = $matched;
+                $text = (string) json_encode($tree, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+            }
             // A complete document supplies subject evidence, not its style
             // inventory. Otherwise an inline framework sheet keeps every one
             // of its own unused selectors alive. Fragments remain conservative:

@@ -372,7 +372,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->session,
             $this->analysisCache->cssFontAnalysis,
             $this->navigationToggleRecognizer,
-            $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport(...)
+            fn (DOMElement $element): bool => $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport($element)
+                || $this->styleResolver->hiddenState()->isVisuallyClippedBox($element)
         );
         $this->sourceInterItemSpaces = new SourceInterItemSpaces($this->styleResolver, $this->sourceElementClassifier);
         $this->imageUrls = new ImageUrlResolver($this->session);
@@ -2212,6 +2213,17 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $positionClass = $this->styleResolver->responsiveCoverPositionClassName($sourceElement);
             if ( '' !== $positionClass ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $positionClass);
+            }
+            // A hero stating no colour of its own inherits its text colour,
+            // which core's default white cover text would otherwise replace.
+            if ( ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text']) && array() === $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($sourceElement, array( 'color' )) ) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), CoverPattern::INHERIT_COLOR_CLASS);
+            }
+            // The cover's positioned media follows the authored ::before in
+            // tree order; keep it beneath the generated content, as a source
+            // background paints.
+            if ( $this->styleResolver->generatesPseudoElementBox($sourceElement) ) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), CoverPattern::UNDER_GENERATED_CONTENT_CLASS);
             }
         }
         if ( 'core/cover' === $name && $sourceElement instanceof DOMElement && in_array(CoverPattern::CONSUMED_BACKGROUND_CLASS, preg_split('/\s+/', (string) ($attrs['className'] ?? '')) ?: array(), true) ) {

@@ -146,10 +146,28 @@ final class RestatedWrapperFold
         return '/(?<!:):(hover|focus-visible|focus-within|focus|visited|active|-moz-placeholder|-ms-input-placeholder)(?![\w-])/i';
     }
 
+    /**
+     * Whether the proof under way read a selector naming a dynamic state.
+     * Only such a selector reads differently under the other truth
+     * assignment; a proof that read none gets the same answer under both.
+     */
+    private bool $stateRead = false;
+
+    /** Matches in the source document as a collapsed chain left it, for the proof under way. */
+    private ?CssSelectorMatchCache $unfoldedMatches = null;
+
+    /** Matches in the folded document, for the proof under way. */
+    private ?CssSelectorMatchCache $foldedMatches = null;
+
+    /** @var array<string, array<int|string, mixed>> Per author selector, the dynamic states it names and its {@see self::matchable()} form under each truth assignment read so far. */
+    private array $matchables = array();
+
     private function elementSelector(string $selector): string
     {
         $selector = self::withoutPseudoElement($selector)[0];
-        return (string) preg_replace(self::statePattern(), $this->stateSatisfied ? ':not(:not(*))' : ':not(*)', $selector);
+        $selector = (string) preg_replace(self::statePattern(), $this->stateSatisfied ? ':not(:not(*))' : ':not(*)', $selector, -1, $states);
+        if ($states > 0) $this->stateRead = true;
+        return $selector;
     }
 
     /** @var array<string, array{0: string, 1: array<string, mixed>}> The projected-attribute form of each rule reading one, for the proof under way. */
@@ -190,16 +208,30 @@ final class RestatedWrapperFold
     public function prove(DOMElement $wrapper, DOMElement $child, string $movedId, array $movedAttributes, BoxTreeWrapperEvidence $evidence, array $projectedAttributes = array(), array $chain = array('elements' => array(), 'classes' => array(), 'anchor' => ''), bool $rulesCompiled = false): array
     {
         $restoreChain = $this->collapsedChain($wrapper, $child, $chain);
+        // Both truth assignments read the same two documents, the source as
+        // the chain left it and the folded one, so each keeps its matches
+        // across them: a selector naming no dynamic state reads the same in
+        // both, and one naming a state reads as a distinct selector.
+        $this->unfoldedMatches = null;
+        $this->foldedMatches = null;
         try {
             $this->stateSatisfied = true;
+            $this->stateRead = false;
             $satisfied = $this->proveFold($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, null !== $restoreChain, $rulesCompiled);
             if (null !== $satisfied['failure']) return $satisfied;
-            $this->stateSatisfied = false;
-            $unsatisfied = $this->proveFold($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, null !== $restoreChain, $rulesCompiled);
-            if (null !== $unsatisfied['failure']) return $unsatisfied;
+            // A proof that read no selector naming a dynamic state reads the
+            // same under the other assignment, so it is not run again.
+            $unsatisfied = $satisfied;
+            if ($this->stateRead) {
+                $this->stateSatisfied = false;
+                $unsatisfied = $this->proveFold($wrapper, $child, $movedId, $movedAttributes, $evidence, $projectedAttributes, null !== $restoreChain, $rulesCompiled);
+                if (null !== $unsatisfied['failure']) return $unsatisfied;
+            }
             foreach ($unsatisfied['arms'] as $selector => $arms) $satisfied['arms'][$selector] = array_values(array_unique(array_merge($satisfied['arms'][$selector] ?? array(), $arms)));
             return $satisfied;
         } finally {
+            $this->unfoldedMatches = null;
+            $this->foldedMatches = null;
             if (null !== $restoreChain) $restoreChain();
         }
     }
@@ -276,7 +308,7 @@ final class RestatedWrapperFold
             foreach (array_keys($tokens) as $token) {
                 foreach ($this->tokenSelectors()[$token] ?? array() as $entry) $tokenEntries[$entry['key']] = $entry;
             }
-            $before = $collapsed ? new CssSelectorMatchCache() : $this->session->sourceStyleResolutionState()->selectorMatchCache;
+            $before = $collapsed ? $this->unfoldedMatches ??= new CssSelectorMatchCache() : $this->session->sourceStyleResolutionState()->selectorMatchCache;
             return $this->declarationFailure($this->matched($wrapper, $before, $tokenEntries), $this->matched($child, $before, $tokenEntries), $wrapper, $child, $evidence)
                 ?? array('failure' => null, 'detail' => '', 'arms' => array());
         }
@@ -312,7 +344,7 @@ final class RestatedWrapperFold
         // folded); that arm is the form this fold must keep reaching it.
         if ($collapsed) {
             $projections = $this->session->authorSelectorProjectionState();
-            $current = new CssSelectorMatchCache();
+            $current = $this->unfoldedMatches ??= new CssSelectorMatchCache();
             foreach ($tokenEntries as $key => $entry) {
                 if (isset($variants[$key])) continue;
                 foreach ($projections->restatedSelectorArms((string) $entry['selector']) as $arm) {
@@ -341,7 +373,7 @@ final class RestatedWrapperFold
         if (count($descendants) + count($outside) > self::MAX_CHECKED_ELEMENTS) return self::failure(self::SELECTOR_CHECK_BUDGET, (string) (count($descendants) + count($outside)));
 
         // A collapsed chain changed the source document: read it afresh.
-        $before = $collapsed ? new CssSelectorMatchCache() : $this->session->sourceStyleResolutionState()->selectorMatchCache;
+        $before = $collapsed ? $this->unfoldedMatches ??= new CssSelectorMatchCache() : $this->session->sourceStyleResolutionState()->selectorMatchCache;
         $wrapperRules = $this->matched($wrapper, $before, $tokenEntries);
         $childBefore = $this->matched($child, $before, $tokenEntries);
         $descendantsBefore = array_map(fn (DOMElement $node): array => $this->matched($node, $before, $tokenEntries), $descendants);
@@ -362,7 +394,7 @@ final class RestatedWrapperFold
         foreach ($movedAttributes as $name => $value) $child->setAttribute($name, $value);
         foreach ($projectedAttributes as $name => $value) $child->setAttribute(self::projectedAttributeName($name), $value);
         try {
-            $after = new CssSelectorMatchCache();
+            $after = $this->foldedMatches ??= new CssSelectorMatchCache();
             $childAfter = $this->matched($child, $after, $tokenEntries);
             $descendantsAfter = array_map(fn (DOMElement $node): array => $this->matched($node, $after, $tokenEntries), $descendants);
             $outsideAfter = array_map(fn (DOMElement $node): array => $this->matched($node, $after, $tokenEntries, true), $outside);
@@ -1131,12 +1163,24 @@ final class RestatedWrapperFold
      */
     private function matchable(array $entry): ?array
     {
+        $selector = (string) $entry['selector'];
         // Two independent dynamic predicates need more than the two uniform
         // truth assignments. Keep them until a per-element state proof exists.
-        if (preg_match_all(self::statePattern(), (string) $entry['selector']) > 1) return null;
-        $text = $this->elementSelector((string) $entry['selector']);
-        $parsed = CssSelectorMatcher::parse($text);
-        return ($parsed['supported'] ?? false) ? array($text, $parsed) : null;
+        $forms = $this->matchables[$selector] ??= array('matchable' => preg_match_all(self::statePattern(), $selector) <= 1, 'reads_state' => false);
+        if (! $forms['matchable']) return null;
+        $truth = (int) $this->stateSatisfied;
+        if (! array_key_exists($truth, $forms)) {
+            $stateRead = $this->stateRead;
+            $this->stateRead = false;
+            $text = $this->elementSelector($selector);
+            $parsed = CssSelectorMatcher::parse($text);
+            $forms[$truth] = ($parsed['supported'] ?? false) ? array($text, $parsed) : null;
+            $forms['reads_state'] = $this->stateRead;
+            $this->stateRead = $stateRead;
+            $this->matchables[$selector] = $forms;
+        }
+        if ($forms['reads_state']) $this->stateRead = true;
+        return $forms[$truth];
     }
 
     /** @return array<string, list<array<string, mixed>>> */

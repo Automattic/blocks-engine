@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 
 /** Source-local links and exact heading names shared by native archive proofs. */
@@ -15,7 +16,7 @@ final class ReciprocalArchiveProof
         foreach ($routes as $route) {
             if ('/' !== ($route['target_path'] ?? null) || !is_string($route['source_path'] ?? null)) continue;
             $source = str_replace('\\', '/', $route['source_path']);
-            if ('index.html' === $source || str_ends_with($source, '/index.html')) $sourceRoot = dirname($source);
+            if ('index.html' === $source || str_ends_with($source, '/index.html')) $sourceRoot = ArtifactPath::directory($source);
             break;
         }
         $targetsByLink = array();
@@ -37,7 +38,7 @@ final class ReciprocalArchiveProof
             if ('' === $relativeSource) continue;
             $targetsByLink[self::pathKey('/' . ltrim($relativeSource, '/'))][$target] = true;
             // The captured directory spells the URL that served it.
-            if (str_ends_with($relativeSource, '/index.html')) $targetsByLink[self::pathKey('/' . dirname(ltrim($relativeSource, '/')))][$target] = true;
+            if (str_ends_with($relativeSource, '/index.html')) $targetsByLink[self::pathKey('/' . ArtifactPath::directory(ltrim($relativeSource, '/')))][$target] = true;
         }
         $aliases = array();
         foreach ($targetsByLink as $link => $targets) if (1 === count($targets)) $aliases[$link] = (string) array_key_first($targets);

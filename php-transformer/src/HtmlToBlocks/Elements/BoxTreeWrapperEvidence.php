@@ -624,6 +624,35 @@ final class BoxTreeWrapperEvidence
     }
 
     /**
+     * The element's content box (its border box less its horizontal borders
+     * and padding) at every captured viewport it has a box at, keyed by that
+     * viewport's width; null when the element has no evidence. A viewport
+     * whose insets are not lengths is left out.
+     *
+     * @return array<int, array{left: float, width: float}>|null
+     */
+    public function renderedContentBoxes(DOMElement $element): ?array
+    {
+        $node = $this->node($element);
+        if (null === $node) return null;
+        $boxes = array();
+        foreach ($this->viewports as $viewport) {
+            $observation = self::observation($node, $viewport);
+            if (! isset($this->viewportWidths[$viewport]) || null === $observation || $observation['border_box']['width'] <= 0.0) continue;
+            $inset = array();
+            foreach (array('left', 'right') as $side) {
+                $border = self::pixels(self::borderWidth(self::style($observation['used_styles'], 'border-' . $side)));
+                $padding = self::pixels(self::style($observation['used_styles'], 'padding-' . $side));
+                if (null === $border || null === $padding) continue 2;
+                $inset[$side] = $border + $padding;
+            }
+            $box = $observation['border_box'];
+            $boxes[(int) round($this->viewportWidths[$viewport])] = array('left' => $box['x'] + $inset['left'], 'width' => $box['width'] - $inset['left'] - $inset['right']);
+        }
+        return $boxes;
+    }
+
+    /**
      * The axes of `$pixels` (a pixel length per axis, `width` and/or
      * `height`) that `$element` did not keep: its border box is its parent's
      * content box at every captured viewport, and on each returned axis it

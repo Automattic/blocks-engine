@@ -16,11 +16,7 @@ final class BlockMaterializer
     /** Block metadata key holding source hooks a dynamic block renders for scripts. */
     public const RUNTIME_ATTRIBUTES_KEY = 'blocksEngineRuntimeAttributes';
 
-    /**
-     * Native resting state a block cannot save. The render filter restores
-     * it on the materialized root, an inert element's with its `role` and
-     * `aria-*`.
-     */
+    /** Native resting state that the render filter restores on the block root. */
     public const CORE_CARRIED_STATE_ATTRIBUTES = array('hidden', 'inert');
 
     /** Capture presentation hooks every native block root restores on render. */
@@ -103,20 +99,23 @@ final class BlockMaterializer
                 && preg_match('/^\s*<a\b[^>]*\s' . preg_quote(CaptureEvidence::VIEWPORT_ENTRANCE, '/') . '=/i', (string) ($attrs['content'] ?? ''))) {
                 unset($runtimeAttributes[CaptureEvidence::VIEWPORT_ENTRANCE]);
             }
-            // Preserve native hidden and inert state without changing the
-            // block identity. A block cannot save either, so the generic
-            // render filter restores it on the materialized root, where page
-            // scripts can remove it again (`row.hidden = !phone`). The
-            // element's role and ARIA state travel with it: a carousel slide
-            // left inert keeps `aria-hidden` and its slide description.
-            $state = array_values(array_filter(self::CORE_CARRIED_STATE_ATTRIBUTES, $sourceFacts->sourceElement->hasAttribute(...)));
-            foreach ($state as $stateAttribute) {
-                $runtimeAttributes[$stateAttribute] = $sourceFacts->sourceElement->getAttribute($stateAttribute);
+            // Restore native resting state on the front end, not in the editor.
+            $element = $sourceFacts->sourceElement;
+            foreach (self::CORE_CARRIED_STATE_ATTRIBUTES as $stateAttribute) {
+                if ($element->hasAttribute($stateAttribute)) {
+                    $runtimeAttributes[$stateAttribute] = $element->getAttribute($stateAttribute);
+                }
             }
-            if (in_array('inert', $state, true)) {
-                foreach ($sourceFacts->sourceElement->attributes ?? array() as $attribute) {
+            $inert = $element->hasAttribute('inert');
+            // Inert slides keep their role and ARIA state. Hidden Groups and
+            // paragraphs keep ARIA so their names and live regions still work
+            // when revealed, but do not take over a hidden dialog's role.
+            if ($inert || ($element->hasAttribute('hidden') && in_array($name, array('core/group', 'core/paragraph'), true))) {
+                foreach ($element->attributes ?? array() as $attribute) {
                     $attributeName = strtolower($attribute->nodeName);
-                    if ('role' === $attributeName || 1 === preg_match('/^aria-[a-z]+$/D', $attributeName)) $runtimeAttributes[$attributeName] ??= (string) $attribute->nodeValue;
+                    if (self::isHiddenCarriedAriaAttribute($attributeName) || ($inert && 'role' === $attributeName)) {
+                        $runtimeAttributes[$attributeName] ??= (string) $attribute->nodeValue;
+                    }
                 }
             }
             if ( array() !== $runtimeAttributes ) {
@@ -152,6 +151,12 @@ final class BlockMaterializer
         }
 
         return $block;
+    }
+
+    /** `aria-*` supported by the render filter alongside hidden or inert state. */
+    public static function isHiddenCarriedAriaAttribute(string $name): bool
+    {
+        return 1 === preg_match('/^aria-[a-z]+$/D', $name);
     }
 
     /** @param array<string, mixed> $attrs */

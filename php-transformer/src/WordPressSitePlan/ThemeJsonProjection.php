@@ -802,6 +802,7 @@ final class ThemeJsonProjection
         foreach ($system->fontFamilies as $family) { $presets['font-family'][$family['fontFamily']] = $family['slug']; $presets['names']['font-family|' . $family['slug']] = $family['name']; }
         foreach ($system->fontSizes as $size) { $presets['font-size'][$size['size']] = $size['slug']; $presets['names']['font-size|' . $size['slug']] = $size['name']; }
         foreach ($system->spacing as $step) { $presets['spacing'][$step['size']] = $step['slug']; $presets['names']['spacing|' . $step['slug']] = $step['name']; }
+        foreach ($system->gradients as $gradient) { $presets['gradient'][$gradient['gradient']] = $gradient['slug']; $presets['names']['gradient|' . $gradient['slug']] = $gradient['name']; }
         return $presets;
     }
 
@@ -1081,6 +1082,7 @@ final class ThemeJsonProjection
         $settings = array();
         $names = $presets['names'] ?? array();
         if (array() !== $presets['color']) $settings['color']['palette'] = array_map(static fn(string $value, string $slug): array => array('slug' => $slug, 'name' => $names['color|' . $slug] ?? $slug, 'color' => $value), array_keys($presets['color']), $presets['color']);
+        if (array() !== ($presets['gradient'] ?? array())) $settings['color']['gradients'] = array_map(static fn(string $value, string $slug): array => array('slug' => $slug, 'name' => $names['gradient|' . $slug] ?? $slug, 'gradient' => $value), array_keys($presets['gradient']), $presets['gradient']);
         if (array() !== $presets['font-family']) {
             $families = array_map(static fn(string $value, string $slug): array => array('slug' => $slug, 'name' => $names['font-family|' . $slug] ?? $slug, 'fontFamily' => $value), array_keys($presets['font-family']), $presets['font-family']);
             foreach ($families as $index => $family) {

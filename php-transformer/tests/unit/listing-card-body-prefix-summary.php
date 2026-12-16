@@ -35,7 +35,7 @@ foreach (array(
     $plan = (new WordPressSitePlan())->fromCompilerResult((new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray());
     $pages = array_column($plan['pages'], null, 'source_path');
     $markup = $pages['recipes/index.html']['canonical_block_markup'];
-    $declined = in_array('unsafe_card_template', array_column($plan['diagnostics'], 'reason_code'), true);
+    $declined = in_array('unsafe_card_template:paragraph_text', array_column($plan['diagnostics'], 'reason_code'), true);
     if ($bound) {
         $assert(!$declined, $name . ': card template accepted');
         $assert(str_contains($markup, 'wp:query ') && 1 === substr_count($markup, 'wp:post-title') && 1 === substr_count($markup, 'wp:post-excerpt'), $name . ': loop with the summary as the excerpt slot');

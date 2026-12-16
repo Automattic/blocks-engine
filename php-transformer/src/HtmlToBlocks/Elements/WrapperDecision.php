@@ -1235,11 +1235,12 @@ final class WrapperDecision
      * {@see EmptyVisualRetentionPolicy::preservesScriptStateWrapper()}. The
      * attribute guards run per attribute, in source attribute order. With
      * `$coreCarriesHidden`, the question is whether the state needs a layout
-     * shell: a Core block keeps a native `hidden` in its runtime attribute
-     * metadata and its `id` and `class` as attributes, so a wrapper carrying
-     * nothing else does not. `$coreCarriesDevice` (default: the same as
-     * `$coreCarriesHidden`) asks only about a folded device variant's tag,
-     * which every Core block carries, whatever becomes of `hidden`.
+     * shell: a Core block keeps a native `hidden` (with the wrapper's
+     * `aria-*`) in its runtime attribute metadata and its `id` and
+     * `class` as attributes, so a wrapper carrying nothing else does not.
+     * `$coreCarriesDevice` (default: the same as `$coreCarriesHidden`) asks
+     * only about a folded device variant's tag, which every Core block
+     * carries, whatever becomes of `hidden`.
      */
     public static function scriptState(EmptyVisualRetentionPolicy $signals, DOMElement $element, bool $coreCarriesHidden = false, ?bool $coreCarriesDevice = null): WrapperDisposition
     {
@@ -1267,7 +1268,9 @@ final class WrapperDecision
         // An author data attribute no script reads is not state: a Core block
         // drops it unless author CSS selects it, which the render filter then
         // restores (RuntimeIslandAnalyzer::runtimeAttributesCarriedBy()), as
-        // it does on a wrapper without `hidden`.
+        // it does on a wrapper without `hidden`. Its `aria-*` (a live region
+        // or a labelled control pad the script reveals) ride
+        // with `hidden` in the Group's runtime metadata (BlockMaterializer).
         $runtimeTarget = $signals->isRuntimeDomTarget($element);
         // A Core block carries a native `inert` too, with the `role` and
         // `aria-*` beside it, and treats its `style` and data attributes as
@@ -1275,10 +1278,11 @@ final class WrapperDecision
         // no layout shell.
         $inert = $element->hasAttribute('inert');
         $coreCarriedAttribute = static fn (string $name): bool => ! $runtimeTarget && (
-            ( $inert && ( 'role' === $name || 'style' === $name || str_starts_with($name, 'aria-') || str_starts_with($name, 'data-') ) )
+            BlockMaterializer::isHiddenCarriedAriaAttribute($name)
+            || ( $inert && ( 'role' === $name || 'style' === $name || str_starts_with($name, 'data-') ) )
             || ( str_starts_with($name, 'data-') && ! str_starts_with($name, 'data-blocks-engine-') )
         );
-        $coreCarried = $coreCarriesHidden
+        $coreCarried = $coreCarriesHidden && ! ( $inert && $runtimeTarget )
             && array() === array_filter(
                 array_diff(array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes ?? array(), false)), array_merge(BlockMaterializer::CORE_CARRIED_STATE_ATTRIBUTES, array( 'id', 'class' ), $coreCarriesDevice ? array( CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE ) : array())),
                 static fn (string $name): bool => ! $coreCarriedAttribute($name)

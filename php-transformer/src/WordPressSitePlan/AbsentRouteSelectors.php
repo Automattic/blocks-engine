@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
+
 /**
  * Route-variant projection scopes a shared stylesheet's rules to the routes
  * that need them with root classes: a route class (`be-r-…`) or a route-set
@@ -99,7 +101,7 @@ final class AbsentRouteSelectors
     /** @param array<string,mixed> $asset @param array<int,string> $stylesheets */
     private static function imported(array $asset, array $stylesheets, int $index): bool
     {
-        $name = basename((string) ($asset['target_path'] ?? $asset['source_path'] ?? ''));
+        $name = ArtifactPath::filename((string) ($asset['target_path'] ?? $asset['source_path'] ?? ''));
         if ('' === $name) return true;
         foreach ($stylesheets as $other => $css) {
             if ($other !== $index && str_contains($css, $name)) return true;

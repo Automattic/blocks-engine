@@ -107,6 +107,28 @@ final class ImageUrlResolver
         return $allRatiosKnown && ! $differentRatios ? $largest : $matching;
     }
 
+    /** Width candidates for one captured file can differ by query to keep browser selection. */
+    public function hasSharedFileWidthFamily(DOMElement $image): bool
+    {
+        $srcset = SourceDom::attr($image, 'srcset');
+        if ( ! str_contains($srcset, '?') ) return false;
+
+        $src = trim(SourceDom::attr($image, 'src'));
+        if ( '' === $src || preg_match('~^(?:[a-z][a-z0-9+.-]*:|//|[?#])~i', $src) ) return false;
+        $path = $this->assetMetadata($src)['path'] ?? null;
+        if ( ! is_string($path) || '' === $path ) return false;
+
+        $queries = array();
+        foreach ( SrcsetParser::parse($srcset) as $candidate ) {
+            $url = $candidate['url'];
+            if ( 1 !== preg_match('/^[1-9]\d*w$/i', $candidate['descriptor'])
+                || preg_match('~^(?:[a-z][a-z0-9+.-]*:|//|[?#])~i', $url)
+                || $path !== ($this->assetMetadata($url)['path'] ?? null) ) return false;
+            $queries[(string) parse_url($url, PHP_URL_QUERY)] = true;
+        }
+        return count($queries) > 1;
+    }
+
     private function intrinsicAspectRatio(string $url): ?float
     {
         $size = $this->assetMetadata($url)['image_dimensions'] ?? null;

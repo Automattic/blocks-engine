@@ -201,18 +201,19 @@
             "added div [blocks-engine-authored-marquee__track]": 2,
             "added div [blocks-engine-authored-marquee__viewport]": 2,
             "added div [blocks-engine-control]": 4,
-            "added figure [blocks-engine-synthetic-image-figure]": 4,
-            "added img": 6,
+            "added figure [blocks-engine-synthetic-image-figure]": 5,
+            "added img": 7,
             "added mark": 3,
             "added p [blocks-engine-inline-layout-carrier]": 2,
             "added p [blocks-engine-synthetic-paragraph]": 2,
             "added span [blocks-engine-authored-marquee__content]": 4,
             "removed button": 1,
-            "removed svg": 8,
+            "removed svg": 7,
             "removed ul": 2,
             "retagged address>p [blocks-engine-lowered-paragraph]": 2,
             "retagged span>mark": 1,
-            "retagged span>p [blocks-engine-synthetic-paragraph]": 29
+            "retagged span>p [blocks-engine-synthetic-paragraph]": 29,
+            "retagged svg>figure [blocks-engine-synthetic-image-figure]": 1
         },
         "20-switchback-woocommerce-extra-hard": {
             "added a": 16,
