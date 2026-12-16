@@ -249,12 +249,65 @@ final class SourceCascade
             if ( ! $resting ) {
                 $declared += $this->desktopConditionedCustomProperties($ancestor);
             }
+            $customProperties = self::withShadowedReferencesSubstituted($customProperties, $declared);
             foreach ( $declared as $name => $propertyValue ) {
                 $customProperties[$name] = $propertyValue;
             }
         }
 
         return $customProperties;
+    }
+
+    /**
+     * Substitute, at their declaring scope, the inherited custom properties
+     * whose `var()` references an element is about to redefine.
+     *
+     * A custom property's computed value has its `var()` references already
+     * substituted on the element that declares it; descendants inherit that
+     * result, not the reference. `--menu-color: var(--fg)` declared on a nav
+     * stays the nav's `--fg` even below a panel that sets its own `--fg`.
+     * Keeping the raw reference and expanding it at the reader would read
+     * the panel's `--fg` instead. A property is substituted only when a
+     * reference it makes is shadowed here, so a reference nothing redefines
+     * stays live for the readers that carry it on. A value that cannot be
+     * substituted (an unknown name, a cycle) also stays as written.
+     *
+     * @param array<string, string> $inherited The parent's custom properties.
+     * @param array<string, string> $declared  What this element declares.
+     * @return array<string, string>
+     */
+    private static function withShadowedReferencesSubstituted(array $inherited, array $declared): array
+    {
+        if ( array() === $declared ) {
+            return $inherited;
+        }
+        $resolve = static function (string $name) use ($inherited): ?string {
+            $value = trim((string) ($inherited[$name] ?? ''));
+
+            return '' === $value || in_array(strtolower($value), array( 'unset', 'initial', 'inherit', 'revert', 'revert-layer' ), true) ? null : $value;
+        };
+        $substituted = $inherited;
+        foreach ( $inherited as $name => $value ) {
+            if ( isset($declared[$name]) || ! str_contains($value, 'var(') || ! preg_match_all('/var\(\s*(--[A-Za-z0-9_-]+)/', $value, $references) ) {
+                continue;
+            }
+            $shadowed = false;
+            foreach ( $references[1] as $reference ) {
+                if ( isset($declared[$reference]) && trim($declared[$reference]) !== trim((string) ($inherited[$reference] ?? '')) ) {
+                    $shadowed = true;
+                    break;
+                }
+            }
+            if ( ! $shadowed ) {
+                continue;
+            }
+            $expanded = CssVariableExpander::expand($value, $resolve);
+            if ( null !== $expanded ) {
+                $substituted[$name] = $expanded;
+            }
+        }
+
+        return $substituted;
     }
 
     /**

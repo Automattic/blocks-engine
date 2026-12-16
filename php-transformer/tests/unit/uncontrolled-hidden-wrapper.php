@@ -39,7 +39,8 @@ $assets = json_encode($result, JSON_UNESCAPED_SLASHES);
 $assert(str_contains($assets, ':root :where(.' . $marker . '){display:none!important}'), 'Theme-owned support CSS hides the saved wrapper');
 foreach (array(
     'label' => array('<label class="tz-food-search" hidden><span>Search</span><input type="search"></label>', '<label class="tz-food-search" hidden="">', false),
-    'display override' => array('<style>.shown{display:flex}</style><div class="shown" hidden><p>Visible</p></div>', '<div class="shown" hidden="">', false),
+    // An author layout wrapper is a Group carrying `hidden` in runtime metadata.
+    'display override' => array('<style>.shown{display:flex}</style><div class="shown" hidden><p>Visible</p></div>', '"blocksEngineRuntimeAttributes":{"hidden":""}}} --><div class="wp-block-group shown', false),
     'semantic group' => array('<section hidden><div class="chips"><button>All</button><button>Pots</button></div></section>', '<section', true),
 ) as $name => [$html, $tag, $projected]) {
     $variation = (new HtmlTransformer())->transform($html)->toArray();
@@ -76,4 +77,21 @@ $host = $runtime->parseBlocks($saved)[1] ?? array();
 $assert('core/group' === ($host['blockName'] ?? null) && str_contains((string) ($host['attrs']['className'] ?? ''), 'chat') && array('hidden' => '') === ($host['attrs']['metadata']['blocksEngineRuntimeAttributes'] ?? null), 'widget host: a Group keeping its class and hidden runtime attribute');
 $assert(str_contains(json_encode($host['innerBlocks'] ?? array()), '>1<'), 'widget host: its children stay inside the hidden Group');
 $assert('pass' === (new BlockValidityValidator())->validateBlocks($runtime->parseBlocks($saved))['status'], 'widget host: valid blocks');
+// A hidden status bar or control pad a script reveals, in flow or as a flex
+// item: its live region or accessible name is no script state, so it stays a
+// Group whose runtime metadata carries `aria-*` beside `hidden`, rather than
+// a layout shell.
+foreach (array(
+    'live region' => array('<main><p>Body</p><div class="hud" aria-live="polite" hidden><span>Score</span><button type="button">Exit</button></div></main>', array('hidden' => '', 'aria-live' => 'polite')),
+    'labelled pad' => array('<main><p>Body</p><div class="pad" aria-label="Controls" hidden><button type="button">L</button><button type="button">R</button></div></main>', array('hidden' => '', 'aria-label' => 'Controls')),
+    'flex item' => array('<style>.stage{display:flex;flex-direction:column}</style><main class="stage"><p>Body</p><div class="pad" hidden><button type="button">L</button><button type="button">R</button></div></main>', array('hidden' => '')),
+    'flex item live region' => array('<style>.stage{display:flex;flex-direction:column}</style><main class="stage"><p>Body</p><div class="hud" aria-live="polite" hidden><span>Score</span><button type="button">Exit</button></div></main>', array('hidden' => '', 'aria-live' => 'polite')),
+) as $name => [$html, $state]) {
+    $saved = (new HtmlTransformer())->transform($html)->toArray()['serialized_blocks'];
+    $assert(!str_contains($saved, 'layout-shell'), $name . ': a hidden wrapper is not a generated layout shell');
+    $group = $runtime->parseBlocks($saved)[0]['innerBlocks'][1] ?? array();
+    $assert('core/group' === ($group['blockName'] ?? null) && $state === ($group['attrs']['metadata']['blocksEngineRuntimeAttributes'] ?? null), $name . ': a Group carrying hidden and its ARIA attributes in runtime metadata');
+    $assert(2 === count($group['innerBlocks'] ?? array()), $name . ': its children stay inside the hidden Group');
+    $assert('pass' === (new BlockValidityValidator())->validateBlocks($runtime->parseBlocks($saved))['status'], $name . ': valid blocks');
+}
 echo "Uncontrolled hidden wrapper passed.\n";

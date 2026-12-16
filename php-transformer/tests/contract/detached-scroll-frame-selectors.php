@@ -33,6 +33,27 @@ $genericReset = str_replace('.frame', '.actual-scroll', $reset);
 $css = $context(SharedChromeStylesheets::projectDetachedPaintOrder(array($asset('.actual-scroll{height:100vh;overflow-y:auto}')), $parts, $genericPages));
 if (!str_contains($css, $genericReset) || str_contains($css, '.wp-block-post-content .frame')) throw new RuntimeException('A scroll frame discovered through a generic class must still use its unique reset hook.');
 
+// An ancestor-context class can also sit on content inside the scroller.
+// Side-by-side boxes sized to their row there are content, not frames, and
+// must not stop the scroller around them from being opened.
+$filledParts = $parts;
+$filledParts[0]['ancestor_context']['classes'] = array('page-wrapper', 'owned');
+$filledPages = array(array('source_path' => 'index.html', 'canonical_block_markup' => '<div class="page-wrapper owned"><main><div class="row"><div class="panel owned">A</div><div class="panel owned">B</div></div></main></div>'));
+$css = $context(SharedChromeStylesheets::projectDetachedPaintOrder(array($asset('.page-wrapper{display:flex;flex-direction:column;height:100dvh;overflow-y:auto}.panel{height:100%}')), $filledParts, $filledPages));
+if (!str_contains($css, str_replace('.frame', '.page-wrapper', $reset)) || str_contains($css, '.panel')) throw new RuntimeException('Sized content inside the scroll frame must not block opening the frame: ' . $css);
+
+// Scrolling content inside the frame (a menu drawer and a search results
+// list in an inline header) can carry the same hook class side by side.
+// It scrolls inside the frame and must not stop the frame from opening,
+// on any route.
+$drawerPages = array();
+foreach (array('index.html', 'about.html') as $path) $drawerPages[] = array('source_path' => $path, 'canonical_block_markup' => '<div class="page-wrapper owned"><header><div class="drawer owned">Menu</div><div class="results owned">Results</div></header><main>Content</main></div>');
+$css = $context(SharedChromeStylesheets::projectDetachedPaintOrder(array($asset('.page-wrapper{height:100dvh;overflow-y:auto}.drawer{overflow-y:auto}.results{overflow:auto}')), $filledParts, $drawerPages));
+if (!str_contains($css, str_replace('.frame', '.page-wrapper', $reset)) || str_contains($css, '.drawer') || str_contains($css, '.results')) throw new RuntimeException('Scrolling content inside the scroll frame must not block opening the frame: ' . $css);
+// Side-by-side scrollers that no frame encloses stay ambiguous: nothing opens.
+$css = $context(SharedChromeStylesheets::projectDetachedPaintOrder(array($asset('.drawer{overflow-y:auto}.results{overflow:auto}')), $filledParts, $drawerPages));
+if (str_contains($css, 'overflow-y:visible')) throw new RuntimeException('Side-by-side scrollers without an enclosing frame must not be opened: ' . $css);
+
 $clipped = array_fill(0, 100, $asset('.frame{height:100%}.scroll-frame-unread-height{height:100vh}'));
 if (str_contains($context(SharedChromeStylesheets::projectDetachedPaintOrder($clipped, $parts, $pages)), 'overflow-y:visible')) throw new RuntimeException('Without a scroll container no frame is opened.');
 $parse = new ReflectionMethod(CssSelectorMatcher::class, 'parse');

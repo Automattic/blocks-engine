@@ -53,7 +53,7 @@ foreach ( array( 'block', 'flex', 'grid' ) as $display ) {
         if ( 'block' !== $display ) {
             $assertSame($position, $hero['attrs']['contentPosition'] ?? null, 'Source axes map to contentPosition.');
             if ( 'top left' === $position ) {
-                $assertTrue(str_contains($result['serialized_blocks'], 'class="wp-block-cover has-custom-content-position is-position-top-left hero blocks-engine-cover-consumed-background"'), 'Top-left hero saves custom position classes before the source class.');
+                $assertTrue(str_contains($result['serialized_blocks'], 'class="wp-block-cover has-custom-content-position is-position-top-left hero blocks-engine-cover-consumed-background blocks-engine-cover-inherit-color"'), 'Top-left hero saves custom position classes before the source class.');
             } else {
                 $assertTrue(! str_contains($result['serialized_blocks'], 'has-custom-content-position'), 'Centered hero omits custom position classes.');
             }

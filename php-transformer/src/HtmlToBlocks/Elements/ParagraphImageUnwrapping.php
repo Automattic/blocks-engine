@@ -54,11 +54,28 @@ final class ParagraphImageUnwrapping
             (string) ( $attrs['className'] ?? '' ),
             ...$projections->semanticCarrierClasses($marker, $path)
         );
-        if ( $this->paragraphImageSetsLineBox($paragraph, $ignoreLineBreaks) ) {
-            $attrs['className'] = SourceDom::mergeClassNames((string) $attrs['className'], SourceBlockAttributeProjector::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS);
+        // The figure stands in for the paragraph, a real source box with its
+        // own margins. A box-less figure (`display:contents`) would drop that
+        // box; the image instead stays on the figure's line, as it sat on the
+        // paragraph's.
+        $classes = SourceDom::tokens((string) $attrs['className']);
+        $boxless = array( SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS, SourceBlockAttributeProjector::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS );
+        $onLine = array() !== array_intersect($classes, $boxless) && $this->imageIsStatic($image);
+        if ( $onLine || $this->paragraphImageSetsLineBox($paragraph, $ignoreLineBreaks) ) {
+            $attrs['className'] = SourceDom::mergeClassNames(
+                implode(' ', $onLine ? array_diff($classes, $boxless) : $classes),
+                SourceBlockAttributeProjector::PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS
+            );
         }
 
         return $this->blockFactory->rebuild($block, $attrs);
+    }
+
+    /** An unpositioned image: a box-less figure has no placement to carry for it. */
+    private function imageIsStatic(?DOMElement $image): bool
+    {
+        return $image instanceof DOMElement
+            && in_array($this->styleResolver->resolvedDeclaration($image, 'position'), array( '', 'static' ), true);
     }
 
     /**

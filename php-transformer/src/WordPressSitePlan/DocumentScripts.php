@@ -82,12 +82,13 @@ final class DocumentScripts
         $assets = array();
         foreach ( $documents as $document ) {
             $sourcePath = ArrayField::string($document, 'source_path');
+            $directory = ArtifactPath::directory($sourcePath);
             foreach ( $document['document_metadata']['scripts'] ?? array() as $script ) {
                 if ( !is_array($script) || !is_string($script['url'] ?? null) ) continue;
                 $url = $script['url'];
                 $resolved = ArtifactPath::resolveRelativePath($url, $sourcePath);
                 if ( '' !== $resolved ) $assets[$resolved] = true;
-                if ( str_starts_with($url, '/') && '.' !== dirname($sourcePath) ) $assets[trim(dirname($sourcePath), '/') . '/' . ltrim($url, '/')] = true;
+                if ( str_starts_with($url, '/') && '.' !== $directory ) $assets[trim($directory, '/') . '/' . ltrim($url, '/')] = true;
             }
         }
         return $assets;

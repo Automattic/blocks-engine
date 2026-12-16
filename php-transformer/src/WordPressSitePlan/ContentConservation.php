@@ -38,6 +38,11 @@ final class ContentConservation
             $pages[$page['source_path']] = $text($leaves($page));
             $byType[(string) ($page['post_type'] ?? '')][] = $pages[$page['source_path']];
         }
+        // A shared tag title renders the queried term rather than storing it
+        // in the template. Keep that text evidence scoped to its own capture.
+        foreach ($plan['taxonomy_entities'] ?? array() as $term) {
+            if ('tag' === ($term['archive']['shared_template'] ?? null)) $pages[$term['archive']['source_path']] = $text($term['name']);
+        }
         // Native dates in listings render every queried post's date too.
         foreach (array_merge($plan['pages'], $plan['templates'] ?? array()) as $surface) {
             if (!str_contains((string) ($surface['canonical_block_markup'] ?? ''), '<!-- wp:query')) continue;

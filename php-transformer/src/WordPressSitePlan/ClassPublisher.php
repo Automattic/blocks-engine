@@ -252,6 +252,11 @@ final class ClassPublisher
 
         $rewrite = static fn (string $markup): string => self::renamedMarkup(UnreferencedEngineClasses::without($markup, $drop), $map);
         $plan = self::withMarkup($plan, $markups, $rewrite);
+        // A form provider rebuilds a form from its fallback's readable blocks
+        // in place of the page's form, so they take the page's names too.
+        foreach ($plan['quality']['fallbacks'] ?? array() as $index => $fallback) {
+            if (is_array($fallback) && is_array($fallback['readable_blocks'] ?? null)) $plan['quality']['fallbacks'][$index] = EntityMarkup::map($fallback, $rewrite);
+        }
         foreach ($plan['assets'] as $index => $asset) {
             if (isset($published[$asset['source_path'] ?? ''])) continue;
             if (isset($stylesheets[$index])) $content = $publishCss($asset['content'], $map);
@@ -310,8 +315,11 @@ final class ClassPublisher
                 continue;
             }
             if (is_string($plan[$group][$planIndex]['source_path'] ?? null) && 'canonical_block_markup' === $field) {
-                $before[$plan[$group][$planIndex]['source_path']] = $markup;
-                $after[$plan[$group][$planIndex]['source_path']] = $published;
+                $sources = array_merge(array($plan[$group][$planIndex]['source_path']), array_column($plan[$group][$planIndex]['shared_tag_archives'] ?? array(), 'source_path'));
+                foreach ($sources as $source) {
+                    $before[$source] = $markup;
+                    $after[$source] = $published;
+                }
             }
             if ($published === $markup) continue;
             $plan[$group][$planIndex][$field] = $published;

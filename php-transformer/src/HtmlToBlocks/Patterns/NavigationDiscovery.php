@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\CapturedDialogConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
@@ -1485,10 +1486,13 @@ final class NavigationDiscovery
             if ( '' === $label ) {
                 continue;
             }
-            $links[] = $label . '|' . trim(SourceDom::attr($anchor, 'href'));
+            // Measuring copies nested in a menu repeat its destinations but
+            // do not make a hidden sibling popup a different menu. Keep the
+            // first occurrence order and still require the same link labels.
+            $links[$label . '|' . trim(SourceDom::attr($anchor, 'href'))] = true;
         }
 
-        return 2 > count($links) ? '' : implode("\n", $links);
+        return 2 > count($links) ? '' : implode("\n", array_keys($links));
     }
 
     /**
@@ -1763,10 +1767,14 @@ final class NavigationDiscovery
     /**
      * The sole content wrapper of a captured dialog panel that a control
      * declaring `aria-haspopup="menu"` opens. The control's own declaration
-     * names the panel a menu, so no class vocabulary is needed.
+     * names the panel a menu, so no class vocabulary is needed. A panel
+     * adopted in place is the dialog itself: its links are its own content.
      */
     public function isMenuPanelContent(DOMElement $element): bool
     {
+        if ( CapturedDialogConverter::isAdoptedPanel($element) && 'true' === $element->getAttribute('data-blocks-engine-captured-menu') ) {
+            return true;
+        }
         $panel = $element->parentNode;
         if ( $panel instanceof DOMElement && 'dialog' === strtolower($panel->tagName) && 'true' === $panel->getAttribute('data-blocks-engine-captured-menu') ) {
             return true;
