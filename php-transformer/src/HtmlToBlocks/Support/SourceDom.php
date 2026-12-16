@@ -551,8 +551,11 @@ final class SourceDom
             }
         }
         $target = rawurldecode($match[2]);
-        if ( ! $main instanceof DOMElement || ( $target !== self::attr($main, 'id')
-            && $target !== ($main->firstElementChild?->getAttribute('id') ?? '') ) ) {
+        // A fragment no element owns (a page with no main) only scrolls to the
+        // top: the link is a skip link whose target the source left out.
+        $dangling = ! self::documentHasOtherFragmentTarget($element, $target);
+        if ( ! $dangling && ( ! $main instanceof DOMElement || ( $target !== self::attr($main, 'id')
+            && $target !== ($main->firstElementChild?->getAttribute('id') ?? '') ) ) ) {
             return false;
         }
         foreach ( $root->getElementsByTagName('*') as $node ) {
