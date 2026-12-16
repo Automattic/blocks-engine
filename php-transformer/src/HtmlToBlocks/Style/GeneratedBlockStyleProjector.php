@@ -372,7 +372,8 @@ final class GeneratedBlockStyleProjector
                 $declarations = array_merge($declarations, $fitCap);
             }
             // User-agent chrome keeps its native frame through the default guard.
-            if ( ! $this->savesUserAgentChrome($sourceControl, $attrs)
+            if ( ! ( $this->savesUserAgentChrome($sourceControl, $attrs)
+                    && in_array('border', NativeButtonChrome::userAgentFamilies($sourceControl, $this->styleResolver), true) )
                 && ! $this->sourceControlHasVisibleBorder($sourceControl, $sourceDeclarations) ) {
                 if ( '' === trim((string) ($style['border']['style'] ?? '')) ) {
                     $guardedDeclarations[':not([style*="border-style"]):not([style*="border-top-style"])'][] = 'border-style:none!important';
@@ -584,25 +585,27 @@ final class GeneratedBlockStyleProjector
 
     /**
      * Whether the core/button saves a `<button>` for a source button painting
-     * the user-agent chrome. Reverting on a saved anchor would restore the
-     * link colours instead of the control chrome.
+     * the user-agent `buttonface` fill. Reverting on a saved anchor would
+     * restore the link colours instead of the control chrome.
      *
      * @param array<string, mixed> $attrs
      */
     public function savesUserAgentChrome(DOMElement $sourceControl, array $attrs): bool
     {
         return 'button' === strtolower((string) ($attrs['tagName'] ?? ''))
-            && NativeButtonChrome::userAgentPainted($sourceControl, $this->styleResolver);
+            && NativeButtonChrome::userAgentBackground($sourceControl, $this->styleResolver);
     }
 
     /**
      * Revert the theme's button paint to the user-agent chrome the source
-     * `<button>` rendered with. Each family yields to an inline block style,
-     * so the owner's own button controls still win in the editor.
+     * `<button>` rendered with, for each family its author left unstated.
+     * Each family yields to an inline block style, so the owner's own button
+     * controls still win in the editor.
      */
     private function registerNativeButtonUserAgentChrome(string $marker, DOMElement $sourceControl, GeneratedSupportStylesheetState $generatedStyles, bool $blockHasInlineBackground): void
     {
         $link = '.' . $marker . '.' . $marker . '>.wp-block-button__link';
+        $families = NativeButtonChrome::userAgentFamilies($sourceControl, $this->styleResolver);
         $rules = '';
         if ( ! $blockHasInlineBackground ) {
             $background = $link . ':not([style*="background"]):not(.has-background)';
@@ -612,10 +615,14 @@ final class GeneratedBlockStyleProjector
             }
             $rules .= $background . '{background-color:revert!important}';
         }
-        $rules .= $link . ':not([style*="border-style"]):not([style*="border-top-style"]){border-style:revert!important}'
-            . $link . ':not([style*="border-width"]):not([style*="border-top-width"]){border-width:revert!important}'
-            . $link . ':not([style*="border-color"]):not([style*="border-top-color"]):not(.has-border-color){border-color:revert!important}'
-            . $link . ':not([style*="radius"]){border-radius:revert!important}';
+        if ( in_array('border', $families, true) ) {
+            $rules .= $link . ':not([style*="border-style"]):not([style*="border-top-style"]){border-style:revert!important}'
+                . $link . ':not([style*="border-width"]):not([style*="border-top-width"]){border-width:revert!important}'
+                . $link . ':not([style*="border-color"]):not([style*="border-top-color"]):not(.has-border-color){border-color:revert!important}';
+        }
+        if ( in_array('radius', $families, true) ) {
+            $rules .= $link . ':not([style*="radius"]){border-radius:revert!important}';
+        }
         if ( ! NativeButtonChrome::ownsColor($sourceControl, $this->styleResolver) ) {
             $rules .= $link . ':not(.has-text-color){color:revert!important}';
         }
