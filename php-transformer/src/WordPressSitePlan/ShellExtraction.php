@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
@@ -1222,7 +1223,8 @@ final class ShellExtraction
      *
      * A population is left to route-local handling when its routes do not all
      * own an override template, a shell carries a runtime binding its members
-     * do not share (or one that cannot move), a responsive variant, or a shell cannot be removed unambiguously.
+     * do not share (or one that cannot move), a responsive variant, a header
+     * whose layout ancestors would be lost, or an ambiguous removal.
      *
      * @param array<int,array<string,mixed>> $pages @param array<string,array{candidate:array<string,mixed>,indexes:array<int,int>}> $clusters @param array<int,array<int,array<string,mixed>>> $candidates @param list<string> $excludedTemplateSlugs @param array<string,true> $reservedSlugs @param array<int,array<string,mixed>> $runtimeDeclarations
      * @return array{pages:array<int,array<string,mixed>>,parts:list<array<string,mixed>>,diagnostics:list<array<string,mixed>>,indexes:array<int,true>,runtime_declarations:array<int,array<string,mixed>>}
@@ -1246,6 +1248,7 @@ final class ShellExtraction
             foreach ($cluster['indexes'] as $index) {
                 $candidate = $candidates[$index][0];
                 if (!empty($candidate['device_document_bundle']) || isset($candidate['legacy_content_markup'])) continue 2;
+                if ('header' === $area && $this->headerNeedsLayoutAncestors($pages[$index]['canonical_block_markup'], $candidate)) continue 2;
                 $variants = $this->scopedVariantLandmarks($pages[$index]['canonical_block_markup'], $area);
                 if (is_array($variants) && count($variants) > 1) continue 2;
                 $withoutShell = !empty($candidate['nested_shell'])
@@ -2307,6 +2310,48 @@ final class ShellExtraction
     {
         foreach ($ids as $id) if (preg_match('/<h1\\b/i', substr($markup, $nodes[$id]['offset'], $nodes[$id]['end'] - $nodes[$id]['offset']))) return true;
         return false;
+    }
+
+    /**
+     * A detached population part renders before post-content, not in it. Do
+     * not share it that way when an enclosing box still belongs to the route.
+     * The immediate chrome-only wrapper can travel with the part; anything
+     * farther out cannot be carried by templateChromeWrappers().
+     *
+     * @param array<string,mixed> $candidate
+     */
+    private function headerNeedsLayoutAncestors(string $markup, array $candidate): bool
+    {
+        if (empty($candidate['nested_shell'])) return false;
+        $index = $this->discovery->markupIndex($markup);
+        $ranges = $this->nestedShellRanges($markup, $candidate, 'header');
+        $movesWrapper = 1 === count($ranges) && array() === ($candidate['additional_ranges'] ?? array()) && null !== self::soleChromeWrapper($markup, $ranges[0]);
+        foreach ($ranges as $range) {
+            $parent = $index->parent($range);
+            if ($movesWrapper && null !== $parent) $parent = $index->parent($parent);
+            while (null !== $parent) {
+                $attrs = PostBlocks::sourceAttributes(substr($markup, $parent['offset'], $parent['length']));
+                if (self::carriesLayoutBox($attrs)) return true;
+                $parent = $index->parent($parent);
+            }
+        }
+        return false;
+    }
+
+    /** @param array<string,mixed> $attrs */
+    private static function carriesLayoutBox(array $attrs): bool
+    {
+        if (!empty($attrs['layout']) || array_intersect_key((array) ($attrs['style'] ?? array()), array_flip(array('spacing', 'dimensions', 'layout', 'position')))) return true;
+        $classes = (string) ($attrs['className'] ?? '');
+        foreach ((array) ($attrs['wrappers'] ?? array()) as $wrapper) {
+            if (!is_array($wrapper)) continue;
+            $attributes = ArrayField::array($wrapper, 'attributes');
+            $classes .= ' ' . ($attributes['class'] ?? '');
+            foreach (CssRuleAnalyzer::declarationList((string) ($attributes['style'] ?? '')) as $declaration) {
+                if (preg_match('/^(?:(?:min-|max-)?(?:width|height|block-size|inline-size)$|(?:margin|padding|inset|overflow|flex|grid|gap|border)(?:-|$)|(?:display|position|top|right|bottom|left|transform|box-sizing)$)/', $declaration['name'])) return true;
+            }
+        }
+        return 1 === preg_match('/(?:^|\s)(?:be-inline-geometry-|blocks-engine-css-owned-layout\b)/', $classes);
     }
 
     /** Whether a recognized occurrence has an actual block-tree ancestor. */
