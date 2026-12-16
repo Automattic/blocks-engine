@@ -154,8 +154,9 @@ final class SharedChromeStylesheets
      * @param array<int,string> $roots
      * @param array<string,array<string,true>> $stateRoutes Stamped route classes by route-state ancestor class.
      * @param (callable(?string,list<string>):list<string>)|null $subjectRoots Roots of the detached parts carrying an element the subject selects (every root when null), within the named device documents.
+     * @param array<string,array<string,true>> $bodyClassRoutes Stamped route classes by source body class selector.
      */
-    private static function reanchoredDetachedContextSelector(string $selector, array $context, array $roots, bool $inheritedSubject = false, array $stateRoutes = array(), ?callable $subjectRoots = null): string
+    private static function reanchoredDetachedContextSelector(string $selector, array $context, array $roots, bool $inheritedSubject = false, array $stateRoutes = array(), ?callable $subjectRoots = null, array $bodyClassRoutes = array()): string
     {
         if (array() === $roots) return $selector;
         // Reuse the ancestor-run rewrite for declarations on the ancestor
@@ -223,7 +224,10 @@ final class SharedChromeStylesheets
             $run = $index + 1;
             $stateGate = $compoundGate;
         }
-        if ($first === $run || array() === $stateGate) return $inheritedSubject ? '' : $selector;
+        if ($first === $run) return $inheritedSubject ? '' : $selector;
+        $ancestor = implode(' ', array_slice($compounds, $gates, $run - $gates));
+        $bodyRoutes = null === $stateGate ? array() : array_diff_key($bodyClassRoutes[$ancestor] ?? array(), $stateGate);
+        if (array() === $stateGate && array() === $bodyRoutes) return $inheritedSubject ? '' : $selector;
         // A device-scoped run without route state still reached the chrome
         // through ancestors that no longer enclose the part. Re-anchoring every
         // such rule repeats the arm on rules for elements no part carries, so
@@ -250,15 +254,29 @@ final class SharedChromeStylesheets
             );
         }
         $wrapperArm = ':where(' . implode(',', $wrappers) . ')';
-        if (null !== $stateGate) {
+        if (null !== $stateGate && array() !== $stateGate) {
             ksort($stateGate);
             $wrapperArm = ':where(:root:is(.' . implode(',.', array_keys($stateGate)) . ')) ' . $wrapperArm;
         }
+        $alternatives = $ancestor . (array() === $stateGate ? '' : ',' . $wrapperArm);
         if ($inheritedSubject) {
             if ($run !== count($compounds) - 1) return '';
-            return $gate . ':is(' . implode(' ', array_slice($compounds, $gates, $run - $gates)) . ',' . $wrapperArm . ')';
+            return $gate . ':is(' . $alternatives . ')';
         }
-        return $gate . ':is(' . implode(' ', array_slice($compounds, $gates, $run - $gates)) . ',' . $wrapperArm . ') ' . implode(' ', array_slice($compounds, $run));
+        $subject = implode(' ', array_slice($compounds, $run));
+        // A single leading body class scopes the whole route, including chrome
+        // kept in post content. The detached wrapper arm only knows the routes
+        // that contributed shell evidence. Allow the source body's routes to
+        // satisfy the class on the root without adding specificity. Keep the
+        // subject's variant gate: delivery must still select the complementary
+        // arm for routes excluded from the common arm. Any leading route gates
+        // must test that same root.
+        if (array() !== $bodyRoutes) {
+            $rootArm = implode('', array_slice($compounds, 0, $gates)) . ':where(:root:is(.' . implode(',.', array_keys($bodyRoutes)) . '))';
+            if ('' !== $gate) return ':is(' . $gate . ':is(' . $alternatives . '),' . $rootArm . ') ' . $subject;
+            $alternatives .= ',' . $rootArm;
+        }
+        return $gate . ':is(' . $alternatives . ') ' . $subject;
     }
 
     /**
@@ -1687,6 +1705,19 @@ final class SharedChromeStylesheets
         // Route-state ancestor classes, by the routes that carry them and load
         // the stylesheet being projected (set per stylesheet below).
         $assetStateRoutes = $stateRoutes;
+        // Shell membership only records the ancestors of extracted chrome.
+        // The source body is evidence even when the route kept its own header.
+        $bodyClassRoutes = array();
+        foreach ($pages as $page) {
+            $route = $routeClasses[$page['source_path']] ?? null;
+            if (null === $route) continue;
+            foreach (DocumentRootContext::bodyClasses($page) as $class) {
+                if (isset($stateRoutes[$class])) $bodyClassRoutes['.' . CssIdent::escape($class)][$route] = true;
+            }
+        }
+        foreach ($bodyClassRoutes as &$carriers) ksort($carriers, SORT_STRING);
+        unset($carriers);
+        $assetBodyClassRoutes = $bodyClassRoutes;
         // The detached parts' elements, parsed once on first use, and the
         // roots each subject reaches, memoised: route stylesheets repeat the
         // same rules.
@@ -1705,7 +1736,10 @@ final class SharedChromeStylesheets
                 && self::reanchoredDetachedContextSelector(trim($selector), $context, array_keys($detachedRoots), false, $assetStateRoutes, $subjectRoots) !== trim($selector);
         };
         $liftsToChrome = static fn (string $selector): bool => $targetsChrome($selector) || $reachesDetachedPart($selector);
-        $reanchor = static function (string $selector) use ($context, $detachedRoots, &$assetStateRoutes, $controlRoutes, $subjectRoots): string {
+        $reanchor = static function (string $selector) use ($context, $detachedRoots, &$assetStateRoutes, $controlRoutes, $subjectRoots, &$assetBodyClassRoutes, $targetsChrome): string {
+            // A document-wide alternative belongs only on a moved rule, not
+            // on the detached copy of a rule still owned by the route sheet.
+            $bodyRoutes = $targetsChrome($selector) ? $assetBodyClassRoutes : array();
             $routes = array();
             foreach ($controlRoutes as $control => $classes) {
                 if (str_contains($selector, '.' . $control . ')')) $routes += $classes;
@@ -1720,7 +1754,7 @@ final class SharedChromeStylesheets
                 // A subject past a combinator carries only the descendant gate.
                 $selector = preg_replace('/:where\(:root(?:\.be-rs-[a-f0-9]+|:not\(\.be-rs-[a-f0-9]+\)) \*\)/', ':where(' . $root . ' *)', $selector) ?? $selector;
             }
-            return self::reanchoredDetachedContextSelector(trim($selector), $context, array_keys($detachedRoots), false, $assetStateRoutes, $subjectRoots);
+            return self::reanchoredDetachedContextSelector(trim($selector), $context, array_keys($detachedRoots), false, $assetStateRoutes, $subjectRoots, $bodyRoutes);
         };
 
         // A route-owned chrome control's rules stay on the routes carrying it
@@ -1776,6 +1810,7 @@ final class SharedChromeStylesheets
             $assetRouteSet = null === $assetRoutes ? null : array_fill_keys($assetRoutes, true);
             $onAssetRoutes = static fn (array $states): array => null === $assetRouteSet ? $states : array_map(static fn (array $carriers): array => array_intersect_key($carriers, $assetRouteSet), $states);
             $assetStateRoutes = $onAssetRoutes($stateRoutes);
+            $assetBodyClassRoutes = $onAssetRoutes($bodyClassRoutes);
             $assetInheritedContexts = array_map(static fn (array $inherited): array => array($inherited[0], $inherited[1], $onAssetRoutes($inherited[2])), $inheritedContexts);
 
             // A copy lifted only for a detached route-kept hook still carries
