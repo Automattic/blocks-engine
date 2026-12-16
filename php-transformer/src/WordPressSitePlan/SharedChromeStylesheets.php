@@ -1600,8 +1600,9 @@ final class SharedChromeStylesheets
      * all of its authored hooks on the route, so its rules stay in one
      * stylesheet in source order on every route. The one exception is a rule
      * reaching such a hook on a detached part through the ancestors it was
-     * hoisted out of: it stays on the route and a re-anchored copy is also
-     * lifted, since the route rule can no longer match the detached part.
+     * hoisted out of: it needs a re-anchored arm to match the detached part.
+     * If lifting that arm could jump a later route declaration, re-anchor
+     * it at the original rule position instead.
      *
      * @param array<int,array<string,mixed>> $assets
      * @param array<int,array<string,mixed>> $parts
@@ -1788,12 +1789,20 @@ final class SharedChromeStylesheets
                 $gate = ':where(:root:is(.' . implode(',.', $assetRoutes) . '))';
                 $assetReanchor = static fn (string $selector): string => $targetsChrome($selector) || self::routeGated($selector) ? $reanchor($selector) : $reanchor($gate . ' ' . trim($selector));
             }
-            $shared = self::sharedChromeRules($asset['content'], $liftsToChrome, $assetReanchor, $assetInheritedContexts, $liveElementMarkers, $classMatcher, $liftsGated($asset), $subjectRoots);
-            if (null === $shared) {
+            $inPlace = array() === $detachedRouteHooks['class'] && array() === $detachedRouteHooks['id']
+                ? array()
+                : self::inPlaceDetachedCopies($asset['content'], $liftsToChrome, $targetsChrome, $classMatcher);
+            $shared = self::sharedChromeRules($asset['content'], $liftsToChrome, $assetReanchor, $assetInheritedContexts, $liveElementMarkers, $classMatcher, $liftsGated($asset), $subjectRoots, $inPlace);
+            if (null === $shared && array() === $inPlace) {
                 $keep($asset);
                 continue;
             }
-            $route = self::withoutSharedKeyframes(self::routeRules($asset['content'], $targetsChrome, $classMatcher), $shared);
+            $route = self::routeRules($asset['content'], $targetsChrome, $liftsToChrome, $classMatcher, $inPlace, $reanchor, null !== $shared);
+            if (null === $shared) {
+                $keep(CompiledAssets::withRewrittenTextContent($asset, $route));
+                continue;
+            }
+            $route = self::withoutSharedKeyframes($route, $shared);
             $contract = self::sharedChromeContract($asset);
             $sharedAsset = self::sharedChromeAsset($asset, $shared, $contract, $routeClasses);
             $shared = (string) $sharedAsset['content'];
@@ -2263,14 +2272,17 @@ final class SharedChromeStylesheets
      * @param list<array{0:array<string,mixed>,1:list<string>,2:array<string,array<string,true>>}> $inheritedContexts
      * @param array<string,mixed> $classMatcher
      * @param (callable(?string,list<string>):list<string>)|null $subjectRoots Detached roots within the named device documents.
+     * @param array<int,array<string,true>> $inPlace Arms re-anchored in the route slice instead.
      */
-    private static function sharedChromeRules(string $css, callable $liftsToChrome, callable $reanchor, array $inheritedContexts, ?array $liveElementMarkers, array $classMatcher, ?callable $liftsGated = null, ?callable $subjectRoots = null): ?string
+    private static function sharedChromeRules(string $css, callable $liftsToChrome, callable $reanchor, array $inheritedContexts, ?array $liveElementMarkers, array $classMatcher, ?callable $liftsGated, ?callable $subjectRoots, array $inPlace): ?string
     {
         $matched = false;
         $unparseable = false;
+        $position = 0;
         $shared = (new CssStylesheetTransformer())->transformStyleRules(
             $css,
-            static function (string $prelude, string $body) use ($liftsToChrome, $reanchor, $inheritedContexts, $liveElementMarkers, $classMatcher, $liftsGated, $subjectRoots, &$matched, &$unparseable): string {
+            static function (string $prelude, string $body) use ($liftsToChrome, $reanchor, $inheritedContexts, $liveElementMarkers, $classMatcher, $liftsGated, $subjectRoots, $inPlace, &$matched, &$unparseable, &$position): string {
+                $stay = $inPlace[$position++] ?? array();
                 $selectors = CssStylesheetTransformer::splitSelectorList($prelude);
                 if (null === $selectors) {
                     $unparseable = true;
@@ -2303,7 +2315,7 @@ final class SharedChromeStylesheets
                         $matched = true;
                     }
                 }
-                $kept = array_values(array_filter($selectors, $liftsToChrome));
+                $kept = array_values(array_filter($selectors, static fn (string $arm): bool => !isset($stay[$arm]) && $liftsToChrome($arm)));
                 if (array() === $kept) return $inherited . $gated;
                 // A grouped selector lifts only the alternatives the parts carry.
                 $kept = array_values(array_filter(array_map(static fn (string $selector): ?string => self::generatedAlternatives($selector, $classMatcher, true), $kept), 'is_string'));
@@ -2342,12 +2354,7 @@ final class SharedChromeStylesheets
         return $result;
     }
 
-    /**
-     * The stylesheet without the alternatives lifted into shared chrome.
-     *
-     * @param callable(string):bool $targetsChrome
-     * @param array<string,mixed> $classMatcher
-     */
+    /** Drop top-level keyframes already delivered by the shared slice. */
     private static function withoutSharedKeyframes(string $route, string $shared): string
     {
         // Definition rules survive style-rule projection. The global slice
@@ -2372,19 +2379,80 @@ final class SharedChromeStylesheets
         return $route;
     }
 
-    private static function routeRules(string $css, callable $targetsChrome, array $classMatcher): string
+    /**
+     * The stylesheet without the alternatives lifted into shared chrome.
+     *
+     * @param callable(string):bool $targetsChrome
+     * @param callable(string):bool $liftsToChrome
+     * @param array<string,mixed> $classMatcher
+     * @param array<int,array<string,true>> $inPlace
+     * @param callable(string):string $reanchor
+     */
+    private static function routeRules(string $css, callable $targetsChrome, callable $liftsToChrome, array $classMatcher, array $inPlace, callable $reanchor, bool $split): string
     {
+        $position = 0;
         return (new CssStylesheetTransformer())->transformStyleRules(
             $css,
-            static function (string $prelude, string $body) use ($targetsChrome, $classMatcher): string {
+            static function (string $prelude, string $body) use ($targetsChrome, $liftsToChrome, $classMatcher, $inPlace, $reanchor, $split, &$position): ?string {
+                $stay = $inPlace[$position++] ?? array();
+                if (!$split && !$stay) return null;
                 $selectors = CssStylesheetTransformer::splitSelectorList($prelude);
                 if (null === $selectors) return $prelude . '{' . $body . '}';
-                $selectors = self::chromeArms($selectors, $targetsChrome);
-                // Alternatives naming only route content stay in source order on the route.
-                $kept = array_values(array_filter(array_map(static fn (string $selector): ?string => ! $targetsChrome($selector) ? $selector : self::generatedAlternatives($selector, $classMatcher, false), $selectors), 'is_string'));
+                $kept = array();
+                // Use the same factored arms as the shared slice when
+                // re-anchoring in place; otherwise keep the normal route split.
+                $selectors = self::chromeArms($selectors, $stay ? $liftsToChrome : $targetsChrome);
+                foreach ($selectors as $selector) {
+                    if (isset($stay[$selector])) {
+                        $kept[] = $reanchor($selector);
+                        continue;
+                    }
+                    foreach ($stay ? self::chromeArms(array($selector), $targetsChrome) : array($selector) as $arm) {
+                        if (!$split || !$targetsChrome($arm)) $kept[] = $arm;
+                        elseif (null !== ($route = self::generatedAlternatives($arm, $classMatcher, false))) $kept[] = $route;
+                    }
+                }
                 return array() === $kept ? '' : implode(',', $kept) . '{' . $body . '}';
             }
         );
+    }
+
+    /**
+     * Keep a detached copy at its source rule if it could cross a later
+     * route declaration. Its re-anchored selector still reaches the part,
+     * and the original ancestor arm still reaches in-content chrome. Use
+     * property overlap as a conservative test: a later selector may name
+     * the same element by an entirely different (including minted) class.
+     *
+     * @param callable(string):bool $liftsToChrome
+     * @param callable(string):bool $targetsChrome
+     * @param array<string,mixed> $classMatcher
+     * @return array<int,array<string,true>>
+     */
+    private static function inPlaceDetachedCopies(string $css, callable $liftsToChrome, callable $targetsChrome, array $classMatcher): array
+    {
+        $rules = array();
+        // Walk exactly the rules the two slice writers see, even when the
+        // stylesheet contains a malformed selector the visitor would skip.
+        (new CssStylesheetTransformer())->transformStyleRules($css, static function (string $prelude, string $body) use (&$rules, $liftsToChrome, $targetsChrome, $classMatcher): ?string {
+            $copies = array();
+            $selectors = CssStylesheetTransformer::splitSelectorList($prelude);
+            $stays = null === $selectors;
+            foreach (self::chromeArms($selectors ?? array(), $targetsChrome) as $arm) {
+                if (!$targetsChrome($arm) || null !== self::generatedAlternatives($arm, $classMatcher, false)) $stays = true;
+            }
+            foreach (self::chromeArms($selectors ?? array(), $liftsToChrome) as $arm) {
+                if ($liftsToChrome($arm) && !$targetsChrome($arm)) $copies[$arm] = true;
+            }
+            $rules[] = array($copies, $stays || $copies ? self::propertyNames($body) : array());
+            return null;
+        });
+        $later = $inPlace = array();
+        foreach (array_reverse($rules, true) as $position => [$copies, $properties]) {
+            if ($copies && self::propertiesOverlap($properties, $later)) $inPlace[$position] = $copies;
+            $later += $properties;
+        }
+        return $inPlace;
     }
 
     /**
@@ -2498,12 +2566,7 @@ final class SharedChromeStylesheets
                 if ($order <= $first || $order > $last) continue;
                 $lifted ??= self::declaredProperties((string) $existing['content'] . "\n" . $shared);
                 $declared[$index] ??= self::declaredProperties((string) $projected[$index]['content']);
-                foreach (array_keys($declared[$index]) as $property) {
-                    if (isset($lifted[$property]) || isset($lifted['all']) || 'all' === $property) return true;
-                    foreach (array_keys($lifted) as $other) {
-                        if (str_starts_with($property, $other . '-') || str_starts_with($other, $property . '-')) return true;
-                    }
-                }
+                if (self::propertiesOverlap($declared[$index], $lifted)) return true;
             }
         }
         return false;
@@ -2514,9 +2577,26 @@ final class SharedChromeStylesheets
     {
         $properties = array();
         (new CssStylesheetTransformer())->visitStyleRules($css, static function (string $prelude, string $body) use (&$properties): void {
-            foreach (CssRuleAnalyzer::declarationList($body) as $declaration) $properties[$declaration['name']] = true;
+            $properties += self::propertyNames($body);
         });
         return $properties;
+    }
+
+    /** @return array<string,true> */
+    private static function propertyNames(string $body): array
+    {
+        return array_fill_keys(array_column(CssRuleAnalyzer::declarationList($body), 'name'), true);
+    }
+
+    /** @param array<string,true> $first @param array<string,true> $second */
+    private static function propertiesOverlap(array $first, array $second): bool
+    {
+        if (!$first || !$second) return false;
+        if (isset($first['all']) || isset($second['all']) || array_intersect_key($first, $second)) return true;
+        foreach (array_keys($first) as $property) foreach (array_keys($second) as $other) {
+            if (str_starts_with($property, $other . '-') || str_starts_with($other, $property . '-')) return true;
+        }
+        return false;
     }
 
     /**
