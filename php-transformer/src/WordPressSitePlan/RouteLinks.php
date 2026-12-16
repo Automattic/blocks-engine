@@ -5,6 +5,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
+use Automattic\BlocksEngine\PhpTransformer\Support\BrandToken;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 
 /**
  * Resolves the links one site plan run writes into WordPress markup.
@@ -46,7 +48,8 @@ final class RouteLinks
     /**
      * @internal Exposed for ShellExtraction. Shell markup rendered beyond its
      * source route points same-page fragment links at that route, unless the
-     * target is inside the shell itself.
+     * target is inside the shell itself. On the entry page it also points a
+     * brand link to `#` at the route.
      */
     public function qualifyShellFragments(string $content, string $origin): string
     {
@@ -56,7 +59,67 @@ final class RouteLinks
         if (preg_match_all('/\bid\s*=\s*\\\\?["\']([^"\'\\\\]+)|"anchor"\s*:\s*"([^"\\\\]+)"/i', $content, $matches)) $ids = array_flip(array_filter(array_merge($matches[1], $matches[2])));
         $qualify = static fn(array $match): string => isset($ids[$match[2]]) ? $match[0] : $match[1] . $route . '#' . $match[2] . $match[3];
         // HTML attributes, escaped attributes inside JSON block comments, and JSON url attributes.
-        return preg_replace_callback('/(\b(?:href|data-[a-z0-9_-]*url)\s*=\s*\\\\?["\']|"url"\s*:\s*")#([A-Za-z][\w:.-]*)(\\\\?["\'])/i', $qualify, $content) ?? $content;
+        $content = preg_replace_callback('/(\b(?:href|data-[a-z0-9_-]*url)\s*=\s*\\\\?["\']|"url"\s*:\s*")#([A-Za-z][\w:.-]*)(\\\\?["\'])/i', $qualify, $content) ?? $content;
+        // Only the entry page's brand link means home; a lone post's means that post.
+        return $this->isEntrypoint($origin) ? self::brandLinksToRoute($content, $route) : $content;
+    }
+
+    private function isEntrypoint(string $origin): bool
+    {
+        foreach ($this->routes as $route) {
+            if (is_array($route) && $origin === ($route['source_path'] ?? null)) return !empty($route['entrypoint']) || 'entrypoint' === ($route['source_relation'] ?? null);
+        }
+        return false;
+    }
+
+    /**
+     * A brand link to `#` meant the top of the one source page; on every other
+     * route it has to go to that page. The brand token (or `rel="home"`) may
+     * sit on the link, on the heading, paragraph or figure that holds it, or on the
+     * block that saves it, and the block's attributes must change with its
+     * markup or the editor rejects the block. Other bare `#` links are
+     * placeholders and stay inert.
+     */
+    private static function brandLinksToRoute(string $content, string $route): string
+    {
+        $names = static function (array $attributes): bool {
+            $value = static fn(string $key): string => is_string($attributes[$key] ?? null) ? $attributes[$key] : '';
+            $tokens = array($value('class'), $value('className'), $value('id'), $value('anchor'), $value('rel'));
+            // `social-logo` names a social icon, not the site's brand.
+            if (false !== stripos(implode(' ', $tokens), 'social')) return false;
+            return BrandToken::names(...$tokens) || in_array('home', preg_split('/\s+/', strtolower($value('rel'))) ?: array(), true);
+        };
+        $isBare = static fn(mixed $href): bool => is_string($href) && '#' === trim(html_entity_decode($href, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $content = preg_replace_callback('/(<(?:h[1-6]|p|figure)\b[^>]*>\s*)?(<a\b[^>]*>)/i', static function (array $match) use ($names, $isBare, $route): string {
+            $anchor = HtmlTagScanner::attributes($match[2]);
+            if (!$isBare($anchor['href'] ?? null) || !($names($anchor) || ('' !== $match[1] && $names(HtmlTagScanner::attributes($match[1]))))) return $match[0];
+            // Walk whole attributes, so `href=#` inside another attribute's value is never touched.
+            $anchor = preg_replace_callback('/(^<a|\G)(\s*)([^\s=\/>"\']+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+)))?/i', static function (array $attribute) use ($isBare, $route): string {
+                if ('href' !== strtolower($attribute[3]) || !$isBare($attribute[4] ?? $attribute[5] ?? $attribute[6])) return $attribute[0];
+                return $attribute[1] . $attribute[2] . 'href="' . $route . '"';
+            }, $match[2], -1, $count, PREG_UNMATCHED_AS_NULL) ?? $match[2];
+            return $match[1] . $anchor;
+        }, $content) ?? $content;
+        return preg_replace_callback('~<!--\s*wp:([^\s{]+)\s+(\{.*?\})\s*/?-->~s', static function (array $match) use ($names, $isBare, $route): string {
+            $attrs = json_decode($match[2], true);
+            if (!is_array($attrs)) return $match[0];
+            // Only navigation items keep a destination in `url`; a cover or image keeps its media there, a social icon its profile.
+            $linkKeys = in_array(strtolower($match[1]), array('navigation-link', 'navigation-submenu'), true) ? array('href', 'url') : array('href');
+            $changed = false;
+            $walk = static function (array $value) use (&$walk, &$changed, $names, $isBare, $route, $linkKeys): array {
+                foreach ($value as $key => $item) if (is_array($item)) $value[$key] = $walk($item);
+                // A styled menu item keeps its link's own class and id in metadata.
+                if (!$names($value) && !$names((array) ($value['metadata']['blocksEngineNavigationAnchor'] ?? array()))) return $value;
+                foreach ($linkKeys as $key) {
+                    if (!$isBare($value[$key] ?? null)) continue;
+                    $value[$key] = $route;
+                    $changed = true;
+                }
+                return $value;
+            };
+            $attrs = $walk($attrs);
+            return $changed ? str_replace($match[2], BlockAttributes::encode($attrs, JSON_THROW_ON_ERROR), $match[0]) : $match[0];
+        }, $content) ?? $content;
     }
 
     /** @internal Exposed for ShellCandidateDiscovery, which canonicalizes shell-candidate links through the same route table as page content. */

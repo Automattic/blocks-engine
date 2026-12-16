@@ -167,6 +167,50 @@ $cases += array(
         },
     ),
 
+    'entry chrome brand link to the page itself' => array(
+        array('entrypoint' => 'index.html', 'files' => array('index.html' => '<header><a class="brand" href="#">Brand</a><a class="menu-toggle" href="#">Menu</a><nav><ul><li><a href="#work">Work</a></li></ul></nav></header><main><section id="work">Work</section></main><footer><h2 class="site-title"><a href="#">Brand</a></h2><a href="#">Instagram</a></footer>')),
+        static function (TransformerResult $result, Closure $assert): void {
+            $plan = $result->toArray()['source_reports']['wordpress_site_plan'];
+            $parts = array_column($plan['template_parts'], 'canonical_block_markup', 'area');
+            $assert(str_contains($parts['header'] ?? '', '<a class="brand" href="/">'), 'A brand link to the one source page goes to that page on every route.');
+            $assert(str_contains($parts['footer'] ?? '', 'site-title"><a href="/">'), 'A link inside a brand heading goes to the source page too.');
+            $assert(str_contains(implode('', array_column($plan['menus'], 'block_markup')), '"url":"/#work"'), 'Section links keep pointing at their section on the source page.');
+            $assert(str_contains($parts['header'] ?? '', 'href="#">Menu') && str_contains($parts['footer'] ?? '', 'href="#">Instagram'), 'Bare # links without a brand token stay inert.');
+        },
+    ),
+
+    'entry chrome brand link saved in block attributes' => array(
+        array('entrypoint' => 'index.html', 'files' => array('index.html' => '<header><a class="brand" href="#"><h1>Brand</h1></a><nav><a class="logo" href="#">Brand</a><a href="#work">Work</a><a href="#about">About</a></nav></header><main><section id="work">Work</section><section id="about">About</section></main><footer>Footer</footer>')),
+        static function (TransformerResult $result, Closure $assert): void {
+            $plan = $result->toArray()['source_reports']['wordpress_site_plan'];
+            $header = (string) (array_column($plan['template_parts'], 'canonical_block_markup', 'area')['header'] ?? '') . implode('', array_column($plan['menus'], 'block_markup'));
+            $assert(!str_contains($header, '"href":"#"') && str_contains($header, '"href":"/"') && str_contains($header, '<a class="brand" href="/">'), 'A brand wrapper changes its saved attribute with its markup, so the editor keeps the block valid.');
+            $assert(str_contains($header, '"className":"logo","label":"Brand","url":"/"'), 'A brand item in the menu goes to the source page.');
+        },
+    ),
+
+    'entry chrome brand link edge spellings' => array(
+        array('entrypoint' => 'index.html', 'files' => array('index.html' => '<header><a rel="home" aria-label="Brand, see href=#" href="#">Brand</a><nav><a id="brand" href="#">Brand</a><a href="#work">Work</a><a href="#about">About</a></nav></header><main><section id="work">Work</section><section id="about">About</section></main><footer>Footer</footer>')),
+        static function (TransformerResult $result, Closure $assert): void {
+            $plan = $result->toArray()['source_reports']['wordpress_site_plan'];
+            $header = (string) (array_column($plan['template_parts'], 'canonical_block_markup', 'area')['header'] ?? '');
+            $assert(str_contains($header, 'aria-label="Brand, see href=#" href="/"'), 'A rel="home" link goes to the source page, and only its href attribute changes.');
+            $assert(str_contains(implode('', array_column($plan['menus'], 'block_markup')), '"anchor":"brand","label":"Brand","url":"/"'), 'A brand id saved as the block anchor names the brand link too.');
+        },
+    ),
+
+    'entry chrome linked logo and styled menu brand' => array(
+        array('entrypoint' => 'index.html', 'files' => array('index.html' => '<style>.brand{color:red}</style><header><figure class="logo"><a href="#"><img src="https://example.com/logo.png" alt="Brand"></a></figure><nav><ul><li><a class="brand" href="#">Brand</a></li><li><a href="#work">Work</a></li><li><a href="#about">About</a></li><li><a class="social-logo" href="#">Twitter</a></li></ul></nav></header><main><section id="work">Work</section><section id="about">About</section></main><footer><ul class="social"><li class="social-logo"><a href="#">Twitter</a></li><li><a href="https://instagram.com/acme">Instagram</a></li></ul></footer>')),
+        static function (TransformerResult $result, Closure $assert): void {
+            $plan = $result->toArray()['source_reports']['wordpress_site_plan'];
+            $parts = array_column($plan['template_parts'], 'canonical_block_markup', 'area');
+            $menus = implode('', array_column($plan['menus'], 'block_markup'));
+            $assert((bool) preg_match('/<figure class="wp-block-image logo[^"]*"><a href="\/"/', $parts['header'] ?? ''), 'A linked logo goes to the source page on every route.');
+            $assert(str_contains($menus, '"label":"Brand","url":"/"') && str_contains($menus, '"url":"/#work"'), 'A styled brand menu item goes to the source page, and section links keep their section.');
+            $assert(str_contains($parts['footer'] ?? '', '"className":"social-logo","url":"#"') && str_contains($menus, '"className":"social-logo","label":"Twitter","url":"#"'), 'A placeholder social icon stays inert even when its class names a logo.');
+        },
+    ),
+
     'entry chrome stylesheet delivery' => array(
         array('entrypoint' => 'index.html', 'files' => array('index.html' => '<link rel="stylesheet" href="style.css"><header class="bar"><a href="/">Brand</a></header><main>Home</main><footer>Footer</footer>', 'style.css' => '.bar{background:#111}')),
         static function (TransformerResult $result, Closure $assert) use ($writes): void {
