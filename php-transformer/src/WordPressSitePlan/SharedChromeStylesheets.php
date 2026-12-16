@@ -1036,7 +1036,13 @@ final class SharedChromeStylesheets
         // Without a scroll container there is no frame: no height is read.
         $scrolls = self::matchedAncestors($elements, array_keys($scrollSelectors));
         if (array() === $scrolls) return '';
-        $heights = self::matchedAncestors($elements, array_keys($heightSelectors));
+        // A sized box is a frame only around a scroll container: the one
+        // that scrolls, or a viewport-high ancestor it fills. A sized box
+        // inside the scroller is content, even when it carries a hook class.
+        $heights = array_filter(self::matchedAncestors($elements, array_keys($heightSelectors)), static function (\DOMElement $element) use ($scrolls): bool {
+            foreach ($scrolls as $scroll) if ($element->isSameNode($scroll) || self::containsNode($element, $scroll)) return true;
+            return false;
+        });
         // The resets must reach the frames and nothing else: a hook shared
         // with ordinary content (a core block class, an author utility) would
         // collapse every box sized by its height. Each frame is named by its
