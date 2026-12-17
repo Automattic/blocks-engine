@@ -287,6 +287,11 @@ final class InlineContentElementConverter implements ElementConverter
             : null;
         $attrs = array('content' => $content);
         if (null === $sourceElement) {
+            // The paragraph is a synthetic carrier with no colour of its own,
+            // so text a rule paints inside the kept element (`.line b`) owns
+            // that colour inline, as other RichText does; otherwise the class
+            // rule outranks the colour control of an enclosing block.
+            if (! $retainAlignment) $attrs['content'] = $this->richTextMaterializer->markupWithOwnedTextColors($element, true);
             $attrs = array_merge($this->sourceAttributes->syntheticInlineParagraphAttributes($element), $attrs);
             if ($this->isBlockifiedInlineItem($element)) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), SourceBlockAttributeProjector::SYNTHETIC_BLOCKIFIED_ITEM_CLASS);

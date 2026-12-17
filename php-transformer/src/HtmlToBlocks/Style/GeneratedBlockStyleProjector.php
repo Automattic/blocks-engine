@@ -16,6 +16,9 @@ use DOMElement;
 /** Projects unsupported block styles into deterministic generated CSS. */
 final class GeneratedBlockStyleProjector
 {
+    /** Prefix of the class shared by every saved `<button>` keeping one user-agent chrome family. */
+    private const USER_AGENT_CHROME_CLASS = 'blocks-engine-native-button-user-agent-';
+
     public function __construct(
         private readonly Runtime $runtime,
         private readonly StyleResolver $styleResolver,
@@ -247,6 +250,7 @@ final class GeneratedBlockStyleProjector
         $wrapperDeclarations = array();
         $outerWrapperDeclarations = array();
         $intrinsicWrapperDeclarations = array();
+        $conditionalLinkRules = array();
         $logicalCorners = array( 'border-start-start-radius', 'border-start-end-radius', 'border-end-start-radius', 'border-end-end-radius' );
         $hasLogicalCorners = $sourceControl instanceof DOMElement && (
             array() !== $this->styleResolver->authorDeclaredPropertyValues($sourceControl, $logicalCorners)
@@ -341,6 +345,18 @@ final class GeneratedBlockStyleProjector
                 // A block-level control in a grid cell stretches to the cell by
                 // default. The wrapper is already a block there, so it needs no
                 // width; an intrinsic one would shrink it to its label.
+            } elseif ( ! $hasAuthoredWidth && $participation->neutralizeButtonWrapper() && array() !== ($columnStretch = $this->columnFlexStretchByCondition($sourceControl)) ) {
+                // The flattened link is the flex item. Where the parent is a
+                // stretching column it keeps an auto width and fills the
+                // column; elsewhere it shrinks to fit, in source cascade order.
+                foreach ( $columnStretch as $conditions => $stretches ) {
+                    $width = 'width:' . ($stretches ? 'auto' : 'fit-content');
+                    if ( '' === $conditions ) {
+                        $declarations[] = $width;
+                    } else {
+                        $conditionalLinkRules[$conditions] = $width;
+                    }
+                }
             } elseif ( ! $hasAuthoredWidth && in_array(CssValueInspector::declared($sourceDeclarations, 'display'), array( 'flex', 'inline-flex', 'inline-block', 'inline-grid', 'inline-table' ), true) ) {
                 // fit-content already wraps a label within its container; the
                 // cap only binds a label that cannot wrap, which the uncapped
@@ -372,8 +388,7 @@ final class GeneratedBlockStyleProjector
                 $declarations = array_merge($declarations, $fitCap);
             }
             // User-agent chrome keeps its native frame through the default guard.
-            if ( ! ( $this->savesUserAgentChrome($sourceControl, $attrs)
-                    && in_array('border', NativeButtonChrome::userAgentFamilies($sourceControl, $this->styleResolver), true) )
+            if ( ! in_array('border', $this->savedUserAgentChromeFamilies($sourceControl, $attrs), true)
                 && ! $this->sourceControlHasVisibleBorder($sourceControl, $sourceDeclarations) ) {
                 if ( '' === trim((string) ($style['border']['style'] ?? '')) ) {
                     $guardedDeclarations[':not([style*="border-style"]):not([style*="border-top-style"])'][] = 'border-style:none!important';
@@ -518,6 +533,9 @@ final class GeneratedBlockStyleProjector
         foreach ( $guardedDeclarations as $guard => $guarded ) {
             $linkRules .= $linkSelector . $guard . '{' . implode(';', $guarded) . '}';
         }
+        foreach ( $conditionalLinkRules as $conditions => $declaration ) {
+            $linkRules .= $conditions . '{' . $linkSelector . '{' . $declaration . '}' . str_repeat('}', substr_count($conditions, '{') + 1);
+        }
         $generatedStyles->registerNativeButton($marker, $outerWrapperRule . $wrapperRule . $intrinsicWrapperRule . $linkRules . $wrapperDisplayRules);
     }
 
@@ -556,22 +574,31 @@ final class GeneratedBlockStyleProjector
         $generatedStyles->appendNativeButton($marker, '.' . $marker . '.' . $marker . '>.wp-block-button__link{' . implode(';', $rule) . '}');
     }
 
-    /** @param array<string, mixed> $attrs core/button attributes; chrome applies only to a saved `<button>`. */
-    public function registerNativeButtonDefaultBackgroundGuard(string $marker, DOMElement $sourceControl, GeneratedSupportStylesheetState $generatedStyles, bool $blockHasInlineBackground = false, array $attrs = array()): bool
+    /**
+     * Register the user-agent chrome and default background guards of a
+     * core/button and return the classes its wrapper must carry for them:
+     * the marker when a rule was registered for it, and the shared class of
+     * each chrome family whose revert reads nothing of this button.
+     *
+     * @param array<string, mixed> $attrs core/button attributes; chrome applies only to a saved `<button>`.
+     * @return list<string>
+     */
+    public function registerNativeButtonChromeGuards(string $marker, DOMElement $sourceControl, GeneratedSupportStylesheetState $generatedStyles, bool $blockHasInlineBackground = false, array $attrs = array()): array
     {
-        if ( $this->savesUserAgentChrome($sourceControl, $attrs) ) {
-            $this->registerNativeButtonUserAgentChrome($marker, $sourceControl, $generatedStyles, $blockHasInlineBackground);
-            return true;
-        }
-        if ( $blockHasInlineBackground ) return false;
+        $families = $this->savedUserAgentChromeFamilies($sourceControl, $attrs);
+        [$markerRule, $classes] = array() !== $families
+            ? $this->registerNativeButtonUserAgentChrome($marker, $sourceControl, $generatedStyles, $blockHasInlineBackground, $families)
+            : array(false, array());
+        $chrome = $markerRule ? array_merge(array($marker), $classes) : $classes;
+        if ( in_array('background', $families, true) || $blockHasInlineBackground ) return $chrome;
         $sourceDeclarations = SourceDeclarations::parse(
             $this->styleResolver->specificityResolvedPresentationStyle($sourceControl)
         );
         if ( ! $this->sourceControlNeedsDefaultButtonBackgroundGuard($sourceControl, $sourceDeclarations) ) {
-            return false;
+            return $chrome;
         }
         $media = $this->sourceBackgroundGuardMedia($sourceControl);
-        if ( null === $media ) return false;
+        if ( null === $media ) return $chrome;
         // A preset background (`has-background`) is the block's own fill too.
         $selector = '.' . $marker . '.' . $marker . '>.wp-block-button__link:not([style*="background"]):not(.has-background)';
         foreach ( $this->styleResolver->sourceBackgroundInteractionStates($sourceControl) as $state ) {
@@ -580,7 +607,7 @@ final class GeneratedBlockStyleProjector
         $rule = $selector . '{background-color:transparent!important}';
         if ( '' !== $media ) $rule = '@media ' . $media . '{' . $rule . '}';
         $generatedStyles->appendNativeButton($marker, $rule);
-        return true;
+        return array_merge(array($marker), $classes);
     }
 
     /**
@@ -592,41 +619,81 @@ final class GeneratedBlockStyleProjector
      */
     public function savesUserAgentChrome(DOMElement $sourceControl, array $attrs): bool
     {
+        return in_array('background', $this->savedUserAgentChromeFamilies($sourceControl, $attrs), true);
+    }
+
+    /**
+     * Whether the core/button saves a `<button>` that keeps any family of the
+     * user-agent chrome, such as the native border under an authored fill.
+     *
+     * @param array<string, mixed> $attrs
+     */
+    public function savesAnyUserAgentChrome(DOMElement $sourceControl, array $attrs): bool
+    {
+        return array() !== $this->savedUserAgentChromeFamilies($sourceControl, $attrs);
+    }
+
+    /**
+     * The user-agent chrome families a source `<button>` keeps when the
+     * core/button saves a `<button>`; a saved anchor keeps none.
+     *
+     * @param array<string, mixed> $attrs
+     * @return list<string>
+     */
+    private function savedUserAgentChromeFamilies(DOMElement $sourceControl, array $attrs): array
+    {
         return 'button' === strtolower((string) ($attrs['tagName'] ?? ''))
-            && NativeButtonChrome::userAgentBackground($sourceControl, $this->styleResolver);
+            ? NativeButtonChrome::userAgentFamilies($sourceControl, $this->styleResolver)
+            : array();
     }
 
     /**
      * Revert the theme's button paint to the user-agent chrome the source
      * `<button>` rendered with, for each family its author left unstated.
      * Each family yields to an inline block style, so the owner's own button
-     * controls still win in the editor.
+     * controls still win in the editor. Only the fill reads the button (its
+     * authored interaction states), so it alone is keyed to the marker; the
+     * border, radius and text reverts are one rule per family, shared by
+     * every button carrying that family's class.
+     *
+     * @param list<string> $families
+     * @return array{bool, list<string>} Whether a marker rule was registered, and the shared family classes.
      */
-    private function registerNativeButtonUserAgentChrome(string $marker, DOMElement $sourceControl, GeneratedSupportStylesheetState $generatedStyles, bool $blockHasInlineBackground): void
+    private function registerNativeButtonUserAgentChrome(string $marker, DOMElement $sourceControl, GeneratedSupportStylesheetState $generatedStyles, bool $blockHasInlineBackground, array $families): array
     {
-        $link = '.' . $marker . '.' . $marker . '>.wp-block-button__link';
-        $families = NativeButtonChrome::userAgentFamilies($sourceControl, $this->styleResolver);
-        $rules = '';
-        if ( ! $blockHasInlineBackground ) {
-            $background = $link . ':not([style*="background"]):not(.has-background)';
+        $fill = in_array('background', $families, true);
+        $markerRule = false;
+        if ( $fill && ! $blockHasInlineBackground ) {
+            $background = '.' . $marker . '.' . $marker . '>.wp-block-button__link:not([style*="background"]):not(.has-background)';
             // Authored interaction fills stay with their projected selectors.
             foreach ( $this->styleResolver->sourceBackgroundInteractionStates($sourceControl) as $state ) {
                 $background .= ':not(:' . $state . ')';
             }
-            $rules .= $background . '{background-color:revert!important}';
+            $generatedStyles->appendNativeButton($marker, $background . '{background-color:revert!important}');
+            $markerRule = true;
         }
+        $shared = array();
         if ( in_array('border', $families, true) ) {
-            $rules .= $link . ':not([style*="border-style"]):not([style*="border-top-style"]){border-style:revert!important}'
-                . $link . ':not([style*="border-width"]):not([style*="border-top-width"]){border-width:revert!important}'
-                . $link . ':not([style*="border-color"]):not([style*="border-top-color"]):not(.has-border-color){border-color:revert!important}';
+            $shared['border'] = array(
+                ':not([style*="border-style"]):not([style*="border-top-style"]){border-style:revert!important}',
+                ':not([style*="border-width"]):not([style*="border-top-width"]){border-width:revert!important}',
+                ':not([style*="border-color"]):not([style*="border-top-color"]):not(.has-border-color){border-color:revert!important}',
+            );
         }
         if ( in_array('radius', $families, true) ) {
-            $rules .= $link . ':not([style*="radius"]){border-radius:revert!important}';
+            $shared['radius'] = array( ':not([style*="radius"]){border-radius:revert!important}' );
         }
-        if ( ! NativeButtonChrome::ownsColor($sourceControl, $this->styleResolver) ) {
-            $rules .= $link . ':not(.has-text-color){color:revert!important}';
+        if ( $fill && ! NativeButtonChrome::ownsColor($sourceControl, $this->styleResolver) ) {
+            $shared['color'] = array( ':not(.has-text-color){color:revert!important}' );
         }
-        $generatedStyles->appendNativeButton($marker, $rules);
+        $classes = array();
+        foreach ( $shared as $family => $guards ) {
+            $class = self::USER_AGENT_CHROME_CLASS . $family;
+            $link = '.' . $class . '.' . $class . '>.wp-block-button__link';
+            $generatedStyles->registerNativeButton($class, implode('', array_map(static fn (string $guard): string => $link . $guard, $guards)));
+            $classes[] = $class;
+        }
+        return array($markerRule, $classes);
     }
 
     /** @param array<string, string> $sourceDeclarations */
@@ -753,7 +820,7 @@ final class GeneratedBlockStyleProjector
                 $marker,
                 $wrapper . '{display:contents!important}'
                     . $button . '{display:contents!important}'
-                    . $link . '{box-sizing:border-box;width:' . $intrinsicWidth . '!important;height:auto!important;min-height:auto!important;word-break:normal!important}'
+                    . $link . '{box-sizing:border-box;width:' . $intrinsicWidth . '!important;height:auto!important;min-height:auto!important;word-break:normal!important;overflow-wrap:inherit!important}'
             );
             return;
         }
@@ -801,17 +868,18 @@ final class GeneratedBlockStyleProjector
             $controlStyle,
             $this->styleResolver->authorStructuralDeclarations($control)
         ) ? '' : ';min-width:0';
-        // Core's link `word-break:break-word` turns every character into a soft
-        // wrap opportunity, so the wrapper's min-content contribution collapses
-        // to one glyph and a squeezed row stacks the label letter by letter.
-        // Restore the initial value at Core's weight; this sheet follows Core's,
-        // and an authored word-break projected onto the link still outranks it.
+        // Core's link `word-break:break-word` (`overflow-wrap:anywhere` in
+        // newer releases) turns every character into a soft wrap opportunity,
+        // so the wrapper's min-content contribution collapses to one glyph and
+        // a squeezed row stacks the label letter by letter. Restore the
+        // source's line breaking at Core's weight; this sheet follows Core's,
+        // and an authored value projected onto the link still outranks it.
         $generatedStyles->registerDirectFlexButton(
             $marker,
             $wrapper . '{display:block!important;gap:0!important' . $wrapperFloor . '}'
                 . $button . '{display:block!important;margin:0!important;min-width:0' . ($stretchesCrossAxis ? ';width:100%!important' : '') . '}'
                 . $link . '{box-sizing:border-box' . ($stretchesCrossAxis ? ';width:100%!important' : '') . '}'
-                . $button . '>.wp-block-button__link{word-break:normal}'
+                . $button . '>.wp-block-button__link{word-break:normal;overflow-wrap:inherit}'
                 . ($hasWidth || ! $isFlex ? '' : $wrapper . '{width:auto!important}')
                 . ($isGrid ? $button . '{width:100%}' : '')
                 . ($isFlex ? $button . '{' . (! $isColumn || $stretchesCrossAxis ? 'width:100%!important;' : '') . 'height:100%}' . $link . '{' . ($fillsBorderBox ? 'box-sizing:border-box!important;' : '') . (! $hasWidth && (! $isColumn || $stretchesCrossAxis) ? 'width:100%!important;' : '') . 'height:100%}' : '')
@@ -836,6 +904,37 @@ final class GeneratedBlockStyleProjector
         return in_array(CssValueInspector::declared($parentStyle, 'display'), array( 'flex', 'inline-flex' ), true)
             && str_starts_with(CssValueInspector::declared($parentStyle, 'flex-direction'), 'column')
             && $this->columnFlexChildStretches($parentStyle, $control);
+    }
+
+    /**
+     * Whether the control's parent is a flex column or a grid that stretches
+     * it, per author condition stack of the parent ('' is the resting rule). A
+     * `flex-col sm:flex-row` row stretches its items on phones only, which the
+     * reference-viewport answer of {@see self::stretchesAcrossColumnFlex()}
+     * cannot see; a column that becomes a grid at a breakpoint keeps filling
+     * its track there. Empty unless some condition stretches the control.
+     *
+     * @return array<string, bool> Keys are condition stacks joined by `{`.
+     */
+    public function columnFlexStretchByCondition(DOMElement $control): array
+    {
+        $parent = $control->parentNode;
+        if ( ! $parent instanceof DOMElement || LayoutParticipation::FLEX_ITEM !== LayoutParticipation::resolve($control, $this->styleResolver)->context ) {
+            return array();
+        }
+        $groups = $this->styleResolver->conditionalStyle()->authoredControlPresentation($parent, array( 'display', 'flex-direction', 'align-items', 'justify-items' ));
+        $stretches = array();
+        foreach ( $groups as $conditions => $declarations ) {
+            $style = array_merge($groups[''] ?? array(), $declarations);
+            $display = CssValueInspector::declared($style, 'display');
+            $stretches[$conditions] = in_array($display, array( 'grid', 'inline-grid' ), true)
+                ? $this->gridChildStretches($style, $control)
+                : in_array($display, array( 'flex', 'inline-flex' ), true)
+                    && str_starts_with(CssValueInspector::declared($style, 'flex-direction'), 'column')
+                    && $this->columnFlexChildStretches($style, $control);
+        }
+
+        return in_array(true, $stretches, true) ? $stretches : array();
     }
 
     /**
@@ -889,6 +988,26 @@ final class GeneratedBlockStyleProjector
         $alignItems = CssValueInspector::declared($parentStyle, 'align-items');
 
         return '' === $alignItems || in_array($alignItems, array( 'stretch', 'normal' ), true);
+    }
+
+    /**
+     * Whether a grid item fills its track's inline size: `justify-self` and
+     * the parent's `justify-items` both resolve to the stretching default,
+     * and the control has an automatic width.
+     *
+     * @param array<string, string> $parentStyle
+     */
+    private function gridChildStretches(array $parentStyle, DOMElement $control): bool
+    {
+        $width = CssValueInspector::declared($this->styleResolver->resolvedSourceStateDeclarations($control), 'width');
+        $justifySelf = CssValueInspector::comparable(
+            (string) ($this->styleResolver->structuralPresentationDeclarations($control)['justify-self'] ?? '')
+        );
+        if ( ! in_array($width, array( '', 'auto' ), true) || ! in_array($justifySelf, array( '', 'auto', 'normal', 'stretch' ), true) ) {
+            return false;
+        }
+
+        return in_array(CssValueInspector::declared($parentStyle, 'justify-items'), array( '', 'normal', 'stretch', 'legacy' ), true);
     }
 
     /**

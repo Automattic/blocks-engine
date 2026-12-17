@@ -217,13 +217,25 @@ jobs:
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/focused-empty-rich-text-editor-browser.mjs
 
+      - name: Verify a background image with an important authored position stays clickable in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/important-fill-image-editor-selection-browser.mjs
+
       - name: Verify an inline layout carrier takes focus on the first click
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/inline-layout-carrier-editor-focus-browser.mjs
 
+      - name: Verify a click on a boxless link carrier's text edits its paragraph in the editor
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/boxless-carrier-editor-click-browser.mjs
+
       - name: Verify an inline layout carrier shows the spacing its block controls set
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/inline-layout-carrier-box-controls-browser.mjs
+
+      - name: Verify a span lowered onto its paragraph keeps its own padding and border
+        working-directory: php-transformer
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/addressable-inline-carrier-box-browser.mjs
 
       - name: Verify a click on a text-only link carrier reaches its paragraph in the editor
         working-directory: php-transformer
@@ -313,6 +325,18 @@ jobs:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" composer test:stretched-button-box-sizing-browser
 
+      - name: Verify a custom-property max-width keeps the source content box
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/content-box-custom-property-size-browser.mjs
+
+      - name: Verify converted button links keep the source line breaking
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/button-link-overflow-wrap-browser.mjs
+
       - name: Verify native grid buttons fill their track
         working-directory: php-transformer
         run: PLAYWRIGHT_MODULE="$GITHUB_WORKSPACE/php-transformer/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/native-grid-button-stretch-browser.mjs
@@ -376,6 +400,18 @@ jobs:
         env:
           BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
         run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-authored-slide-track-browser.mjs
+
+      - name: Verify an authored slider keeps floated slides on one track row
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-floated-slide-track-browser.mjs
+
+      - name: Verify an inline-block slider's image slides stay side by side
+        working-directory: php-transformer
+        env:
+          BLOCK_LIBRARY_CSS: ${{ runner.temp }}/wordpress/wp-includes/css/dist/block-library/style.min.css
+        run: PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/carousel-inline-block-image-slides-browser.mjs
 
       - name: Verify a backdrop slideshow stays behind its hero content and fills it
         working-directory: php-transformer

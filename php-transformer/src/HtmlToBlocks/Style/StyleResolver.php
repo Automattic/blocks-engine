@@ -603,7 +603,10 @@ final class StyleResolver implements ElementPresentationResolver
                 $collapse = CssValueInspector::comparable($declarations['white-space-collapse'] ?? $declarations['white-space'] ?? '');
                 if (!in_array($collapse, array('', 'inherit', 'unset'), true)) break;
             }
-            if (!in_array($collapse, array('', 'normal', 'nowrap', 'collapse', 'initial'), true)) continue;
+            if (!in_array($collapse, array('', 'normal', 'nowrap', 'collapse', 'initial'), true)) {
+                if (!in_array($collapse, array('pre-line', 'preserve-breaks'), true)) self::keepPaintedSpaceRuns($targets[$index]);
+                continue;
+            }
             $endsWithSpace = false;
             foreach ($targets[$index]->childNodes as $child) {
                 if ($child instanceof \DOMText) {
@@ -617,6 +620,28 @@ final class StyleResolver implements ElementPresentationResolver
             }
         }
         return $clone;
+    }
+
+    /**
+     * RichText collapses every run of spaces to one, and drops a space at the
+     * edge of its value, even where the cascade paints them (a `pre-wrap` gap
+     * between two words), so the editor would show less space than the front
+     * end. Alternate no-break spaces into each run, with one at an edge of the
+     * text: both views then paint every space, and the run still wraps.
+     */
+    private static function keepPaintedSpaceRuns(DOMElement $element): void
+    {
+        foreach ($element->childNodes as $child) {
+            $text = $child instanceof \DOMText ? (string) $child->nodeValue : '';
+            if (!str_contains($text, '  ')) continue;
+            $child->nodeValue = (string) preg_replace_callback('/ {2,}/', static function (array $run) use ($text): string {
+                $length = strlen($run[0][0]);
+                $atEnd = $run[0][1] + $length === strlen($text);
+                $spaces = '';
+                for ($i = 0; $i < $length; $i++) $spaces .= 0 === $i % 2 || ($atEnd && $i === $length - 1) ? "\u{00A0}" : ' ';
+                return $spaces;
+            }, $text, -1, $count, PREG_OFFSET_CAPTURE);
+        }
     }
 
     /**

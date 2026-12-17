@@ -220,9 +220,9 @@ final class InlineStyleResolver
      * paint, for empty source containers kept as visual boundaries. '' when the
      * inline style paints no image.
      */
-    public function emptyElementBackgroundCarrierClassName(DOMElement $element, bool $nativeBackgroundColor = false): string
+    public function emptyElementBackgroundCarrierClassName(DOMElement $element, bool $nativeBackgroundColor = false, bool $preserveCascade = false): string
     {
-        return ($this->inlineGeometry)()->emptyElementBackgroundCarrierClassName($element, $nativeBackgroundColor);
+        return ($this->inlineGeometry)()->emptyElementBackgroundCarrierClassName($element, $nativeBackgroundColor, $preserveCascade);
     }
 
     /**

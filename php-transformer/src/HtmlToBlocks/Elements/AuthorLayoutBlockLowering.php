@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorLayoutOwnership;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use DOMElement;
 
@@ -41,8 +42,14 @@ final class AuthorLayoutBlockLowering implements AuthorLayoutLowering
     {
         // The block built here is a Core block, which carries a folded device
         // variant's tag itself (BlockMaterializer), so that tag alone does
-        // not keep the wrapper as a layout shell.
-        $scriptState = $this->emptyVisualRetention->scriptStateDisposition($element, true)->isPreserve();
+        // not keep the wrapper as a layout shell. A Group carries a native
+        // `hidden` too, when it can keep the source tag: a hidden flex item
+        // stays a Group, as it does in flow, while a hidden `<label>` keeps
+        // its shell.
+        $tagName = strtolower($element->tagName);
+        $scriptState = in_array($tagName, RenderMetadataVocabulary::GROUP_TAGS, true) && ! in_array($tagName, array( 'form', 'fieldset' ), true)
+            ? $this->emptyVisualRetention->scriptStateNeedsLayoutShell($element)
+            : $this->emptyVisualRetention->scriptStateDisposition($element, true)->isPreserve();
         if ( ! $scriptState ) {
             $paragraph = $this->textOnlyLayoutDivParagraph($element);
             if ( null !== $paragraph ) {

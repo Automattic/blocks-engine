@@ -428,9 +428,10 @@ trait StagedTransport
      * reports completed items against a fixed total for that loop or operation.
      * `finalize_artifact` at `1/1` is the completion signal for the whole span.
      *
-     * A reference-backed shared plan names its shared text by payload
-     * reference, so composing its receipts needs a reader that serves those
-     * shared payloads. Page payloads are never read.
+     * For reference-backed receipts, a fresh composer needs a reader that
+     * serves shared payloads. Without an explicit reader, the compiler that
+     * compiled this exact plan can reuse its verified shared files. Receipt
+     * composition never reads page payloads.
      *
      * @param array<string,mixed> $sharedPlan
      * @param array<int,array<string,mixed>> $pagePlans
@@ -443,14 +444,20 @@ trait StagedTransport
 
     private function composeWithCssRuleTrees(array $sharedPlan, array $pagePlans, ?PayloadReader $payloadReader = null, ?callable $onProgress = null): TransformerResult
     {
+        $hasReceipts = false;
+        foreach ($pagePlans as $candidate) if ($this->isTerminalReceiptSchema($candidate['receipt_schema'] ?? null)) { $hasReceipts = true; break; }
+        $cachedSharedFiles = null;
+        if ($hasReceipts && null === $payloadReader && $this->verifiedWorkerPlan === $sharedPlan && $this->sameWorkerPlanZeros($sharedPlan)) {
+            // Keep only the verified files for same-instance receipt composition,
+            // not the worker's selector analysis or sidecar index.
+            $cachedSharedFiles = $this->workerAnalysis?->files;
+        }
         $this->releaseWorkerAnalysis();
         $timer = new \Automattic\BlocksEngine\PhpTransformer\Support\StepTimer('compose.receipt_validation');
         // A compiler instance may have performed page work previously; terminal
         // receipt metrics describe this invocation only.
         $this->pages->htmlDocumentTransformCount = 0;
         $this->assertSharedPlan($sharedPlan);
-        $hasReceipts = false;
-        foreach ($pagePlans as $candidate) if ($this->isTerminalReceiptSchema($candidate['receipt_schema'] ?? null)) { $hasReceipts = true; break; }
         // Receipts are validated before shared text is read through the reader.
         $sharedArtifact = $hasReceipts ? $sharedPlan['artifact'] : $this->materializePlanArtifact($sharedPlan['artifact'], $payloadReader);
         $files = $hasReceipts ? array() : $sharedArtifact['files'];
@@ -506,7 +513,7 @@ trait StagedTransport
             if (array() !== $expectedPageIds && array_values($expectedPageIds) !== array_keys($seen)) {
                 throw new \InvalidArgumentException('Composition requires exactly one compiled page plan for every page declared by the shared plan.');
             }
-            $sharedArtifact['files'] = $this->sharedReductionFiles($sharedPlan, $payloadReader);
+            $sharedArtifact['files'] = $cachedSharedFiles ?? $this->sharedReductionFiles($sharedPlan, $payloadReader);
             $files = array_merge($sharedArtifact['files'], $files);
         }
         $files = (new ArtifactNormalizer())->contentAddressInlineFiles($files);

@@ -11,7 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\DeclaredContent;
  * @param list<array<string,mixed>> $files
  * @return list<array<string,mixed>>
  */
-function withContentIndex(array $files, string $content): array
+function withContentIndex(array $files, string $content, string $prefix = 'website/'): array
 {
     $index = json_decode($content, true);
     if (!is_string($index['schema'] ?? null) || !preg_match('~^[a-z0-9][a-z0-9._-]*/content-index/v1$~', $index['schema'])) return $files;
@@ -20,7 +20,7 @@ function withContentIndex(array $files, string $content): array
     foreach (array('posts', 'terms') as $group) {
         foreach (is_array($index[$group] ?? null) ? $index[$group] : array() as $row) {
             if (!is_string($row['path'] ?? null)) continue;
-            $position = $positions['website/' . ltrim($row['path'], '/')] ?? null;
+            $position = $positions[$prefix . ltrim($row['path'], '/')] ?? null;
             if (null === $position || isset($claimed[$position])) continue;
             $metadata = array();
             if ('terms' === $group) {
@@ -45,5 +45,5 @@ function withContentIndex(array $files, string $content): array
             $claimed[$position] = true;
         }
     }
-    return array_values(array_filter($files, static fn(array $file): bool => 'website/content-index.json' !== $file['path']));
+    return array_values(array_filter($files, static fn(array $file): bool => $prefix . 'content-index.json' !== $file['path']));
 }
