@@ -59,7 +59,8 @@ $makeConverter = static function (array $overrides = array()): TableElementConve
         $c['nested'],
         $c['group'],
         $c['media'],
-        $c['tableAttrs']
+        $c['tableAttrs'],
+        static fn (): bool => false
     ));
 };
 

@@ -23,16 +23,43 @@ final class RichTextRoundTrip
     /** Whether the children of `$container`, saved as a rich-text value, survive. */
     public static function keepsContent(DOMElement $container): bool
     {
+        return array() === self::lossyElements($container);
+    }
+
+    /**
+     * The outermost descendants of `$container` that a rich-text round trip
+     * drops or rewrites.
+     *
+     * @return list<DOMElement>
+     */
+    public static function lossyElements(DOMElement $container): array
+    {
+        $lossy = array();
         foreach ( $container->getElementsByTagName('*') as $element ) {
             $tagName = strtolower($element->tagName);
             if ( 'br' === $tagName || '' !== trim($element->textContent, " \n\r\t\f") ) {
                 continue;
             }
-            if ( ! $element->hasAttributes() || ! in_array($tagName, self::VOID_TAGS, true) ) {
-                return false;
+            if ( $element->hasAttributes() && in_array($tagName, self::VOID_TAGS, true) ) {
+                continue;
+            }
+            if ( array() !== $lossy && self::contains(end($lossy), $element) ) {
+                continue;
+            }
+            $lossy[] = $element;
+        }
+
+        return $lossy;
+    }
+
+    private static function contains(DOMElement $ancestor, DOMElement $element): bool
+    {
+        for ( $node = $element->parentNode; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( $node->isSameNode($ancestor) ) {
+                return true;
             }
         }
 
-        return true;
+        return false;
     }
 }

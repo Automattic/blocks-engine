@@ -1080,7 +1080,19 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->layoutTables->nestedLayoutTableColumnsBlock(...),
             $this->layoutTables->singleColumnLayoutTableGroupBlock(...),
             $this->layoutTables->mediaLayoutTableColumnsBlock(...),
-            $this->tableAttributesBuilder->tableAttributes(...)
+            $this->tableAttributesBuilder->tableAttributes(...),
+            fn (DOMElement $table): bool => $this->tableAttributesBuilder->dropRenderlessCellElements(
+                $table,
+                // An empty element can still be a link target, a script mount
+                // point or an event owner; only an inert one is dropped.
+                fn (DOMElement $element): bool => ! $this->emptyElementFootprint->rendersNothing($element)
+                    || array() !== array_filter(
+                        SourceDom::subtreeElements($element),
+                        fn (DOMElement $node): bool => '' !== SourceDom::attr($node, 'id') || '' !== SourceDom::attr($node, 'name')
+                            || $this->emptyVisualRetention->blockEmptyVisualIdentity($node)
+                            || $this->emptyVisualRetention->inlineEmptyVisualIdentity($node)
+                    )
+            )
         );
     }
 

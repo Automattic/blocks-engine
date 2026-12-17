@@ -63,7 +63,8 @@ final class TableElementConverter implements ElementConverter
         }
 
         $classification = $policy->classify($element);
-        if ( ! $classification['representable'] || ! $policy->cellsRoundTripRichText($element) ) {
+        if ( ! $classification['representable']
+            || ( ! $policy->cellsRoundTripRichText($element) && ! $this->context->dropRenderlessCellElements($element) ) ) {
             return ConversionOutcome::handled($this->createBlock->htmlPreservationBlock($element));
         }
 
