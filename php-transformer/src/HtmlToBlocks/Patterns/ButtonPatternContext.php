@@ -97,6 +97,11 @@ final class ButtonPatternContext
         return SourceDeclarations::parse($this->resolvedStyle($element));
     }
 
+    public function hostFloat(DOMElement $element): string
+    {
+        return CssValueInspector::declared($this->styleResolver?->authorViewport->reference($element, array( 'float' )) ?? array(), 'float');
+    }
+
     /**
      * Whether the element is a statically positioned `display:flex` box at
      * every breakpoint the source declares, so a core/buttons flex root can

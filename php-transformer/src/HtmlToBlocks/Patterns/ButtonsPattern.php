@@ -22,6 +22,9 @@ use DOMText;
 
 final class ButtonsPattern
 {
+    public const FLOATED_HOST_CLASS_PREFIX = 'blocks-engine-buttons-host-float-';
+    public const HOST_FLOATS = array( 'left', 'right', 'inline-start', 'inline-end' );
+
     private const BLOCK_LEVEL_LABEL_TAGS = 'address|article|aside|blockquote|div|dl|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|main|nav|ol|p|pre|section|table|ul';
 
     private readonly ButtonStyleResolver $styleResolver;
@@ -227,7 +230,14 @@ final class ButtonsPattern
             && $this->isRichTextAnchorLabel($wrappedAnchor, $buttons)
             && $this->hasWrapperButtonSignal($element, $buttons->resolvedStyle($element))
             && ! $this->hasButtonSignal($wrappedAnchor, $buttons) ) {
-            return $this->createBlock->createBlock('core/buttons', $this->buttonWrapperAttributes($element, $context, $buttons), array( $this->buttonBlockFromAnchor($wrappedAnchor, $context, $buttons, $element) ), $element);
+            $attrs = $this->buttonWrapperAttributes($element, $context, $buttons);
+            // Buttons already carries the host's margins. Float that box
+            // rather than the boxless Button inside it.
+            $float = $buttons->hostFloat($element);
+            if ( in_array($float, self::HOST_FLOATS, true) ) {
+                $attrs['className'] = self::FLOATED_HOST_CLASS_PREFIX . $float;
+            }
+            return $this->createBlock->createBlock('core/buttons', $attrs, array( $this->buttonBlockFromAnchor($wrappedAnchor, $context, $buttons, $element) ), $element);
         }
 
         $buttonBlocks = array();
