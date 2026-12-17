@@ -5,8 +5,10 @@ declare(strict_types=1);
  * A source <button> whose author states only some padding sides keeps the
  * user-agent padding (`1px 6px`) on the others. Measured in Chromium against
  * the source document: a `py-*`-only button in a flex row hugs its label plus
- * 6px on each side, so the import must be as wide. A reset that zeroes the
- * padding keeps the zero.
+ * 6px on each side, so the import must be as wide. A button whose author states
+ * no padding at all (a flex nav of plain buttons) keeps `1px 6px` on every side
+ * instead of taking the theme's button padding. A reset that zeroes the padding
+ * keeps the zero, and padding stated only under a media query keeps its rule.
  */
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
@@ -16,10 +18,14 @@ use Automattic\BlocksEngine\PhpTransformer\Tests\Support\HeadlessChrome;
 $css = 'body{margin:0;font:16px/1.5 sans-serif}main{padding:0 24px}'
     . '.flex{display:flex}.gap-3{gap:12px}.py-3{padding-top:14px;padding-bottom:14px}.rounded{border-radius:12px}';
 $row = '<div class="flex gap-3"><button type="button" class="py-3 rounded">Registrar</button><button type="button" class="py-3 rounded">Empezar</button></div>';
+$navCss = 'body{margin:0;font:16px/1.5 sans-serif}.flex{display:flex}.gap-5{gap:20px}.text-xs{font-size:12px}.hover\\:text-green:hover{color:green}';
+$nav = '<nav class="flex gap-5 text-xs"><button class="hover:text-green">Programs</button><button class="hover:text-green">News</button><button class="hover:text-green">Gallery</button></nav>';
 // Rows: name => [source CSS, source body, measured label, source inline padding].
 $cases = array(
     'unstated sides keep the user-agent padding' => array($css, $row, 'Empezar', '6px'),
     'a padding reset keeps the unstated sides at zero' => array('button{padding:0}' . $css, $row, 'Empezar', '0px'),
+    'a button with no authored padding keeps the user-agent padding' => array($navCss, $nav, 'News', '6px'),
+    'padding stated only under a media query keeps its rule' => array($navCss . '@media (max-width:600px){.hover\\:text-green{padding:4px 20px}}', $nav, 'News', '20px'),
 );
 
 // Core's button rules that reach a native button link.
