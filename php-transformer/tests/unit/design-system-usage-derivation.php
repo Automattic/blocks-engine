@@ -922,7 +922,17 @@ $assert(1.0 === ($displayMetrics['restyle_coverage'] ?? null), 'system-stack-dis
 // attributes replace the colour their class rendered ($sourceByClass), and
 // theme.json root and element styles replace the value every document
 // rendered ($sourceStyles, keyed by path).
-$colorBindings = static function (array $plan, array $theme, array $sourceByClass = array(), array $sourceStyles = array()): array {
+// What a near-shade derivation (`rgb(from var(--wp--preset--color--base)
+// calc(r - 5) …)`) paints at the given palette, as hex; null for any other value.
+$derivationPaint = static function (string $value, array $palette): ?string {
+    if (1 !== preg_match('/^rgb\(from var\(--wp--preset--color--([a-z0-9-]+)\)((?: (?:[rgb]|calc\([rgb] [+-] \d+\))){3})\)$/', $value, $match)) return null;
+    $base = CssColor::parse($palette[$match[1]] ?? '');
+    preg_match_all('/([rgb])|calc\(([rgb]) ([+-]) (\d+)\)/', $match[2], $parts, PREG_SET_ORDER);
+    $rgb = array();
+    foreach ($parts as $i => $part) $rgb[] = (int) round($base[$i] ?? 0) + ('' === ($part[3] ?? '') ? 0 : ('+' === $part[3] ? 1 : -1) * (int) $part[4]);
+    return vsprintf('#%02x%02x%02x', $rgb);
+};
+$colorBindings = static function (array $plan, array $theme, array $sourceByClass = array(), array $sourceStyles = array()) use ($derivationPaint): array {
     $palette = array_column($theme['settings']['color']['palette'] ?? array(), 'color', 'slug');
     $bindings = array();
     $resolve = static function (string $value): ?string {
@@ -965,7 +975,9 @@ $colorBindings = static function (array $plan, array $theme, array $sourceByClas
                 if (!is_string($attributes[$key] ?? null)) continue;
                 $source = null;
                 foreach ($classes as $class) $source ??= $sourceByClass[$class][$property] ?? null;
-                $bindings[] = array('where' => "$name.$key " . implode(' ', $classes), 'preset' => $palette[$attributes[$key]] ?? null, 'source' => null === $source ? null : CssColor::hex($source));
+                // A derived near-shade token paints its derivation.
+                $preset = $palette[$attributes[$key]] ?? null;
+                $bindings[] = array('where' => "$name.$key " . implode(' ', $classes), 'preset' => null === $preset ? null : $derivationPaint($preset, $palette) ?? $preset, 'source' => null === $source ? null : CssColor::hex($source));
             }
         }
     }
@@ -978,23 +990,18 @@ $colorBindings = static function (array $plan, array $theme, array $sourceByClas
 };
 // Each near-shade derivation in the stylesheets, evaluated at the default
 // palette: `rgb(from var(--wp--preset--color--base) calc(r - 5) …)` => hex.
-$nearShadePaint = static function (array $plan, array $theme): array {
+$nearShadePaint = static function (array $plan, array $theme) use ($derivationPaint): array {
     $palette = array_column($theme['settings']['color']['palette'] ?? array(), 'color', 'slug');
     $css = implode('', array_map(static fn(array $asset): string => (string) ($asset['content'] ?? ''), array_filter($plan['assets'] ?? array(), static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null))));
-    preg_match_all('/rgb\(from var\(--wp--preset--color--([a-z0-9-]+)\)((?: (?:[rgb]|calc\([rgb] [+-] \d+\))){3})\)/', $css, $matches, PREG_SET_ORDER);
+    preg_match_all('/rgb\(from var\(--wp--preset--color--[a-z0-9-]+\)(?: (?:[rgb]|calc\([rgb] [+-] \d+\))){3}\)/', $css, $matches);
     $paint = array();
-    foreach ($matches as [$derivation, $slug, $channels]) {
-        $base = CssColor::parse($palette[$slug] ?? '');
-        preg_match_all('/([rgb])|calc\(([rgb]) ([+-]) (\d+)\)/', $channels, $parts, PREG_SET_ORDER);
-        $rgb = array();
-        foreach ($parts as $i => $part) $rgb[] = (int) round($base[$i] ?? 0) + ('' === ($part[3] ?? '') ? 0 : ('+' === $part[3] ? 1 : -1) * (int) $part[4]);
-        $paint[$derivation] = vsprintf('#%02x%02x%02x', $rgb);
-    }
+    foreach ($matches[0] as $derivation) $paint[$derivation] = $derivationPaint($derivation, $palette);
     return $paint;
 };
 $repainted = static fn(array $bindings): array => array_values(array_filter($bindings, static fn(array $binding): bool => null === $binding['preset'] || $binding['preset'] !== $binding['source']));
 
-// (a) Distinct white binds; near-white surfaces keep exact local paint.
+// (a) Distinct white binds; each near-white surface block, which carries its
+// colour inline (masking the class rule), names the derived near-shade token.
 [$surfacePlan, $surfaceTheme] = $compile(require dirname(__DIR__) . '/fixtures/design-system/painted-surface-shades.php');
 $surfacePalette = array_column($surfaceTheme['settings']['color']['palette'] ?? array(), 'color', 'slug');
 $surfaceMarkup = implode('', array_column($surfacePlan['pages'] ?? array(), 'canonical_block_markup'));
@@ -1009,7 +1016,7 @@ $boundTo = static function (string $class, string $markup): array {
 };
 $surfaceSlugs = $boundTo('bg-surface', $surfaceMarkup);
 $cardSlugs = $boundTo('bg-white', $surfaceMarkup);
-$assert(array(null, null, null) === $surfaceSlugs && !in_array('#f6f8fa', $surfacePalette, true) && array('#ffffff') === array_map(static fn(?string $slug): ?string => $surfacePalette[(string) $slug] ?? null, $cardSlugs), 'painted-surface-shades: white binds exactly while near-white sections stay local (' . json_encode(array('surfaces' => $surfaceSlugs, 'card' => $cardSlugs, 'palette' => $surfacePalette)) . ')');
+$assert(array('base-shade-pgpipk', 'base-shade-pgpipk', 'base-shade-pgpipk') === $surfaceSlugs && !in_array('#f6f8fa', $surfacePalette, true) && array('#ffffff') === array_map(static fn(?string $slug): ?string => $surfacePalette[(string) $slug] ?? null, $cardSlugs), 'painted-surface-shades: white binds exactly and near-white sections name the derived shade token (' . json_encode(array('surfaces' => $surfaceSlugs, 'card' => $cardSlugs, 'palette' => $surfacePalette)) . ')');
 // (b) No block or stylesheet colour differs from its source value.
 $surfaceBindings = $colorBindings($surfacePlan, $surfaceTheme, array('bg-surface' => array('background' => '#f6f8fa'), 'bg-white' => array('background' => '#ffffff')), array('color.text' => '#000000', 'color.background' => '#ffffff', 'elements.heading.color.text' => '#000000', 'elements.link.color.text' => '#000000'));
 $assert(array() !== $surfaceBindings && array() === $repainted($surfaceBindings), 'painted-surface-shades: every block and stylesheet colour binding reads a token equal to its source colour (' . json_encode($repainted($surfaceBindings)) . ')');
@@ -1022,7 +1029,7 @@ $assert(str_contains($surfaceCss, '@supports (color:rgb(from red r g b)){.bg-sur
 $assert(array('#f6f8fa' => '#ffffff') === ($surfacePlan['theme']['design_system']['near_shades'] ?? null), 'painted-surface-shades: the report names the near shade and its representative');
 $surfaceSystem = $surfacePlan['theme']['design_system'] ?? array();
 $surfaceMetrics = $surfaceSystem['metrics'] ?? array();
-$assert(array('#f6f8fa') === ($surfaceSystem['literal_colors'] ?? null) && 4 === ($surfaceMetrics['restyle_backgrounds'] ?? null) && 1 === ($surfaceMetrics['restyle_backgrounds_preset'] ?? null) && 3 === ($surfaceMetrics['literal_value_count'] ?? null), 'painted-surface-shades: only distinct white follows the palette; three near-white backgrounds stay local (' . json_encode($surfaceMetrics) . ')');
+$assert(array('#f6f8fa') === ($surfaceSystem['literal_colors'] ?? null) && 4 === ($surfaceMetrics['restyle_backgrounds'] ?? null) && 4 === ($surfaceMetrics['restyle_backgrounds_preset'] ?? null) && 0 === ($surfaceMetrics['literal_value_count'] ?? null), 'painted-surface-shades: every background follows the palette; no block keeps a near-white literal (' . json_encode($surfaceMetrics) . ')');
 
 // (c) The navigation-anchor-subject fixture: the local `#fafafa` header and every
 // other bound colour keep their source value, so the header paints 1:1.

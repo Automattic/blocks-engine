@@ -145,14 +145,15 @@ final class PresetBlockBinding
         );
         foreach ($presets as $key => [$attribute, $property, $observedProperty, $flagClass, $presetClass]) {
             if (isset($attributes->{$attribute})) continue;
-            // Text, and a background no author class on the block paints, may
-            // name a near shade's derived token; a class-painted background
-            // keeps its stylesheet derivation.
-            $kind = 'text' === $key || !$this->classDeclaresColor($property, $tokens) ? 'block-color' : 'color';
             // A core preset class is !important and would mask the value the
             // device-inline runtime writes for another device.
             if (isset($deviceOverridden[$property]) || ('background' === $key && isset($deviceOverridden['background']))) continue;
             $literal = $style->color->{$key} ?? null;
+            // Text, and a background the block carries itself or no author
+            // class on it paints, may name a near shade's derived token: the
+            // block's own declaration masks a class rule's derivation. A
+            // background only a class paints keeps its stylesheet derivation.
+            $kind = 'text' === $key || is_string($literal) || !$this->classDeclaresColor($property, $tokens) ? 'block-color' : 'color';
             if ($buttonLook && null === $literal && $this->buttons->matchesButtonElement($property, (string) ($observed[$observedProperty] ?? ''))) continue;
             if (is_string($literal) && str_starts_with($literal, 'var:')) continue;
             if (!in_array($name, array_merge(self::WRAPPER_BLOCKS, self::LINK_BLOCKS), true)) {
