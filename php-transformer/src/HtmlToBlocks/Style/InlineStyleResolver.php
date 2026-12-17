@@ -621,6 +621,12 @@ final class InlineStyleResolver
                 // leaving the reader invalid at computed-value time.
                 $consumed += array_intersect_key(array_fill_keys($rule['customPropertyReferences'] ?? array(), true), $declared);
             }
+            // Interaction-state readers (`:hover`, `:focus-within`, and the
+            // `:has(:hover)` family) match their resting selector here: the
+            // browser applies them live, so the definition must survive.
+            foreach ( $this->session->sourceStyleResolutionState()->matchingRules($target, 'state-custom-property-readers') as $rule ) {
+                $consumed += array_intersect_key(array_fill_keys($rule['customPropertyReferences'] ?? array(), true), $declared);
+            }
         };
         $inspect($element);
         foreach ($element->getElementsByTagName('*') as $descendant) {
