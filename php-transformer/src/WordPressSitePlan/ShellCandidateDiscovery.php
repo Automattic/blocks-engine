@@ -871,6 +871,29 @@ final class ShellCandidateDiscovery
         return false;
     }
 
+    /**
+     * Headers of different designs in sibling body-level views (a site view
+     * beside an app view a script swaps in) are not copies of one masthead.
+     * The view that also ends in the page's only footer is the site page, so
+     * the header leading it is the shell; other views keep theirs as content.
+     *
+     * @param array<int,array<string,mixed>> $headers @return array<int,array<string,mixed>>
+     */
+    private function footerViewHeader(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $headers): array
+    {
+        if (2 > count(array_unique(array_column($headers, 'identity_markup')))) return $headers;
+        foreach ($headers as $row) if (null !== self::responsiveVariantClass($row)) return $headers;
+        $footers = $this->documentLandmarks($index->markup, 'footer');
+        if (1 !== count($footers)) return $headers;
+        $footer = $footers[0];
+        foreach ($index->topLevel() as $view) {
+            if ($view['offset'] > $footer['offset'] || $view['offset'] + $view['length'] < $footer['offset'] + $footer['length']) continue;
+            $kept = array_values(array_filter($headers, static fn(array $row): bool => $row['offset'] >= $view['offset'] && $row['offset'] + $row['length'] <= $footer['offset']));
+            return 1 === count($kept) ? $kept : $headers;
+        }
+        return $headers;
+    }
+
     /** A body-level block whose own element is the navigation landmark. */
     private static function isNavLandmarkBlock(string $block): bool
     {
@@ -960,6 +983,7 @@ final class ShellCandidateDiscovery
             if (in_array($area, $occupiedAreas, true)) continue;
             $rows = $this->nestedLandmarkCandidates($index, $sourcePath, $area);
             if ('header' === $area) $rows = array_values(array_filter($rows, static fn(array $row): bool => !self::followsDocumentNavigation($index, $row)));
+            if ('header' === $area) $rows = $this->footerViewHeader($index, $rows);
             if (array() === $rows) continue;
             if (!empty($rows[0]['document_level']) && 1 < count($rows)) continue;
             $identities = array_column($rows, 'identity_markup');
