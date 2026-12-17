@@ -1130,7 +1130,7 @@ final class ImageLowering
                     array_keys($inline),
                     array_merge(array('display'), $boxProperties)
                 )), $boxProperties),
-                ...$this->session->authorSelectorProjectionState()->semanticMarkersForPath($link->getNodePath() ?? '')
+                ...$this->session->authorSelectorProjectionState()->sourceProjectionMarkersForPath($link->getNodePath() ?? '')
             ),
         );
 

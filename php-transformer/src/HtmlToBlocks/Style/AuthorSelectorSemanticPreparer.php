@@ -672,6 +672,7 @@ final class AuthorSelectorSemanticPreparer
                 'compound_text' => $compound,
                 'marker'   => $authorStyles->allocateStableMarker('attribute-state', 'ancestor-attribute:' . self::conditionIdentity($match)),
                 'subject'  => $isSubjectCondition,
+                'name'     => $name,
             );
         }
         if ( array() === $conditions ) {
@@ -690,7 +691,7 @@ final class AuthorSelectorSemanticPreparer
             foreach ( $subjects as $subject ) {
                 if ( $condition['subject'] ) {
                     $path = $subject->getNodePath() ?? '';
-                    if ( '' !== $path && in_array(strtolower($subject->tagName), self::BLOCK_ATTRIBUTE_HOLDER_TAGS, true)
+                    if ( '' !== $path && self::isAttributeProjectionHolder($subject, $condition['name'])
                         && $projections->visitAttributeStateProjectionPath($holderKey, $path)
                     ) {
                         $projections->addAttributeStateProjectionMarker($path, $marker, $holderKey);
@@ -704,7 +705,7 @@ final class AuthorSelectorSemanticPreparer
                     if ( '' === $path || ! $projections->visitAttributeStateProjectionPath($holderKey, $path) ) {
                         break;
                     }
-                    if ( ! in_array(strtolower($element->tagName), self::BLOCK_ATTRIBUTE_HOLDER_TAGS, true)
+                    if ( ! self::isAttributeProjectionHolder($element, $condition['name'])
                         || ! CssSelectorMatcher::matches($element, $condition['compound'], true, $authorStyles->selectorMatchCache())['matches']
                     ) {
                         continue;
@@ -726,14 +727,26 @@ final class AuthorSelectorSemanticPreparer
     /**
      * Source elements whose canonical blocks serialize supported attributes
      * rather than arbitrary source attributes. This includes native rich-text
-     * blocks, not just lowered containers. Other holders (custom elements and
-     * `details` kept as layout shells, inline anchors) retain their attributes
-     * and the original selector keeps matching them.
+     * blocks, not just lowered containers. Retained markup remains reachable
+     * through the original attribute arm.
      */
     private const BLOCK_ATTRIBUTE_HOLDER_TAGS = array(
         'div', 'section', 'article', 'aside', 'main', 'header', 'footer', 'nav', 'figure', 'form', 'ul', 'ol', 'li',
         'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'pre', 'blockquote', 'hr', 'img', 'table', 'label',
     );
+
+    private static function isAttributeProjectionHolder(DOMElement $element, string $name): bool
+    {
+        $tag = strtolower($element->tagName);
+        if ( in_array($tag, self::BLOCK_ATTRIBUTE_HOLDER_TAGS, true) ) {
+            return true;
+        }
+        // A link around an image can become core/image's inner anchor. Its
+        // save schema keeps these link attributes and the projected classes,
+        // but not arbitrary attributes. Inline links keep the original arm.
+        return 'a' === $tag && ! in_array($name, array('href', 'target', 'rel'), true)
+            && 0 < $element->getElementsByTagName('img')->length;
+    }
 
     /**
      * Attributes a runtime or the page toggles (`details[open]`,
