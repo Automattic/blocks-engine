@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\WrapperDecision
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleRecognizer;
+use Automattic\BlocksEngine\PhpTransformer\Support\BrandToken;
 use DOMElement;
 
 /** Finds source landmarks, rows, menu chrome, and owned submenu shapes. @internal */
@@ -477,8 +478,7 @@ final class NavigationDiscovery
      */
     public function hasBrandAnchorSignal(DOMElement $anchor): bool
     {
-        $haystack = strtolower(trim(SourceDom::attr($anchor, 'class') . ' ' . SourceDom::attr($anchor, 'id') . ' ' . SourceDom::attr($anchor, 'rel')));
-        return (bool) preg_match('/(?:^|[^a-z0-9])(?:brand|branding|logo|site-title|site-name|home-link|home-logo)(?:[^a-z0-9]|$)/', $haystack);
+        return BrandToken::names(SourceDom::attr($anchor, 'class'), SourceDom::attr($anchor, 'id'), SourceDom::attr($anchor, 'rel'));
     }
 
     public function isInertNavigationSupportWrapper(DOMElement $element): bool
