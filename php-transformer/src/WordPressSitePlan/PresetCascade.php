@@ -490,7 +490,9 @@ final class PresetCascade
             $trimmed = trim($lower, ' :;');
             $presenceOnly = 1 === preg_match('/^[a-z-]*:?$/', trim($lower, ' ;'));
             foreach (array('color', 'background', 'font-size', 'font-family', 'padding', 'margin') as $family) {
-                if (str_contains($lower, $family) || str_contains($family, $trimmed)) {
+                // `border-color` or `background-color` names another property;
+                // a `color` declaration can neither add nor remove that text.
+                if (1 === preg_match('/(?<![a-z-])' . preg_quote($family, '/') . '/', $lower) || str_contains($family, $trimmed)) {
                     $families[$family] = ($families[$family] ?? true) && $presenceOnly;
                 }
             }

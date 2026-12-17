@@ -372,8 +372,7 @@ final class GeneratedBlockStyleProjector
                 $declarations = array_merge($declarations, $fitCap);
             }
             // User-agent chrome keeps its native frame through the default guard.
-            if ( ! ( $this->savesUserAgentChrome($sourceControl, $attrs)
-                    && in_array('border', NativeButtonChrome::userAgentFamilies($sourceControl, $this->styleResolver), true) )
+            if ( ! in_array('border', $this->savedUserAgentChromeFamilies($sourceControl, $attrs), true)
                 && ! $this->sourceControlHasVisibleBorder($sourceControl, $sourceDeclarations) ) {
                 if ( '' === trim((string) ($style['border']['style'] ?? '')) ) {
                     $guardedDeclarations[':not([style*="border-style"]):not([style*="border-top-style"])'][] = 'border-style:none!important';
@@ -559,19 +558,21 @@ final class GeneratedBlockStyleProjector
     /** @param array<string, mixed> $attrs core/button attributes; chrome applies only to a saved `<button>`. */
     public function registerNativeButtonDefaultBackgroundGuard(string $marker, DOMElement $sourceControl, GeneratedSupportStylesheetState $generatedStyles, bool $blockHasInlineBackground = false, array $attrs = array()): bool
     {
-        if ( $this->savesUserAgentChrome($sourceControl, $attrs) ) {
-            $this->registerNativeButtonUserAgentChrome($marker, $sourceControl, $generatedStyles, $blockHasInlineBackground);
-            return true;
+        $families = $this->savedUserAgentChromeFamilies($sourceControl, $attrs);
+        if ( array() !== $families ) {
+            $this->registerNativeButtonUserAgentChrome($marker, $sourceControl, $generatedStyles, $blockHasInlineBackground, $families);
         }
-        if ( $blockHasInlineBackground ) return false;
+        if ( in_array('background', $families, true) ) return true;
+        $keepsChrome = array() !== $families;
+        if ( $blockHasInlineBackground ) return $keepsChrome;
         $sourceDeclarations = SourceDeclarations::parse(
             $this->styleResolver->specificityResolvedPresentationStyle($sourceControl)
         );
         if ( ! $this->sourceControlNeedsDefaultButtonBackgroundGuard($sourceControl, $sourceDeclarations) ) {
-            return false;
+            return $keepsChrome;
         }
         $media = $this->sourceBackgroundGuardMedia($sourceControl);
-        if ( null === $media ) return false;
+        if ( null === $media ) return $keepsChrome;
         // A preset background (`has-background`) is the block's own fill too.
         $selector = '.' . $marker . '.' . $marker . '>.wp-block-button__link:not([style*="background"]):not(.has-background)';
         foreach ( $this->styleResolver->sourceBackgroundInteractionStates($sourceControl) as $state ) {
@@ -592,8 +593,32 @@ final class GeneratedBlockStyleProjector
      */
     public function savesUserAgentChrome(DOMElement $sourceControl, array $attrs): bool
     {
+        return in_array('background', $this->savedUserAgentChromeFamilies($sourceControl, $attrs), true);
+    }
+
+    /**
+     * Whether the core/button saves a `<button>` that keeps any family of the
+     * user-agent chrome, such as the native border under an authored fill.
+     *
+     * @param array<string, mixed> $attrs
+     */
+    public function savesAnyUserAgentChrome(DOMElement $sourceControl, array $attrs): bool
+    {
+        return array() !== $this->savedUserAgentChromeFamilies($sourceControl, $attrs);
+    }
+
+    /**
+     * The user-agent chrome families a source `<button>` keeps when the
+     * core/button saves a `<button>`; a saved anchor keeps none.
+     *
+     * @param array<string, mixed> $attrs
+     * @return list<string>
+     */
+    private function savedUserAgentChromeFamilies(DOMElement $sourceControl, array $attrs): array
+    {
         return 'button' === strtolower((string) ($attrs['tagName'] ?? ''))
-            && NativeButtonChrome::userAgentBackground($sourceControl, $this->styleResolver);
+            ? NativeButtonChrome::userAgentFamilies($sourceControl, $this->styleResolver)
+            : array();
     }
 
     /**
@@ -601,13 +626,15 @@ final class GeneratedBlockStyleProjector
      * `<button>` rendered with, for each family its author left unstated.
      * Each family yields to an inline block style, so the owner's own button
      * controls still win in the editor.
+     *
+     * @param list<string> $families
      */
-    private function registerNativeButtonUserAgentChrome(string $marker, DOMElement $sourceControl, GeneratedSupportStylesheetState $generatedStyles, bool $blockHasInlineBackground): void
+    private function registerNativeButtonUserAgentChrome(string $marker, DOMElement $sourceControl, GeneratedSupportStylesheetState $generatedStyles, bool $blockHasInlineBackground, array $families): void
     {
         $link = '.' . $marker . '.' . $marker . '>.wp-block-button__link';
-        $families = NativeButtonChrome::userAgentFamilies($sourceControl, $this->styleResolver);
+        $fill = in_array('background', $families, true);
         $rules = '';
-        if ( ! $blockHasInlineBackground ) {
+        if ( $fill && ! $blockHasInlineBackground ) {
             $background = $link . ':not([style*="background"]):not(.has-background)';
             // Authored interaction fills stay with their projected selectors.
             foreach ( $this->styleResolver->sourceBackgroundInteractionStates($sourceControl) as $state ) {
@@ -623,7 +650,7 @@ final class GeneratedBlockStyleProjector
         if ( in_array('radius', $families, true) ) {
             $rules .= $link . ':not([style*="radius"]){border-radius:revert!important}';
         }
-        if ( ! NativeButtonChrome::ownsColor($sourceControl, $this->styleResolver) ) {
+        if ( $fill && ! NativeButtonChrome::ownsColor($sourceControl, $this->styleResolver) ) {
             $rules .= $link . ':not(.has-text-color){color:revert!important}';
         }
         $generatedStyles->appendNativeButton($marker, $rules);

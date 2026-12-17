@@ -1232,7 +1232,7 @@ final class SourceBlockAttributeProjector
                 // when no other generated rule addresses it.
                 || ( '' === $context->selectorProjections->controlMarker($logicalControlPath)
                     && 0 === preg_match('/(?:^|\s)blocks-engine-native-button-/', (string) ($attrs['className'] ?? ''))
-                    && $this->generatedStyleProjector->savesUserAgentChrome($logicalControl, $attrs) )
+                    && $this->generatedStyleProjector->savesAnyUserAgentChrome($logicalControl, $attrs) )
             )
         ) {
             $guardMarker = $context->authorStyles->allocateMarker('native-button');
