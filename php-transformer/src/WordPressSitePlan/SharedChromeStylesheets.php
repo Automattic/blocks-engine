@@ -1036,7 +1036,15 @@ final class SharedChromeStylesheets
         // Without a scroll container there is no frame: no height is read.
         $scrolls = self::matchedAncestors($elements, array_keys($scrollSelectors));
         if (array() === $scrolls) return '';
-        $heights = self::matchedAncestors($elements, array_keys($heightSelectors));
+        $scrolls = self::scrollFrameSpine($scrolls);
+        if (array() === $scrolls) return '';
+        // A sized box is a frame only around a scroll container: the one
+        // that scrolls, or a viewport-high ancestor it fills. A sized box
+        // inside the scroller is content, even when it carries a hook class.
+        $heights = array_filter(self::matchedAncestors($elements, array_keys($heightSelectors)), static function (\DOMElement $element) use ($scrolls): bool {
+            foreach ($scrolls as $scroll) if ($element->isSameNode($scroll) || self::containsNode($element, $scroll)) return true;
+            return false;
+        });
         // The resets must reach the frames and nothing else: a hook shared
         // with ordinary content (a core block class, an author utility) would
         // collapse every box sized by its height. Each frame is named by its
@@ -1050,9 +1058,7 @@ final class SharedChromeStylesheets
         $documents = array_map(static fn(\DOMElement $element): ?\DOMDocument => $element->ownerDocument, $frameElements);
         $chains = array();
         foreach ($frameElements as $element) {
-            $scope = $element;
-            while ($scope instanceof \DOMElement && !$scope->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && array() === array_filter(preg_split('/\s+/', $scope->getAttribute('class')) ?: array(), array(CaptureEvidence::class, 'isDeviceDocumentClass'))) $scope = $scope->parentNode;
-            $key = spl_object_id($element->ownerDocument) . ($scope instanceof \DOMElement ? $scope->getNodePath() : '');
+            $key = self::frameChainKey($element);
             foreach ($chains[$key] ?? array() as $other) {
                 if (!self::containsNode($other, $element) && !self::containsNode($element, $other)) return '';
             }
@@ -1072,6 +1078,52 @@ final class SharedChromeStylesheets
         $editorFrames = implode(',', array_map(static fn(string $hook): string => '.editor-styles-wrapper ' . $hook, $hooks));
         return ':root:has(' . $frames . '),:root:has(' . $frames . ') body{height:auto;overflow-y:visible}'
             . $frames . ',' . $editorFrames . '{height:auto!important;overflow-y:visible!important}';
+    }
+
+    /**
+     * The scroll containers that can be the frame: the frames that enclosed a
+     * part nest in one chain per route document (per device copy, marked by
+     * its scope), so a frame encloses or sits inside every other match of its
+     * document. Matches that branch inside a frame (a drawer, a results list
+     * carrying a hook class) are content that scrolls in it and are dropped.
+     * Matches that branch with nothing enclosing them cannot be told apart
+     * from content: then no frame is returned.
+     *
+     * @param array<int,\DOMElement> $scrolls
+     * @return array<int,\DOMElement>
+     */
+    private static function scrollFrameSpine(array $scrolls): array
+    {
+        // The documents are held so their object ids stay distinct.
+        $documents = array_map(static fn(\DOMElement $element): ?\DOMDocument => $element->ownerDocument, $scrolls);
+        $chains = array();
+        foreach ($scrolls as $id => $element) $chains[self::frameChainKey($element)][$id] = $element;
+        $spine = array();
+        foreach ($chains as $chain) {
+            $branches = array();
+            foreach ($chain as $id => $element) {
+                $nested = true;
+                foreach ($chain as $other) $nested = $nested && ($element->isSameNode($other) || self::containsNode($other, $element) || self::containsNode($element, $other));
+                if ($nested) $spine[$id] = $element;
+                else $branches[] = $element;
+            }
+            foreach ($branches as $branch) {
+                $enclosed = false;
+                foreach ($spine as $frame) $enclosed = $enclosed || self::containsNode($frame, $branch);
+                if (!$enclosed) return array();
+            }
+        }
+        return $spine;
+    }
+
+    /**
+     * The route document, or device copy inside it, an element belongs to.
+     */
+    private static function frameChainKey(\DOMElement $element): string
+    {
+        $scope = $element;
+        while ($scope instanceof \DOMElement && !$scope->hasAttribute(CaptureEvidence::DOCUMENT_SCOPE) && array() === array_filter(preg_split('/\s+/', $scope->getAttribute('class')) ?: array(), array(CaptureEvidence::class, 'isDeviceDocumentClass'))) $scope = $scope->parentNode;
+        return spl_object_id($element->ownerDocument) . ($scope instanceof \DOMElement ? $scope->getNodePath() : '');
     }
 
     /**
