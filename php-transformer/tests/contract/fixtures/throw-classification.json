@@ -67,6 +67,12 @@
         "count": 1
       }
     },
+    "src/ArtifactCompiler/PreparedPageAnalysis.php": {
+      "InvalidArgumentException('Site selector evidence names a file the shared plan does not carry.')": {
+        "class": "integrity",
+        "count": 1
+      }
+    },
     "src/ArtifactCompiler/ResponsiveDocumentVariants.php": {
       "InvalidArgumentException('Artifact document variants require an explicit files collection.')": {
         "class": "integrity",

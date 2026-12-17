@@ -30,6 +30,10 @@ for ($i = 0; $i < 4; ++$i) {
     $add("page-$i.html", '<!doctype html><html><head><link rel="stylesheet" href="site.css"><style>.page-' . $i . '{padding:1rem;color:' . $tone . '}</style></head><body><!--#include virtual="/parts/header.html" --><main class="page-' . $i . '"><h1>Page ' . $i . '</h1><img src="a.png"></main></body></html>');
 }
 // Duplicate raw content must be inspected only once, even under different paths.
+// A large shared text file (such as a capture report) is referenced, not copied
+// into the serialized plan: workers read it through the reader.
+$report = json_encode(array('rows' => array_fill(0, 4000, array('class' => 'report-row', 'note' => str_repeat('measured ', 8)))), JSON_THROW_ON_ERROR);
+$add('report.json', $report);
 $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==');
 $add('a.png', $png);
 $add('b.png', $png);
@@ -37,6 +41,8 @@ $compiler = new ArtifactCompiler();
 $shared = $compiler->prepareShared($artifact, $reader);
 $assert(1 === $glyphInspections($compiler), 'Shared preparation inspects each raw image hash once.');
 $assert(1 === count($shared['shared_reduction']['glyph_colors'] ?? array()), 'Portable shared reduction contains one glyph result per hash.');
+$planBytes = strlen(json_encode($shared, JSON_THROW_ON_ERROR));
+$assert($planBytes < strlen($report), sprintf('The serialized shared plan names unchanged shared text by reference instead of copying it (%d plan bytes, %d report bytes).', $planBytes, strlen($report)));
 $before = $get($compiler, 'stagePartitionCount');
 $plans = $compiler->preparePages($artifact, $shared, $reader);
 $assert(4 === count($plans), 'Batch preparation returns all four page plans.');
