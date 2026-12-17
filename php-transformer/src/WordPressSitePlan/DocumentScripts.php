@@ -138,6 +138,7 @@ final class DocumentScripts
             if (isset($document['placement'])) $scope = array('kind' => 'global', 'order' => $script['order']);
             elseif (!isset($document['post_type'])) $scope = array('kind' => 'archive', 'source_path' => $document['source_path'], 'route_path' => trim($document['route']['path'], '/'), 'order' => $script['order']);
             else $scope = array('kind' => 'post' === $document['post_type'] ? 'post' : 'page', 'source_path' => $document['source_path'], 'route_path' => trim($document['route']['path'], '/'), 'reconciliation_identity' => $document['reconciliation_identity'], 'front_page' => isset($frontPages[$document['reconciliation_identity']]), 'order' => $script['order']);
+            if (isset($scope['source_path'], $script['capture_device_runtime'])) $scope['capture_device_runtime'] = $script['capture_device_runtime'];
             $scopeKey = ($scope['kind'] ?? '') . ':' . ($scope['source_path'] ?? 'global');
             $signature = hash('sha256', serialize($attributes)); $instance = $instances[$scopeKey][$signature] ?? 0; $instances[$scopeKey][$signature] = $instance + 1;
             $identity = $signature . ':' . $instance;
@@ -145,6 +146,32 @@ final class DocumentScripts
             $scripts[$identity]['scopes'][] = $scope;
         }
         return array('scripts' => array_values($scripts), 'diagnostics' => $diagnostics);
+    }
+
+    public static function handle(array $script): string
+    {
+        return 'blocks-engine-script-' . substr(hash('sha256', $script['identity']), 0, 12);
+    }
+
+    /** @return array<string,list<string>> Device scripts that can travel together from one document. */
+    public static function deviceRuntimes(array $scripts): array
+    {
+        $runtimes = array();
+        foreach ($scripts as $script) foreach ($script['scopes'] as $scope) {
+            if (!isset($scope['capture_device_runtime'])) continue;
+            $source = $scope['source_path'];
+            $marker = $scope['capture_device_runtime'];
+            if (!isset($runtimes[$source][$marker]) || $scope['order'] < $runtimes[$source][$marker]['order']) {
+                $runtimes[$source][$marker] = array('order' => $scope['order'], 'handle' => self::handle($script));
+            }
+        }
+        $result = array();
+        foreach ($runtimes as $source => $runtime) {
+            if (!isset($runtime[CaptureEvidence::DEVICE_SELECTION])) continue;
+            uasort($runtime, static fn(array $left, array $right): int => $left['order'] <=> $right['order']);
+            $result[$source] = array_column($runtime, 'handle');
+        }
+        return $result;
     }
 
     /** @internal Shared with document-head materialization. */

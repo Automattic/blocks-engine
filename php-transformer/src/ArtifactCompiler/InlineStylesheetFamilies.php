@@ -30,7 +30,7 @@ final class InlineStylesheetFamilies
      * inline sheets is not one of them: a route may add its own small sheet
      * earlier in the head, shifting every later index.
      */
-    private const POSITION_FIELDS = array('stylesheet_link_position', 'media', 'source_media', CaptureEvidence::DEVICE_STYLE);
+    private const POSITION_FIELDS = array('stylesheet_link_position', 'media', 'source_media', CaptureEvidence::DEVICE_STYLE, CaptureEvidence::DEVICE_VISIBILITY);
 
     /**
      * @param list<array<string,mixed>> $files Files keyed uniquely by path.

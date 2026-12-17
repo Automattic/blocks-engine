@@ -150,7 +150,7 @@ final class PageStylesheets
         foreach ($assets as $asset) {
             if (isset($asset['stylesheet_instances']) && ('css' !== $asset['kind'] || !is_array($asset['stylesheet_instances']))) throw new InvalidArgumentException('Only stylesheet resources may declare ordered instances.');
             foreach ($asset['stylesheet_instances'] ?? array() as $instance) {
-                if (!is_array($instance) || array('source_path', 'order', 'media', 'type') !== array_keys(array_diff_key($instance, array_flip(array(CaptureEvidence::DEVICE_STYLE, CaptureEvidence::SOURCE_MEDIA)))) || !isset($documentsBySource[$instance['source_path'] ?? '']) || !is_int($instance['order'] ?? null) || $instance['order'] < 0 || !is_string($instance['media'] ?? null) || !is_string($instance['type'] ?? null) || array_filter(self::deviceAttributes($instance), static fn(mixed $value): bool => !is_string($value))) throw new InvalidArgumentException('Stylesheet instance must identify a canonical document, order and conditions.');
+                if (!is_array($instance) || array('source_path', 'order', 'media', 'type') !== array_keys(array_diff_key($instance, array_flip(array(CaptureEvidence::DEVICE_STYLE, CaptureEvidence::SOURCE_MEDIA, CaptureEvidence::DEVICE_VISIBILITY)))) || !isset($documentsBySource[$instance['source_path'] ?? '']) || !is_int($instance['order'] ?? null) || $instance['order'] < 0 || !is_string($instance['media'] ?? null) || !is_string($instance['type'] ?? null) || (isset($instance[CaptureEvidence::DEVICE_VISIBILITY]) && true !== $instance[CaptureEvidence::DEVICE_VISIBILITY]) || array_filter(self::deviceAttributes($instance), static fn(mixed $value): bool => !is_string($value))) throw new InvalidArgumentException('Stylesheet instance must identify a canonical document, order and conditions.');
                 // A frontend-only and an editor-only copy share their position:
                 // each context still replays exactly one resource there.
                 foreach (array('frontend', 'editor') as $context) {
@@ -414,8 +414,9 @@ final class PageStylesheets
     /** Inline occurrences store the author's media separately from captured media. @return array<string,mixed> */
     private static function inlineDeviceAttributes(array $occurrence): array
     {
-        if (!isset($occurrence[CaptureEvidence::DEVICE_STYLE])) return array();
-        return self::deviceAttributes($occurrence) + array(CaptureEvidence::SOURCE_MEDIA => (string) ($occurrence['source_media'] ?? $occurrence['media'] ?? ''));
+        $visibility = array_intersect_key($occurrence, array(CaptureEvidence::DEVICE_VISIBILITY => true));
+        if (!isset($occurrence[CaptureEvidence::DEVICE_STYLE])) return $visibility;
+        return self::deviceAttributes($occurrence) + array(CaptureEvidence::SOURCE_MEDIA => (string) ($occurrence['source_media'] ?? $occurrence['media'] ?? '')) + $visibility;
     }
 
     /** @return array<string,mixed> */
