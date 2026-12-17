@@ -17,8 +17,8 @@
  *                 and zip fixtures with at least two HTML routes are included.
  * --fixture <id>  Run one fixture/capture by directory name.
  * --capture <dir> Importable capture; websiteRoot comes from
- *                 capture-receipt.json (default: website). Repeatable; explicit
- *                 captures with one route are reported too.
+ *                 capture-receipt.json, or the supplied directory itself if
+ *                 there is no receipt. Uses staged compilation. Repeatable.
  * --json          Emit the deterministic machine-readable report.
  */
 declare(strict_types=1);
@@ -29,6 +29,9 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require __DIR__ . '/content-index.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactNormalizer;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\PayloadReader;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RestingNavigation;
@@ -109,18 +112,52 @@ foreach ($inputs as $id => $dir) {
     // Media travels as payload references, as Static Site Importer sends it:
     // the shell decision reads markup and styles, never binary bytes.
     $artifactFiles = array();
+    $reports = array();
     $mimeDetector = new finfo(FILEINFO_MIME_TYPE);
     foreach ($files as $path => $content) {
         $mime = (string) $mimeDetector->buffer($content);
-        $text = str_starts_with($mime, 'text/') || in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), array('html', 'htm', 'css', 'js', 'mjs', 'json', 'svg', 'xml', 'txt'), true);
-        $artifactFiles[] = $text
-            ? array('path' => 'website/' . $path, 'content' => $content)
-            : array('path' => 'website/' . $path, 'mime_type' => $mime, 'payload_reference' => array('schema' => 'blocks-engine/payload-reference/v1', 'id' => $path, 'bytes' => strlen($content), 'sha256' => hash('sha256', $content)));
+        $file = array('path' => 'website/' . $path, 'mime_type' => $mime, 'payload_reference' => array('schema' => 'blocks-engine/payload-reference/v1', 'id' => $path, 'bytes' => strlen($content), 'sha256' => hash('sha256', $content)));
+        if (ArtifactNormalizer::isReferenceBackedBinary($file)) {
+            $artifactFiles[] = $file;
+        } else {
+            $artifactFiles[] = array('path' => $file['path'], 'content' => $content);
+            if (BoxTree::isSidecarPath($file['path'])) $reports[] = $file['path'];
+        }
     }
     try {
-        $artifact = array('entrypoint' => 'website/' . $entry, 'files' => withContentIndex($artifactFiles, $files['content-index.json'] ?? ''));
+        // Box trees use the evidence budget, not the source/HTML include
+        // budget. Device documents embedded in the capture remain in the HTML.
+        $artifact = array(
+            'entrypoint' => 'website/' . $entry,
+            'files' => withContentIndex($artifactFiles, $files['content-index.json'] ?? ''),
+            'reports' => $reports,
+        );
         if (is_string($receipt['source']['url'] ?? null)) $artifact['provenance'] = array('source_url' => $receipt['source']['url']);
-        $result = (new ArtifactCompiler())->compile($artifact)->toWordPressSitePlanView();
+        $compiler = new ArtifactCompiler();
+        if (in_array($dir, $captures, true)) {
+            $artifact['limits'] = array(
+                'max_files' => ArtifactNormalizer::MAX_FILES,
+                'max_file_bytes' => ArtifactNormalizer::MAX_FILE_BYTES,
+                'max_total_bytes' => ArtifactNormalizer::MAX_TOTAL_BYTES,
+                'max_report_total_bytes' => ArtifactNormalizer::MAX_REPORT_TOTAL_BYTES,
+            );
+            $reader = new class ($files) implements PayloadReader {
+                public function __construct(private readonly array $files)
+                {
+                }
+
+                public function read(array $reference): string
+                {
+                    return $this->files[$reference['id']] ?? throw new InvalidArgumentException('Missing capture payload: ' . $reference['id']);
+                }
+            };
+            $shared = $compiler->prepareShared($artifact, $reader);
+            $pages = $compiler->preparePages($artifact, $shared, $reader);
+            $receipts = $compiler->compilePreparedPages($shared, $pages, $reader);
+            $result = $compiler->compose($shared, $receipts, $reader)->toWordPressSitePlanView();
+        } else {
+            $result = $compiler->compile($artifact)->toWordPressSitePlanView();
+        }
     } catch (InvalidArgumentException $error) {
         $receiptRoutes = is_array($receipt['routes'] ?? null) ? $receipt['routes'] : array();
         $routeNames = array_values(array_filter(array_map(static fn(array $route): string => (string) ($route['path'] ?? ''), $receiptRoutes)));
@@ -201,7 +238,8 @@ foreach ($inputs as $id => $dir) {
     ksort($listingDeclines);
     $tagQueries = array();
     foreach ($plan['taxonomy_entities'] ?? array() as $term) {
-        if ('post_tag' === ($term['taxonomy'] ?? null) && str_contains((string) ($term['archive']['presentation_markup'] ?? ''), '<!-- wp:query ')) $tagQueries[] = $term['archive']['source_path'];
+        if ('post_tag' !== ($term['taxonomy'] ?? null)) continue;
+        if (preg_match('/<!-- wp:query\s+\{[^\n]*?"inherit"\s*:\s*true[^\n]*?-->/', (string) ($term['archive']['presentation_markup'] ?? ''))) $tagQueries[] = $term['archive']['source_path'];
     }
     sort($tagQueries);
     $diagnostics = array();

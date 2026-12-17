@@ -6,10 +6,36 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 /** Source-declared excerpt ownership, independent of full article content. */
 final class ListingExcerptProjection
 {
+    public const META_KEY = 'blocks_engine_listing_excerpt';
+
+    /** Scope the captured excerpt to its card block; consumers may store SEO copy in post_excerpt. */
+    public static function bootstrap(): string
+    {
+        return str_replace('__META_KEY__', var_export(self::META_KEY, true), <<<'PHP'
+add_filter( 'render_block_core/post-excerpt', static function ( string $html, array $block, WP_Block $instance ): string {
+    if ( empty( $block['attrs']['metadata']['blocksEngineListingExcerpt'] ) || empty( $instance->context['postId'] ) ) return $html;
+    $excerpt = get_post_meta( (int) $instance->context['postId'], __META_KEY__, true );
+    if ( ! is_string( $excerpt ) || '' === $excerpt ) return $html;
+    $opening = strstr( $html, '>', true );
+    if ( false === $opening ) {
+        $class = $block['attrs']['className'] ?? '';
+        $opening = '<div class="' . esc_attr( trim( 'wp-block-post-excerpt ' . $class ) ) . '"';
+    }
+    return $opening . '><p class="wp-block-post-excerpt__excerpt">' . esc_html( $excerpt ) . '</p></div>';
+}, 10, 3 );
+PHP);
+    }
+
     /** @param array<string,mixed> $post */
     public static function description(array $post): ?string
     {
         if (is_string($post['metadata']['excerpt'] ?? null) && '' !== trim($post['metadata']['excerpt'])) return $post['metadata']['excerpt'];
+        return self::declaredDescription($post);
+    }
+
+    /** @param array<string,mixed> $post */
+    public static function declaredDescription(array $post): ?string
+    {
         foreach (array('description', 'og:description', 'twitter:description') as $key) {
             $values = array();
             foreach ($post['document_metadata']['meta'] ?? array() as $meta) {
