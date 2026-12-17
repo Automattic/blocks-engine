@@ -250,6 +250,7 @@ final class GeneratedBlockStyleProjector
         $wrapperDeclarations = array();
         $outerWrapperDeclarations = array();
         $intrinsicWrapperDeclarations = array();
+        $conditionalLinkRules = array();
         $logicalCorners = array( 'border-start-start-radius', 'border-start-end-radius', 'border-end-start-radius', 'border-end-end-radius' );
         $hasLogicalCorners = $sourceControl instanceof DOMElement && (
             array() !== $this->styleResolver->authorDeclaredPropertyValues($sourceControl, $logicalCorners)
@@ -344,6 +345,18 @@ final class GeneratedBlockStyleProjector
                 // A block-level control in a grid cell stretches to the cell by
                 // default. The wrapper is already a block there, so it needs no
                 // width; an intrinsic one would shrink it to its label.
+            } elseif ( ! $hasAuthoredWidth && $participation->neutralizeButtonWrapper() && array() !== ($columnStretch = $this->columnFlexStretchByCondition($sourceControl)) ) {
+                // The flattened link is the flex item. Where the parent is a
+                // stretching column it keeps an auto width and fills the
+                // column; elsewhere it shrinks to fit, in source cascade order.
+                foreach ( $columnStretch as $conditions => $stretches ) {
+                    $width = 'width:' . ($stretches ? 'auto' : 'fit-content');
+                    if ( '' === $conditions ) {
+                        $declarations[] = $width;
+                    } else {
+                        $conditionalLinkRules[$conditions] = $width;
+                    }
+                }
             } elseif ( ! $hasAuthoredWidth && in_array(CssValueInspector::declared($sourceDeclarations, 'display'), array( 'flex', 'inline-flex', 'inline-block', 'inline-grid', 'inline-table' ), true) ) {
                 // fit-content already wraps a label within its container; the
                 // cap only binds a label that cannot wrap, which the uncapped
@@ -519,6 +532,9 @@ final class GeneratedBlockStyleProjector
         $linkRules = array() === $declarations ? '' : $linkSelector . '{' . implode(';', $declarations) . '}';
         foreach ( $guardedDeclarations as $guard => $guarded ) {
             $linkRules .= $linkSelector . $guard . '{' . implode(';', $guarded) . '}';
+        }
+        foreach ( $conditionalLinkRules as $conditions => $declaration ) {
+            $linkRules .= $conditions . '{' . $linkSelector . '{' . $declaration . '}' . str_repeat('}', substr_count($conditions, '{') + 1);
         }
         $generatedStyles->registerNativeButton($marker, $outerWrapperRule . $wrapperRule . $intrinsicWrapperRule . $linkRules . $wrapperDisplayRules);
     }
@@ -887,6 +903,33 @@ final class GeneratedBlockStyleProjector
         return in_array(CssValueInspector::declared($parentStyle, 'display'), array( 'flex', 'inline-flex' ), true)
             && str_starts_with(CssValueInspector::declared($parentStyle, 'flex-direction'), 'column')
             && $this->columnFlexChildStretches($parentStyle, $control);
+    }
+
+    /**
+     * Whether the control's parent is a flex column that stretches it, per
+     * author condition stack of the parent ('' is the resting rule). A
+     * `flex-col sm:flex-row` row stretches its items on phones only, which the
+     * reference-viewport answer of {@see self::stretchesAcrossColumnFlex()}
+     * cannot see. Empty unless some condition stretches the control.
+     *
+     * @return array<string, bool> Keys are condition stacks joined by `{`.
+     */
+    public function columnFlexStretchByCondition(DOMElement $control): array
+    {
+        $parent = $control->parentNode;
+        if ( ! $parent instanceof DOMElement || LayoutParticipation::FLEX_ITEM !== LayoutParticipation::resolve($control, $this->styleResolver)->context ) {
+            return array();
+        }
+        $groups = $this->styleResolver->conditionalStyle()->authoredControlPresentation($parent, array( 'display', 'flex-direction', 'align-items' ));
+        $stretches = array();
+        foreach ( $groups as $conditions => $declarations ) {
+            $style = array_merge($groups[''] ?? array(), $declarations);
+            $stretches[$conditions] = in_array(CssValueInspector::declared($style, 'display'), array( 'flex', 'inline-flex' ), true)
+                && str_starts_with(CssValueInspector::declared($style, 'flex-direction'), 'column')
+                && $this->columnFlexChildStretches($style, $control);
+        }
+
+        return in_array(true, $stretches, true) ? $stretches : array();
     }
 
     /**
