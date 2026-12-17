@@ -408,7 +408,7 @@ final class EngineSupportCss
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'contain) img{width:100%;height:100%;object-fit:contain}';
         }
         if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS) ) {
-            $parts[] = self::inlineLayoutCarrierBoxCss(AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS);
+            $parts[] = self::inlineLayoutCarrierBoxCss(AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS, $serializedBlocks);
             if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . ' ' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS) ) {
                 // A text-only link's carrier keeps an inline box, which a flex
                 // or grid parent blockifies into the same item, and which,
@@ -646,12 +646,23 @@ final class EngineSupportCss
      * property the block sets, and the carrier takes a box to paint it on.
      * Imported carriers carry no such inline style, so they stay boxless.
      */
-    private static function inlineLayoutCarrierBoxCss(string $class): string
+    private static function inlineLayoutCarrierBoxCss(string $class, string $serializedBlocks): string
     {
         $carrier = 'p.' . $class;
         $rules = array(':where(' . $carrier . '){display:contents}');
+        // An addressable carrier is the source span itself, with its classes
+        // (ElementConversionPrelude), so its own padding and border paint as
+        // the span's did. Its margin stays reset: Core and the flow reverts
+        // give a paragraph margins a span lacks.
+        $ownBox = '';
+        foreach ( array('block', 'text') as $display ) {
+            if ( str_contains($serializedBlocks, 'blocks-engine-addressable-inline-' . $display) ) {
+                $ownBox .= ',.blocks-engine-addressable-inline-' . $display;
+            }
+        }
         foreach ( array('margin', 'padding', 'border') as $property ) {
-            $rules[] = ':where(' . $carrier . ':not([style*=' . $property . '])){' . $property . ':0!important}';
+            $own = 'margin' === $property ? '' : $ownBox;
+            $rules[] = ':where(' . $carrier . ':not([style*=' . $property . ']' . $own . ')){' . $property . ':0!important}';
         }
         $rules[] = ':where(' . $carrier . ':is([style*=margin],[style*=padding],[style*=border])){display:inline-block}';
         return implode("\n", $rules);
