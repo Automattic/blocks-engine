@@ -1485,10 +1485,13 @@ final class NavigationDiscovery
             if ( '' === $label ) {
                 continue;
             }
-            $links[] = $label . '|' . trim(SourceDom::attr($anchor, 'href'));
+            // Measuring copies nested in a menu repeat its destinations but
+            // do not make a hidden sibling popup a different menu. Keep the
+            // first occurrence order and still require the same link labels.
+            $links[$label . '|' . trim(SourceDom::attr($anchor, 'href'))] = true;
         }
 
-        return 2 > count($links) ? '' : implode("\n", $links);
+        return 2 > count($links) ? '' : implode("\n", array_keys($links));
     }
 
     /**
