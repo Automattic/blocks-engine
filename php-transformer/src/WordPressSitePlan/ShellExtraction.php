@@ -1880,6 +1880,15 @@ final class ShellExtraction
         foreach ($fallback['shells'] ?? array() as $slug) {
             if (isset($areas[$slug], $fallbackBound[$areas[$slug]])) { $fallback = $fallback === ($frames['page'] ?? null) ? null : ($frames['page'] ?? null); break; }
         }
+        // An entry route whose frame cannot move keeps its chrome in its own
+        // content. When the frame holds both shells in one body-level view
+        // beside blocks of the route's own (an app view with forms, dialogs),
+        // that view alone is still the site frame of every other template.
+        $entry = null;
+        foreach ($pages as $index => $page) if (!empty($page['entrypoint']) && empty($page['synthetic']) && !isset($split[$index])) $entry = $index;
+        if (null === $fallback && null !== $entry && null !== ($fallback = $this->viewFrame($pages[$entry], $areas, $runtimeDeclarations, $parts))) {
+            $frames['front-page'] = array('opening' => '', 'closing' => '', 'shells' => array());
+        }
         if (null !== $fallback) {
             $hasCapturedPosts = (bool) array_filter($pages, static fn(array $page): bool => 'post' === ($page['post_type'] ?? null));
             foreach (array('single', 'index', 'archive', 'search', '404') as $slug) {
@@ -1889,13 +1898,46 @@ final class ShellExtraction
             }
             if (!isset($frames['page']) && 1 === count(array_filter($pages, static fn(array $page): bool => empty($page['synthetic'])))) {
                 $frames['page'] = $fallback;
-                $genericSource = (string) $pages[array_key_first($split)]['source_path'];
+                $genericSource = (string) $pages[array_key_first($split) ?? $entry]['source_path'];
             }
         }
         // A page that keeps its chrome in its own content must not also get the
         // generic frame, so it renders through a plain route template.
         if (isset($frames['page'])) foreach ($inner as $index => $page) if (!isset($split[$index])) $frames[TemplateSlugs::forPage($page)] = array('opening' => '', 'closing' => '', 'shells' => array());
         return array('pages' => $pages, 'frames' => $frames, 'generic_source' => $genericSource, 'route_aliases' => $routeAliases);
+    }
+
+    /**
+     * The frame of the one body-level block that holds a page's header and
+     * footer references, without the page's other body-level blocks.
+     *
+     * @param array<string,mixed> $page
+     * @param array<string,string> $areas Inline shell part slug to its area.
+     * @param array<int,array<string,mixed>> $runtimeDeclarations
+     * @param array<int,array<string,mixed>> $parts
+     * @return array{opening:string,closing:string,shells:array<int,string>}|null
+     */
+    private function viewFrame(array $page, array $areas, array $runtimeDeclarations, array $parts): ?array
+    {
+        $markup = (string) ($page['canonical_block_markup'] ?? '');
+        $nodes = ShellCandidateDiscovery::blockNodes(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup));
+        $views = array();
+        foreach ($nodes as $id => $node) {
+            if ('template-part' !== $node['name'] || !preg_match('/"slug":"([^"]+)"/', $node['attributes'], $match) || !isset($areas[$match[1]])) continue;
+            for ($top = $id; null !== $nodes[$top]['parent']; $top = $nodes[$top]['parent']);
+            $views[$areas[$match[1]]][$top] = true;
+        }
+        if (2 !== count($views) || array_keys($views['header']) !== array_keys($views['footer']) || 1 !== count($views['header'])) return null;
+        $view = $nodes[array_key_first($views['header'])];
+        if ('template-part' === $view['name']) return null;
+        $frame = $this->shellFrame(substr($markup, $view['offset'], $view['end'] - $view['offset']), $areas);
+        if (null === $frame) return null;
+        $ranges = array(array('offset' => $view['offset'], 'length' => strlen($frame['opening'])), array('offset' => $view['end'] - strlen($frame['closing']), 'length' => strlen($frame['closing'])));
+        $found = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, $ranges);
+        if ($found['blocked'] || array() !== $found['refs']) return null;
+        $frame = self::withSharedDialogId($frame, $parts);
+        preg_match_all('/<!--\s*wp:template-part\s+\{[^}]*"slug":"([^"]+)"/', $frame['opening'] . $frame['closing'], $slugs);
+        return array('opening' => $frame['opening'], 'closing' => $frame['closing'], 'shells' => array_values(array_unique($slugs[1])));
     }
 
     /**
