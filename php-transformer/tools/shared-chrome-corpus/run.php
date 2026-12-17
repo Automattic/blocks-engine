@@ -7,18 +7,23 @@
  * and page-content residue. Pure PHP: no WordPress runtime, browser, or network.
  * The core/html metric describes the Blocks Engine plan, not the final import:
  * on soscalvaires.org, BE leaves its form as core/html (8 blocks), which SSI
- * later converts during import.
+ * later converts during import. The harness does not run SSI's provider adapters
+ * or its WordPress-side script policy.
  *
  * Usage: php tools/shared-chrome-corpus/run.php [--corpus <dir>] [--fixture <id>]
- *        [--capture <dir> ...] [--json]
+ *        [--capture <dir> ...] [--site-slug <slug>] [--block-namespace <namespace>] [--json]
  *
  * --corpus <dir>  Website fixture corpus (default: repo fixtures/websites plus
  *                 the canonical shared-chrome regression fixture). Directories
  *                 and zip fixtures with at least two HTML routes are included.
  * --fixture <id>  Run one fixture/capture by directory name.
  * --capture <dir> Importable capture; websiteRoot comes from
- *                 capture-receipt.json (default: website). Repeatable; explicit
- *                 captures with one route are reported too.
+ *                 capture-receipt.json, or the supplied directory itself if
+ *                 there is no receipt. Supply the capture root (not just
+ *                 website/) to include declared interaction reports. Uses
+ *                 staged compilation. Repeatable.
+ * --site-slug <slug>  Use the import's class namespace for staged captures.
+ * --block-namespace <namespace>  Override the staged default ssi-<site-slug>.
  * --json          Emit the deterministic machine-readable report.
  */
 declare(strict_types=1);
@@ -29,6 +34,11 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 require __DIR__ . '/content-index.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactNormalizer;
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\PayloadReader;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\ChromeJournal\MemoryChromeJournalStore;
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\RestingNavigation;
@@ -37,7 +47,7 @@ $options = array();
 $captures = array();
 for ($i = 1; $i < count($argv); $i++) {
     if ('--json' === $argv[$i]) { $options['json'] = true; continue; }
-    if (in_array($argv[$i], array('--corpus', '--fixture', '--capture'), true) && isset($argv[$i + 1])) {
+    if (in_array($argv[$i], array('--corpus', '--fixture', '--capture', '--site-slug', '--block-namespace'), true) && isset($argv[$i + 1])) {
         $key = substr($argv[$i], 2);
         $value = $argv[++$i];
         if ('capture' === $key) $captures[] = $value; else $options[$key] = $value;
@@ -65,6 +75,7 @@ $results = array();
 foreach ($inputs as $id => $dir) {
     $siteRoot = $dir;
     $receipt = array();
+    $websiteRoot = 'website';
     if (is_file($siteRoot) && str_ends_with(strtolower($siteRoot), '.zip') && !class_exists(ZipArchive::class)) {
         fwrite(STDERR, "Cannot read fixture archive without ext-zip: {$siteRoot}\n");
         continue;
@@ -72,7 +83,8 @@ foreach ($inputs as $id => $dir) {
     if (is_file($dir . '/capture-receipt.json')) {
         $decodedReceipt = json_decode((string) file_get_contents($dir . '/capture-receipt.json'), true);
         $receipt = is_array($decodedReceipt) ? $decodedReceipt : array();
-        $siteRoot = $dir . '/' . (is_string($receipt['websiteRoot'] ?? null) ? $receipt['websiteRoot'] : 'website');
+        $websiteRoot = is_string($receipt['websiteRoot'] ?? null) ? $receipt['websiteRoot'] : 'website';
+        $siteRoot = $dir . '/' . $websiteRoot;
     }
     $files = array();
     if (is_file($siteRoot) && str_ends_with(strtolower($siteRoot), '.zip')) {
@@ -104,27 +116,93 @@ foreach ($inputs as $id => $dir) {
     if (!$routeFiles) continue;
     if (count($routeFiles) < 2 && !in_array($dir, $captures, true) && !in_array($id, $supplementalFixtures, true)) continue;
     $entrypoint = is_string($receipt['entrypoint'] ?? null) ? $receipt['entrypoint'] : '';
-    foreach (array((string) ($receipt['websiteRoot'] ?? 'website') . '/', 'website/') as $prefix) if (str_starts_with($entrypoint, $prefix)) { $entrypoint = substr($entrypoint, strlen($prefix)); break; }
+    $prefix = $websiteRoot . '/';
+    if (str_starts_with($entrypoint, $prefix)) $entrypoint = substr($entrypoint, strlen($prefix));
     $entry = in_array($entrypoint, $routeFiles, true) ? $entrypoint : (in_array('index.html', $routeFiles, true) ? 'index.html' : $routeFiles[0]);
     // Media travels as payload references, as Static Site Importer sends it:
     // the shell decision reads markup and styles, never binary bytes.
     $artifactFiles = array();
+    $reports = array();
     $mimeDetector = new finfo(FILEINFO_MIME_TYPE);
     foreach ($files as $path => $content) {
         $mime = (string) $mimeDetector->buffer($content);
-        $text = str_starts_with($mime, 'text/') || in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), array('html', 'htm', 'css', 'js', 'mjs', 'json', 'svg', 'xml', 'txt'), true);
-        $artifactFiles[] = $text
-            ? array('path' => 'website/' . $path, 'content' => $content)
-            : array('path' => 'website/' . $path, 'mime_type' => $mime, 'payload_reference' => array('schema' => 'blocks-engine/payload-reference/v1', 'id' => $path, 'bytes' => strlen($content), 'sha256' => hash('sha256', $content)));
+        $file = array('path' => $prefix . $path, 'mime_type' => $mime, 'payload_reference' => array('schema' => 'blocks-engine/payload-reference/v1', 'id' => $path, 'bytes' => strlen($content), 'sha256' => hash('sha256', $content)));
+        if (ArtifactNormalizer::isReferenceBackedBinary($file)) {
+            $artifactFiles[] = $file;
+        } else {
+            $artifactFiles[] = array('path' => $file['path'], 'content' => $content);
+            if (BoxTree::isSidecarPath($file['path'])) $reports[] = $file['path'];
+        }
     }
     try {
-        $artifact = array('entrypoint' => 'website/' . $entry, 'files' => withContentIndex($artifactFiles, $files['content-index.json'] ?? ''));
+        // SSI reads receipt-declared evidence from the capture root, outside
+        // website/. Without it, in-place dropdowns can take the source-runtime
+        // path instead of lowering as a native dialog and control-box group.
+        if ($receipt) {
+            $captureRoot = realpath($dir);
+            $declaredReports = is_array($receipt['reports'] ?? null) ? $receipt['reports'] : array();
+            foreach (array_unique(array_filter(array_merge(array('capture-receipt.json'), $declaredReports), 'is_string')) as $report) {
+                $path = ArtifactPath::safeRelativePath($report);
+                $file = '' === $path ? false : realpath($dir . '/' . $path);
+                if (false === $file || !str_starts_with($file, $captureRoot . DIRECTORY_SEPARATOR) || !is_file($file)) {
+                    throw new InvalidArgumentException('Missing capture report: ' . $report);
+                }
+                $content = file_get_contents($file, false, null, 0, ArtifactNormalizer::MAX_REPORT_FILE_BYTES + 1);
+                if (false === $content) throw new InvalidArgumentException('Unreadable capture report: ' . $report);
+                if (strlen($content) > ArtifactNormalizer::MAX_REPORT_FILE_BYTES) throw new InvalidArgumentException('Capture report exceeds the per-file budget: ' . $report);
+                $artifactFiles = array_values(array_filter($artifactFiles, static fn(array $row): bool => $row['path'] !== $path));
+                $artifactFiles[] = array('path' => $path, 'content' => $content);
+                $reports[] = $path;
+            }
+        }
+        // Box trees use the evidence budget, not the source/HTML include
+        // budget. Device documents embedded in the capture remain in the HTML.
+        $artifact = array(
+            'entrypoint' => $prefix . $entry,
+            'files' => withContentIndex($artifactFiles, $files['content-index.json'] ?? '', $prefix),
+            'reports' => $reports,
+        );
         if (is_string($receipt['source']['url'] ?? null)) $artifact['provenance'] = array('source_url' => $receipt['source']['url']);
-        $result = (new ArtifactCompiler())->compile($artifact)->toWordPressSitePlanView();
+        $compiler = new ArtifactCompiler();
+        if (in_array($dir, $captures, true)) {
+            if (isset($options['site-slug'])) {
+                // SSI resolves the theme identity before preparing the shared plan.
+                $artifact['class_namespace'] = $options['site-slug'];
+                $artifact['block_namespace'] = 'ssi-' . $options['site-slug'];
+            }
+            if (isset($options['block-namespace'])) $artifact['block_namespace'] = $options['block-namespace'];
+            $artifact['limits'] = array(
+                'max_files' => ArtifactNormalizer::MAX_FILES,
+                'max_file_bytes' => ArtifactNormalizer::MAX_FILE_BYTES,
+                'max_total_bytes' => ArtifactNormalizer::MAX_TOTAL_BYTES,
+                'max_report_file_bytes' => ArtifactNormalizer::MAX_REPORT_FILE_BYTES,
+                'max_report_total_bytes' => ArtifactNormalizer::MAX_REPORT_TOTAL_BYTES,
+            );
+            $reader = new class ($files) implements PayloadReader {
+                public function __construct(private readonly array $files)
+                {
+                }
+
+                public function read(array $reference): string
+                {
+                    return $this->files[$reference['id']] ?? throw new InvalidArgumentException('Missing capture payload: ' . $reference['id']);
+                }
+            };
+            $shared = $compiler->prepareShared($artifact, $reader);
+            $pages = $compiler->preparePages($artifact, $shared, $reader);
+            $journals = new MemoryChromeJournalStore();
+            $receipts = array();
+            foreach ($pages as $page) {
+                $receipts += $compiler->compilePreparedPages($shared, array($page), $reader, $journals);
+            }
+            $result = $compiler->compose($shared, array_values($receipts), $reader)->toCompactWordPressSitePlanView();
+        } else {
+            $result = $compiler->compile($artifact)->toWordPressSitePlanView();
+        }
     } catch (InvalidArgumentException $error) {
         $receiptRoutes = is_array($receipt['routes'] ?? null) ? $receipt['routes'] : array();
         $routeNames = array_values(array_filter(array_map(static fn(array $route): string => (string) ($route['path'] ?? ''), $receiptRoutes)));
-        if (!$routeNames) $routeNames = array_map(static fn(string $path): string => 'website/' . $path, $routeFiles);
+        if (!$routeNames) $routeNames = array_map(static fn(string $path): string => $prefix . $path, $routeFiles);
         $results[] = array(
             'site' => $id,
             'status' => 'compile_failed',
@@ -201,7 +279,8 @@ foreach ($inputs as $id => $dir) {
     ksort($listingDeclines);
     $tagQueries = array();
     foreach ($plan['taxonomy_entities'] ?? array() as $term) {
-        if ('post_tag' === ($term['taxonomy'] ?? null) && str_contains((string) ($term['archive']['presentation_markup'] ?? ''), '<!-- wp:query ')) $tagQueries[] = $term['archive']['source_path'];
+        if ('post_tag' !== ($term['taxonomy'] ?? null)) continue;
+        if (preg_match('/<!-- wp:query\s+\{[^\n]*?"inherit"\s*:\s*true[^\n]*?-->/', (string) ($term['archive']['presentation_markup'] ?? ''))) $tagQueries[] = $term['archive']['source_path'];
     }
     sort($tagQueries);
     $diagnostics = array();
