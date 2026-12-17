@@ -236,6 +236,19 @@ final class ContentDecisions
         return 1 === count($targets) ? array_key_first($targets) : null;
     }
 
+    /**
+     * Whether head metadata or JSON-LD dates the document itself. Visible
+     * dates, day headings and item datePublished values on a listing date the
+     * listed entries, so they do not count.
+     *
+     * @param array<int,array<string,string>> $evidence
+     */
+    private static function hasOwnPublicationDate(array $evidence): bool
+    {
+        foreach ($evidence as $row) if (isset($row['publication_timestamp']) && preg_match('/^(?:meta|json-ld):/', $row['source'] ?? '')) return true;
+        return false;
+    }
+
     /** @param array<int,array<string,string>> $evidence */
     private static function hasOnlyPublishTimeMeta(array $evidence): bool
     {
@@ -277,9 +290,10 @@ final class ContentDecisions
                 // These dates describe listed entries, not this document.
                 $evidenceByIndex[$index] = array();
                 $pageEvidenceByIndex[$index] = array(array('source' => 'json-ld:CollectionPage'));
-            } elseif (count(self::microdataEntries($document, $routes[$index]) ?? array()) >= 2) {
+            } elseif (!array_intersect(array('Article', 'BlogPosting', 'NewsArticle'), $structuredTypes[$index]) && !self::hasOwnPublicationDate($evidenceByIndex[$index]) && count(self::microdataEntries($document, $routes[$index]) ?? array()) >= 2) {
                 // Article items that each link a different entry list those
-                // entries; the document is not an article of its own.
+                // entries. A document dated or typed as an article of its own
+                // keeps that decision: its items are related entries.
                 $evidenceByIndex[$index] = array();
                 $pageEvidenceByIndex[$index] = array(array('source' => 'microdata:listed-entries'));
             } elseif (!array_intersect(array('Article', 'BlogPosting', 'NewsArticle'), $structuredTypes[$index]) && $pageTypes) {
