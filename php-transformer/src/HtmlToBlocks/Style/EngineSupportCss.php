@@ -15,6 +15,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ButtonLinkDispa
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RichTextElementConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LinkWrapperPropagator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlCompilation;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ButtonsPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LayoutShellBlockGenerator;
 
@@ -460,6 +461,12 @@ final class EngineSupportCss
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::INLINE_FLOW_WRAPPER_CLASS) ) {
             $parts[] = ':where(.' . SourceBlockAttributeProjector::INLINE_FLOW_WRAPPER_CLASS . '){display:contents}';
+        }
+        foreach ( ButtonsPattern::HOST_FLOATS as $float ) {
+            $class = ButtonsPattern::FLOATED_HOST_CLASS_PREFIX . $float;
+            if ( str_contains($serializedBlocks, $class) ) {
+                $parts[] = '.wp-block-buttons.' . $class . '{float:' . $float . '}';
+            }
         }
         if ( str_contains($serializedBlocks, SourceBlockAttributeProjector::BUTTONS_LINE_BOX_CLASS) ) {
             // A solitary inline-block uses a normal line (including its strut
