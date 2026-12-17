@@ -68,6 +68,34 @@ $assert(str_contains((string) ($columns[1]['attrs']['className'] ?? ''), 'region
 $assert(1 === count($blocksNamed($columns[0]['innerBlocks'] ?? array(), 'core/paragraph')), 'the region text converts to a paragraph inside its column');
 $assert(! preg_match('/<td[^>]*>\s*<div\b/', $markup), 'no div region is left inside a table cell');
 
+// A fixed-layout table lowers to flex columns. Like the source table it
+// must add no height of its own: Core's default Columns bottom margin is
+// reset and `cellpadding="0"` replaces the UA 1px cell padding.
+$fixed = ( new HtmlTransformer() )->transform(
+    '<style>table.region-columns{table-layout:fixed;width:100%;margin-bottom:24px}</style>'
+    . '<table border="0" cellpadding="0" cellspacing="0" class="region-columns"><tbody><tr>'
+    . '<td class="region-cell"><div class="region" id="region-a"></div></td>'
+    . '<td class="region-cell"><div class="region" id="region-b"></div></td>'
+    . '</tr></tbody></table>'
+)->toArray();
+$fixedCss = implode("\n", array_map(
+    static fn (array $asset): string => (string) ($asset['content'] ?? ''),
+    array_values(array_filter(is_array($fixed['assets'] ?? null) ? $fixed['assets'] : array(), static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')))
+));
+$fixedColumns = $blocksNamed($fixed['blocks'] ?? array(), 'core/column');
+$assert(2 === count($fixedColumns), 'the fixed-layout region table lowers to columns', (string) count($fixedColumns));
+$assert(str_contains($fixedCss, ':where(.wp-block-columns).blocks-engine-layout-table-columns{margin-bottom:0}'), 'flex layout-table columns reset the Core bottom margin with a single class', $fixedCss);
+$assert(str_contains($fixedCss, '{margin-bottom:24px}'), 'an authored table margin is still projected', $fixedCss);
+$paddingCarriers = array();
+foreach ( $fixedColumns as $column ) {
+    foreach ( preg_split('/\s+/', (string) ($column['attrs']['className'] ?? '')) ?: array() as $class ) {
+        if ( '' !== $class && str_contains($fixedCss, '.' . $class . '{padding:0px}') ) {
+            $paddingCarriers[] = $class;
+        }
+    }
+}
+$assert(2 === count($paddingCarriers), 'cellpadding="0" replaces the UA cell padding on every column', $fixedCss);
+
 if ( array() !== $failures ) {
     fwrite(STDERR, implode("\n", $failures) . "\n");
     exit(1);
