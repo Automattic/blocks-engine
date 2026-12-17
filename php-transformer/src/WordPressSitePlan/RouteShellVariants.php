@@ -254,6 +254,7 @@ final class RouteShellVariants
         $candidates = array_values(array_filter($page['shell_candidates'] ?? array(), static fn(array $candidate): bool => $area === ($candidate['area'] ?? null)));
         if (1 !== count($candidates) || empty($candidates[0]['device_document_bundle']) || count($rows) < 2) return null;
         $candidate = $candidates[0];
+        if ('header' === $area && ShellCandidateDiscovery::leavesStyledHeaderAncestors($this->discovery->markupIndex($page['canonical_block_markup']), $rows)) return null;
         // Each device copy must show the shared part's chrome. A copy is
         // already its document's own landmark, so the menu items it shares
         // count too: a header that is only the site menu shows nothing else.

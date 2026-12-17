@@ -885,6 +885,72 @@ final class ShellCandidateDiscovery
         return 1 === preg_match('/^<!--\s*wp:heading(?:\s|\{)/', ltrim($markup));
     }
 
+    /**
+     * A detached header cannot leave styled route wrappers behind. Classes
+     * are enough to establish that dependency: their rules may live entirely
+     * in a stylesheet, and can target the wrapper or its descendants.
+     * Device document scopes are carried by the bundle itself.
+     *
+     * @param list<array{offset:int,length:int}> $ranges
+     */
+    public static function leavesStyledHeaderAncestors(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $ranges, bool $carriesSoleWrapper = false): bool
+    {
+        $tokens = null;
+        foreach ($ranges as $range) {
+            $parent = $index->parent($range);
+            if (null !== $parent && $carriesSoleWrapper && 1 === count($ranges) && null !== self::soleChromeWrapper($index->markup, $range)) {
+                $parent = $index->parent($parent);
+            }
+            for (; null !== $parent; $parent = $index->parent($parent)) {
+                $tokens ??= array_column($index->tokens(), 'attributes', 'offset');
+                $attrs = json_decode($tokens[$parent['offset']] ?? '', true);
+                if (!is_array($attrs)) continue;
+                foreach (array('style', 'layout', 'backgroundColor', 'textColor', 'gradient', 'fontSize', 'fontFamily', 'borderColor') as $key) {
+                    if (!empty($attrs[$key])) return true;
+                }
+                $className = (string) ($attrs['className'] ?? '');
+                foreach ((array) ($attrs['wrappers'] ?? array()) as $wrapper) {
+                    if (!is_array($wrapper)) continue;
+                    $attributes = ArrayField::array($wrapper, 'attributes');
+                    if (!empty($attributes['style'])) return true;
+                    if (isset($attributes[CaptureEvidence::DOCUMENT_SCOPE])) {
+                        // A layout shell can mirror the device wrapper's classes.
+                        if ($className === ($attributes['class'] ?? null)) $className = '';
+                    } elseif ('' !== trim((string) ($attributes['class'] ?? ''))) {
+                        return true;
+                    }
+                }
+                foreach (preg_split('/\s+/', trim($className), -1, PREG_SPLIT_NO_EMPTY) ?: array() as $class) {
+                    if (!self::isResponsiveVariantClass($class)) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The group block whose only content is the chrome at `$range`, and the
+     * page with that group and the chrome both removed.
+     *
+     * @param array{offset:int,length:int} $range
+     * @return array{opening:string,closing:string,page:string}|null
+     */
+    public static function soleChromeWrapper(string $markup, array $range): ?array
+    {
+        $before = substr($markup, 0, $range['offset']);
+        $after = substr($markup, $range['offset'] + $range['length']);
+        if (!preg_match('/(<!--\s*wp:group\s+\{[^>]*?\}\s*-->\s*<(div|section)\b[^>]*>)\s*$/s', $before, $open)) return null;
+        if (!preg_match('/^\s*(<\/' . $open[2] . '>\s*<!--\s*\/wp:group\s*-->)/s', $after, $close)) return null;
+        // A wrapper nested in another group's opening is still only a wrapper;
+        // its comment must open exactly one block.
+        if (1 !== preg_match_all('/<!--\s*wp:/', $open[1])) return null;
+        return array(
+            'opening' => trim($open[1]),
+            'closing' => trim($close[1]),
+            'page' => substr($before, 0, strlen($before) - strlen($open[0])) . substr($after, strlen($close[0])),
+        );
+    }
+
     /** @param array<int,string> $occupiedAreas @return array<int,array<string,mixed>> */
     private function nestedLandmarkShellCandidates(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, string $sourcePath, array $occupiedAreas): array
     {

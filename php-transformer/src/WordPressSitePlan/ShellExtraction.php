@@ -1246,7 +1246,9 @@ final class ShellExtraction
             foreach ($cluster['indexes'] as $index) {
                 $candidate = $candidates[$index][0];
                 if (!empty($candidate['device_document_bundle']) || isset($candidate['legacy_content_markup'])) continue 2;
-                $variants = $this->scopedVariantLandmarks($pages[$index]['canonical_block_markup'], $area);
+                $markup = $pages[$index]['canonical_block_markup'];
+                if ('header' === $area && ShellCandidateDiscovery::leavesStyledHeaderAncestors($this->discovery->markupIndex($markup), $this->nestedShellRanges($markup, $candidate, $area), empty($candidate['additional_ranges']))) continue 2;
+                $variants = $this->scopedVariantLandmarks($markup, $area);
                 if (is_array($variants) && count($variants) > 1) continue 2;
                 $withoutShell = !empty($candidate['nested_shell'])
                     ? $this->withoutNestedShell($pages[$index]['canonical_block_markup'], $candidate)
@@ -1623,7 +1625,7 @@ final class ShellExtraction
             if (empty($candidates[$index][0]['nested_shell']) || array() !== ($candidates[$index][0]['additional_ranges'] ?? array())) continue;
             $ranges = $this->nestedShellRanges($pages[$index]['canonical_block_markup'], $candidates[$index][0], $area);
             if (1 !== count($ranges)) continue;
-            $wrapper = self::soleChromeWrapper($pages[$index]['canonical_block_markup'], $ranges[0]);
+            $wrapper = ShellCandidateDiscovery::soleChromeWrapper($pages[$index]['canonical_block_markup'], $ranges[0]);
             if (null === $wrapper) continue;
             $slug = TemplateSlugs::forPage($pages[$index]);
             $templateWrappers[$slug] = array('opening' => $wrapper['opening'], 'closing' => $wrapper['closing']);
@@ -2661,29 +2663,6 @@ final class ShellExtraction
             $markup = substr($markup, 0, $row['offset']) . substr($markup, $row['offset'] + $row['length']);
         }
         return '' === trim($markup) ? null : $markup;
-    }
-
-    /**
-     * The group block whose only content is the chrome at `$range`, and the
-     * page with that group and the chrome both removed.
-     *
-     * @param array{offset:int,length:int} $range
-     * @return array{opening:string,closing:string,page:string}|null
-     */
-    private static function soleChromeWrapper(string $markup, array $range): ?array
-    {
-        $before = substr($markup, 0, $range['offset']);
-        $after = substr($markup, $range['offset'] + $range['length']);
-        if (!preg_match('/(<!--\s*wp:group\s+\{[^>]*?\}\s*-->\s*<(div|section)\b[^>]*>)\s*$/s', $before, $open)) return null;
-        if (!preg_match('/^\s*(<\/' . $open[2] . '>\s*<!--\s*\/wp:group\s*-->)/s', $after, $close)) return null;
-        // A wrapper nested in another group's opening is still only a wrapper;
-        // its comment must open exactly one block.
-        if (1 !== preg_match_all('/<!--\s*wp:/', $open[1])) return null;
-        return array(
-            'opening' => trim($open[1]),
-            'closing' => trim($close[1]),
-            'page' => substr($before, 0, strlen($before) - strlen($open[0])) . substr($after, strlen($close[0])),
-        );
     }
 
     /** @param array<string,mixed> $page @param array<int,array<string,mixed>> $runtimeDeclarations */
