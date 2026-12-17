@@ -23,7 +23,27 @@ final class ListingExcerptProjection
 
     public static function text(string $markup): string
     {
-        return trim(preg_replace('/\s+/u', ' ', str_replace("\xc2\xa0", ' ', html_entity_decode(strip_tags($markup), ENT_QUOTES | ENT_HTML5, 'UTF-8'))) ?? '');
+        return self::normalize(html_entity_decode(strip_tags($markup), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+    }
+
+    private static function normalize(string $text): string
+    {
+        return trim(preg_replace('/\s+/u', ' ', $text) ?? '');
+    }
+
+    /**
+     * A clipped run of plain text spanning the start of the article body.
+     *
+     * @param list<string> $paragraphs Normalized body leaves in document order.
+     */
+    public static function isFlattenedBodyPrefix(string $text, array $paragraphs): bool
+    {
+        $prefix = trim(preg_replace('/(?:…|\.\.\.)$/u', '', self::normalize($text)) ?? '');
+        $paragraphs = array_values(array_filter($paragraphs, static fn(string $part): bool => '' !== $part));
+        // Whole paragraphs alone are not evidence of a flattened excerpt.
+        return isset($paragraphs[1]) && str_starts_with($prefix, $paragraphs[0] . ' ')
+            && strlen($prefix) < strlen($body = implode(' ', $paragraphs))
+            && str_starts_with($body, $prefix);
     }
 
     /** @param array<string,mixed> $post */
