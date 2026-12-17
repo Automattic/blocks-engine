@@ -557,19 +557,29 @@ final class DesignSystem
         $owned = array('color' => true, 'background' => true, 'font_family' => true, 'font_size' => true, 'font_weight' => true);
         $carriers = self::buttonLinkCarriers($stylesheets);
         foreach ($markups as $markup) {
-            if (!preg_match_all('/<!-- (\/)?wp:(buttons?)(?: (\{.*?\}))? \/?-->/s', $markup, $blocks, PREG_SET_ORDER)) continue;
-            // Class tokens of each open core/buttons, innermost last.
-            $groups = array();
+            if (!preg_match_all('/<!-- (\/)?wp:(buttons?|group)(?: (\{.*?\}))? (\/)?-->/s', $markup, $blocks, PREG_SET_ORDER)) continue;
+            // Class tokens of each open core/buttons, innermost last, and
+            // whether each open core/group is a native control's label box.
+            $groups = $boxes = array();
             foreach ($blocks as $block) {
                 $json = $block[3] ?? '';
                 $attributes = '' === $json ? array() : json_decode($json, true);
                 if (!is_array($attributes)) $attributes = array();
+                if ('group' === $block[2]) {
+                    if ('/' === $block[1]) array_pop($boxes);
+                    elseif ('/' !== ($block[4] ?? '')) $boxes[] = true === ($attributes['metadata']['blocksEngineControlLabel'] ?? null);
+                    continue;
+                }
                 if ('buttons' === $block[2]) {
                     if ('/' === $block[1]) array_pop($groups);
                     else $groups[] = self::classTokens($attributes);
                     continue;
                 }
                 if ('/' === $block[1]) continue;
+                // A label box publishes as the source's own control, without
+                // the core/button inside it (RuntimeAttributesRuntime), so the
+                // element never reaches that control and its label cannot veto.
+                if (true === end($boxes)) continue;
                 $carrier = self::buttonLinkCarrierProperties($carriers, self::classTokens($attributes), array() === $groups ? array() : $groups[count($groups) - 1]);
                 $declares = static function (array ...$alternatives) use ($carrier): bool {
                     foreach ($alternatives as $properties) if (array() === array_diff($properties, $carrier)) return true;
@@ -636,7 +646,12 @@ final class DesignSystem
                 }
                 if (array() === $properties) continue;
                 foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
-                    if (!preg_match('/^((?:\.[A-Za-z_][\w-]*)+)\s*>\s*(\.wp-block-button\s*>\s*)?a\.wp-block-button__link$/', trim($selector), $match)) continue;
+                    // The link is an `<a>`, or the `<button>` a core/button saves
+                    // for a source button. Attribute and class guards only
+                    // yield to the block's own value, as a native button's
+                    // user-agent chrome revert does (`:not([style*="radius"])`);
+                    // state guards leave the element look in place.
+                    if (!preg_match('/^((?:\.[A-Za-z_][\w-]*)+)\s*>\s*(\.wp-block-button\s*>\s*)?a?\.wp-block-button__link(?::not\([.\[][^():]*\))*$/', trim($selector), $match)) continue;
                     $carriers[] = array('classes' => array_values(array_unique(explode('.', substr($match[1], 1)))), 'group' => '' !== ($match[2] ?? ''), 'properties' => array_keys($properties));
                 }
             }
