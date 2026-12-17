@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
@@ -1247,21 +1248,29 @@ final class ListingQueryLoops
     {
         if (!self::isShareControl($slice)) return null;
         $index = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($slice);
-        $trigger = $panel = null;
+        $trigger = $panel = $dialog = $panelDialog = $listParent = null;
         foreach ($index->ranges() as $range) {
             $block = substr($slice, $range['offset'], $range['length']);
             $classes = self::blockClasses($block);
-            if (in_array('sharing-button', $classes, true) && preg_match('~<button\b([^>]*)>(.*?)</button>~s', $block, $match)) {
-                if (null !== $trigger) return null;
-                $trigger = $match;
-            }
             $attrs = PostBlocks::sourceAttributes($block);
+            if (in_array('sharing-button', $classes, true)) {
+                $candidate = self::shareSummary($block, $attrs);
+                if (null === $candidate || null !== $trigger) return null;
+                $trigger = $candidate;
+            }
+            $adopted = $attrs['metadata']['blocksEngineDialog'] ?? null;
+            if (true === ($adopted['adopt'] ?? null) && 'dropdown' === ($adopted['attributes']['data-blocks-engine-presentation'] ?? null)) {
+                if (null !== $dialog) return null;
+                $dialog = $adopted['attributes'];
+                $panelDialog = $range;
+            }
             $wrapper = $attrs['wrappers'][0] ?? array();
             $nativeList = 'list' === PostBlocks::sourceBlockName($block) && empty($attrs['ordered']);
             if (!$nativeList && 'ul' !== ($attrs['tagName'] ?? $wrapper['tagName'] ?? null)) continue;
             $listClasses = preg_split('/\s+/', $wrapper['attributes']['class'] ?? implode(' ', $classes)) ?: array();
             if (!in_array('share-buttons', $listClasses, true)) continue;
             if (null !== $panel) return null;
+            $listParent = $index->parent($range);
             $items = '';
             foreach ($index->children($range) as $child) $items .= substr($slice, $child['offset'], $child['length']);
             if ('' === $items) return null;
@@ -1270,13 +1279,39 @@ final class ListingQueryLoops
                 : '<!-- wp:group {"tagName":"ul","className":"share-buttons"} --><ul class="wp-block-group share-buttons">' . $items . '</ul><!-- /wp:group -->';
         }
         if (null === $trigger || null === $panel) return null;
-        // Details owns its own toggle; the imported widget's IDs and captured
-        // JS state must not be duplicated for every row of the query.
-        $panel = self::withoutInstanceIds($panel, self::instanceIds($panel));
-        $label = 'Share';
-        if (preg_match('/\s(?:aria-label|title)="([^"]+)"/', $trigger[1], $match)) $label = $match[1];
+        if (isset($trigger['target']) && ($panelDialog !== $listParent || $trigger['target'] !== ($dialog['id'] ?? null)
+            || !in_array($trigger['id'], preg_split('/\s+/', (string) ($dialog['data-blocks-engine-triggers'] ?? ''), -1, PREG_SPLIT_NO_EMPTY), true))) return null;
+        // Details owns the toggle. Strip IDs and references from both halves,
+        // including references to the discarded control and dialog envelopes.
+        $ids = self::instanceIds($slice);
+        $summary = self::withoutInstanceIds($trigger['content'], $ids);
+        $panel = self::withoutInstanceIds($panel, $ids);
         $class = 'blocks-engine-listing-share ' . implode(' ', self::blockClasses($slice));
-        return '<!-- wp:details ' . BlockAttributes::encode(array('className' => $class)) . ' --><details class="wp-block-details ' . htmlspecialchars($class, ENT_QUOTES, 'UTF-8') . '"><summary aria-label="' . htmlspecialchars(html_entity_decode($label, ENT_QUOTES | ENT_HTML5, 'UTF-8'), ENT_QUOTES, 'UTF-8') . '">' . $trigger[2] . '</summary>' . $panel . '</details><!-- /wp:details -->';
+        return '<!-- wp:details ' . BlockAttributes::encode(array('className' => $class)) . ' --><details class="wp-block-details ' . htmlspecialchars($class, ENT_QUOTES, 'UTF-8') . '"><summary aria-label="' . htmlspecialchars($trigger['label'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '">' . $summary . '</summary>' . $panel . '</details><!-- /wp:details -->';
+    }
+
+    /** @param array<string,mixed> $attrs @return array{label:string,content:string,target?:string,id?:string}|null */
+    private static function shareSummary(string $block, array $attrs): ?array
+    {
+        $box = $attrs['metadata']['blocksEngineControlBox'] ?? null;
+        if (!isset($box[CaptureEvidence::DIALOG_TRIGGER]) && preg_match('~<button\b([^>]*)>(.*?)</button>~s', $block, $match)) {
+            $label = preg_match('/\s(?:aria-label|title)="([^"]+)"/', $match[1], $labelMatch) ? $labelMatch[1] : 'Share';
+            return array('label' => html_entity_decode($label, ENT_QUOTES | ENT_HTML5, 'UTF-8'), 'content' => $match[2]);
+        }
+        $target = $box[CaptureEvidence::DIALOG_TRIGGER] ?? '';
+        $id = $box['id'] ?? '';
+        if ('group' !== PostBlocks::sourceBlockName($block) || 'button' !== ($box['role'] ?? null)
+            || !is_string($target) || '' === $target || $target !== ($box['aria-controls'] ?? null) || !is_string($id) || '' === $id) return null;
+        // The group only supplies artwork here; the Details summary owns the
+        // interaction. Keep inline artwork, not nested Group/Image blocks.
+        $html = (string) preg_replace('/<!--.*?-->/s', '', $block);
+        if (!preg_match('~^\s*<div\b[^>]*>(.*)</div>\s*$~s', $html, $match)) return null;
+        $content = (string) preg_replace('~<(/?)(?:div|figure)(?=[\s>])~i', '<$1span', $match[1]);
+        foreach (HtmlMarkupParser::htmlMarkupNodes($content) as $node) {
+            if ('tag' === $node['kind'] && !in_array($node['name'], array('span', 'img'), true)) return null;
+        }
+        $label = (string) ($box['aria-label'] ?? $box[CaptureEvidence::DISCLOSURE_LABEL] ?? 'Share');
+        return array('label' => $label, 'content' => $content, 'target' => $target, 'id' => $id);
     }
 
     private function isInlineMedia(string $slice): bool
