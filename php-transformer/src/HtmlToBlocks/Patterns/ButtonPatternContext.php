@@ -165,6 +165,13 @@ final class ButtonPatternContext
             )))) {
             $declarations['padding'] = '0px';
         }
+        // A <button> keeps the user-agent padding (`1px 6px`) on each side its
+        // author leaves unstated. The native attribute fills those sides with
+        // zero, so a `py-*`-only button would lose its 6px inline padding.
+        $paddingKeys = array_filter(array_keys($declarations), static fn (string $property): bool => str_starts_with($property, 'padding'));
+        if ( 'button' === strtolower($element->tagName) && array() !== $paddingKeys && ! in_array('padding', $paddingKeys, true) ) {
+            $declarations = array( 'padding' => '1px 6px' ) + $declarations;
+        }
         // Source buttons without authored corners are square. Core/button instead
         // supplies a pill radius, so materialize the source default as native style.
         // Check before class-owned declarations are removed: those radii still
