@@ -136,11 +136,11 @@ final class ButtonPatternContext
         );
     }
 
-    /** Whether the source control paints the browser's own button chrome. */
+    /** Whether the source control paints the browser's own `buttonface` fill. */
     public function paintsUserAgentChrome(DOMElement $element): bool
     {
         return $this->styleResolver instanceof StyleResolver
-            && NativeButtonChrome::userAgentPainted($element, $this->styleResolver);
+            && NativeButtonChrome::userAgentBackground($element, $this->styleResolver);
     }
 
     /** Native supports must leave conditional families on their projected author selectors. */

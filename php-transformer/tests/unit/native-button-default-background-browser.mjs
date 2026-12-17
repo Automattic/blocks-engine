@@ -54,7 +54,7 @@ try {
 			return [style.backgroundColor, style.borderTopStyle, style.borderTopWidth, style.borderTopColor, style.borderTopLeftRadius, style.color];
 		};
 		const sourceButton = sourcePage.locator('button.native');
-		const candidateButton = page.locator('button.wp-block-button__link');
+		const candidateButton = page.locator('button.wp-block-button__link').first();
 		await sourcePage.mouse.move(0, 0);
 		await page.mouse.move(0, 0);
 		await sourcePage.evaluate(() => document.activeElement?.blur());
@@ -67,6 +67,17 @@ try {
 			0,
 			`native button paints the same control at ${width}px`,
 		);
+		// An authored radius, border or colour leaves the other families,
+		// including the `buttonface` fill, to the user-agent stylesheet.
+		const sourceStack = await sourcePage.locator('.stack button').evaluateAll(elements => elements.map(element => {
+			const style = getComputedStyle(element);
+			return [style.backgroundColor, style.color, style.borderTopStyle, style.borderTopWidth, style.borderTopLeftRadius];
+		}));
+		const candidateStack = await page.locator('button.wp-block-button__link').evaluateAll(elements => elements.slice(1).map(element => {
+			const style = getComputedStyle(element);
+			return [style.backgroundColor, style.color, style.borderTopStyle, style.borderTopWidth, style.borderTopLeftRadius];
+		}));
+		assert.deepEqual(candidateStack, sourceStack, `partly styled buttons keep their user-agent fill and border at ${width}px`);
 		await sourcePage.close();
 		await page.close();
 	}
