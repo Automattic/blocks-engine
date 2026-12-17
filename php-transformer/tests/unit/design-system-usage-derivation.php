@@ -389,6 +389,21 @@ $lightning['files']['style.css'] = ':root{' . implode('', array_map(static fn(st
     . '@supports (color:lab(0% 0 0)){:root{' . implode('', array_map(static fn(string $hex, string $token): string => "$token:{$labOf[$hex]};", array_keys($tokens), $tokens)) . '}}'
     . strtr($lightning['files']['style.css'], array_map(static fn(string $token): string => "var($token)", $tokens));
 $assert('#e63946' === CssColor::hex('lch(52.8521% 75.4618 28.3423)') && '#e63946' === CssColor::hex('lab(52.8521 53.13% 28.66%)') && '#e6394680' === CssColor::hex('lab(52.8521% 66.4167 35.8209 / 0.5)'), 'CIE lch(), percentage lab() channels and lab() alpha parse to sRGB');
+// A colour mixed with `transparent` (Tailwind v4's `bg-white/10`) is that
+// colour at the mixed alpha in any interpolation space; other mixes stay
+// unparsed. A block or class painting such a tint binds the palette tint.
+$assert('#ffffff1a' === CssColor::hex('color-mix(in oklab, #fff 10%, transparent)') && '#0f172b99' === CssColor::hex('color-mix(in srgb, transparent, #0f172b 60%)') && '#ffffff80' === CssColor::hex('color-mix(in oklch longer hue, #fff, transparent)') && '#ffffff4d' === CssColor::hex('color-mix(in srgb, #fff 30%, transparent 30%)') && null === CssColor::parse('color-mix(in srgb, red 50%, blue)') && null === CssColor::parse('color-mix(in srgb, #fff 10%, transparent, red)'), 'color-mix() with transparent parses as the colour at the mixed alpha');
+[$glassPlan, $glassTheme] = $compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => '<!doctype html><html><head><style>:root{--white:#fff}body{margin:0;background:#fff;color:#111;font-family:sans-serif}.band{background:#0f766e;color:#fff;padding:40px}.glass{background-color:color-mix(in srgb,#fff 10%,transparent);padding:24px}@supports (color:color-mix(in lab,red,red)){.glass{background-color:color-mix(in oklab,var(--white) 10%,transparent)}}</style></head><body><main><p>Body copy in the main text colour. Body copy in the main text colour.</p><section class="band"><h2>On teal</h2><div class="glass"><p>Tinted panel.</p></div><a class="glass" href="#more" style="color:#fff">Read more</a></section></main></body></html>')));
+$glassPalette = array_column($glassTheme['settings']['color']['palette'] ?? array(), 'color', 'slug');
+$glassMarkup = implode('', array_column($glassPlan['pages'] ?? array(), 'canonical_block_markup'));
+preg_match_all('/<!-- wp:(group|button) (\{[^\n]*?\}) -->/', $glassMarkup, $glassBlocks, PREG_SET_ORDER);
+$glassBackgrounds = array();
+foreach ($glassBlocks as [, $name, $json]) {
+    $attributes = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+    if ('group' === $name && 'glass' !== ($attributes['className'] ?? null)) continue;
+    $glassBackgrounds[] = $name . ':' . ($attributes['backgroundColor'] ?? json_encode($attributes['style']['color']['background'] ?? null));
+}
+$assert('color-mix(in srgb, var(--wp--preset--color--base) 10%, transparent)' === ($glassPalette['base-alpha-10'] ?? null) && array('group:base-alpha-10', 'button:base-alpha-10') === $glassBackgrounds && !str_contains($glassMarkup, 'color-mix('), 'a color-mix() tint of a palette colour binds its palette tint on the group and the button (' . json_encode(array('backgrounds' => $glassBackgrounds, 'palette' => $glassPalette)) . ')');
 $hexPalette = array_column($plans['plain-css'][1]['settings']['color']['palette'] ?? array(), 'color', 'slug');
 $labPalette = array_column($compile($lightning)[1]['settings']['color']['palette'] ?? array(), 'color', 'slug');
 ksort($hexPalette);
