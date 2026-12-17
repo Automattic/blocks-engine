@@ -37,9 +37,10 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
  *   (#3043, #6754). Block attributes never carry a derivation: WordPress's
  *   safecss strips relative colours and color-mix() from inline styles, so
  *   a block's near-shade text, or a near-shade background in its inline
- *   style, names a derived token whose value is the derivation
- *   (withBlockNearShades()). Other block-level near shades keep their exact
- *   literal; class rules in the stylesheet carry their derivation.
+ *   style (which would mask a class rule's derivation), names a derived
+ *   token whose value is the derivation (withBlockNearShades()). Borders
+ *   and backgrounds only a class paints stay with their class rules in the
+ *   stylesheet, which carry their derivation.
  *
  *   Grouping selects distinct palette entries: opaque colours within
  *   CIE76 ΔE*ab 2.3 (one just-noticeable difference) form a family, and
@@ -825,15 +826,14 @@ final class DesignSystem
      * gains no independent colour. Without it the block's text stays painted
      * by imported CSS that neither the block's colour support nor Global
      * Styles reaches, and an inline background (an off-white panel beside a
-     * white base) stays a literal no stylesheet derivation reaches. A
-     * background shade a stylesheet rule paints, and border shades, keep
-     * their stylesheet derivation. Bound through blockNearShadeSlug().
+     * white base, or a class-painted card whose block repeats its colour)
+     * stays a literal that masks any stylesheet derivation. Border shades
+     * keep their stylesheet derivation. Bound through blockNearShadeSlug().
      *
      * @param list<string> $markups
      * @param array<string,array<string,mixed>> $usageBySource
-     * @param list<string> $stylesheets
      */
-    public function withBlockNearShades(array $markups, array $usageBySource, array $stylesheets = array()): self
+    public function withBlockNearShades(array $markups, array $usageBySource): self
     {
         $values = array();
         foreach ($usageBySource as $usage) {
@@ -843,20 +843,16 @@ final class DesignSystem
                 }
             }
         }
-        $ruleBackgrounds = null;
         foreach ($markups as $markup) {
             if (!preg_match_all('/<!-- wp:[a-z0-9\/-]+ (\{.*?\}) \/?-->/s', $markup, $matches)) continue;
             foreach ($matches[1] as $json) {
                 $attributes = json_decode($json, true);
-                $text = is_array($attributes) ? ($attributes['style']['color']['text'] ?? null) : null;
-                if (is_string($text)) $values[] = $text;
-                // A stylesheet rule that paints the shade carries its own
-                // derivation; only a background no rule paints (an inline
-                // style) needs a token.
-                $background = is_array($attributes) ? ($attributes['style']['color']['background'] ?? null) : null;
-                if (!is_string($background) || null === $this->nearShadeHex($background)) continue;
-                $ruleBackgrounds ??= self::stylesheetBackgrounds($stylesheets);
-                if (!isset($ruleBackgrounds[(string) CssColor::hex($background)])) $values[] = $background;
+                // A block colour attribute renders as an inline declaration,
+                // which masks any class rule's derivation of the same shade.
+                foreach (array('text', 'background') as $key) {
+                    $value = is_array($attributes) ? ($attributes['style']['color'][$key] ?? null) : null;
+                    if (is_string($value)) $values[] = $value;
+                }
             }
         }
         $colors = $this->colors;
@@ -873,30 +869,6 @@ final class DesignSystem
         ksort($added, SORT_STRING);
         array_push($colors, ...array_values($added));
         return new self($colors, $this->fontSizes, $this->fontFamilies, $this->spacing, $this->layout, $this->root, $this->elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades);
-    }
-
-    /**
-     * Opaque hex colours a stylesheet rule paints as `background` or
-     * `background-color`.
-     *
-     * @param list<string> $stylesheets
-     * @return array<string,true>
-     */
-    private static function stylesheetBackgrounds(array $stylesheets): array
-    {
-        $colors = array();
-        foreach ($stylesheets as $css) {
-            foreach ((new CssRuleTree($css))->rules() as $rule) {
-                if ($rule['boundary'] === $rule['end']) continue;
-                foreach (CssRuleAnalyzer::declarations(substr($css, $rule['boundary'] + 1, $rule['end'] - $rule['boundary'] - 1), array('background', 'background-color')) as $declaration) {
-                    foreach (CssValueSplitter::splitTopLevelWhitespace($declaration['value']) as $value) {
-                        $hex = CssColor::opaque($value) ? CssColor::hex($value) : null;
-                        if (null !== $hex) $colors[$hex] = true;
-                    }
-                }
-            }
-        }
-        return $colors;
     }
 
     /**
