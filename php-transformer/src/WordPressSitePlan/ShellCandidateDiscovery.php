@@ -1044,12 +1044,13 @@ final class ShellCandidateDiscovery
 
     /**
      * Landmark markup that renders nothing a visitor reads or uses: no text,
-     * media, link, control, or inline style. Its wrappers are frame only.
+     * media, link, control, or inline style. Its wrappers are frame only,
+     * including empty columns lowered from a float or layout-table frame.
      */
     private static function isContentFreeLandmark(string $markup): bool
     {
         if (array() !== RouteShellVariants::textRuns($markup)) return false;
-        if (preg_match('/<(?:a|img|svg|picture|video|audio|iframe|canvas|object|embed|input|button|select|textarea|form)\b|\sstyle="|"style":|<!--\s*wp:(?!group\b|html\b)[a-z]/i', $markup)) return false;
+        if (preg_match('/<(?:a|img|svg|picture|video|audio|iframe|canvas|object|embed|input|button|select|textarea|form)\b|\sstyle="|"style":|<!--\s*wp:(?!group\b|html\b|columns?\b)[a-z]/i', $markup)) return false;
         return true;
     }
 
