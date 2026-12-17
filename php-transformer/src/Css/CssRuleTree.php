@@ -42,24 +42,22 @@ final class CssRuleTree
     }
 
     /**
-     * The declarations of a block (or of the whole source, a declaration
-     * list) without the rules nested in it. `color:red;& > p{margin:0}`
+     * The source read as a declaration list (a rule body or a `style`
+     * attribute) without the rules nested in it. `color:red;& > p{margin:0}`
      * reads as `color:red;`: a nested rule's declarations apply to the
      * elements it selects. A custom property whose value is a `{}` block is
      * a declaration and stays.
      */
-    public function declarationText(int $scope = -1): string
+    public function declarationText(): string
     {
-        $end = -1 === $scope ? strlen($this->source) : $this->blockEnd($scope);
-        if (null === $end) return '';
         $text = '';
-        $offset = $scope + 1;
-        foreach ($this->rules($scope) as ['start' => $start, 'boundary' => $boundary, 'end' => $ruleEnd]) {
+        $offset = 0;
+        foreach ($this->rules() as ['start' => $start, 'boundary' => $boundary, 'end' => $end]) {
             if ('{' !== $this->source[$boundary] || self::isCustomPropertyPrelude(substr($this->source, $start, $boundary - $start))) continue;
             $text .= substr($this->source, $offset, $start - $offset);
-            $offset = $ruleEnd + 1;
+            $offset = $end + 1;
         }
-        return $text . substr($this->source, $offset, $end - $offset);
+        return $text . substr($this->source, $offset);
     }
 
     /** Whether a `{` follows a custom property name (`--x: {...}`) rather than a nested rule's prelude. */
