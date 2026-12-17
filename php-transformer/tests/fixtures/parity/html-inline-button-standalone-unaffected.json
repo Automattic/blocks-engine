@@ -17,7 +17,7 @@
   },
   "expected_blocks": [
     { "path": "blocks.0", "name": "core/buttons" },
-    { "path": "blocks.0.innerBlocks.0", "name": "core/button", "attrs": { "className": "text-primary hover:underline blocks-engine-native-button-939bbed0727f-0", "tagName": "button", "text": "Sign in" } }
+    { "path": "blocks.0.innerBlocks.0", "name": "core/button", "attrs": { "className": "text-primary hover:underline blocks-engine-native-button-a9ec8567b813-0 blocks-engine-native-button-user-agent-border blocks-engine-native-button-user-agent-radius blocks-engine-native-button-user-agent-color", "tagName": "button", "text": "Sign in" } }
   ],
   "expected_fallbacks": [],
   "expect": [

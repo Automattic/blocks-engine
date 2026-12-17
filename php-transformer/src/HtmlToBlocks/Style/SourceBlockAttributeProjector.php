@@ -1121,13 +1121,13 @@ final class SourceBlockAttributeProjector
                 if ( 'core/button' === $name ) {
                     $this->generatedStyleProjector->registerNativeButtonStyleRule($controlMarker, $attrs, $context->generatedStyles, $nativeButtonTextAlignment, $logicalControl);
                     $blockColor = is_array($attrs['style']['color'] ?? null) ? $attrs['style']['color'] : array();
-                    $this->generatedStyleProjector->registerNativeButtonDefaultBackgroundGuard(
+                    $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), ...$this->generatedStyleProjector->registerNativeButtonChromeGuards(
                         $controlMarker,
                         $logicalControl,
                         $context->generatedStyles,
                         '' !== trim((string) ($blockColor['background'] ?? '')),
                         $attrs
-                    );
+                    ));
                     // A collapsed surface can own dimensions even when the
                     // logical anchor is inline and unsized. Its geometry carrier
                     // lives on Core's display:contents wrapper, so size the painted
@@ -1235,16 +1235,13 @@ final class SourceBlockAttributeProjector
                     && $this->generatedStyleProjector->savesAnyUserAgentChrome($logicalControl, $attrs) )
             )
         ) {
-            $guardMarker = $context->authorStyles->allocateMarker('native-button');
-            if ( $this->generatedStyleProjector->registerNativeButtonDefaultBackgroundGuard(
-                $guardMarker,
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), ...$this->generatedStyleProjector->registerNativeButtonChromeGuards(
+                $context->authorStyles->allocateMarker('native-button'),
                 $logicalControl,
                 $context->generatedStyles,
                 '' !== trim((string) ($attrs['style']['color']['background'] ?? '')),
                 $attrs
-            ) ) {
-                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $guardMarker);
-            }
+            ));
         }
         return $attrs;
     }

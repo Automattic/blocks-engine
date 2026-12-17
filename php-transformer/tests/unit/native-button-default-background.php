@@ -25,21 +25,28 @@ $nativeButton = array_values(array_filter($buttons, static fn (array $block): bo
 $assert(array() !== $nativeButton, 'source <button> lowers to a button-tag core/button');
 $assert(! isset($nativeButton['attrs']['style']['border']['radius']), 'user-agent painted button is not given an author corner radius');
 $assert(1 === preg_match('/(blocks-engine-control-[0-9a-f]+-\d+)/', (string) ($nativeButton['attrs']['className'] ?? ''), $nativeMarker), 'source <button> carries its control marker');
-foreach (array('background-color', 'border-style', 'border-width', 'border-color', 'border-radius') as $property) {
-	$assert(1 === preg_match('/\.' . preg_quote($nativeMarker[1], '/') . '\.' . preg_quote($nativeMarker[1], '/') . '>\.wp-block-button__link[^{]*\{[^}]*' . preg_quote($property, '/') . ':revert!important/', $fixture['css']), "user-agent painted button reverts {$property} to the browser chrome");
-}
 // Each chrome family the author leaves unstated stays the browser's: an
 // authored radius or border keeps the `buttonface` fill and the other families.
-$nativeButtons = array_values(array_filter($buttons, static fn (array $block): bool => 'button' === ($block['attrs']['tagName'] ?? '')));
+// A family reverts through any class the button carries: its marker, or the
+// class every button keeping that family shares.
 $revertedFamilies = static function (array $block) use ($fixture): array {
-	preg_match('/(blocks-engine-control-[0-9a-f]+-\d+)/', (string) ($block['attrs']['className'] ?? ''), $marker);
 	$reverted = array();
 	foreach (array('background-color', 'border-style', 'border-width', 'border-color', 'border-radius') as $property) {
-		if (isset($marker[1]) && 1 === preg_match('/\.' . preg_quote($marker[1], '/') . '\.' . preg_quote($marker[1], '/') . '>\.wp-block-button__link[^{]*\{[^}]*' . preg_quote($property, '/') . ':revert!important/', $fixture['css'])) $reverted[] = $property;
+		foreach (preg_split('/\s+/', (string) ($block['attrs']['className'] ?? '')) as $class) {
+			if ('' !== $class && 1 === preg_match('/\.' . preg_quote($class, '/') . '\.' . preg_quote($class, '/') . '>\.wp-block-button__link[^{]*\{[^}]*' . preg_quote($property, '/') . ':revert!important/', $fixture['css'])) {
+				$reverted[] = $property;
+				break;
+			}
+		}
 	}
 	return $reverted;
 };
+$assert(array('background-color', 'border-style', 'border-width', 'border-color', 'border-radius') === $revertedFamilies($nativeButton), 'user-agent painted button reverts every chrome family to the browser chrome');
+$nativeButtons = array_values(array_filter($buttons, static fn (array $block): bool => 'button' === ($block['attrs']['tagName'] ?? '')));
 $assert(array('background-color', 'border-style', 'border-width', 'border-color') === $revertedFamilies($nativeButtons[1] ?? array()), 'button with only an authored radius keeps the user-agent fill and border');
 $assert(array('background-color') === $revertedFamilies($nativeButtons[2] ?? array()), 'button with an authored border keeps the user-agent fill');
+// The border revert reads nothing of the button, so the buttons keeping the
+// user-agent border share one copy of it rather than one per button.
+$assert(1 === substr_count($fixture['css'], 'border-style:revert!important') && 1 === substr_count($fixture['css'], 'border-color:revert!important'), 'buttons keeping the user-agent border share one border revert');
 $assert(! str_contains((string) ($nativeButtons[2]['attrs']['className'] ?? ''), 'is-style-outline'), 'button showing the user-agent fill is not an outline button');
 fwrite(STDOUT, "native button default background tests: passed\n");
