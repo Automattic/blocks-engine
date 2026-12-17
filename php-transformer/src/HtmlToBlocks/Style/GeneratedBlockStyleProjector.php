@@ -16,6 +16,9 @@ use DOMElement;
 /** Projects unsupported block styles into deterministic generated CSS. */
 final class GeneratedBlockStyleProjector
 {
+    /** Prefix of the class shared by every saved `<button>` keeping one user-agent chrome family. */
+    private const USER_AGENT_CHROME_CLASS = 'blocks-engine-native-button-user-agent-';
+
     public function __construct(
         private readonly Runtime $runtime,
         private readonly StyleResolver $styleResolver,
@@ -555,24 +558,31 @@ final class GeneratedBlockStyleProjector
         $generatedStyles->appendNativeButton($marker, '.' . $marker . '.' . $marker . '>.wp-block-button__link{' . implode(';', $rule) . '}');
     }
 
-    /** @param array<string, mixed> $attrs core/button attributes; chrome applies only to a saved `<button>`. */
-    public function registerNativeButtonDefaultBackgroundGuard(string $marker, DOMElement $sourceControl, GeneratedSupportStylesheetState $generatedStyles, bool $blockHasInlineBackground = false, array $attrs = array()): bool
+    /**
+     * Register the user-agent chrome and default background guards of a
+     * core/button and return the classes its wrapper must carry for them:
+     * the marker when a rule was registered for it, and the shared class of
+     * each chrome family whose revert reads nothing of this button.
+     *
+     * @param array<string, mixed> $attrs core/button attributes; chrome applies only to a saved `<button>`.
+     * @return list<string>
+     */
+    public function registerNativeButtonChromeGuards(string $marker, DOMElement $sourceControl, GeneratedSupportStylesheetState $generatedStyles, bool $blockHasInlineBackground = false, array $attrs = array()): array
     {
         $families = $this->savedUserAgentChromeFamilies($sourceControl, $attrs);
-        if ( array() !== $families ) {
-            $this->registerNativeButtonUserAgentChrome($marker, $sourceControl, $generatedStyles, $blockHasInlineBackground, $families);
-        }
-        if ( in_array('background', $families, true) ) return true;
-        $keepsChrome = array() !== $families;
-        if ( $blockHasInlineBackground ) return $keepsChrome;
+        [$markerRule, $classes] = array() !== $families
+            ? $this->registerNativeButtonUserAgentChrome($marker, $sourceControl, $generatedStyles, $blockHasInlineBackground, $families)
+            : array(false, array());
+        $chrome = $markerRule ? array_merge(array($marker), $classes) : $classes;
+        if ( in_array('background', $families, true) || $blockHasInlineBackground ) return $chrome;
         $sourceDeclarations = SourceDeclarations::parse(
             $this->styleResolver->specificityResolvedPresentationStyle($sourceControl)
         );
         if ( ! $this->sourceControlNeedsDefaultButtonBackgroundGuard($sourceControl, $sourceDeclarations) ) {
-            return $keepsChrome;
+            return $chrome;
         }
         $media = $this->sourceBackgroundGuardMedia($sourceControl);
-        if ( null === $media ) return $keepsChrome;
+        if ( null === $media ) return $chrome;
         // A preset background (`has-background`) is the block's own fill too.
         $selector = '.' . $marker . '.' . $marker . '>.wp-block-button__link:not([style*="background"]):not(.has-background)';
         foreach ( $this->styleResolver->sourceBackgroundInteractionStates($sourceControl) as $state ) {
@@ -581,7 +591,7 @@ final class GeneratedBlockStyleProjector
         $rule = $selector . '{background-color:transparent!important}';
         if ( '' !== $media ) $rule = '@media ' . $media . '{' . $rule . '}';
         $generatedStyles->appendNativeButton($marker, $rule);
-        return true;
+        return array_merge(array($marker), $classes);
     }
 
     /**
@@ -625,35 +635,49 @@ final class GeneratedBlockStyleProjector
      * Revert the theme's button paint to the user-agent chrome the source
      * `<button>` rendered with, for each family its author left unstated.
      * Each family yields to an inline block style, so the owner's own button
-     * controls still win in the editor.
+     * controls still win in the editor. Only the fill reads the button (its
+     * authored interaction states), so it alone is keyed to the marker; the
+     * border, radius and text reverts are one rule per family, shared by
+     * every button carrying that family's class.
      *
      * @param list<string> $families
+     * @return array{bool, list<string>} Whether a marker rule was registered, and the shared family classes.
      */
-    private function registerNativeButtonUserAgentChrome(string $marker, DOMElement $sourceControl, GeneratedSupportStylesheetState $generatedStyles, bool $blockHasInlineBackground, array $families): void
+    private function registerNativeButtonUserAgentChrome(string $marker, DOMElement $sourceControl, GeneratedSupportStylesheetState $generatedStyles, bool $blockHasInlineBackground, array $families): array
     {
-        $link = '.' . $marker . '.' . $marker . '>.wp-block-button__link';
         $fill = in_array('background', $families, true);
-        $rules = '';
+        $markerRule = false;
         if ( $fill && ! $blockHasInlineBackground ) {
-            $background = $link . ':not([style*="background"]):not(.has-background)';
+            $background = '.' . $marker . '.' . $marker . '>.wp-block-button__link:not([style*="background"]):not(.has-background)';
             // Authored interaction fills stay with their projected selectors.
             foreach ( $this->styleResolver->sourceBackgroundInteractionStates($sourceControl) as $state ) {
                 $background .= ':not(:' . $state . ')';
             }
-            $rules .= $background . '{background-color:revert!important}';
+            $generatedStyles->appendNativeButton($marker, $background . '{background-color:revert!important}');
+            $markerRule = true;
         }
+        $shared = array();
         if ( in_array('border', $families, true) ) {
-            $rules .= $link . ':not([style*="border-style"]):not([style*="border-top-style"]){border-style:revert!important}'
-                . $link . ':not([style*="border-width"]):not([style*="border-top-width"]){border-width:revert!important}'
-                . $link . ':not([style*="border-color"]):not([style*="border-top-color"]):not(.has-border-color){border-color:revert!important}';
+            $shared['border'] = array(
+                ':not([style*="border-style"]):not([style*="border-top-style"]){border-style:revert!important}',
+                ':not([style*="border-width"]):not([style*="border-top-width"]){border-width:revert!important}',
+                ':not([style*="border-color"]):not([style*="border-top-color"]):not(.has-border-color){border-color:revert!important}',
+            );
         }
         if ( in_array('radius', $families, true) ) {
-            $rules .= $link . ':not([style*="radius"]){border-radius:revert!important}';
+            $shared['radius'] = array( ':not([style*="radius"]){border-radius:revert!important}' );
         }
         if ( $fill && ! NativeButtonChrome::ownsColor($sourceControl, $this->styleResolver) ) {
-            $rules .= $link . ':not(.has-text-color){color:revert!important}';
+            $shared['color'] = array( ':not(.has-text-color){color:revert!important}' );
         }
-        $generatedStyles->appendNativeButton($marker, $rules);
+        $classes = array();
+        foreach ( $shared as $family => $guards ) {
+            $class = self::USER_AGENT_CHROME_CLASS . $family;
+            $link = '.' . $class . '.' . $class . '>.wp-block-button__link';
+            $generatedStyles->registerNativeButton($class, implode('', array_map(static fn (string $guard): string => $link . $guard, $guards)));
+            $classes[] = $class;
+        }
+        return array($markerRule, $classes);
     }
 
     /** @param array<string, string> $sourceDeclarations */
