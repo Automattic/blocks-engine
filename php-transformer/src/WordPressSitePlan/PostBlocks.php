@@ -37,7 +37,7 @@ final class PostBlocks
         return '<!-- wp:post-title' . (array() === $attrs ? '' : ' ' . BlockAttributes::encode($attrs)) . ' /-->';
     }
 
-    public static function date(string $slice, bool $listingCard = false): string
+    public static function date(string $slice, bool $listingCard = false, bool $linkToPost = false): string
     {
         // A date-bearing leaf can also carry an authored label and icon. Split
         // only the date (including its link), never discard the surrounding copy.
@@ -45,7 +45,7 @@ final class PostBlocks
         if (null !== $labelled) return $labelled;
         $attrs = array();
         $blockAttrs = self::sourceAttributes($slice);
-        if (true === ($blockAttrs['isLink'] ?? false)) $attrs['isLink'] = true;
+        if ($linkToPost || true === ($blockAttrs['isLink'] ?? false)) $attrs['isLink'] = true;
         if (is_array($blockAttrs['style'] ?? null)) $attrs['style'] = $blockAttrs['style'];
         if ($listingCard) self::keepDateTextColor($attrs, $blockAttrs, $slice);
         $format = PublicationDate::visibleFormat(trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($slice), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? ''));
@@ -185,10 +185,10 @@ final class PostBlocks
         return '<!-- wp:read-more ' . BlockAttributes::encode($readMore) . ' /-->';
     }
 
-    public static function featuredImage(string $slice): string
+    public static function featuredImage(string $slice, bool $isLink = true): string
     {
         $source = self::sourceAttributes($slice);
-        $attrs = array('isLink' => true);
+        $attrs = array('isLink' => $isLink);
         foreach (array('width', 'height', 'scale', 'aspectRatio', 'style') as $key) {
             if (isset($source[$key]) && (is_string($source[$key]) || is_array($source[$key]))) $attrs[$key] = $source[$key];
         }

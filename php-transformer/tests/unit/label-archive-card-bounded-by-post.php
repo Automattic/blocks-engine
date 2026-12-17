@@ -115,7 +115,6 @@ $sidebarText = array('Blog Archive', 'post-count', 'archivedate', 'Labels</h2>',
 foreach (array('walks', 'fields', 'trees', 'stillness') as $label) {
     $markup = $template($label);
     $loopCount = preg_match_all('/<!-- wp:post-template\b.*?<!-- \/wp:post-template -->/s', $markup, $loops);
-    if ('stillness' === $label && 0 === $loopCount) continue;
     $assert(1 === $loopCount && 1 === substr_count($markup, '<!-- wp:query '), $label . ': the archive lists its posts through one query loop');
     $card = $loops[0][0];
     foreach (array_merge($sidebarText, array('Showing posts with label', 'status-msg', 'column-right-outer', 'blog-pager')) as $chrome) {
