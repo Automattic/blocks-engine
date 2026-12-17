@@ -114,18 +114,21 @@ final class ListingQueryLoops
             if (array() === $posts && null === $sectionRoute && is_string($page['canonical_block_markup'] ?? null) && array() !== ($foldedListingMarkup[$page['source_path']] ?? array())) {
                 $posts = $this->pagedPostsListing($page['canonical_block_markup'], $foldedListingMarkup[$page['source_path']], array_merge(...array_values($postsByParent)));
             }
-            if (count($posts) < (isset($postsByArchive[$page['source_path']]) ? 1 : 2) || !is_string($page['canonical_block_markup'] ?? null) || (null === $sectionRoute && str_contains($page['canonical_block_markup'], '<!-- wp:query'))) {
+            $isArchive = isset($postsByArchive[$page['source_path']]);
+            $minimumCards = $isArchive ? 1 : 2;
+            if (count($posts) < $minimumCards || !is_string($page['canonical_block_markup'] ?? null) || (null === $sectionRoute && str_contains($page['canonical_block_markup'], '<!-- wp:query'))) {
                 continue;
             }
             $sourceListingMarkup = $page['canonical_block_markup'];
             $fields = array();
-            $matchedCards = $this->cardRanges(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($sourceListingMarkup), $posts);
-            $decline = function (string $reason) use ($page, $matchedCards, $postChromeSettled): void {
-                if (!$postChromeSettled || count($matchedCards ?? array()) < 2 || null === $this->recordFinding) return;
+            $listingIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($sourceListingMarkup);
+            $matchedCards = $this->cardRanges($listingIndex, $posts, $minimumCards);
+            $decline = function (string $reason) use ($page, $isArchive, $matchedCards, $postChromeSettled): void {
+                if (!$postChromeSettled || (!$isArchive && null === $matchedCards) || null === $this->recordFinding) return;
                 ($this->recordFinding)(array('code' => 'wordpress_site_plan_listing_query_declined', 'source_path' => $page['source_path'], 'reason_code' => $reason, 'message' => 'Listing query declined: ' . $reason . '.'));
             };
             if (null !== $sectionRoute) {
-                $cards = $this->cardRanges(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($sourceListingMarkup), $posts);
+                $cards = $matchedCards;
                 if (null === $cards || count($cards) !== count($posts)) { $decline('incomplete_section_cards'); continue; }
                 $previous = null;
                 foreach ($cards as $cardIndex => $card) {
@@ -142,16 +145,21 @@ final class ListingQueryLoops
             }
             $consumedMenus = array();
             $failure = null;
-            $replaced = $this->replaceMarkup($sourceListingMarkup, $posts, $fields, isset($postsByArchive[$page['source_path']]), null !== $sectionRoute ? $sections[$sectionRoute]['slug'] : null, $foldedListingRoutes[$page['source_path']] ?? array(), $consumedMenus, failure: $failure);
+            $replaced = $this->replaceMarkup($sourceListingMarkup, $posts, $fields, $isArchive, null !== $sectionRoute ? $sections[$sectionRoute]['slug'] : null, $foldedListingRoutes[$page['source_path']] ?? array(), $consumedMenus, failure: $failure);
             // A page can list the same posts again (a "most recent" scroller
             // beside the main list); each further list becomes its own loop.
             for ($next = $replaced; null !== $next && null === $sectionRoute;) {
-                $next = $this->replaceMarkup($next, $posts, $fields, isset($postsByArchive[$page['source_path']]), null, $foldedListingRoutes[$page['source_path']] ?? array(), $consumedMenus, true);
+                $next = $this->replaceMarkup($next, $posts, $fields, $isArchive, null, $foldedListingRoutes[$page['source_path']] ?? array(), $consumedMenus, true);
                 if (null !== $next && $next !== $replaced) $replaced = $next; else break;
             }
-            if (null === $replaced || $replaced === $page['canonical_block_markup']) {
+            if (null === $replaced || $replaced === $sourceListingMarkup) {
                 $decline('unsafe_card_template:' . ($failure ?? 'card_ranges'));
                 continue;
+            }
+            // Replacing an archive widget is not evidence that the cards
+            // converted. Keep the widget improvement but report the decline.
+            if ($isArchive && !str_contains($replaced, '<!-- wp:query ')) {
+                $decline('unsafe_card_template:' . ($failure ?? 'card_ranges'));
             }
             // A card that renders post content repeats whatever chrome the posts
             // still own. When a post still carries a block the listing page
@@ -159,7 +167,7 @@ final class ListingQueryLoops
             // form that could not move to the single template), every listing
             // item would repeat it, so the listing stays as captured.
             if ($postChromeSettled && substr_count($replaced, '<!-- wp:post-content') > substr_count($sourceListingMarkup, '<!-- wp:post-content')
-                && $this->postsRepeatChrome($sourceListingMarkup, $posts)
+                && $this->postsRepeatChrome($listingIndex, $posts, $matchedCards ?? array())
             ) {
                 $decline('repeated_post_chrome');
                 continue;
@@ -173,8 +181,7 @@ final class ListingQueryLoops
             if (array() !== array_diff_key(NavigationEntityProjection::renderedMenus($page['canonical_block_markup']), NavigationEntityProjection::renderedMenus($replaced), $consumedMenus)) { $decline('card_menu_loss'); continue; }
             $page['canonical_block_markup'] = $replaced;
             $page['content_hash'] = WordPressSitePlan::contentHash($replaced);
-            $listingIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($sourceListingMarkup);
-            $cards = $this->cardRanges($listingIndex, $posts, isset($postsByArchive[$page['source_path']]) ? 1 : 2) ?? array();
+            $cards = $matchedCards ?? array();
             $this->registerQueryContainer($replaced);
             foreach ($fields as $source => $values) $postMeta[$source] = ($postMeta[$source] ?? array()) + $values;
             foreach ($cards as $card) {
@@ -259,10 +266,39 @@ final class ListingQueryLoops
         $postIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($post['canonical_block_markup']);
         foreach ($index->ranges() as $leaf) {
             $slice = substr($markup, $leaf['offset'], $leaf['length']);
+            if (array() === $index->children($leaf) && null !== $this->cardImageSlot($index, $leaf, $route)) return $slice;
             if ('featured-image' !== $this->classifyCardBlock($slice, $post, $route, $postIndex) && !('image' === PostBlocks::sourceBlockName($slice) && str_contains($markup, '"wrappers"'))) continue;
             return $slice;
         }
         return null;
+    }
+
+    /**
+     * A captured single image, optionally inside a one-child presentation box.
+     * A responsive image or an image linked to this post can supply the
+     * slot; other media and mixed-content boxes are not optional.
+     *
+     * @param array{offset:int,length:int} $range
+     */
+    private function cardImageSlot(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $range, string $route): ?string
+    {
+        $slice = substr($index->markup, $range['offset'], $range['length']);
+        $children = $index->children($range);
+        if (array() === $children) {
+            $responsive = 1 === preg_match('~^<!-- wp:[a-z0-9-]+/responsive-media\b~', $slice);
+            $links = $this->anchors($slice);
+            if (!$responsive && ('image' !== PostBlocks::sourceBlockName($slice) || (array() === $links && !isset(PostBlocks::sourceAttributes($slice)['metadata']['blocksEngineImageSelection'])))) return null;
+            if (!$this->linksOnlyToRoute($slice, $route)) return null;
+            if (null === PostBlocks::leadImage($slice)) return null;
+            return PostBlocks::featuredImage($slice, array() !== $links);
+        }
+        if (1 !== count($children) || 'group' !== PostBlocks::sourceBlockName($slice)) return null;
+        $child = $children[0];
+        $relative = $child['offset'] - $range['offset'];
+        $box = substr_replace($slice, '', $relative, $child['length']);
+        if ('' !== ListingExcerptProjection::text($box) || preg_match('/<(?:a|img|svg|video|audio|iframe|button|input)\b/i', $box)) return null;
+        $image = $this->cardImageSlot($index, $child, $route);
+        return null === $image ? null : substr_replace($slice, $image, $relative, $child['length']);
     }
 
     /**
@@ -297,11 +333,11 @@ final class ListingQueryLoops
      * renders outside its cards.
      *
      * @param array<int,array<string,mixed>> $posts
+     * @param array<int,array{offset:int,length:int,route:string,post:array<string,mixed>}> $cards
      */
-    private function postsRepeatChrome(string $markup, array $posts): bool
+    private function postsRepeatChrome(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $markupIndex, array $posts, array $cards): bool
     {
-        $markupIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup);
-        $cards = $this->cardRanges($markupIndex, $posts) ?? array();
+        $markup = $markupIndex->markup;
         $chrome = array();
         foreach ($markupIndex->ranges() as $range) {
             $end = $range['offset'] + $range['length'];
@@ -588,7 +624,8 @@ final class ListingQueryLoops
         // An id that some card lacks names the template card's own instance
         // (a per-card menu button); the loop repeats the template per post.
         $cardIds = array_map(static fn(array $card): array => self::instanceIds(substr($markup, $card['offset'], $card['length'])), $cards);
-        $template = self::withoutInstanceIds($template, array_diff(self::instanceIds(substr($markup, $first['offset'], $first['length'])), array_intersect(...$cardIds)));
+        $firstIds = self::instanceIds(substr($markup, $first['offset'], $first['length']));
+        $template = self::withoutInstanceIds($template, 1 === count($cards) ? $firstIds : array_diff($firstIds, array_intersect(...$cardIds)));
         $gaps = array();
         for ($index = 1; $index < count($cards); ++$index) {
             $gaps[] = substr($markup, $cards[$index - 1]['offset'] + $cards[$index - 1]['length'], $cards[$index]['offset'] - ($cards[$index - 1]['offset'] + $cards[$index - 1]['length']));
@@ -663,6 +700,11 @@ final class ListingQueryLoops
             $sliceIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($slice);
             $postBodies = $bodySlots[$card['offset']];
             $slotted[] = array() !== $postBodies;
+            $singleImage = 1 === count(array_filter($sliceIndex->ranges(), static function (array $range) use ($sliceIndex): bool {
+                if (array() !== $sliceIndex->children($range)) return false;
+                $leaf = substr($sliceIndex->markup, $range['offset'], $range['length']);
+                return 'image' === PostBlocks::sourceBlockName($leaf) || str_contains($leaf, '/responsive-media ');
+            }));
             foreach ($sliceIndex->ranges() as $range) {
                 // The card's rendering of its own post body is one opaque
                 // post-content slot: bodies of different posts never share a
@@ -683,7 +725,12 @@ final class ListingQueryLoops
                 // Name and skippable-label test are per node, not per alignment visit.
                 $name = PostBlocks::sourceBlockName($leaf);
                 $short = array() === $children && 'paragraph' === $name && preg_match('~<p\\b[^>]*>[^<]*</p>~s', $leaf) && mb_strlen(ListingExcerptProjection::text($leaf)) <= 160;
-                $row[$range['offset']] = array('markup' => $leaf, 'offset' => $card['offset'] + $range['offset'], 'children' => array_column($children, 'offset'), 'name' => $name, 'short' => $short);
+                if (self::isShareControl($leaf)) {
+                    $row[$range['offset']] = array('markup' => $leaf, 'offset' => $card['offset'] + $range['offset'], 'children' => array(), 'name' => 'share-control', 'short' => false);
+                    continue;
+                }
+                $image = $singleImage ? $this->cardImageSlot($sliceIndex, $range, $card['route']) : null;
+                $row[$range['offset']] = array('markup' => $leaf, 'offset' => $card['offset'] + $range['offset'], 'children' => null === $image ? array_column($children, 'offset') : array(), 'name' => null === $image ? $name : 'featured-image', 'short' => $short, 'image' => $image);
             }
             $trees[] = $row;
         }
@@ -709,7 +756,7 @@ final class ListingQueryLoops
                     }
                 }
             }
-            if ($node['short']) {
+            if ($node['short'] || 'featured-image' === $node['name']) {
                 $rest = $align(array_slice($expected, 1), $actual, $template, $tree);
                 if (null !== $rest) $matches[] = array_merge(array(null), $rest);
             }
@@ -726,6 +773,10 @@ final class ListingQueryLoops
         $bodyTexts = array();
         foreach ($rows[0] as $index => $first) {
             $optional = in_array(null, array_column($rows, $index), true);
+            if ('featured-image' === $first['name']) {
+                $bound[$first['offset']] = $first['image'];
+                continue;
+            }
             $values = array();
             $signature = null;
             foreach ($rows as $cardIndex => $row) {
@@ -800,13 +851,14 @@ final class ListingQueryLoops
         // A matching article boundary owns the entire payload, including
         // prose that resembles card metadata and empty layout blocks.
         $cardBody = self::articleBody($cardIndex);
+        $postBody = self::articleBody($postIndex);
         if (null !== $cardBody && 0 !== $cardBody['offset']) {
-            $postBody = self::articleBody($postIndex);
             $payload = self::articlePayload($cardIndex, $cardBody);
             if (array() !== $payload && $payload === self::articlePayload($postIndex, $postBody)) return array($cardBody['offset'] => true);
         }
         $articleLeaves = array();
         foreach ($postIndex->ranges() as $range) {
+            if (null !== $postBody && ($range['offset'] <= $postBody['offset'] || $range['offset'] >= $postBody['offset'] + $postBody['length'])) continue;
             if (array() !== $postIndex->children($range)) continue;
             $articleLeaves[self::leafIdentity(substr($postIndex->markup, $range['offset'], $range['length']))] = true;
         }
@@ -819,7 +871,7 @@ final class ListingQueryLoops
             if (array() !== $cardIndex->children($range)) continue;
             $leaf = substr($cardIndex->markup, $range['offset'], $range['length']);
             $identity = self::leafIdentity($leaf);
-            $leaves[] = array('offset' => $range['offset'], 'body' => isset($articleLeaves[$identity]) && 'body' === $this->classifyCardBlock($leaf, $post, $route, $postIndex), 'text' => '' !== ListingExcerptProjection::text($leaf));
+            $leaves[] = array('offset' => $range['offset'], 'body' => !$this->isInlineMedia($leaf) && isset($articleLeaves[$identity]) && array() === $this->anchors($leaf) && 'body' === $this->classifyCardBlock($leaf, $post, $route, $postIndex), 'text' => '' !== ListingExcerptProjection::text($leaf));
         }
         $bodies = array();
         $end = -1;
@@ -897,12 +949,11 @@ final class ListingQueryLoops
                 $text = ListingExcerptProjection::text($leaf);
                 $anchors = $this->anchors($leaf);
                 if ('paragraph' !== PostBlocks::sourceBlockName($leaf)) continue;
-                // A card that shows its description already has its excerpt.
-                if (ListingExcerptProjection::matches($leaf, $card['post'])) return null;
-                // Unlinked prose cut from the post's own text is its summary,
-                // even when its first declared description differs.
-                $cut = array() === $anchors && (ListingExcerptProjection::isFlattenedBodyPrefix($text, $paragraphs)
-                    || ListingExcerptProjection::isCutSummary($text, $card['post'], $paragraphs));
+                // A slot can mix declared descriptions and clipped body text.
+                // Prove each card independently rather than rejecting the slot
+                // when one card already carries its post's description.
+                $cut = ListingExcerptProjection::matches($leaf, $card['post']) || (array() === $anchors && (ListingExcerptProjection::isFlattenedBodyPrefix($text, $paragraphs)
+                    || ListingExcerptProjection::isCutSummary($text, $card['post'], $paragraphs)));
                 // The prose is the link itself, not text under a linked wrapper.
                 if (!$cut && ('' === $text || 1 !== preg_match('/<p\b[^>]*>\s*<a\b[^>]*>.*<\/a>\s*<\/p>/s', $leaf) || array_filter($anchors, static fn(array $anchor): bool => !self::hrefMatchesRoute($anchor['href'], $card['route'])))) continue;
                 $parent = $index->parent($range);
@@ -936,7 +987,7 @@ final class ListingQueryLoops
             $paragraph = substr($slice, $range['offset'], $range['length']);
             if ('paragraph' !== PostBlocks::sourceBlockName($paragraph)) continue;
             if (ListingExcerptProjection::matches($paragraph, $card['post'])) { $description = true; continue; }
-            if ('body' === $this->classifyCardBlock($paragraph, $card['post'], $card['route'], $postIndex, $sharedText) && !ListingFieldProjection::isLinkedMetadata($paragraph)) return false;
+            if ('' !== ListingExcerptProjection::text($paragraph) && !$this->isInlineMedia($paragraph) && 'body' === $this->classifyCardBlock($paragraph, $card['post'], $card['route'], $postIndex, $sharedText) && !ListingFieldProjection::isLinkedMetadata($paragraph)) return false;
         }
         return $description;
     }
@@ -955,7 +1006,7 @@ final class ListingQueryLoops
         $slice = substr($markup, $range['offset'], $range['length']);
         if (isset($boundGroups[$range['offset']])) return array('markup' => $boundGroups[$range['offset']], 'title' => false, 'content' => false);
         $className = (string) (PostBlocks::sourceAttributes($slice)['className'] ?? '');
-        if (preg_match('/\b(?:social|share-button|twitter-share)\b/', $className)) {
+        if (self::isShareControl($slice) || preg_match('/\b(?:social|share-button|twitter-share)\b/', $className)) {
             return array('markup' => '', 'title' => false, 'content' => false);
         }
         if (preg_match('/\bseparator\b/', $className)) {
@@ -989,7 +1040,7 @@ final class ListingQueryLoops
             $kind = $this->classifyCardBlock($slice, $post, $route, $postIndex, $sharedText);
             // An unbound media leaf cannot be replaced by post-content: the
             // card may own media which the article body does not render.
-            if ('body' === $kind && !in_array(PostBlocks::sourceBlockName($slice), array('image', 'gallery', 'video', 'audio', 'embed', 'media-text', 'cover'), true) && preg_match('/<(?:img|video|picture|audio)\b/i', $slice . (string) (PostBlocks::sourceAttributes($slice)['content'] ?? ''))) $kind = 'chrome';
+            if ('body' === $kind && $this->isInlineMedia($slice)) $kind = 'chrome';
             // Identical textless media across every card is decorative chrome.
             if ('body' === $kind && '' === ListingExcerptProjection::text($slice) && isset($sharedText[self::leafIdentity($slice)])) $kind = 'chrome';
             if ($linkedContainer && 'heading' === PostBlocks::sourceBlockName($slice)) {
@@ -1098,6 +1149,20 @@ final class ListingQueryLoops
         return array('markup' => $slice, 'title' => $foundTitle, 'content' => $emittedContent && !$foundTitle);
     }
 
+    private static function isShareControl(string $slice): bool
+    {
+        // A captured popup and its trigger carry per-instance state, not
+        // post body content. Do not repeat either in a query template.
+        return in_array('post-share-buttons', self::blockClasses($slice), true)
+            && str_contains($slice, 'share-buttons-container') && str_contains($slice, 'sharing-button');
+    }
+
+    private function isInlineMedia(string $slice): bool
+    {
+        return !in_array(PostBlocks::sourceBlockName($slice), array('image', 'gallery', 'video', 'audio', 'embed', 'media-text', 'cover'), true)
+            && 1 === preg_match('/<(?:img|video|picture|audio)\b/i', $slice . (string) (PostBlocks::sourceAttributes($slice)['content'] ?? ''));
+    }
+
     /** @param array<string,mixed> $wrapper */
     private static function backgroundImage(array $wrapper): ?string
     {
@@ -1165,6 +1230,14 @@ final class ListingQueryLoops
     {
         $body = self::articleBody($index);
         $texts = array();
+        // A disclosure summary is visible inline markup in its parent block,
+        // not a leaf block. Keep it in the same reading order as the leaves.
+        $summaries = array();
+        preg_match_all('~<summary\b[^>]*>(.*?)</summary>~is', $index->markup, $matches, PREG_OFFSET_CAPTURE);
+        foreach ($matches[1] as [$summary, $offset]) {
+            if (null !== $body && ($offset <= $body['offset'] || $offset >= $body['offset'] + $body['length'])) continue;
+            $summaries[$offset] = ListingExcerptProjection::text($summary);
+        }
         foreach ($index->ranges() as $range) {
             if (null !== $body && ($range['offset'] <= $body['offset'] || $range['offset'] >= $body['offset'] + $body['length'])) continue;
             if (array() !== $index->children($range)) continue;
@@ -1174,9 +1247,14 @@ final class ListingQueryLoops
                 $texts = array();
                 continue;
             }
-            $texts[] = $text;
+            // A lowered embed can expose a fallback URL that wasn't prose in
+            // the source summary. It does not contribute a body text leaf.
+            if ('embed' === PostBlocks::sourceBlockName($slice) && $text === (PostBlocks::sourceAttributes($slice)['url'] ?? null)) continue;
+            $texts[$range['offset']] = $text;
         }
-        return $texts;
+        if (array() !== $texts) $texts += array_filter($summaries, static fn(int $offset): bool => $offset >= array_key_first($texts), ARRAY_FILTER_USE_KEY);
+        ksort($texts);
+        return array_values($texts);
     }
 
     /** Visible text identifies a card leaf; a textless leaf is identified by its markup. */

@@ -185,10 +185,10 @@ final class PostBlocks
         return '<!-- wp:read-more ' . BlockAttributes::encode($readMore) . ' /-->';
     }
 
-    public static function featuredImage(string $slice): string
+    public static function featuredImage(string $slice, bool $isLink = true): string
     {
         $source = self::sourceAttributes($slice);
-        $attrs = array('isLink' => true);
+        $attrs = array('isLink' => $isLink);
         foreach (array('width', 'height', 'scale', 'aspectRatio', 'style') as $key) {
             if (isset($source[$key]) && (is_string($source[$key]) || is_array($source[$key]))) $attrs[$key] = $source[$key];
         }

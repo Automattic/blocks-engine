@@ -26,6 +26,7 @@ declare(strict_types=1);
 ini_set('memory_limit', '2G');
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
+require __DIR__ . '/content-index.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
@@ -117,7 +118,9 @@ foreach ($inputs as $id => $dir) {
             : array('path' => 'website/' . $path, 'mime_type' => $mime, 'payload_reference' => array('schema' => 'blocks-engine/payload-reference/v1', 'id' => $path, 'bytes' => strlen($content), 'sha256' => hash('sha256', $content)));
     }
     try {
-        $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'website/' . $entry, 'files' => $artifactFiles))->toWordPressSitePlanView();
+        $artifact = array('entrypoint' => 'website/' . $entry, 'files' => withContentIndex($artifactFiles, $files['content-index.json'] ?? ''));
+        if (is_string($receipt['source']['url'] ?? null)) $artifact['provenance'] = array('source_url' => $receipt['source']['url']);
+        $result = (new ArtifactCompiler())->compile($artifact)->toWordPressSitePlanView();
     } catch (InvalidArgumentException $error) {
         $receiptRoutes = is_array($receipt['routes'] ?? null) ? $receipt['routes'] : array();
         $routeNames = array_values(array_filter(array_map(static fn(array $route): string => (string) ($route['path'] ?? ''), $receiptRoutes)));
@@ -190,11 +193,27 @@ foreach ($inputs as $id => $dir) {
     $menus = $plan['menus'] ?? array();
     $menuSets = array();
     foreach ($menus as $menu) $menuSets[menuLinkSet((string) ($menu['block_markup'] ?? ''))] = true;
+    $listingDeclines = array();
+    foreach ($plan['diagnostics'] ?? array() as $diagnostic) {
+        if ('wordpress_site_plan_listing_query_declined' !== ($diagnostic['code'] ?? null)) continue;
+        $listingDeclines[$diagnostic['reason_code']][] = $diagnostic['source_path'];
+    }
+    ksort($listingDeclines);
+    $tagQueries = array();
+    foreach ($plan['taxonomy_entities'] ?? array() as $term) {
+        if ('post_tag' === ($term['taxonomy'] ?? null) && str_contains((string) ($term['archive']['presentation_markup'] ?? ''), '<!-- wp:query ')) $tagQueries[] = $term['archive']['source_path'];
+    }
+    sort($tagQueries);
     $diagnostics = array();
     foreach (array($result['diagnostics'] ?? array(), $plan['diagnostics'] ?? array()) as $diagnosticRows) foreach ($diagnosticRows as $diagnostic) if (is_array($diagnostic) && is_string($diagnostic['code'] ?? null) && str_starts_with($diagnostic['code'], 'wordpress_site_plan_shell_')) $diagnostics[] = $diagnostic['code'];
     $diagnostics = array_values(array_unique($diagnostics));
     sort($diagnostics);
     $results[] = array('site' => $id, 'status' => 'compiled', 'routes' => $routeNames, 'route_count' => count($pageRows), 'parts' => $parts, 'templates' => $templates, 'route_residue' => $routeResidue, 'routes_with_navigation_in_content' => $navInContent, 'routes_with_repeated_edge_residue' => count($repeatedRouteIndexes), 'wp_navigation_count' => count($menus), 'distinct_normalized_link_sets' => count($menuSets), 'core_html_fallback_count' => $fallback, 'shell_diagnostic_codes' => $diagnostics);
+    if (in_array($dir, $captures, true)) {
+        $results[array_key_last($results)]['listing_query_declines'] = $listingDeclines;
+        $results[array_key_last($results)]['tag_archives_with_query'] = $tagQueries;
+        $results[array_key_last($results)]['tag_template_count'] = count(array_filter($plan['writes'] ?? array(), static fn(array $write): bool => 1 === preg_match('~^templates/tag-[^/]+\.html$~', (string) ($write['target_path'] ?? ''))));
+    }
 }
 usort($results, static fn(array $a, array $b): int => strcmp($a['site'], $b['site']));
 $report = array('schema' => 'blocks-engine/php-transformer/shared-chrome-corpus/v1', 'site_count' => count($results), 'results' => $results);
