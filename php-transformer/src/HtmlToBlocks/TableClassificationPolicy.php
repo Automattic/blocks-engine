@@ -203,11 +203,25 @@ final class TableClassificationPolicy
      * string and drops the cell's own id and class, so every source rule keyed
      * on the cell (`#menu-cell ul li a`) stops matching. Columns keep each cell
      * as a block that owns its identity and converts its content natively.
+     * A cell holding a named region - a `<div>` or sectioning element with an
+     * id or class, empty or not - is laid out the same way: core/table would
+     * drop that identity, or keep the whole grid as core/html when the region
+     * is empty.
      */
     public function isStructuredLayoutTable(DOMElement $table): bool
     {
         if ( ! $this->isMultiCellLayoutTable($table) ) {
             return false;
+        }
+
+        foreach ( self::REGION_CELL_CONTENT as $tagName ) {
+            foreach ( $table->getElementsByTagName($tagName) as $region ) {
+                if ( $region instanceof DOMElement
+                    && ( $region->hasAttribute('id') || '' !== trim($region->getAttribute('class')) )
+                    && SourceDom::belongsToTable($region, $table) ) {
+                    return true;
+                }
+            }
         }
 
         foreach ( self::STRUCTURED_CELL_CONTENT as $tagName ) {
@@ -222,6 +236,8 @@ final class TableClassificationPolicy
     }
 
     private const STRUCTURED_CELL_CONTENT = array( 'ul', 'ol', 'dl', 'form', 'nav', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote' );
+
+    private const REGION_CELL_CONTENT = array( 'div', 'section', 'article', 'aside', 'header', 'footer', 'main' );
 
     /**
      * Representable, headerless, and at least two cells in every row: the
