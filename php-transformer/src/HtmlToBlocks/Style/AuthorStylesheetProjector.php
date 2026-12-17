@@ -1797,6 +1797,11 @@ final class AuthorStylesheetProjector
         if ( null === $selectors ) {
             return '';
         }
+        // An arm keeps the whitespace around it (`.toggle:hover {`). Each
+        // restated arm below appends its edited-property guard to the arm,
+        // so trailing whitespace would turn that guard into a descendant
+        // step and aim the declarations at the link's children instead.
+        $selectors = array_map('trim', $selectors);
         // Each matched native button, with the longhands of this rule that a
         // stronger source rule wins on it. The restatement below carries two
         // extra class weights, so it must leave those longhands to the winner.
