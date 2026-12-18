@@ -385,6 +385,14 @@ Post article chrome (one single template) and listing cards (one query loop
 template) keep one copy of repeated markup. They do so only when the kept copy
 renders the same menus as every dropped copy; otherwise the posts or the listing
 stay as captured, so no menu entity is left without a reference.
+A post that no shared design absorbs (a single document, or each copy of a
+device document) still factors when its article body is proven: its own derived
+`single-post-article-<hash>` template holds the title, date, chrome and the
+`core/post-content` slot, and `post_content` holds only the article. When that
+declines, the post keeps its captured content and the plan reports a page
+warning, `wordpress_site_plan_post_chrome_retained` (single documents) or
+`wordpress_site_plan_post_device_chrome_retained` (device documents), whose
+`reason_code` names why.
 
 Synced patterns follow the same token-and-entity model. `core/tabs` admits only a
 tab list and its panels, so content a captured selectable set leaves unchanged is

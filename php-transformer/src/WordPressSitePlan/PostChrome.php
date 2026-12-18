@@ -359,38 +359,17 @@ final class PostChrome
                     $deviceFallbacks[$i] = self::deviceFallback($post, 'distinct_device_bodies', 'The device documents have distinct article bodies.');
                     continue;
                 }
-                $markup = $prefix . $device['template'] . $suffix;
-                $source = $post['source_path'];
-                $bindingSource = array() === $this->postBoundBlockRanges($runtimeDeclarations, $runtimeEntityRecords, $post) ? null : $source;
-                if (null !== $bindingSource) {
-                    $templateSource = 'wordpress-site-plan/templates/' . self::deviceTemplateSlug($markup, $bindingSource) . '.html';
-                    $projection = BindingAnchors::reproject(
-                        $runtimeDeclarations,
-                        $runtimeEntityRecords,
-                        array($source => $post['canonical_block_markup']),
-                        array($source => $device['body'], $templateSource => $markup),
-                        static fn(string $path, int $offset, int $length): ?array => self::deviceBindingLanding($device['edits'], $path, $templateSource, $offset, $length, strlen($prefix)),
-                        resetProjectedAnchor: true,
-                    );
-                    if (null === $projection) {
-                        $deviceFallbacks[$i] = self::deviceFallback($post, 'device_binding_reprojection_failed', 'Factoring could not preserve the runtime bindings.');
-                        continue;
-                    }
-                    $runtimeDeclarations = $projection['declarations'];
-                    $runtimeEntityRecords = $projection['records'];
-                    $pages[$i]['_projected_source_block_markup'] = $device['body'];
+                if (!$this->installRouteArticle($pages, $i, $device['body'], $prefix . $device['template'] . $suffix, $device['edits'], strlen($prefix), $base, $bySlug, $parts, $runtimeDeclarations, $runtimeEntityRecords)) {
+                    $deviceFallbacks[$i] = self::deviceFallback($post, 'device_binding_reprojection_failed', 'Factoring could not preserve the runtime bindings.');
+                    continue;
                 }
-                $target = $this->deviceTemplate($base, $markup, $bySlug, $parts, $bindingSource);
-                $pages[$i]['canonical_block_markup'] = $device['body'];
-                $pages[$i]['content_hash'] = WordPressSitePlan::contentHash($device['body']);
-                $pages[$i]['route_template'] = $target;
-                $pages[$i]['metadata']['post_meta']['_wp_page_template'] = $target;
             }
             if (null !== $authored && $owners > ($authoredDevice['owners'] ?? 0)) {
                 $authoredDevice = $authored + array('base' => $slug, 'owners' => $owners);
             }
         }
         unset($posts);
+        $factoredArticles = array();
         foreach ($bound as $slug => $posts) {
             if (array() === $posts) continue;
             // One template's articles share a post type: posts, or pages.
@@ -499,6 +478,7 @@ final class PostChrome
                 }
                 foreach ($factored['pages'] as $index => $page) {
                     $pages[$index] = $page;
+                    $factoredArticles[$index] = true;
                     if ($target === $slug) continue;
                     $pages[$index]['route_template'] = $target;
                     $pages[$index]['metadata']['post_meta']['_wp_page_template'] = $target;
@@ -506,6 +486,39 @@ final class PostChrome
                 if ($target === $slug) continue;
                 foreach ($parts as &$part) $part = TemplateSlugs::withDerivedTemplate($part, $slug, $target);
                 unset($part);
+            }
+        }
+        // A single-document post that no shared layout absorbed still has a
+        // proven article: cut it in place, as each device copy is, so its
+        // own template owns the title, date and chrome around the body slot.
+        $singleEvidence = array();
+        foreach ($bound as $posts) foreach ($posts as $i => $post) {
+            if ('post' === $post['post_type'] && !isset($deviceEvidence[$i]) && !isset($factoredArticles[$i])) $singleEvidence[$i] = $post;
+        }
+        $singleShared = count($singleEvidence) > 1 ? $this->sharedIdentities($singleEvidence) : array();
+        foreach ($bound as $slug => $posts) {
+            $owners = 0;
+            $authored = null;
+            foreach (array_intersect_key($posts, $singleEvidence) as $i => $post) {
+                $base = $bySlug[$slug];
+                [$prefix, $slot, $suffix] = self::deviceTemplateFrame($base);
+                $cut = count($singleEvidence) < 2 ? 'missing_peer_evidence' : (1 !== substr_count($base['canonical_block_markup'], '<!-- wp:post-content') || str_contains($post['canonical_block_markup'], '<!-- wp:post-content') ? 'missing_template_slot' : $this->cutArticle($post['canonical_block_markup'], $post, $singleShared, $slot));
+                if (is_string($cut)) {
+                    ($this->recordFinding)(self::retainedFinding('wordpress_site_plan_post_chrome_retained', $post, $cut, self::ARTICLE_DECLINES[$cut]));
+                    continue;
+                }
+                if (!$this->installRouteArticle($pages, $i, $cut['body'], $prefix . $cut['template'] . $suffix, $cut['edits'], strlen($prefix), $base, $bySlug, $parts, $runtimeDeclarations, $runtimeEntityRecords)) {
+                    ($this->recordFinding)(self::retainedFinding('wordpress_site_plan_post_chrome_retained', $post, 'binding_reprojection_failed', self::ARTICLE_DECLINES['binding_reprojection_failed']));
+                    continue;
+                }
+                // The route template now owns the outside variation that kept
+                // the article whole.
+                unset($this->orderRetained[$post['source_path']]);
+                $authored ??= array('representative' => $i, 'markup' => $cut['authored']);
+                ++$owners;
+            }
+            if (null !== $authored && $owners > ($authoredDevice['owners'] ?? 0)) {
+                $authoredDevice = $authored + array('base' => $slug, 'owners' => $owners);
             }
         }
         if (null !== $authoredDevice && $authoredDevice['owners'] >= ($canonicalSize['post'] ?? 0)) {
@@ -755,11 +768,26 @@ final class PostChrome
         return $matches($postRoots, $layoutRoots, $post, $layout);
     }
 
+    /** Why a single-document post's article was not cut from its capture. */
+    private const ARTICLE_DECLINES = array(
+        'missing_peer_evidence' => 'No peer post supplied shared chrome evidence.',
+        'missing_template_slot' => 'Its template has no single post-content slot to place the article in.',
+        'unproven_article_body' => 'The article body boundary could not be established.',
+        'missing_title_before_body' => 'No heading naming the post precedes its article body.',
+        'binding_reprojection_failed' => 'Factoring could not preserve the runtime bindings.',
+    );
+
     /** @return array<string,string> */
     private static function deviceFallback(array $post, string $reason, string $message): array
     {
+        return self::retainedFinding('wordpress_site_plan_post_device_chrome_retained', $post, $reason, $message);
+    }
+
+    /** @return array<string,string> */
+    private static function retainedFinding(string $code, array $post, string $reason, string $message): array
+    {
         return array(
-            'code' => 'wordpress_site_plan_post_device_chrome_retained',
+            'code' => $code,
             'unit' => 'page',
             'source_path' => $post['source_path'],
             'reason_code' => $reason,
@@ -780,48 +808,13 @@ final class PostChrome
         $template = $authored = $markup;
         $templateEdits = array();
         $bodies = array();
-        $route = $post['route']['path'] ?? '';
         foreach (array_reverse($roots) as $root) {
-            $copy = substr($markup, $root['offset'], $root['length']);
-            $local = new BlockMarkupIndex($copy);
-            $body = $this->deviceBodyRange($local, $post, $route, $shared);
-            if (null === $body) return null;
-            $children = $local->children($body);
-            $start = $children[0]['offset'];
-            $last = $children[count($children) - 1];
-            $length = $last['offset'] + $last['length'] - $start;
-            $bodies[$root['device']] = substr($copy, $start, $length);
-            $edits = array(array('offset' => $start, 'length' => $length, 'markup' => '<!-- wp:post-content /-->', 'body' => true));
-            $omissions = array();
-            $title = false;
-            $date = false;
-            foreach ($local->ranges() as $range) {
-                $offset = $range['offset'];
-                if (($offset >= $start && $offset < $start + $length) || array() !== $local->children($range)) continue;
-                $slice = substr($copy, $offset, $range['length']);
-                if ($offset < $start && !$title && $this->headingMatchesPostTitle($slice, $post)) {
-                    $edits[] = $range + array('markup' => PostBlocks::title($slice));
-                    $title = true;
-                } elseif (!$date && 'date' === $this->classifyBlock($slice, $post, $route, $local)) {
-                    $edits[] = $range + array('markup' => PostBlocks::date($slice, linkToPost: str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)));
-                    $date = true;
-                } elseif ($this->bylineNamesAuthor($slice, $post)) {
-                    $edits[] = $range + array('markup' => PostBlocks::author($slice));
-                } elseif (!isset($shared[($this->chromeIdentity)($slice)]) && (isset(PostBlocks::sourceAttributes($slice)['anchor']) || (str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)))) {
-                    $omissions[] = $range + array('markup' => '');
-                }
-            }
-            if (!$title) return null;
-            $apply = static function (array $replacements) use ($copy): string {
-                usort($replacements, static fn(array $a, array $b): int => $b['offset'] <=> $a['offset']);
-                $result = $copy;
-                foreach ($replacements as $edit) $result = substr_replace($result, $edit['markup'], $edit['offset'], $edit['length']);
-                return $result;
-            };
-            $authored = substr_replace($authored, $apply(array_merge($edits, $omissions)), $root['offset'], $root['length']);
-            $edits[0]['markup'] = $slot;
-            $template = substr_replace($template, $apply($edits), $root['offset'], $root['length']);
-            foreach ($edits as $edit) {
+            $cut = $this->cutArticle(substr($markup, $root['offset'], $root['length']), $post, $shared, $slot);
+            if (is_string($cut)) return null;
+            $bodies[$root['device']] = $cut['body'];
+            $authored = substr_replace($authored, $cut['authored'], $root['offset'], $root['length']);
+            $template = substr_replace($template, $cut['template'], $root['offset'], $root['length']);
+            foreach ($cut['edits'] as $edit) {
                 $edit['offset'] += $root['offset'];
                 $templateEdits[] = $edit;
             }
@@ -836,6 +829,92 @@ final class PostChrome
         }
         usort($templateEdits, static fn(array $a, array $b): int => $a['offset'] <=> $b['offset']);
         return array('template' => $template, 'authored' => $authored, 'body' => $body, 'edits' => $templateEdits);
+    }
+
+    /**
+     * Cut one captured document's proven article body in place: the body
+     * becomes the slot, the title, date and byline become post blocks, and
+     * route-specific chrome stays in the route template. The authored copy
+     * also drops the leaves that name this post (anchors, self-links).
+     *
+     * @return array{template:string,authored:string,body:string,edits:list<array{offset:int,length:int,markup:string,body?:bool}>}|string The cut, or the reason it was declined.
+     */
+    private function cutArticle(string $copy, array $post, array $shared, string $slot): array|string
+    {
+        $route = (string) ($post['route']['path'] ?? '');
+        $local = new BlockMarkupIndex($copy);
+        $body = $this->articleBodyRange($local, $post, $route, $shared);
+        if (null === $body) return 'unproven_article_body';
+        $children = $local->children($body);
+        $start = $children[0]['offset'];
+        $last = $children[count($children) - 1];
+        $length = $last['offset'] + $last['length'] - $start;
+        $edits = array(array('offset' => $start, 'length' => $length, 'markup' => '<!-- wp:post-content /-->', 'body' => true));
+        $omissions = array();
+        $title = false;
+        $date = false;
+        foreach ($local->ranges() as $range) {
+            $offset = $range['offset'];
+            if (($offset >= $start && $offset < $start + $length) || array() !== $local->children($range)) continue;
+            $slice = substr($copy, $offset, $range['length']);
+            if ($offset < $start && !$title && $this->headingMatchesPostTitle($slice, $post)) {
+                $edits[] = $range + array('markup' => PostBlocks::title($slice));
+                $title = true;
+            } elseif (!$date && 'date' === $this->classifyBlock($slice, $post, $route, $local)) {
+                $edits[] = $range + array('markup' => PostBlocks::date($slice, linkToPost: str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)));
+                $date = true;
+            } elseif ($this->bylineNamesAuthor($slice, $post)) {
+                $edits[] = $range + array('markup' => PostBlocks::author($slice));
+            } elseif (!isset($shared[($this->chromeIdentity)($slice)]) && (isset(PostBlocks::sourceAttributes($slice)['anchor']) || (str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)))) {
+                $omissions[] = $range + array('markup' => '');
+            }
+        }
+        if (!$title) return 'missing_title_before_body';
+        $apply = static function (array $replacements) use ($copy): string {
+            usort($replacements, static fn(array $a, array $b): int => $b['offset'] <=> $a['offset']);
+            $result = $copy;
+            foreach ($replacements as $edit) $result = substr_replace($result, $edit['markup'], $edit['offset'], $edit['length']);
+            return $result;
+        };
+        $authored = $apply(array_merge($edits, $omissions));
+        $edits[0]['markup'] = $slot;
+        return array('template' => $apply($edits), 'authored' => $authored, 'body' => substr($copy, $start, $length), 'edits' => $edits);
+    }
+
+    /**
+     * Give one post its own route template around its cut article: rebase
+     * runtime bindings onto the body or the template, then route the post.
+     * False when its bindings cannot be preserved; nothing changes then.
+     *
+     * @param array<int,array<string,mixed>> $pages
+     * @param list<array{offset:int,length:int,markup:string,body?:bool}> $edits
+     */
+    private function installRouteArticle(array &$pages, int|string $index, string $body, string $markup, array $edits, int $shift, array $base, array &$bySlug, array &$parts, array &$runtimeDeclarations, array &$runtimeEntityRecords): bool
+    {
+        $post = $pages[$index];
+        $source = $post['source_path'];
+        $bindingSource = array() === $this->postBoundBlockRanges($runtimeDeclarations, $runtimeEntityRecords, $post) ? null : $source;
+        if (null !== $bindingSource) {
+            $templateSource = 'wordpress-site-plan/templates/' . self::deviceTemplateSlug($markup, $bindingSource) . '.html';
+            $projection = BindingAnchors::reproject(
+                $runtimeDeclarations,
+                $runtimeEntityRecords,
+                array($source => $post['canonical_block_markup']),
+                array($source => $body, $templateSource => $markup),
+                static fn(string $path, int $offset, int $length): ?array => self::deviceBindingLanding($edits, $path, $templateSource, $offset, $length, $shift),
+                resetProjectedAnchor: true,
+            );
+            if (null === $projection) return false;
+            $runtimeDeclarations = $projection['declarations'];
+            $runtimeEntityRecords = $projection['records'];
+            $pages[$index]['_projected_source_block_markup'] = $body;
+        }
+        $target = $this->deviceTemplate($base, $markup, $bySlug, $parts, $bindingSource);
+        $pages[$index]['canonical_block_markup'] = $body;
+        $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($body);
+        $pages[$index]['route_template'] = $target;
+        $pages[$index]['metadata']['post_meta']['_wp_page_template'] = $target;
+        return true;
     }
 
     /** @return array{string,int}|null */
@@ -857,7 +936,7 @@ final class PostChrome
     }
 
     /** @return array{offset:int,length:int}|null */
-    private function deviceBodyRange(BlockMarkupIndex $index, array $post, string $route, array $shared): ?array
+    private function articleBodyRange(BlockMarkupIndex $index, array $post, string $route, array $shared): ?array
     {
         // An entry-content boundary inside an article is stronger than the
         // number of varying leaves (which may include a sidebar or share UI).
