@@ -114,6 +114,27 @@ final class ListingFieldProjection
         return '<!-- wp:paragraph ' . BlockAttributes::encode($attrs) . ' -->' . $opening . $content . '</p><!-- /wp:paragraph -->';
     }
 
+    public static function optional(string $markup, string $key): string
+    {
+        return preg_replace_callback('/^<!-- wp:([^ ]+) (\{.*?\}) (\/?)-->/s', static function (array $match) use ($key): string {
+            $attrs = BlockAttributes::decodeComment('wp:' . $match[1] . ' ' . $match[2]);
+            $attrs['metadata']['blocksEngineOptionalListingField'] = $key;
+            return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . ' ' . $match[3] . '-->';
+        }, $markup) ?? $markup;
+    }
+
+    public static function optionalBootstrap(): string
+    {
+        return <<<'PHP'
+add_filter( 'render_block', static function ( string $html, array $block, WP_Block $instance ): string {
+    $key = $block['attrs']['metadata']['blocksEngineOptionalListingField'] ?? null;
+    if ( ! is_string( $key ) ) return $html;
+    // core/group does not request postId; the post template sets the global post.
+    return '0' === get_post_meta( (int) ( $instance->context['postId'] ?? get_the_ID() ), $key, true ) ? '' : $html;
+}, 10, 3 );
+PHP;
+    }
+
     /**
      * Registers the fields core/post-meta bindings read. Protected keys
      * (`_wp_page_template` template assignments) are persisted with the page

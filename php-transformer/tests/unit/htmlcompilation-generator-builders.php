@@ -102,7 +102,10 @@ $transparent = new CustomBlockGenerator(
     new ElementPresentationResolverFixture(static fn (): array => array()),
     $createBlock,
     static fn (): bool => true,
-    new PatternTreeFixture(children: static fn (DOMElement $element): array => array( array( 'blockName' => 'core/paragraph', 'attrs' => array( 'content' => trim($element->textContent ?? '') ) ) )),
+    new PatternTreeFixture(
+        children: static fn (DOMElement $element): array => array( array( 'blockName' => 'core/group', 'attrs' => array(), 'innerBlocks' => array() ) ),
+        element: static fn (DOMElement $element): array => array( 'blockName' => 'core/paragraph', 'attrs' => array( 'content' => trim($element->textContent ?? '') ) )
+    ),
     static fn (): bool => false,
     static fn (): array => array( 'blockName' => 'custom/layout-shell' )
 );

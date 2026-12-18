@@ -55,8 +55,9 @@ final class RouteLinks
         $ids = array();
         if (preg_match_all('/\bid\s*=\s*\\\\?["\']([^"\'\\\\]+)|"anchor"\s*:\s*"([^"\\\\]+)"/i', $content, $matches)) $ids = array_flip(array_filter(array_merge($matches[1], $matches[2])));
         $qualify = static fn(array $match): string => isset($ids[$match[2]]) ? $match[0] : $match[1] . $route . '#' . $match[2] . $match[3];
-        // HTML attributes, escaped attributes inside JSON block comments, and JSON url attributes.
-        return preg_replace_callback('/(\b(?:href|data-[a-z0-9_-]*url)\s*=\s*\\\\?["\']|"url"\s*:\s*")#([A-Za-z][\w:.-]*)(\\\\?["\'])/i', $qualify, $content) ?? $content;
+        // HTML attributes, escaped attributes inside JSON block comments, and JSON url
+        // and href attributes, which a block saves back as its link.
+        return preg_replace_callback('/(\b(?:href|data-[a-z0-9_-]*url)\s*=\s*\\\\?["\']|"(?:url|href)"\s*:\s*")#([A-Za-z][\w:.-]*)(\\\\?["\'])/i', $qualify, $content) ?? $content;
     }
 
     /** @internal Exposed for ShellCandidateDiscovery, which canonicalizes shell-candidate links through the same route table as page content. */

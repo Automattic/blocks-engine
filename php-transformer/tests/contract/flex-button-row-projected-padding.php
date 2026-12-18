@@ -58,8 +58,10 @@ $stylesheetOnly = (string) preg_replace('/(<(?:a|button)\b[^>]*\bwp-block-button
 if ($stylesheetOnly === $chips['markup']) throw new RuntimeException('The chip links carry an inline block style to strip.');
 
 // Rows: name => [compiled, markup, expected link padding [top, right, bottom, left] in px].
+// The chips state only inline padding, so the source <button> keeps the
+// user-agent 1px block padding; the inline block style restates it.
 $cases = array(
-    'utility padding inline on the link' => array($chips, $chips['markup'], array(0, 13, 0, 13)),
+    'utility padding inline on the link' => array($chips, $chips['markup'], array(1, 13, 1, 13)),
     'utility padding only in projected author rules' => array($chips, $stylesheetOnly, array(0, 13, 0, 13)),
     'unpadded flex lockup drops core button padding (#2049)' => array($lockup, $lockup['markup'], array(0, 0, 0, 0)),
     'inline source padding stays authoritative (#5208)' => array($padded, $padded['markup'], array(4, 12, 4, 12)),

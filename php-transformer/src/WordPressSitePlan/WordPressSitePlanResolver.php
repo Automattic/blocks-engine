@@ -41,9 +41,8 @@ final class WordPressSitePlanResolver
         unset($menu);
         if (isset($plan['synced_patterns'])) foreach ($plan['synced_patterns'] as &$pattern) $pattern['resolved_block_markup'] = self::resolveMarkup($pattern['canonical_block_markup'], $references, $attachments);
         unset($pattern);
-        // Provider bindings replace page or shared template part markup, so their
-        // anchors must use the same destination projection as the document
-        // materialized by consumers.
+        // Resolve provider anchors against the actual materialized documents,
+        // not the captured source aliases used for archive reporting.
         $bindingDocuments = array_merge($plan['pages'], $plan['template_parts'], $plan['synced_patterns'] ?? array(), $plan['templates']);
         $plan['runtime_declarations'] = self::resolveEntityBindings($plan['runtime_declarations'], $bindingDocuments, $references, true, $attachments);
         $plan['runtime_entity_resolution'] = self::resolveManifestEntities($plan['runtime_declarations'], $plan['runtime_entity_records'], $bindingDocuments, $references, $attachments);
