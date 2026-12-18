@@ -628,10 +628,25 @@ PHP;
         self::serve($lines, $served, $units, 'template_parts');
         foreach ($templates as $template) {
             if (!str_contains((string) ($template['canonical_block_markup'] ?? ''), WordPressSitePlan::FRAME_CONTENT_CLASS)) continue;
-            $lines[] = "add_filter( 'render_block_core/post-content', static function ( string \$content, array \$block ): string {";
-            $lines[] = "    if ( ! str_contains( (string) ( \$block['attrs']['className'] ?? '' ), '" . WordPressSitePlan::FRAME_CONTENT_CLASS . "' ) || ! preg_match( '/^<([a-z][a-z0-9-]*)\\b[^>]*>(.*)<\\/\\1>\\s*\$/s', \$content, \$match ) ) return \$content;";
-            $lines[] = "    return \$match[2];";
-            $lines[] = "}, 10, 2 );";
+            $lines[] = strtr(<<<'PHP'
+add_filter( 'render_block_core/post-content', static function ( string $content, array $block ): string {
+    if ( ! in_array( '__FRAME_CONTENT__', preg_split( '/\s+/', (string) ( $block['attrs']['className'] ?? '' ) ), true ) || ! preg_match( '/^<([a-z][a-z0-9-]*)\b[^>]*>(.*)<\/\1>\s*$/s', $content, $match ) ) return $content;
+    $body = $match[2];
+    $suffix = $block['attrs']['metadata']['__SLOT_ID_SUFFIX__'] ?? '';
+    if ( ! is_string( $suffix ) || ! preg_match( '/^__VARIANT_PREFIX__[a-z][a-z0-9_-]{0,63}$/D', $suffix ) ) return $body;
+    // Keep authored hrefs and responsive-fragment keys shared between copies.
+    $tags = new WP_HTML_Tag_Processor( $body );
+    while ( $tags->next_tag() ) {
+        $id = $tags->get_attribute( 'id' );
+        if ( is_string( $id ) && '' !== $id && ! str_ends_with( $id, $suffix ) ) $tags->set_attribute( 'id', $id . $suffix );
+    }
+    return $tags->get_updated_html();
+}, 10, 2 );
+PHP, array(
+                '__FRAME_CONTENT__' => WordPressSitePlan::FRAME_CONTENT_CLASS,
+                '__SLOT_ID_SUFFIX__' => PostDeviceDocuments::SLOT_ID_SUFFIX,
+                '__VARIANT_PREFIX__' => preg_quote(CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX, '/'),
+            ));
             break;
         }
         // Captured pages share page.html with their content-owned layout. A page

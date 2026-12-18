@@ -8,6 +8,32 @@ use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\BindingAnchors;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap;
 
+// Minimal WordPress HTML API stand-in for the generated post-content filter.
+class WP_HTML_Tag_Processor
+{
+    private DOMDocument $document;
+    private Iterator $tags;
+
+    public function __construct(string $html)
+    {
+        $this->document = new DOMDocument();
+        @$this->document->loadHTML('<html><body>' . $html . '</body></html>');
+        $this->tags = $this->document->getElementsByTagName('*')->getIterator();
+    }
+
+    public function next_tag(): bool { $this->tags->next(); return $this->tags->valid(); }
+    public function get_attribute(string $name): ?string { return $this->tags->current()->getAttribute($name); }
+    public function set_attribute(string $name, string $value): void { $this->tags->current()->setAttribute($name, $value); }
+    public function get_updated_html(): string
+    {
+        $html = '';
+        foreach ($this->document->getElementsByTagName('body')->item(0)->childNodes as $node) $html .= $this->document->saveHTML($node);
+        return $html;
+    }
+}
+
+function add_filter(string $hook, Closure $callback): void { $GLOBALS['postContentFilter'] = $callback; }
+
 $compiler = new ArtifactCompiler();
 $cases = array(
     'single' => array(false, false, false, false),
@@ -26,14 +52,14 @@ foreach ($cases as $case => [$devices, $leaf, $differentBodies, $form]) {
         $files['index.html'] .= '<a href="/' . $slug . '.html">' . $title . '</a>';
         $chrome = '<header><p>Journal header</p></header><main><article class="post-column"><h1 class="post-title">' . $title . '</h1><time datetime="' . $date . '">' . $date . '</time><div class="entry"><p>Intro for ' . $slug . '</p><p>Middle for ' . $slug . '</p><p>End for ' . $slug . '</p></div>' . ($leaf ? '<div class="actions"><button type="button" id="like-' . $slug . '">Like</button></div>' : '') . '</article><aside class="journal-sidebar"><p>About the journal</p></aside></main><footer><p>Journal footer</p></footer>';
         if ('devices + article anchors' === $case) {
-            $chrome = str_replace('<p>Middle for ', '<h2 id="prompt-1">Prompt one</h2><p><a href="#prompt-1">Jump to prompt</a></p><p>Middle for ', $chrome);
+            $chrome = str_replace('<p>Middle for ', '<h2 id="prompt-1" data-blocks-engine-capture-responsive-fragment="prompt-1">Prompt one</h2><p><a href="#prompt-1">Jump to prompt</a></p><p>Middle for ', $chrome);
         }
         if ($form) $chrome = str_replace('</aside>', '<form name="contact-form"><label>Email <input name="email" type="email"></label><button type="submit">Send</button></form></aside>', $chrome);
         $capture = '';
         $profiles = 'devices + article anchors' === $case && 1 === $i ? array('mobile', 'desktop') : array('desktop', 'mobile');
         foreach ($profiles as $profile) {
             $copy = $differentBodies && 'mobile' === $profile ? str_replace('Middle for ', 'Mobile-only middle for ', $chrome) : $chrome;
-            if ('devices + article anchors' === $case && 'mobile' === $profile) $copy = str_replace('prompt-1"', 'prompt-1--data-blocks-engine-capture-mobile"', $copy);
+            if ('devices + article anchors' === $case && 'mobile' === $profile) $copy = str_replace('id="prompt-1"', 'id="prompt-1--data-blocks-engine-capture-mobile"', $copy);
             $capture .= '<div class="data-blocks-engine-capture-' . $profile . '-document" data-blocks-engine-capture-device-document="' . $profile . '" data-blocks-engine-capture-document-scope="">' . $copy . '</div>';
         }
         $style = 'devices + leaf' === $case ? '<style>.post-column{max-width:' . (800 + $i) . 'px}</style>' : '';
@@ -89,6 +115,12 @@ foreach ($cases as $case => [$devices, $leaf, $differentBodies, $form]) {
         $assert(2 === substr_count($single, '<!-- wp:post-content'), 'both device copies have a body slot in the hierarchy template');
         $assert(!str_contains($single, 'like-'), 'authored posts do not inherit a captured post’s control');
     }
+    if ('devices + article anchors' === $case) {
+        $bootstrap = array_column($plan['writes'], 'payload', 'target_path')['functions.php']['data'];
+        $assert(1 === preg_match("~^add_filter\\( 'render_block_core/post-content',.*?^\\}, 10, 2 \\);~ms", $bootstrap, $filter), 'the plan emits a post-content render filter');
+        eval($filter[0]);
+        $render = $GLOBALS['postContentFilter'];
+    }
     foreach ($posts as $post) {
         $body = $post['canonical_block_markup'];
         $slug = basename($post['source_path'], '.html');
@@ -109,6 +141,20 @@ foreach ($cases as $case => [$devices, $leaf, $differentBodies, $form]) {
         if (!$devices || !$leaf) continue;
         $assert(1 === substr_count($body, 'Intro for ' . $slug) && !str_contains($body, 'like-'), 'one editable body with no per-post controls');
         $template = $templates[$post['route_template'] ?? 'single'];
+        if ('devices + article anchors' === $case) {
+            foreach (array($template, $single) as $design) {
+                foreach ((new BlockMarkupIndex($design))->topLevel() as $range) {
+                    $copy = substr($design, $range['offset'], $range['length']);
+                    if (!preg_match('/data-blocks-engine-capture-(desktop|mobile)-document/', $copy, $device)) continue;
+                    $assert(1 === preg_match('/<!-- wp:post-content (\{.*?\}) \/-->/', $copy, $slot), 'each device has a body slot');
+                    $rendered = $render('<div class="wp-block-post-content"><h2 id="prompt-1" data-blocks-engine-capture-responsive-fragment="prompt-1">Prompt one</h2><p><a href="#prompt-1">Jump to prompt</a></p></div>', array('attrs' => json_decode($slot[1], true)));
+                    $id = 'prompt-1' . ('mobile' === $device[1] ? '--data-blocks-engine-capture-mobile' : '');
+                    $assert(str_contains($rendered, 'id="' . $id . '"'), 'the ' . $device[1] . ' slot renders its own fragment ID');
+                    $assert(str_contains($rendered, 'href="#prompt-1"') && str_contains($rendered, 'data-blocks-engine-capture-responsive-fragment="prompt-1"'), 'both copies keep the shared fragment runtime contract');
+                    $assert(!str_contains($rendered, 'wp-block-post-content'), 'device slots remain wrapperless');
+                }
+            }
+        }
         $copies = 0;
         foreach ((new BlockMarkupIndex($template))->topLevel() as $range) {
             $copy = substr($template, $range['offset'], $range['length']);

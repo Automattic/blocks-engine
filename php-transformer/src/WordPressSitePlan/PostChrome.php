@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\Support\DocumentVariantIds;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
@@ -793,6 +794,9 @@ final class PostChrome
         $authoredEdits = array();
         $bodies = array();
         $route = $post['route']['path'] ?? '';
+        // Match the stored body's chosen copy, even when desktop is not first.
+        $devices = array_column($roots, 'device');
+        $default = in_array('desktop', $devices, true) ? 'desktop' : end($devices);
         foreach (array_reverse($roots) as $root) {
             $copy = substr($markup, $root['offset'], $root['length']);
             $local = new BlockMarkupIndex($copy);
@@ -803,7 +807,8 @@ final class PostChrome
             $last = $children[count($children) - 1];
             $length = $last['offset'] + $last['length'] - $start;
             $bodies[$root['device']] = substr($copy, $start, $length);
-            $edits = array(array('offset' => $start, 'length' => $length, 'markup' => '<!-- wp:post-content /-->', 'body' => true));
+            $deviceSlot = $root['device'] === $default ? $slot : self::deviceVariantSlot($slot, $root['device']);
+            $edits = array(array('offset' => $start, 'length' => $length, 'markup' => $deviceSlot, 'body' => true));
             $omissions = array();
             $title = false;
             $date = false;
@@ -830,7 +835,6 @@ final class PostChrome
                 foreach ($replacements as $edit) $result = substr_replace($result, $edit['markup'], $edit['offset'], $edit['length']);
                 return $result;
             };
-            $edits[0]['markup'] = $slot;
             $authored = substr_replace($authored, $apply(array_merge($edits, $omissions)), $root['offset'], $root['length']);
             $template = substr_replace($template, $apply($edits), $root['offset'], $root['length']);
             foreach ($edits as $edit) {
@@ -914,6 +918,16 @@ final class PostChrome
         $attrs = PostBlocks::sourceAttributes($slot);
         $attrs['className'] = trim(($attrs['className'] ?? '') . ' ' . WordPressSitePlan::FRAME_CONTENT_CLASS);
         return array(substr($markup, 0, $offset), '<!-- wp:post-content ' . BlockAttributes::encode($attrs) . ' /-->', substr($markup, $offset + strlen($slot)));
+    }
+
+    /** The block renders before its parent, so carry the device suffix on the slot itself. */
+    private static function deviceVariantSlot(string $slot, string $device): string
+    {
+        $suffix = DocumentVariantIds::suffixForClass(CaptureEvidence::ATTRIBUTE_PREFIX . $device . '-document');
+        if (null === $suffix || '' === $suffix) return $slot;
+        $attrs = PostBlocks::sourceAttributes($slot);
+        $attrs['metadata'][PostDeviceDocuments::SLOT_ID_SUFFIX] = $suffix;
+        return '<!-- wp:post-content ' . BlockAttributes::encode($attrs) . ' /-->';
     }
 
     private static function deviceTemplateSlug(string $markup, ?string $bindingSource): string
