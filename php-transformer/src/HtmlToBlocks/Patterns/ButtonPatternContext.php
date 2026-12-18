@@ -14,6 +14,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\UrlSafety;
 use DOMElement;
 
@@ -462,6 +463,25 @@ final class ButtonPatternContext
         $markup = $generator->markup($attrs);
 
         return new PatternRecognitionResult(BlockFactory::leaf($namespace . '/' . AccessibleLinkBlockGenerator::LOCAL_NAME, $attrs, $markup));
+    }
+
+    /**
+     * The companion for a link whose artwork must stay inline source SVG: its
+     * sanitized children become the link's raw-source content.
+     */
+    public function sourceArtworkCompanion(DOMElement $anchor, MarkupPatternContext $markup): ?PatternRecognitionResult
+    {
+        $content = '';
+        foreach ( $anchor->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                $content .= $markup->safeArtworkHtml($child);
+            } elseif ( $child instanceof \DOMText ) {
+                $content .= htmlspecialchars($child->textContent, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            }
+        }
+        $safeAnchor = HtmlSerialization::parseDocument($markup->safeFallbackHtml($anchor))->getElementsByTagName('a')->item(0);
+
+        return $safeAnchor instanceof DOMElement ? $this->accessibleNameCompanion($safeAnchor, $content, null, true, $anchor) : null;
     }
 
     /** @return array<string, string> */

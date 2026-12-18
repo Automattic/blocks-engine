@@ -15,7 +15,6 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocab
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\LayoutParticipation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SocialSourceStyleProjector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
-use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use DOMElement;
 
 /** Lowers explicit social-profile clusters to the core social-links family. */
@@ -157,18 +156,8 @@ final class SocialLinksPattern implements PatternRecognizerInterface
             }
             $artworkLinks = array();
             foreach ($anchors as $anchor) {
-                $content = '';
-                foreach ($anchor->childNodes as $child) {
-                    if ($child instanceof DOMElement) {
-                        $content .= $context->markupContext()->safeArtworkHtml($child);
-                    } elseif ($child instanceof \DOMText) {
-                        $content .= htmlspecialchars($child->textContent, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-                    }
-                }
-                $safeDocument = HtmlSerialization::parseDocument($context->markupContext()->safeFallbackHtml($anchor));
-                $safeAnchor = $safeDocument->getElementsByTagName('a')->item(0);
-                if (!$safeAnchor instanceof DOMElement) continue;
-                $link = $context->buttonContext()->accessibleNameCompanion($safeAnchor, $content, null, true, $anchor)->block();
+                $link = $context->buttonContext()->sourceArtworkCompanion($anchor, $context->markupContext())?->block();
+                if (null === $link) continue;
                 $item = $this->structuralItem($anchor, $element);
                 if (!$item->isSameNode($anchor)) {
                     $itemAttrs = $context->presentationAttributes($item);
