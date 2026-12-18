@@ -61,8 +61,11 @@ the first fetch fixes the image's density.
 - The consumer binds each authored raster candidate to its exact captured bytes,
   including the candidates in `core/image` selection metadata, and rebinds the
   selection's `src` together with the image.
-  Its shared `SrcsetParser` distinguishes separator commas from URL commas;
-  source-selection descriptors cannot be applied to a promoted larger rendition.
+  Its shared `SrcsetParser` distinguishes separator commas from URL commas.
+  When intake maps a local width family with distinct queries to its own bare
+  file path, the parser keeps the candidate queries so attachment binding does
+  not collapse browser selection. Source-selection descriptors cannot be applied
+  to a promoted larger rendition.
   Core's original-image URL carries the authored bytes when upload processing
   replaces attachment "full" with a scaled image.
 - The consumer's existing `wp-image-{id}` editor control owns replacement. A new
