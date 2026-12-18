@@ -21,7 +21,10 @@ it uses the largest candidate from a uniform-ratio family, or the largest
 candidate matching the observed box ratio when the ratios differ. Missing
 viewport or rendition evidence can leave the original `responsive-media`
 fallback in place. This exception does not apply to `<picture>` source
-selection.
+selection. If the fallback and all width candidates resolve to one captured
+file but candidates have distinct queries, the native image replays the
+candidates instead of using observed widths. The queries stay on the resolved
+asset URL so the browser can distinguish candidates without additional files.
 
 Art direction in a raster `<picture>` now lowers natively too: ordered sources
 replay the authored viewport switch, including crops, without needing pixel
