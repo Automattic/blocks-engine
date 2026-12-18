@@ -421,6 +421,10 @@ A derived per-post device template that carries runtime bindings owns a separate
 `wordpress-site-plan/templates/<slug>.html` source path. Bindings to factored
 chrome use that path; bindings to the editable post body keep the post path.
 Each binding's occurrence and position address the markup of its owning document.
+When the authored `single` template is built from a representative device
+capture, it takes the source path `wordpress-site-plan/templates/single.html`
+and each provider form entity anchored in that capture's chrome gains one more
+binding there, one per device copy, so new posts render the native control too.
 
 Consumers persist declared entities and resolve their references to integer IDs.
 They do not rediscover menu equivalence. The plan validator checks declarations

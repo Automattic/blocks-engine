@@ -5,6 +5,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use InvalidArgumentException;
 
 /**
@@ -121,18 +123,16 @@ final class BindingAnchors
                 return $binding;
             }
             $origins[$target][$moved] = $origin;
-            $index = $indexes[$target] ??= new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($after[$target]);
-            $blockIndex = null;
-            foreach ($index->ranges() as $candidate => $range) if ($range['offset'] === $moved && $search === substr($index->markup, $range['offset'], $range['length'])) { $blockIndex = $candidate; break; }
-            if (null === $blockIndex) {
+            $index = $indexes[$target] ??= new BlockMarkupIndex($after[$target]);
+            $rebased = self::atOffset($binding, $index, $moved);
+            if (null === $rebased) {
                 $detached = true;
                 return $binding;
             }
-            $binding['source_path'] = $target;
-            $binding['occurrence'] = \Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner::occurrenceAtOffset($index->markup, $search, $moved);
-            if ($resetProjectedAnchor || isset($binding['position'])) $binding['position'] = array('schema' => 'blocks-engine/runtime-binding-position/v1', 'block_index' => $blockIndex, 'offset' => $moved, 'length' => strlen($search));
-            if ($resetProjectedAnchor) $binding['projected_anchor'] = EntityBindings::projectedAnchor($binding);
-            return $binding;
+            $rebased['source_path'] = $target;
+            if ($resetProjectedAnchor) $rebased['projected_anchor'] = EntityBindings::projectedAnchor($rebased);
+            elseif (!isset($binding['position'])) unset($rebased['position']);
+            return $rebased;
         };
         $projection = RuntimeEntityManifest::project($declarations, $records, static function (array $inline) use ($rebase, $before, &$detached): array {
             foreach ($inline as &$declaration) foreach ($declaration['payload']['entities'] ?? array() as $entityIndex => $entity) {
@@ -149,6 +149,19 @@ final class BindingAnchors
             return $inline;
         });
         return $detached ? null : $projection;
+    }
+
+    /** Rebase a binding only when the full block survives at the proven destination offset. */
+    public static function atOffset(array $binding, BlockMarkupIndex $index, int $offset): ?array
+    {
+        $search = $binding['search_block_markup'];
+        foreach ($index->ranges() as $blockIndex => $range) {
+            if ($range['offset'] !== $offset || $search !== substr($index->markup, $range['offset'], $range['length'])) continue;
+            $binding['occurrence'] = HtmlTagScanner::occurrenceAtOffset($index->markup, $search, $offset);
+            $binding['position'] = array('schema' => 'blocks-engine/runtime-binding-position/v1', 'block_index' => $blockIndex, 'offset' => $offset, 'length' => $range['length']);
+            return $binding;
+        }
+        return null;
     }
 
     /** @param array<string,mixed>|mixed $position */
