@@ -37,9 +37,10 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
  *   (#3043, #6754). Block attributes never carry a derivation: WordPress's
  *   safecss strips relative colours and color-mix() from inline styles, so
  *   a block's near-shade text, or a near-shade background in its inline
- *   style, names a derived token whose value is the derivation
- *   (withBlockNearShades()). Other block-level near shades keep their exact
- *   literal; class rules in the stylesheet carry their derivation.
+ *   style (which would mask a class rule's derivation), names a derived
+ *   token whose value is the derivation (withBlockNearShades()). Borders
+ *   and backgrounds only a class paints stay with their class rules in the
+ *   stylesheet, which carry their derivation.
  *
  *   Grouping selects distinct palette entries: opaque colours within
  *   CIE76 ΔE*ab 2.3 (one just-noticeable difference) form a family, and
@@ -557,19 +558,29 @@ final class DesignSystem
         $owned = array('color' => true, 'background' => true, 'font_family' => true, 'font_size' => true, 'font_weight' => true);
         $carriers = self::buttonLinkCarriers($stylesheets);
         foreach ($markups as $markup) {
-            if (!preg_match_all('/<!-- (\/)?wp:(buttons?)(?: (\{.*?\}))? \/?-->/s', $markup, $blocks, PREG_SET_ORDER)) continue;
-            // Class tokens of each open core/buttons, innermost last.
-            $groups = array();
+            if (!preg_match_all('/<!-- (\/)?wp:(buttons?|group)(?: (\{.*?\}))? (\/)?-->/s', $markup, $blocks, PREG_SET_ORDER)) continue;
+            // Class tokens of each open core/buttons, innermost last, and
+            // whether each open core/group is a native control's label box.
+            $groups = $boxes = array();
             foreach ($blocks as $block) {
                 $json = $block[3] ?? '';
                 $attributes = '' === $json ? array() : json_decode($json, true);
                 if (!is_array($attributes)) $attributes = array();
+                if ('group' === $block[2]) {
+                    if ('/' === $block[1]) array_pop($boxes);
+                    elseif ('/' !== ($block[4] ?? '')) $boxes[] = true === ($attributes['metadata']['blocksEngineControlLabel'] ?? null);
+                    continue;
+                }
                 if ('buttons' === $block[2]) {
                     if ('/' === $block[1]) array_pop($groups);
                     else $groups[] = self::classTokens($attributes);
                     continue;
                 }
                 if ('/' === $block[1]) continue;
+                // A label box publishes as the source's own control, without
+                // the core/button inside it (RuntimeAttributesRuntime), so the
+                // element never reaches that control and its label cannot veto.
+                if (true === end($boxes)) continue;
                 $carrier = self::buttonLinkCarrierProperties($carriers, self::classTokens($attributes), array() === $groups ? array() : $groups[count($groups) - 1]);
                 $declares = static function (array ...$alternatives) use ($carrier): bool {
                     foreach ($alternatives as $properties) if (array() === array_diff($properties, $carrier)) return true;
@@ -636,7 +647,12 @@ final class DesignSystem
                 }
                 if (array() === $properties) continue;
                 foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
-                    if (!preg_match('/^((?:\.[A-Za-z_][\w-]*)+)\s*>\s*(\.wp-block-button\s*>\s*)?a\.wp-block-button__link$/', trim($selector), $match)) continue;
+                    // The link is an `<a>`, or the `<button>` a core/button saves
+                    // for a source button. Attribute and class guards only
+                    // yield to the block's own value, as a native button's
+                    // user-agent chrome revert does (`:not([style*="radius"])`);
+                    // state guards leave the element look in place.
+                    if (!preg_match('/^((?:\.[A-Za-z_][\w-]*)+)\s*>\s*(\.wp-block-button\s*>\s*)?a?\.wp-block-button__link(?::not\([.\[][^():]*\))*$/', trim($selector), $match)) continue;
                     $carriers[] = array('classes' => array_values(array_unique(explode('.', substr($match[1], 1)))), 'group' => '' !== ($match[2] ?? ''), 'properties' => array_keys($properties));
                 }
             }
@@ -810,15 +826,14 @@ final class DesignSystem
      * gains no independent colour. Without it the block's text stays painted
      * by imported CSS that neither the block's colour support nor Global
      * Styles reaches, and an inline background (an off-white panel beside a
-     * white base) stays a literal no stylesheet derivation reaches. A
-     * background shade a stylesheet rule paints, and border shades, keep
-     * their stylesheet derivation. Bound through blockNearShadeSlug().
+     * white base, or a class-painted card whose block repeats its colour)
+     * stays a literal that masks any stylesheet derivation. Border shades
+     * keep their stylesheet derivation. Bound through blockNearShadeSlug().
      *
      * @param list<string> $markups
      * @param array<string,array<string,mixed>> $usageBySource
-     * @param list<string> $stylesheets
      */
-    public function withBlockNearShades(array $markups, array $usageBySource, array $stylesheets = array()): self
+    public function withBlockNearShades(array $markups, array $usageBySource): self
     {
         $values = array();
         foreach ($usageBySource as $usage) {
@@ -828,20 +843,16 @@ final class DesignSystem
                 }
             }
         }
-        $ruleBackgrounds = null;
         foreach ($markups as $markup) {
             if (!preg_match_all('/<!-- wp:[a-z0-9\/-]+ (\{.*?\}) \/?-->/s', $markup, $matches)) continue;
             foreach ($matches[1] as $json) {
                 $attributes = json_decode($json, true);
-                $text = is_array($attributes) ? ($attributes['style']['color']['text'] ?? null) : null;
-                if (is_string($text)) $values[] = $text;
-                // A stylesheet rule that paints the shade carries its own
-                // derivation; only a background no rule paints (an inline
-                // style) needs a token.
-                $background = is_array($attributes) ? ($attributes['style']['color']['background'] ?? null) : null;
-                if (!is_string($background) || null === $this->nearShadeHex($background)) continue;
-                $ruleBackgrounds ??= self::stylesheetBackgrounds($stylesheets);
-                if (!isset($ruleBackgrounds[(string) CssColor::hex($background)])) $values[] = $background;
+                // A block colour attribute renders as an inline declaration,
+                // which masks any class rule's derivation of the same shade.
+                foreach (array('text', 'background') as $key) {
+                    $value = is_array($attributes) ? ($attributes['style']['color'][$key] ?? null) : null;
+                    if (is_string($value)) $values[] = $value;
+                }
             }
         }
         $colors = $this->colors;
@@ -858,30 +869,6 @@ final class DesignSystem
         ksort($added, SORT_STRING);
         array_push($colors, ...array_values($added));
         return new self($colors, $this->fontSizes, $this->fontFamilies, $this->spacing, $this->layout, $this->root, $this->elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades);
-    }
-
-    /**
-     * Opaque hex colours a stylesheet rule paints as `background` or
-     * `background-color`.
-     *
-     * @param list<string> $stylesheets
-     * @return array<string,true>
-     */
-    private static function stylesheetBackgrounds(array $stylesheets): array
-    {
-        $colors = array();
-        foreach ($stylesheets as $css) {
-            foreach ((new CssRuleTree($css))->rules() as $rule) {
-                if ($rule['boundary'] === $rule['end']) continue;
-                foreach (CssRuleAnalyzer::declarations(substr($css, $rule['boundary'] + 1, $rule['end'] - $rule['boundary'] - 1), array('background', 'background-color')) as $declaration) {
-                    foreach (CssValueSplitter::splitTopLevelWhitespace($declaration['value']) as $value) {
-                        $hex = CssColor::opaque($value) ? CssColor::hex($value) : null;
-                        if (null !== $hex) $colors[$hex] = true;
-                    }
-                }
-            }
-        }
-        return $colors;
     }
 
     /**

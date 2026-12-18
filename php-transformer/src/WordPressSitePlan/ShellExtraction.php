@@ -1246,7 +1246,9 @@ final class ShellExtraction
             foreach ($cluster['indexes'] as $index) {
                 $candidate = $candidates[$index][0];
                 if (!empty($candidate['device_document_bundle']) || isset($candidate['legacy_content_markup'])) continue 2;
-                $variants = $this->scopedVariantLandmarks($pages[$index]['canonical_block_markup'], $area);
+                $markup = $pages[$index]['canonical_block_markup'];
+                if ('header' === $area && ShellCandidateDiscovery::leavesStyledHeaderAncestors($this->discovery->markupIndex($markup), $this->nestedShellRanges($markup, $candidate, $area), empty($candidate['additional_ranges']))) continue 2;
+                $variants = $this->scopedVariantLandmarks($markup, $area);
                 if (is_array($variants) && count($variants) > 1) continue 2;
                 $withoutShell = !empty($candidate['nested_shell'])
                     ? $this->withoutNestedShell($pages[$index]['canonical_block_markup'], $candidate)
@@ -1623,7 +1625,7 @@ final class ShellExtraction
             if (empty($candidates[$index][0]['nested_shell']) || array() !== ($candidates[$index][0]['additional_ranges'] ?? array())) continue;
             $ranges = $this->nestedShellRanges($pages[$index]['canonical_block_markup'], $candidates[$index][0], $area);
             if (1 !== count($ranges)) continue;
-            $wrapper = self::soleChromeWrapper($pages[$index]['canonical_block_markup'], $ranges[0]);
+            $wrapper = ShellCandidateDiscovery::soleChromeWrapper($pages[$index]['canonical_block_markup'], $ranges[0]);
             if (null === $wrapper) continue;
             $slug = TemplateSlugs::forPage($pages[$index]);
             $templateWrappers[$slug] = array('opening' => $wrapper['opening'], 'closing' => $wrapper['closing']);
@@ -1747,9 +1749,10 @@ final class ShellExtraction
      * @param array<int,array<string,mixed>> $pages
      * @param array<int,array<string,mixed>> $parts
      * @param array<int,array<string,mixed>> $runtimeDeclarations
+     * @param array<int,array<string,mixed>> $assets Stylesheets that prove an entry route's out-of-flow blocks can leave the view.
      * @return array{pages:array<int,array<string,mixed>>,frames:array<string,array{opening:string,closing:string,shells:array<int,string>}>,generic_source:?string}
      */
-    public function hoistInlineShellFrames(array $pages, array $parts, array $runtimeDeclarations): array
+    public function hoistInlineShellFrames(array $pages, array $parts, array $runtimeDeclarations, array $assets = array()): array
     {
         $areas = array();
         foreach ($parts as $part) if ('inline_shared_shell' === ($part['placement']['kind'] ?? null) && in_array($part['area'] ?? null, array('header', 'footer'), true)) $areas[(string) $part['slug']] = (string) $part['area'];
@@ -1878,6 +1881,26 @@ final class ShellExtraction
         foreach ($fallback['shells'] ?? array() as $slug) {
             if (isset($areas[$slug], $fallbackBound[$areas[$slug]])) { $fallback = $fallback === ($frames['page'] ?? null) ? null : ($frames['page'] ?? null); break; }
         }
+        // An entry route whose frame cannot move keeps its chrome in its own
+        // content. When the frame holds both shells in one body-level view
+        // beside blocks of the route's own (an app view with forms, dialogs),
+        // that view alone is still the site frame of every other template.
+        $entry = null;
+        foreach ($pages as $index => $page) if (!empty($page['entrypoint']) && empty($page['synthetic']) && !isset($split[$index])) $entry = $index;
+        // The entry route renders that frame too when its own blocks beside
+        // the view render the same from inside the view's content gap.
+        if (null === $fallback && null !== $entry && null !== ($view = $this->viewFrame($pages[$entry], $areas, $runtimeDeclarations, $parts))) {
+            $fallback = array_diff_key($view, array('segments' => true));
+            $frames['front-page'] = array('opening' => '', 'closing' => '', 'shells' => array());
+            $partMarkup = array();
+            foreach ($parts as $part) $partMarkup[(string) ($part['slug'] ?? '')] = (string) ($part['canonical_block_markup'] ?? '');
+            if (OutOfFlowSiblings::movable($view['segments'], $partMarkup, $assets, $pages[$entry])) {
+                $content = $view['segments']['leading'] . $view['segments']['content'] . $view['segments']['trailing'];
+                $frames['front-page'] = $fallback;
+                $pages[$entry]['canonical_block_markup'] = $content;
+                $pages[$entry]['content_hash'] = WordPressSitePlan::contentHash($content);
+            }
+        }
         if (null !== $fallback) {
             $hasCapturedPosts = (bool) array_filter($pages, static fn(array $page): bool => 'post' === ($page['post_type'] ?? null));
             foreach (array('single', 'index', 'archive', 'search', '404') as $slug) {
@@ -1887,13 +1910,47 @@ final class ShellExtraction
             }
             if (!isset($frames['page']) && 1 === count(array_filter($pages, static fn(array $page): bool => empty($page['synthetic'])))) {
                 $frames['page'] = $fallback;
-                $genericSource = (string) $pages[array_key_first($split)]['source_path'];
+                $genericSource = (string) $pages[array_key_first($split) ?? $entry]['source_path'];
             }
         }
         // A page that keeps its chrome in its own content must not also get the
         // generic frame, so it renders through a plain route template.
         if (isset($frames['page'])) foreach ($inner as $index => $page) if (!isset($split[$index])) $frames[TemplateSlugs::forPage($page)] = array('opening' => '', 'closing' => '', 'shells' => array());
         return array('pages' => $pages, 'frames' => $frames, 'generic_source' => $genericSource, 'route_aliases' => $routeAliases);
+    }
+
+    /**
+     * The frame of the one body-level block that holds a page's header and
+     * footer references, without the page's other body-level blocks.
+     *
+     * @param array<string,mixed> $page
+     * @param array<string,string> $areas Inline shell part slug to its area.
+     * @param array<int,array<string,mixed>> $runtimeDeclarations
+     * @param array<int,array<string,mixed>> $parts
+     * @return array{opening:string,closing:string,shells:array<int,string>,segments:array{leading:string,opening:string,content:string,closing:string,trailing:string}}|null
+     */
+    private function viewFrame(array $page, array $areas, array $runtimeDeclarations, array $parts): ?array
+    {
+        $markup = (string) ($page['canonical_block_markup'] ?? '');
+        $nodes = ShellCandidateDiscovery::blockNodes(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup));
+        $views = array();
+        foreach ($nodes as $id => $node) {
+            if ('template-part' !== $node['name'] || !preg_match('/"slug":"([^"]+)"/', $node['attributes'], $match) || !isset($areas[$match[1]])) continue;
+            for ($top = $id; null !== $nodes[$top]['parent']; $top = $nodes[$top]['parent']);
+            $views[$areas[$match[1]]][$top] = true;
+        }
+        if (2 !== count($views) || array_keys($views['header']) !== array_keys($views['footer']) || 1 !== count($views['header'])) return null;
+        $view = $nodes[array_key_first($views['header'])];
+        if ('template-part' === $view['name']) return null;
+        $frame = $this->shellFrame(substr($markup, $view['offset'], $view['end'] - $view['offset']), $areas);
+        if (null === $frame) return null;
+        $ranges = array(array('offset' => $view['offset'], 'length' => strlen($frame['opening'])), array('offset' => $view['end'] - strlen($frame['closing']), 'length' => strlen($frame['closing'])));
+        $found = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, $ranges);
+        if ($found['blocked'] || array() !== $found['refs']) return null;
+        $segments = array('leading' => substr($markup, 0, $view['offset']), 'opening' => $frame['opening'], 'content' => $frame['content'], 'closing' => $frame['closing'], 'trailing' => substr($markup, $view['end']));
+        $frame = self::withSharedDialogId($frame, $parts);
+        preg_match_all('/<!--\s*wp:template-part\s+\{[^}]*"slug":"([^"]+)"/', $frame['opening'] . $frame['closing'], $slugs);
+        return array('opening' => $frame['opening'], 'closing' => $frame['closing'], 'shells' => array_values(array_unique($slugs[1])), 'segments' => $segments);
     }
 
     /**
@@ -2661,29 +2718,6 @@ final class ShellExtraction
             $markup = substr($markup, 0, $row['offset']) . substr($markup, $row['offset'] + $row['length']);
         }
         return '' === trim($markup) ? null : $markup;
-    }
-
-    /**
-     * The group block whose only content is the chrome at `$range`, and the
-     * page with that group and the chrome both removed.
-     *
-     * @param array{offset:int,length:int} $range
-     * @return array{opening:string,closing:string,page:string}|null
-     */
-    private static function soleChromeWrapper(string $markup, array $range): ?array
-    {
-        $before = substr($markup, 0, $range['offset']);
-        $after = substr($markup, $range['offset'] + $range['length']);
-        if (!preg_match('/(<!--\s*wp:group\s+\{[^>]*?\}\s*-->\s*<(div|section)\b[^>]*>)\s*$/s', $before, $open)) return null;
-        if (!preg_match('/^\s*(<\/' . $open[2] . '>\s*<!--\s*\/wp:group\s*-->)/s', $after, $close)) return null;
-        // A wrapper nested in another group's opening is still only a wrapper;
-        // its comment must open exactly one block.
-        if (1 !== preg_match_all('/<!--\s*wp:/', $open[1])) return null;
-        return array(
-            'opening' => trim($open[1]),
-            'closing' => trim($close[1]),
-            'page' => substr($before, 0, strlen($before) - strlen($open[0])) . substr($after, strlen($close[0])),
-        );
     }
 
     /** @param array<string,mixed> $page @param array<int,array<string,mixed>> $runtimeDeclarations */

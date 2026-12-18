@@ -460,6 +460,20 @@ final class TaxonomyProjection
         return $projection;
     }
 
+    /** Shared captures reference the template instead of repeating its markup. */
+    public static function withSharedTagPresentation(array $projection, array $templates): array
+    {
+        $shared = array_column($templates, null, 'slug')['tag']['shared_tag_archives'] ?? array();
+        $members = array_fill_keys(array_column($shared, 'source_path'), true);
+        foreach ($projection['entities'] as &$entity) {
+            if (!isset($members[$entity['archive']['source_path'] ?? ''])) continue;
+            unset($entity['archive']['presentation_markup']);
+            $entity['archive']['shared_template'] = 'tag';
+        }
+        unset($entity);
+        return $projection;
+    }
+
     /** Remove descendants if a parent's native query presentation was subsequently declined. */
     public static function retainProvenParents(array $entities, array &$diagnostics): array
     {

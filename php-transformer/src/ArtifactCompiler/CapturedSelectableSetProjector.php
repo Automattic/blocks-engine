@@ -142,6 +142,11 @@ final class CapturedSelectableSetProjector
             $file = &$files[$index];
             $document = $bindings = null;
             $changed = false;
+            if (str_contains((string) ($file['content'] ?? ''), CaptureEvidence::TABS)) {
+                $document = HtmlSerialization::parseDocument($file['content']);
+                $bindings = new ScriptOccurrenceBindings($document);
+                $changed = $this->releaseInertTabRoots($document);
+            }
             foreach (array_slice($page['components'] ?? array(), 0, self::MAX_SETS_PER_PAGE) as $component) {
                 if ('tabs' !== ($component['kind'] ?? null) || !in_array($component['status'] ?? null, array('captured', 'partial'), true)
                     || !is_array($component['states'] ?? null) || !is_string($component['selector'] ?? null)
@@ -208,6 +213,26 @@ final class CapturedSelectableSetProjector
         }
         $proofs = CapturedComponentStates::omitScripts($files, $retired);
         return array('files' => $files, 'projected_count' => $count, 'native_runtime_replacements' => $proofs);
+    }
+
+    /**
+     * The capture's tabs helper binds only `[role="tab"]` controls inside a
+     * marked root. A root without any (a tablist-labelled row of filter
+     * buttons) is inert evidence, so drop the marker: the row then lowers to
+     * core blocks instead of a runtime shell, and the helper can retire.
+     */
+    private function releaseInertTabRoots(DOMDocument $document): bool
+    {
+        $released = false;
+        foreach (iterator_to_array($document->getElementsByTagName('*')) as $root) {
+            if (!$root instanceof DOMElement || !$root->hasAttribute(CaptureEvidence::TABS)) continue;
+            foreach ($root->getElementsByTagName('*') as $node) {
+                if ($node instanceof DOMElement && 'tab' === $node->getAttribute('role')) continue 2;
+            }
+            $root->removeAttribute(CaptureEvidence::TABS);
+            $released = true;
+        }
+        return $released;
     }
 
     /**

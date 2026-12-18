@@ -1011,6 +1011,14 @@ final class SourceBlockAttributeProjector
                 $classes[] = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-conditional-' . $property;
             }
         }
+        // So is a flex column's stretch that holds only under a condition
+        // (`flex-col sm:flex-row`): its generated link rule fills the column.
+        $conditionalWidth = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-conditional-width';
+        if ( '' === trim((string) ($declarations['width'] ?? ''))
+            && array() === array_intersect(array( self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-author-width', $conditionalWidth ), $classes)
+            && array() !== $this->generatedStyleProjector->columnFlexStretchByCondition($element) ) {
+            $classes[] = $conditionalWidth;
+        }
         return implode(' ', $classes);
     }
 
@@ -1121,13 +1129,13 @@ final class SourceBlockAttributeProjector
                 if ( 'core/button' === $name ) {
                     $this->generatedStyleProjector->registerNativeButtonStyleRule($controlMarker, $attrs, $context->generatedStyles, $nativeButtonTextAlignment, $logicalControl);
                     $blockColor = is_array($attrs['style']['color'] ?? null) ? $attrs['style']['color'] : array();
-                    $this->generatedStyleProjector->registerNativeButtonDefaultBackgroundGuard(
+                    $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), ...$this->generatedStyleProjector->registerNativeButtonChromeGuards(
                         $controlMarker,
                         $logicalControl,
                         $context->generatedStyles,
                         '' !== trim((string) ($blockColor['background'] ?? '')),
                         $attrs
-                    );
+                    ));
                     // A collapsed surface can own dimensions even when the
                     // logical anchor is inline and unsized. Its geometry carrier
                     // lives on Core's display:contents wrapper, so size the painted
@@ -1232,19 +1240,16 @@ final class SourceBlockAttributeProjector
                 // when no other generated rule addresses it.
                 || ( '' === $context->selectorProjections->controlMarker($logicalControlPath)
                     && 0 === preg_match('/(?:^|\s)blocks-engine-native-button-/', (string) ($attrs['className'] ?? ''))
-                    && $this->generatedStyleProjector->savesUserAgentChrome($logicalControl, $attrs) )
+                    && $this->generatedStyleProjector->savesAnyUserAgentChrome($logicalControl, $attrs) )
             )
         ) {
-            $guardMarker = $context->authorStyles->allocateMarker('native-button');
-            if ( $this->generatedStyleProjector->registerNativeButtonDefaultBackgroundGuard(
-                $guardMarker,
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), ...$this->generatedStyleProjector->registerNativeButtonChromeGuards(
+                $context->authorStyles->allocateMarker('native-button'),
                 $logicalControl,
                 $context->generatedStyles,
                 '' !== trim((string) ($attrs['style']['color']['background'] ?? '')),
                 $attrs
-            ) ) {
-                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $guardMarker);
-            }
+            ));
         }
         return $attrs;
     }

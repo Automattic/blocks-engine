@@ -1,0 +1,280 @@
+<?php
+declare(strict_types=1);
+
+namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
+
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+
+/** Consolidate the most common proven tag design without flattening archive variants. */
+final class SharedTagTemplate
+{
+    /**
+     * @param list<array<string,mixed>> $templates
+     * @param list<array<string,mixed>> $entities
+     * @param list<array<string,mixed>> $pages
+     * @param list<array<string,mixed>> $declarations
+     * @param list<array<string,mixed>> $records
+     * @return list<array<string,mixed>>
+     */
+    public static function fold(array $templates, array $entities, array $pages, array &$declarations, array &$records): array
+    {
+        if (in_array('tag', array_column($templates, 'slug'), true)) return $templates;
+        $archiveSources = array();
+        foreach ($templates as $template) {
+            if ('post_tag' === ($template['taxonomy_archive']['taxonomy'] ?? null)) $archiveSources[$template['source_path']] = true;
+        }
+        if (count($archiveSources) < 2) return $templates;
+        $bindings = array();
+        foreach ($declarations as $di => $declaration) {
+            $payload = $declaration['payload'] ?? array();
+            $entitiesInDeclaration = RuntimeEntityManifest::SCHEMA === ($payload['schema'] ?? null) ? RuntimeEntityManifest::resolve($payload, $records) : ($payload['entities'] ?? array());
+            foreach ($entitiesInDeclaration as $ei => $entity) foreach ($entity['bindings'] ?? array() as $bi => $binding) {
+                if (!isset($archiveSources[$binding['source_path']])) continue;
+                $bindings[$binding['source_path']][] = array('declaration' => $di, 'entity' => $ei, 'binding' => $bi, 'anchor' => $binding, 'key' => EntityEquivalence::key($entity, $declaration['type'] ?? ''));
+            }
+        }
+        $terms = array();
+        foreach ($entities as $entity) if ('post_tag' === ($entity['taxonomy'] ?? null)) $terms[$entity['slug']] = $entity;
+        $posts = array_column($pages, null, 'source_path');
+        $groups = array();
+        foreach ($templates as $index => $template) {
+            $archive = $template['taxonomy_archive'] ?? null;
+            if ('post_tag' !== ($archive['taxonomy'] ?? null)) continue;
+            $markup = $template['canonical_block_markup'];
+            $size = ArchivePageSizes::capturedSize($markup);
+            if (0 === $size) continue;
+            $term = $terms[$archive['slug']] ?? null;
+            if (null === $term) continue;
+            $routes = array();
+            foreach ($term['membership_source_paths'] as $source) {
+                if (isset($posts[$source]['route']['path'])) $routes[] = $posts[$source]['route']['path'];
+            }
+            $design = self::design($markup, $term['name'], $archive['source_route'], $routes);
+            if (null === $design) continue;
+            $claims = self::claims($bindings[$template['source_path']] ?? array(), $markup, $design);
+            if (null === $claims) continue;
+            // Identical markup is not enough: the same provider entities must
+            // own the same occurrences on every captured member.
+            $signature = hash('sha256', serialize(array_map(static fn(array $claim): array => array($claim['declaration'], $claim['key'], $claim['anchor']['position']['length'], $claim['anchor']['leaf'] ?? null), $claims)));
+            $groups[$design][$signature][$index] = array('archive' => array('slug' => $archive['slug'], 'source_path' => $template['source_path'], 'page_size' => $size), 'claims' => $claims);
+        }
+        $design = '';
+        $members = array();
+        foreach ($groups as $candidate => $variants) foreach ($variants as $group) {
+            if (count($group) > count($members) || (count($group) === count($members) && strcmp($candidate, $design) < 0)) {
+                $design = $candidate;
+                $members = $group;
+            }
+        }
+        if (count($members) < 2) return $templates;
+        $first = array_key_first($members);
+        $shared = $templates[$first];
+        unset($shared['taxonomy_archive']);
+        $shared['slug'] = 'tag';
+        $shared['target_path'] = 'templates/tag.html';
+        $shared['reconciliation_identity'] = WordPressSitePlan::identity('template', $shared['source_path'], $shared['target_path']);
+        $shared['canonical_block_markup'] = $design;
+        $shared['content_hash'] = WordPressSitePlan::contentHash($design);
+        $shared['shared_tag_archives'] = array_column($members, 'archive');
+        if (array() !== $members[$first]['claims']) {
+            $projection = RuntimeEntityManifest::project($declarations, $records, static fn(array $inline): array => self::shareClaims($inline, array_column($members, 'claims'), $shared['source_path']));
+            $declarations = $projection['declarations'];
+            $records = $projection['records'];
+        }
+        return array_values(array_diff_key(array_replace($templates, array($first => $shared)), array_diff_key($members, array($first => true))));
+    }
+
+    /** Index complete, disjoint claims by their byte offsets in the shared design. */
+    private static function claims(array $bindings, string $markup, string $design): ?array
+    {
+        if (array() === $bindings) return array();
+        $claims = array();
+        $index = new BlockMarkupIndex($design);
+        foreach ($bindings as $ref) {
+            // A multi-placement entity or a script supersession proof cannot be
+            // collapsed as a whole. Leave the archive's override in place.
+            if (null === $ref['key']) return null;
+            $anchor = $ref['anchor'];
+            if (1 !== $anchor['occurrence'] || 1 !== substr_count($markup, $anchor['search_block_markup'])) return null;
+            $binding = self::rebaseBinding($anchor, $index);
+            if (null === $binding) return null;
+            $offset = $binding['position']['offset'];
+            if (isset($claims[$offset])) return null;
+            $claims[$offset] = array_replace($ref, array('anchor' => $binding));
+        }
+        ksort($claims, SORT_NUMERIC);
+        $end = 0;
+        foreach ($claims as $offset => $claim) {
+            if ($offset < $end) return null;
+            $end = $offset + $claim['anchor']['position']['length'];
+        }
+        return $claims;
+    }
+
+    /** Keep the representative's entity for each occurrence, with all fallback identities it replaces. */
+    private static function shareClaims(array $declarations, array $members, string $source): array
+    {
+        $touched = array();
+        foreach ($members[0] as $offset => $ref) {
+            $di = $ref['declaration'];
+            $kept = &$declarations[$di]['payload']['entities'][$ref['entity']];
+            $anchor = $ref['anchor'];
+            $anchor['source_path'] = $source;
+            $kept['bindings'][$ref['binding']] = $anchor;
+            $identities = array();
+            foreach ($members as $index => $claims) {
+                $ei = $claims[$offset]['entity'];
+                $entity = $declarations[$di]['payload']['entities'][$ei];
+                foreach (array_merge(array($entity['fallback_identity'] ?? null), $entity['replaced_fallback_identities'] ?? array()) as $identity) {
+                    if (is_string($identity) && '' !== $identity) $identities[$identity] = true;
+                }
+                if (0 !== $index) {
+                    unset($declarations[$di]['payload']['entities'][$ei]);
+                    $touched[$di] = true;
+                }
+            }
+            if (count($identities) > 1) {
+                $replaced = array_keys($identities);
+                sort($replaced, SORT_STRING);
+                $kept['replaced_fallback_identities'] = $replaced;
+            }
+            unset($kept);
+        }
+        foreach (array_keys($touched) as $di) $declarations[$di]['payload']['entities'] = array_values($declarations[$di]['payload']['entities']);
+        return $declarations;
+    }
+
+    /** @return array<string,array<string,mixed>> Reporting views for each represented capture, not binding targets. */
+    public static function reportingSources(array $templates): array
+    {
+        $sources = array();
+        foreach ($templates as $template) {
+            if (is_string($template['source_path'] ?? null)) $sources[$template['source_path']] = $template;
+            $members = $template['shared_tag_archives'] ?? null;
+            if (!is_array($members)) continue;
+            foreach ($members as $member) {
+                if (is_string($member['source_path'] ?? null)) $sources[$member['source_path']] = array_replace($template, array('source_path' => $member['source_path']));
+            }
+        }
+        return $sources;
+    }
+
+    /** Only move an anchor if its complete block is still present and unambiguous. */
+    private static function rebaseBinding(array $binding, BlockMarkupIndex $index): ?array
+    {
+        $search = $binding['search_block_markup'] ?? '';
+        if ('' === $search || 1 !== substr_count($index->markup, $search)) return null;
+        $offset = strpos($index->markup, $search);
+        foreach ($index->ranges() as $i => $range) {
+            if ($range['offset'] !== $offset || $range['length'] !== strlen($search)) continue;
+            $binding['occurrence'] = 1;
+            $binding['position'] = array('schema' => 'blocks-engine/runtime-binding-position/v1', 'block_index' => $i, 'offset' => $offset, 'length' => strlen($search));
+            return $binding;
+        }
+        return null;
+    }
+
+    /** @param list<string> $postRoutes */
+    private static function design(string $markup, string $name, string $route, array $postRoutes): ?string
+    {
+        if ('' === $name || strlen($markup) > ArchiveEntities::PRESENTATION_MAX_BYTES) return null;
+        // The title is outside the listing. Never replace a matching card title
+        // or the term's name in a menu, sidebar or footer.
+        preg_match_all('/<!-- wp:query \{[^\n]*? -->/', $markup, $queries, PREG_OFFSET_CAPTURE);
+        $listing = null;
+        foreach ($queries[0] as [$opening, $offset]) {
+            $attrs = PostBlocks::sourceAttributes($opening);
+            if (true !== ($attrs['query']['inherit'] ?? null) || !in_array(WordPressSitePlan::LISTING_QUERY_CLASS, explode(' ', $attrs['className'] ?? ''), true)) continue;
+            if (null !== $listing) return null;
+            $listing = array($opening, $offset, $attrs);
+        }
+        if (null === $listing) return null;
+        [$opening, $offset, $attrs] = $listing;
+        $title = self::title(substr($markup, 0, $offset), $name);
+        if (null === $title) return null;
+        $attrs['query']['perPage'] = 10; // Main-query sizes live on the captured members, not this editor preview.
+        $after = substr($markup, $offset + strlen($opening));
+        $end = strpos($after, '<!-- /wp:post-template -->');
+        if (false === $end) return null;
+        $card = preg_replace_callback('/<!-- wp:([a-z-]+) \{.*?\} (\/)?-->/s', static function (array $match): string {
+            $attrs = PostBlocks::sourceAttributes($match[0]);
+            if (isset($attrs['metadata']['name'])) {
+                unset($attrs['metadata']['name']); // The sample card's editor label is not presentation.
+                if (array() === $attrs['metadata']) unset($attrs['metadata']);
+            }
+            if ('post-excerpt' === $match[1] && true === ($attrs['metadata']['blocksEngineListingExcerpt'] ?? null)) {
+                // Captured excerpt text comes from post meta, not this fallback length.
+                unset($attrs['excerptLength']);
+            }
+            return '<!-- wp:' . $match[1] . ($attrs ? ' ' . BlockAttributes::encode($attrs) : '') . ' ' . ($match[2] ?? '') . '-->';
+        }, substr($after, 0, $end));
+        $postPaths = array_fill_keys(array_map(static fn(string $path): string => rtrim($path, '/'), $postRoutes), true);
+        $card = preg_replace_callback('~(<a\b[^<>]*?\bhref=")(/[^"?#]+)#comments(")~', static function (array $link) use ($postPaths): string {
+            return isset($postPaths[rtrim($link[2], '/')]) ? $link[1] . '#blocks-engine-archive-post-comments' . $link[3] : $link[0];
+        }, (string) $card);
+        // Match only a button that points back to this archive, not tag links
+        // in navigation or the sidebar's term list.
+        $body = preg_replace_callback('~<!-- wp:button(?: \{.*?\})? -->.*?<!-- /wp:button -->~s', static function (array $button) use ($route): string {
+            return str_replace('href="' . $route . '"', 'href="#blocks-engine-archive-term"', $button[0]);
+        }, $card . substr($after, $end));
+        return $title . '<!-- wp:query ' . BlockAttributes::encode($attrs) . ' -->' . $body;
+    }
+
+    /** A plain heading, or a paragraph whose inline carrier isolates the label. */
+    private static function title(string $before, string $name): ?string
+    {
+        $matches = 0;
+        $result = preg_replace_callback('~<!-- wp:(heading|paragraph)(?: \{.*?\})? --><(h[1-6]|p)([^>]*)>(.*?)</\2><!-- /wp:\1 -->~s', static function (array $match) use ($name, &$matches): string {
+            $attrs = PostBlocks::sourceAttributes($match[0]);
+            $attrs['type'] = 'archive';
+            $attrs['showPrefix'] = false;
+            $attrs['level'] = 'p' === $match[2] ? 0 : (int) substr($match[2], 1);
+            if (!str_contains($match[4], '<') && $name === ListingExcerptProjection::text($match[4])) {
+                ++$matches;
+                return '<!-- wp:query-title ' . BlockAttributes::encode($attrs) . ' /-->';
+            }
+            if ('paragraph' !== $match[1] || !preg_match('~^([^<]*)(<(mark|span|strong|em)\b[^>]*>)([^<]+)(</\3>)([^<]*)$~s', $match[4], $inline) || $name !== ListingExcerptProjection::text($inline[4])) return $match[0];
+            ++$matches;
+            // Keep the captured markup and styling of the inline label and its
+            // surrounding sentence. Core supplies only the queried term text.
+            $attrs['metadata']['blocksEngineArchiveTitleCarrier'] = array('<p' . $match[3] . '>' . $inline[1] . $inline[2], $inline[5] . $inline[6] . '</p>');
+            return '<!-- wp:query-title ' . BlockAttributes::encode($attrs) . ' /-->';
+        }, $before);
+        return 1 === $matches ? $result : null;
+    }
+
+    public static function linksBootstrap(): string
+    {
+        return <<<'PHP'
+add_filter( 'render_block', static function ( string $html ): string {
+    if ( ! str_contains( $html, 'href="#blocks-engine-archive-' ) ) return $html;
+    $tag = new WP_HTML_Tag_Processor( $html );
+    while ( $tag->next_tag( 'A' ) ) {
+        $href = $tag->get_attribute( 'href' );
+        if ( '#blocks-engine-archive-post-comments' === $href ) {
+            $url = get_permalink();
+            if ( $url ) $tag->set_attribute( 'href', $url . '#comments' );
+        } elseif ( '#blocks-engine-archive-term' === $href && is_tag() ) {
+            $url = get_term_link( get_queried_object() );
+            if ( is_string( $url ) ) $tag->set_attribute( 'href', $url );
+        }
+    }
+    return $tag->get_updated_html();
+} );
+PHP;
+    }
+
+    public static function titleBootstrap(): string
+    {
+        return <<<'PHP'
+add_filter( 'render_block_core/query-title', static function ( string $html, array $block ): string {
+    $carrier = $block['attrs']['metadata']['blocksEngineArchiveTitleCarrier'] ?? null;
+    if ( ! is_array( $carrier ) || ! is_string( $carrier[0] ?? null ) || ! is_string( $carrier[1] ?? null ) || ! is_tag() ) return $html;
+    if ( ! preg_match( '~^<p\\b[^>]*>(.*)</p>$~s', $html, $title ) ) return $html;
+    return wp_kses_post( $carrier[0] . $title[1] . $carrier[1] );
+}, 10, 2 );
+PHP;
+    }
+}

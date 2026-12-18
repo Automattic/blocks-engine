@@ -259,7 +259,7 @@ PHP;
     }
 
     /** @param array<int,array<string,mixed>> $pages */
-    public static function bootstrap(array $pages): string
+    public static function bootstrap(array $pages, ?string $sharedTagSource = null): string
     {
         $rows = array();
         foreach ($pages as $page) {
@@ -275,6 +275,12 @@ PHP;
         if (array() === $rows) return '';
         $links = self::archiveLinks(array_values(array_filter($pages, static fn(array $page): bool => !isset($page['post_type']))));
         $archiveRoutes = self::archiveRoutes($pages);
+        // An uncaptured tag may borrow the shared design's selector context,
+        // but not its source route identity (e.g. for document-owned scripts).
+        $tagFallback = null;
+        foreach ($pages as $page) {
+            if (null !== $sharedTagSource && $sharedTagSource === ($page['source_path'] ?? null)) $tagFallback = trim($page['route']['path'], '/');
+        }
         $code = <<<'PHP'
 if ( ! function_exists( 'blocks_engine_archive_path' ) ) {
 function blocks_engine_archive_path(): ?string {
@@ -284,6 +290,7 @@ function blocks_engine_archive_path(): ?string {
         if ( is_category() || is_tag() || is_tax() ) {
             $object = get_queried_object();
             if ( is_object( $object ) && isset( $object->taxonomy, $object->slug, $blocks_engine_archive_routes[ 'term:' . $object->taxonomy . ':' . $object->slug ] ) ) return $blocks_engine_archive_routes[ 'term:' . $object->taxonomy . ':' . $object->slug ];
+            SHARED_TAG_FALLBACK
             $archive_url = get_term_link( $object );
         } elseif ( is_author() ) {
             $object = get_queried_object();
@@ -312,6 +319,8 @@ $blocks_engine_document_attributes = static function ( string $element ) use ( &
 };
 $blocks_engine_document_hooks = array();
 PHP;
+        $code = str_replace('            SHARED_TAG_FALLBACK' . "\n", null === $tagFallback ? '' : '            if ( $presentation && is_tag() && is_object( $object ) && isset( $object->slug ) ) return ' . var_export($tagFallback, true) . ";\n", $code);
+        if (null !== $tagFallback) $code = str_replace(array('function blocks_engine_archive_path()', '$archive_path = blocks_engine_archive_path();'), array('function blocks_engine_archive_path( bool $presentation = false )', '$archive_path = blocks_engine_archive_path( true );'), $code);
         $hooks = array();
         $hooks['language_attributes'] = <<<'PHP'
 add_filter( 'language_attributes', static function ( string $output ) use ( $blocks_engine_document_attributes ): string {

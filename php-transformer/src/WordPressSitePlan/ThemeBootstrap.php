@@ -353,9 +353,14 @@ PHP;
         if (array() === array_filter($css, static fn(array $asset): bool => !is_string($asset['content'] ?? null))) {
             $rootPages = DocumentRootContext::withoutUnreferencedRouteClasses($rootPages, array_merge(array_column($css, 'content'), array_map(static fn(array $document): string => (string) ($document['canonical_block_markup'] ?? $document['block_markup'] ?? ''), array_merge($templates, $parts, $pages))));
         }
-        $rootContext = DocumentRootContext::bootstrap($rootPages);
+        $sharedTag = array_column($templates, null, 'slug')['tag']['shared_tag_archives'][0]['source_path'] ?? null;
+        $rootContext = DocumentRootContext::bootstrap($rootPages, $sharedTag);
+        if (self::markupContains($templates, 'blocksEngineArchiveTitleCarrier')) $lines[] = SharedTagTemplate::titleBootstrap();
+        if (self::markupContains($templates, 'href="#blocks-engine-archive-')) $lines[] = SharedTagTemplate::linksBootstrap();
         if ('' !== $rootContext) $lines[] = $rootContext;
         self::serve($lines, $served, $units, 'document_attributes');
+        if (self::markupContains($documents, 'blocksEngineListingExcerpt')) $lines[] = ListingExcerptProjection::bootstrap();
+        if (self::markupContains($documents, 'blocksEngineOptionalListingField')) $lines[] = ListingFieldProjection::optionalBootstrap();
         $fields = ListingFieldProjection::bootstrap($pages);
         if ('' !== $fields) $lines[] = $fields;
         self::serve($lines, $served, $units, 'listing_fields');
@@ -392,6 +397,10 @@ PHP;
             $lines[] = "add_filter( 'render_block_core/read-more', static function ( string \$content, array \$block ): string { if ( ! in_array( 'blocks-engine-listing-overlay', preg_split( '/\\s+/', (string) ( \$block['attrs']['className'] ?? '' ) ) ?: array(), true ) ) return \$content; \$tag = new WP_HTML_Tag_Processor( \$content ); if ( \$tag->next_tag( 'A' ) ) { \$tag->set_attribute( 'aria-hidden', 'true' ); \$tag->set_attribute( 'tabindex', '-1' ); } return \$tag->get_updated_html(); }, 10, 2 );";
         }
         self::serve($lines, $served, $units, 'listing_overlay');
+        $hasReadMoreCarrier = self::markupContains($documents, ListingReadMoreProjection::CARRIER);
+        $hasDateCarrier = self::markupContains($documents, ListingReadMoreProjection::DATE_CARRIER);
+        if ($hasReadMoreCarrier || $hasDateCarrier) $lines[] = ListingReadMoreProjection::bootstrap($hasReadMoreCarrier, $hasDateCarrier);
+        self::serve($lines, $served, $units, 'listing_read_more');
         $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void {";
         $lines[] = '    $blocks_engine_page_id = ' . self::DOCUMENT_ID_EXPRESSION . ';';
         $lines[] = "    \$blocks_engine_page_identity = \$blocks_engine_page_id ? get_post_meta( \$blocks_engine_page_id, '_blocks_engine_reconciliation_identity', true ) : '';";
@@ -432,7 +441,7 @@ PHP;
             if (isset($enqueue['route'])) {
                 if (null === $routePosition) $routePosition = count($lines);
                 $key = $routeKeys[$enqueue['route']] ?? $enqueue['route'];
-                $routeRows[$key]['condition'] = $enqueue['condition'];
+                $routeRows[$key]['condition'] = null === $sharedTag ? $enqueue['condition'] : str_replace('blocks_engine_archive_path()', 'blocks_engine_archive_path( true )', $enqueue['condition']);
                 $routeRows[$key]['styles'][] = array(self::encodedAssetUrlPath($asset['target_path']), $enqueue['media'], $stylesheetAttributes[$enqueue['handle']] ?? array());
                 $routeRows[$key]['handles'][] = $enqueue['handle'];
                 continue;
@@ -441,6 +450,7 @@ PHP;
             if (!empty($enqueue['fallback']) && null === $routePosition && array() !== $routeRows) $routePosition = count($lines);
             if (!empty($enqueue['fallback']) && null === $fallbackPosition) $fallbackPosition = count($lines);
             $condition = empty($enqueue['fallback']) ? (count($enqueue['scopes'] ?? array()) > 1 ? self::indexedStylesheetCondition($enqueue['scopes'], $lookup) : $enqueue['condition']) : '! $blocks_engine_route_styles';
+            if (null !== $sharedTag) $condition = str_replace('blocks_engine_archive_path()', 'blocks_engine_archive_path( true )', $condition);
             $lines[] = "    if ( {$condition} ) {$call}";
         }
         if (null === $routePosition && array() !== $routeRows) $routePosition = count($lines);
@@ -654,6 +664,8 @@ PHP;
         }
         $dateHierarchy = DateArchives::templateHierarchy($templates);
         if ('' !== $dateHierarchy) $lines[] = $dateHierarchy;
+        $archivePageSizes = ArchivePageSizes::bootstrap($templates);
+        if ('' !== $archivePageSizes) $lines[] = $archivePageSizes;
         // Route-owned single chrome fills slots in the shared template frame.
         if (self::markupContains($templates, 'blocksEngineSingleChrome')) $lines[] = EntryContentTemplates::bootstrap();
         self::serve($lines, $served, $units, 'template_frame');
@@ -874,8 +886,12 @@ PHP;
             break;
         }
         if ($hasListingQuery) {
-            $editorCss .= self::LISTING_QUERY_CSS . self::EDITOR_LISTING_QUERY_CSS;
-            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-listing-query', false, array(), null ); wp_enqueue_style( 'blocks-engine-listing-query' ); wp_add_inline_style( 'blocks-engine-listing-query', " . var_export(self::LISTING_QUERY_CSS, true) . " ); } );";
+            $listingCss = self::LISTING_QUERY_CSS;
+            if (self::markupContains($documents, 'blocks-engine-listing-share')) {
+                $listingCss .= '.wp-block-details.blocks-engine-listing-share>summary{list-style:none}.wp-block-details.blocks-engine-listing-share>summary::-webkit-details-marker{display:none}';
+            }
+            $editorCss .= $listingCss . self::EDITOR_LISTING_QUERY_CSS;
+            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-listing-query', false, array(), null ); wp_enqueue_style( 'blocks-engine-listing-query' ); wp_add_inline_style( 'blocks-engine-listing-query', " . var_export($listingCss, true) . " ); } );";
         }
         if ('' !== $collectionCss) {
             $editorCss .= $collectionCss;

@@ -116,23 +116,38 @@ final class ArchiveEntities
     }
 
     /**
-     * An archive entity with captured presentation has exactly one per-entity
-     * template, from its own archive source and carrying that presentation. An
-     * archive that falls back to the template hierarchy has none.
+     * Captured presentation belongs to a source-owned template or a proven
+     * shared tag template. An archive with no captured presentation owns none.
      *
      * @param array<int,array<string,mixed>> $entities @param array<int,array<string,mixed>> $templates
      */
     public static function assertArchiveTemplates(array $entities, array $templates): void
     {
+        $shared = array();
+        foreach ($templates as $template) {
+            if (!array_key_exists('shared_tag_archives', $template)) continue;
+            $members = $template['shared_tag_archives'];
+            if ('tag' !== $template['slug'] || 'templates/tag.html' !== $template['target_path'] || !is_array($members) || !array_is_list($members) || count($members) < 2 || ($members[0]['source_path'] ?? null) !== ($template['source_path'] ?? null) || 0 === ArchivePageSizes::capturedSize($template['canonical_block_markup'])) throw new InvalidArgumentException('WordPress site plan shared tag template is invalid.');
+            foreach ($members as $member) {
+                if (!is_array($member) || !is_string($member['slug'] ?? null) || !WordPressSitePlan::safePath($member['source_path'] ?? null) || !is_int($member['page_size'] ?? null) || $member['page_size'] < 1 || isset($shared[$member['slug']])) throw new InvalidArgumentException('WordPress site plan shared tag member is invalid.');
+                $shared[$member['slug']] = $member['source_path'];
+            }
+        }
         foreach ($entities as $entity) {
             if (!isset($entity['archive'])) continue;
             $templateSlug = TemplateSlugs::forArchive($entity);
             $archiveTemplates = array_values(array_filter($templates, static fn(array $template): bool => $templateSlug === ($template['slug'] ?? null)));
+            if (array_key_exists('shared_template', $entity['archive'])) {
+                if ('post_tag' !== ($entity['taxonomy'] ?? null) || 'tag' !== $entity['archive']['shared_template'] || ($shared[$entity['slug']] ?? null) !== $entity['archive']['source_path'] || isset($entity['archive']['presentation_markup']) || array() !== $archiveTemplates) throw new InvalidArgumentException('WordPress site plan shared tag presentation is detached from its archive.');
+                unset($shared[$entity['slug']]);
+                continue;
+            }
             if (!array_key_exists('presentation_markup', $entity['archive'])) {
                 if (array() !== $archiveTemplates) throw new InvalidArgumentException('WordPress site plan fallback archive must not have a per-entity template.');
                 continue;
             }
             if (1 !== count($archiveTemplates) || ($archiveTemplates[0]['source_path'] ?? null) !== $entity['archive']['source_path'] || ($archiveTemplates[0]['canonical_block_markup'] ?? null) !== $entity['archive']['presentation_markup']) throw new InvalidArgumentException('WordPress site plan native archive entity lacks its source-owned archive template.');
         }
+        if ($shared) throw new InvalidArgumentException('WordPress site plan shared tag template names an unknown archive.');
     }
 }
