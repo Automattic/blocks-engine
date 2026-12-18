@@ -352,7 +352,7 @@ final class PostChrome
                     $deviceFallbacks[$i] = self::deviceFallback($post, 'unproven_device_body', 'The article boundaries could not be established in every device document.');
                     continue;
                 }
-                $authored ??= array('representative' => $i, 'markup' => $device['authored']);
+                $authored ??= array('representative' => $i, 'markup' => $device['authored'], 'edits' => $device['authored_edits'], 'source' => $post['source_path'], 'shift' => strlen($prefix));
                 unset($posts[$i]);
                 ++$owners;
                 if (null === $device['body']) {
@@ -381,6 +381,11 @@ final class PostChrome
                     $pages[$i]['_projected_source_block_markup'] = $device['body'];
                 }
                 $target = $this->deviceTemplate($base, $markup, $bySlug, $parts, $bindingSource);
+                if ($authored['representative'] === $i && null !== $bindingSource) {
+                    $authored['source'] = $templateSource;
+                    $authored['edits'] = array_map(static fn(array $edit): array => array_replace($edit, array('offset' => $edit['offset'] + strlen($prefix))), $device['template_omissions']);
+                    $authored['shift'] = 0;
+                }
                 $pages[$i]['canonical_block_markup'] = $device['body'];
                 $pages[$i]['content_hash'] = WordPressSitePlan::contentHash($device['body']);
                 $pages[$i]['route_template'] = $target;
@@ -510,9 +515,15 @@ final class PostChrome
         }
         if (null !== $authoredDevice && $authoredDevice['owners'] >= ($canonicalSize['post'] ?? 0)) {
             $base = $bySlug[$authoredDevice['base']];
-            [$prefix, $slot, $suffix] = self::deviceTemplateFrame($base);
-            $authored = $prefix . str_replace('<!-- wp:post-content /-->', $slot, $authoredDevice['markup']) . $suffix;
+            [$prefix, , $suffix] = self::deviceTemplateFrame($base);
+            $authored = $prefix . $authoredDevice['markup'] . $suffix;
             $canonical['post'] = $this->deviceTemplate($base, $authored, $bySlug, $parts);
+            $projection = self::bindAuthoredDeviceForms($runtimeDeclarations, $runtimeEntityRecords, $authoredDevice, $authored);
+            if (null !== $projection) {
+                $bySlug[$canonical['post']]['source_path'] = 'wordpress-site-plan/templates/single.html';
+                $runtimeDeclarations = $projection['declarations'];
+                $runtimeEntityRecords = $projection['records'];
+            }
             // The hierarchy template uses this capture's chrome even when no
             // imported post is routed to it.
             $pages[$authoredDevice['representative']]['authored_stylesheet_template'] = 'single';
@@ -771,7 +782,7 @@ final class PostChrome
      * Cut each proven body in place, retaining route-specific controls in its template.
      *
      * @param list<array{offset:int,length:int,device:string}> $roots
-     * @return array{template:string,authored:string,body:?string,edits:list<array{offset:int,length:int,markup:string,body?:bool}>}|null
+     * @return array{template:string,authored:string,body:?string,edits:array,authored_edits:array,template_omissions:array}|null
      */
     private function factorDeviceDocuments(array $post, array $roots, array $shared, string $slot): ?array
     {
@@ -779,6 +790,7 @@ final class PostChrome
         if (str_contains($markup, '<!-- wp:post-content')) return null;
         $template = $authored = $markup;
         $templateEdits = array();
+        $authoredEdits = array();
         $bodies = array();
         $route = $post['route']['path'] ?? '';
         foreach (array_reverse($roots) as $root) {
@@ -818,12 +830,17 @@ final class PostChrome
                 foreach ($replacements as $edit) $result = substr_replace($result, $edit['markup'], $edit['offset'], $edit['length']);
                 return $result;
             };
-            $authored = substr_replace($authored, $apply(array_merge($edits, $omissions)), $root['offset'], $root['length']);
             $edits[0]['markup'] = $slot;
+            $authored = substr_replace($authored, $apply(array_merge($edits, $omissions)), $root['offset'], $root['length']);
             $template = substr_replace($template, $apply($edits), $root['offset'], $root['length']);
             foreach ($edits as $edit) {
                 $edit['offset'] += $root['offset'];
                 $templateEdits[] = $edit;
+                $authoredEdits[] = $edit;
+            }
+            foreach ($omissions as $edit) {
+                $edit['offset'] += $root['offset'];
+                $authoredEdits[] = $edit;
             }
         }
         // A native post has one editable body. Compare the device copies
@@ -835,7 +852,14 @@ final class PostChrome
             break;
         }
         usort($templateEdits, static fn(array $a, array $b): int => $a['offset'] <=> $b['offset']);
-        return array('template' => $template, 'authored' => $authored, 'body' => $body, 'edits' => $templateEdits);
+        usort($authoredEdits, static fn(array $a, array $b): int => $a['offset'] <=> $b['offset']);
+        $templateOmissions = array();
+        foreach ($authoredEdits as $edit) {
+            if ('' !== $edit['markup']) continue;
+            $landing = self::deviceBindingLanding($templateEdits, '', 'template', $edit['offset'], $edit['length'], 0);
+            if (null !== $landing) $templateOmissions[] = array_replace($edit, array('offset' => $landing[1]));
+        }
+        return array('template' => $template, 'authored' => $authored, 'body' => $body, 'edits' => $templateEdits, 'authored_edits' => $authoredEdits, 'template_omissions' => $templateOmissions);
     }
 
     /** @return array{string,int}|null */
@@ -916,6 +940,43 @@ final class PostChrome
         }
         unset($part);
         return $slug;
+    }
+
+    /**
+     * The authored hierarchy template renders the representative's chrome,
+     * so each form copy anchored there also binds in `single`. The entity
+     * keeps its representative binding; `single` adds one exact placement.
+     *
+     * @param array{source:string,edits:list<array<string,mixed>>,shift:int} $authoredDevice
+     * @return array{declarations:array,records:array}|null
+     */
+    private static function bindAuthoredDeviceForms(array $declarations, array $records, array $authoredDevice, string $authored): ?array
+    {
+        $source = 'wordpress-site-plan/templates/single.html';
+        $index = new BlockMarkupIndex($authored);
+        $bound = false;
+        $projection = RuntimeEntityManifest::project($declarations, $records, static function (array $inline) use ($authoredDevice, $index, $source, &$bound): array {
+            foreach ($inline as &$declaration) {
+                if ('forms' !== ($declaration['type'] ?? null) || !is_array($declaration['payload']['entities'] ?? null)) continue;
+                foreach ($declaration['payload']['entities'] as &$entity) {
+                    foreach ($entity['bindings'] ?? array() as $binding) {
+                        $position = $binding['position'] ?? null;
+                        if ('form' !== ($binding['role'] ?? null) || $authoredDevice['source'] !== ($binding['source_path'] ?? null) || !is_int($position['offset'] ?? null)) continue;
+                        $landing = self::deviceBindingLanding($authoredDevice['edits'], '', $source, $position['offset'], strlen($binding['search_block_markup']), $authoredDevice['shift']);
+                        $copy = null === $landing || $source !== $landing[0] ? null : BindingAnchors::atOffset($binding, $index, $landing[1]);
+                        if (null === $copy) continue;
+                        $copy['source_path'] = $source;
+                        $copy['projected_anchor'] = EntityBindings::projectedAnchor($copy);
+                        $entity['bindings'][] = $copy;
+                        $bound = true;
+                    }
+                }
+                unset($entity);
+            }
+            unset($declaration);
+            return $inline;
+        });
+        return $bound ? $projection : null;
     }
 
     private function hasDeclaredEmptyTitle(array $post): bool

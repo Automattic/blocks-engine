@@ -74,10 +74,16 @@ foreach ($cases as $case => [$devices, $leaf, $differentBodies, $form]) {
             foreach ($declaration['payload']['entities'] ?? array() as $entity) foreach ($entity['bindings'] ?? array() as $binding) {
                 $source = $binding['source_path'];
                 $assert(isset($documents[$source]) && substr_count($documents[$source], $binding['search_block_markup']) >= $binding['occurrence'], 'binding has its declared occurrence in its owning document');
-                if ('form' === $binding['role']) $forms[] = $source;
+                if ('form' === $binding['role']) {
+                    $assert(BindingAnchors::positionMatches($binding['position'], new BlockMarkupIndex($documents[$source]), $binding['search_block_markup']), 'the form binding has an exact block position');
+                    $forms[$source][$binding['position']['offset']] = true;
+                }
             }
         }
-        foreach ($posts as $post) $assert(2 === count(array_keys($forms, 'wordpress-site-plan/templates/' . $post['route_template'] . '.html', true)), 'both device forms bind to the post template');
+        $formTemplates = array_merge(array('single'), array_column($posts, 'route_template'));
+        foreach ($formTemplates as $slug) {
+            $assert(2 === count($forms['wordpress-site-plan/templates/' . $slug . '.html'] ?? array()), 'both device forms bind to ' . $slug);
+        }
     }
     if ($devices && $leaf) {
         $assert(2 === substr_count($single, '<!-- wp:post-content'), 'both device copies have a body slot in the hierarchy template');
