@@ -182,9 +182,19 @@ $withImage = rmc_compile(sprintf($page, $css, '<img class="mx-auto" src="a.jpg" 
 $withoutImage = rmc_compile(sprintf($page, $css, ''), rmc_tree($ids, array(
     array('.mx-auto', array(array('text' => '.mx-auto')), array('desktop' => array(array('n3')))),
 )));
-rmc_assert(str_starts_with($withImage[0], '.mx-auto,.' . $class('.mx-auto') . '{margin-left:auto}'), 'a selector that also matched an image keeps its authored text beside the class: ' . $withImage[0]);
+// #5297 / loop e0097a4a7dd7: the authored class-only compound already names
+// the list at the class's weight, so no compiled arm repeats it. Each
+// repeated arm was projected again for every block role, which made
+// compiled utilities the largest share of a route stylesheet.
+rmc_assert(str_starts_with($withImage[0], '.mx-auto{margin-left:auto}'), 'a class-only selector that also matched an image keeps its authored text alone: ' . $withImage[0]);
 rmc_assert(str_starts_with($withoutImage[0], '.' . $class('.mx-auto') . '{margin-left:auto}'), 'without the image the selector compiles alone: ' . $withoutImage[0]);
 rmc_assert(array('n3' => array($class('.mx-auto'))) === $withImage[1] && $withImage[1] === $withoutImage[1], 'the list carries the same class on both routes and the image none');
+// A selector the authored text cannot restate by classes alone keeps the
+// compiled arm beside it: the attribute test is not what the class tests.
+$attribute = rmc_compile(sprintf($page, '[class~=mx-auto]{margin-left:auto}', '<img class="mx-auto" src="a.jpg" alt="" data-blocks-engine-node-id="n5">'), rmc_tree($ids, array(
+    array('[class~=mx-auto]', array(array('text' => '[class~=mx-auto]')), array('desktop' => array(array('n3', 'n5')))),
+)));
+rmc_assert(1 === preg_match('/^\[class~=mx-auto\],\.' . RuleMatchSelectorCompilation::CLASS_PREFIX . '[0-9a-f]{10}\{margin-left:auto\}/', $attribute[0]), 'a non-class selector that also matched an image keeps the compiled arm: ' . $attribute[0]);
 
 rmc_assert(RuleMatchSelectorCompilation::canonical('*.a  >  .b:nth-child( odd ) , a[href=x]:before') === RuleMatchSelectorCompilation::canonical('.a > .b:nth-child(2n+1), a[href="x"]::before'), 'author and browser spellings agree');
 

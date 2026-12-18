@@ -71,7 +71,7 @@ final class RuleMatchSelectorCompilation
     /** @var array<string, array{matched: string, state: list<string>, pseudo: string|null, ids: array<string, true>, viewports: array<string, array<string, true>>, refused: bool}> */
     private array $index = array();
 
-    /** @var array<string, array{class: string, selector: string, authored: bool}|null> Compiled selector per canonical source selector, or null to keep it. */
+    /** @var array<string, array{class: string, selector: string, authored: bool, class_only: bool}|null> Compiled selector per canonical source selector, or null to keep it. */
     private array $compiled = array();
 
     /** @var array<string, list<string>> */
@@ -288,11 +288,20 @@ final class RuleMatchSelectorCompilation
         if (array() === $this->index[$key]['state'] && null === $this->index[$key]['pseudo']) {
             $this->restingSelectorSources[$compiled['selector']] = $this->index[$key]['matched'];
         }
-        // A relocated-class element it matched keeps the authored text.
-        return $compiled['authored'] ? trim($selector) . ',' . $compiled['selector'] : $compiled['selector'];
+        if (! $compiled['authored']) return $compiled['selector'];
+        // A relocated-class element it matched keeps the authored text. When
+        // that text is one class-only compound (`.mx-auto`, `.btn.primary`),
+        // it already names every element the compiled class went to, at the
+        // same weight and in the same place in the cascade: the engine class
+        // only lands beside the classes the compound tests. The compiled arm
+        // would repeat every guarded projection of the authored arm, so the
+        // rule keeps its text alone. The class still lands on the elements,
+        // so shared chrome carries the same classes on every route.
+        if ($compiled['class_only']) return trim($selector);
+        return trim($selector) . ',' . $compiled['selector'];
     }
 
-    /** @return array{class: string, selector: string, authored: bool}|null */
+    /** @return array{class: string, selector: string, authored: bool, class_only: bool}|null */
     private function compile(string $key): ?array
     {
         $entry = $this->index[$key] ?? null;
@@ -329,7 +338,7 @@ final class RuleMatchSelectorCompilation
         foreach ($entry['state'] as $state) $selector .= ':' . $state;
         if (null !== $entry['pseudo']) $selector .= '::' . $entry['pseudo'];
         $this->index[$key]['ids'] = $ids;
-        return array('class' => $class, 'selector' => $selector, 'authored' => $relocated);
+        return array('class' => $class, 'selector' => $selector, 'authored' => $relocated, 'class_only' => self::isClassOnlyCompound($parsed));
     }
 
     /**
@@ -374,6 +383,25 @@ final class RuleMatchSelectorCompilation
     {
         $tag = strtolower($element->tagName);
         return in_array($tag, self::RELOCATED_CLASS_TAGS, true) || isset(RichTextMaterializer::FORMAT_TAG_DEFAULTS[$tag]);
+    }
+
+    /**
+     * Whether a parsed selector is one compound that tests nothing but class
+     * tokens (`.a`, `.a.b`): no type, universal, id, attribute, negation or
+     * structural pseudo-class, and no combinator.
+     *
+     * @param array<string, mixed> $parsed
+     */
+    private static function isClassOnlyCompound(array $parsed): bool
+    {
+        if (1 !== count($parsed['compounds'] ?? array())) return false;
+        $compound = $parsed['compounds'][0];
+        if (array() === ($compound['classes'] ?? array())) return false;
+        foreach ($compound as $key => $value) {
+            if ('classes' === $key || 'zero_specificity' === $key) continue;
+            if (null !== $value && false !== $value && array() !== $value && 0 !== $value) return false;
+        }
+        return true;
     }
 
     /** Whether the selector ends in its stripped pseudo-element, so re-appending it restores the selector. */
