@@ -131,17 +131,7 @@ final class SvgMaterializer implements SvgElementMaterializer
         // the editable surface; the front end renders the vector inline.
         $animated = $this->hasPageCssAnimatedDescendant($element);
         if ($this->hasInteractionHost($element) || ($animated && self::inlineSvgImageRuntimeKeeps($element))) {
-            $image = $this->inlineSvgImageBlockFromMarkup($element, $this->materializeSanitizedSvgMarkup($html, $element), true);
-            if (null !== $image) {
-                // The attachment is Core's editable image. Keep its original
-                // document-context rendering only until that image is replaced.
-                $image['attrs']['metadata']['blocksEngineInlineSvg'] = array(
-                    'svg' => $html,
-                    'src' => $image['attrs']['url'],
-                );
-                return $image;
-            }
-            return $this->svgArtworkBlock($element, $html);
+            return $this->inPageSvgImageBlock($element, $html) ?? $this->svgArtworkBlock($element, $html);
         }
 
         // Standalone images need intrinsic dimensions; inline artwork must
@@ -156,7 +146,18 @@ final class SvgMaterializer implements SvgElementMaterializer
         // Links and author web fonts only work in the parent document, not an
         // image document. Reuse the typed artwork companion, but only when they
         // are the sole reason this SVG fails the native image compatibility checks.
-        if ( ( $this->hasSvgRegionLink($element) || $this->usesAuthorFontFace($html) ) && $this->isNativeImageCompatibleSvg($element, $html, true) ) {
+        // Author web-font text needs no companion when the in-page image
+        // runtime renders the SVG: the front end keeps the page document and
+        // its @font-face, and the asset is the editor's replaceable frame.
+        $regionLink = $this->hasSvgRegionLink($element);
+        $authorFont = $this->usesAuthorFontFace($html);
+        if ( $authorFont && ! $regionLink && self::inlineSvgImageRuntimeKeeps($element) ) {
+            $image = $this->inPageSvgImageBlock($element, $inlineHtml);
+            if ( null !== $image ) {
+                return $image;
+            }
+        }
+        if ( ( $regionLink || $authorFont ) && $this->isNativeImageCompatibleSvg($element, $html, true) ) {
             return $this->svgArtworkBlock($element, $inlineHtml);
         }
 
@@ -248,15 +249,33 @@ final class SvgMaterializer implements SvgElementMaterializer
     }
 
     /**
+     * Core's editable image whose front end renders the source SVG inline, in
+     * the page document, until the image is replaced (InlineSvgImageRuntime).
+     *
      * @return array<string, mixed>|null
      */
+    private function inPageSvgImageBlock(DOMElement $element, string $html): ?array
+    {
+        $image = $this->inlineSvgImageBlockFromMarkup($element, $this->materializeSanitizedSvgMarkup($html, $element), true);
+        if ( null === $image ) {
+            return null;
+        }
+        $image['attrs']['metadata']['blocksEngineInlineSvg'] = array(
+            'svg' => $html,
+            'src' => $image['attrs']['url'],
+        );
+
+        return $image;
+    }
+
     /**
      * The inline SVG image runtime (InlineSvgImageRuntime) renders only plain
-     * shape markup; artwork using any other element keeps the typed artwork.
+     * shape and text markup; artwork using any other element keeps the typed
+     * artwork.
      */
     private static function inlineSvgImageRuntimeKeeps(DOMElement $element): bool
     {
-        $allowed = array( 'svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'title', 'desc' );
+        $allowed = array( 'svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'text', 'tspan', 'title', 'desc' );
         foreach ( $element->getElementsByTagName('*') as $descendant ) {
             if ( ! in_array(strtolower($descendant->localName ?? ''), $allowed, true) ) {
                 return false;
@@ -1952,8 +1971,8 @@ final class SvgMaterializer implements SvgElementMaterializer
             return false;
         }
 
-        // An image the front end renders inline keeps page animations; its
-        // asset is only the editor's static, replaceable resting frame.
+        // An image the front end renders inline keeps page animations and
+        // author web fonts; its asset is only the editor's replaceable frame.
         if ( ! $animatedInPage && $this->hasPageCssAnimatedDescendant($element) ) {
             return false;
         }
@@ -1988,7 +2007,7 @@ final class SvgMaterializer implements SvgElementMaterializer
                 }
             }
         }
-        if ( ! $inPageDocument && $this->usesAuthorFontFace($html) ) {
+        if ( ! $inPageDocument && ! $animatedInPage && $this->usesAuthorFontFace($html) ) {
             return false;
         }
 
