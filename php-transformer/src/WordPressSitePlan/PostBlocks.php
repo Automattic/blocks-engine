@@ -52,9 +52,12 @@ final class PostBlocks
         if (null !== $format) {
             $attrs['format'] = $format;
         }
-        $className = self::preservedClassName($slice, array('wp-block-paragraph'));
-        if (null !== $className) {
-            $attrs['className'] = $className;
+        $carrier = $listingCard && !empty($attrs['isLink']) ? ListingReadMoreProjection::dateCarrier($slice) : array();
+        if (array() !== $carrier) {
+            $attrs['metadata'] = $carrier;
+        } else {
+            $className = self::preservedClassName($slice, array('wp-block-paragraph'));
+            if (null !== $className) $attrs['className'] = $className;
         }
         self::keepBlockVisibility($attrs, $blockAttrs);
         $encoded = array() === $attrs ? '' : ' ' . BlockAttributes::encode($attrs);

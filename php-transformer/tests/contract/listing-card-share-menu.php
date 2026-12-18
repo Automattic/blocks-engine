@@ -4,6 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 
 foreach (array('button', 'control-box', 'mismatched-control-box') as $form) {
     $controlBox = 'button' !== $form;
@@ -28,7 +29,7 @@ foreach (array('button', 'control-box', 'mismatched-control-box') as $form) {
         $files[ltrim($href, '/') . 'index.html'] = '<html><head><title>' . $title . '</title><meta property="og:type" content="article"><meta property="article:published_time" content="2026-05-02T12:00:00Z"><meta name="description" content="' . $body . '"></head><body><main><h1>' . $title . '</h1>' . $share . '<p>' . $body . '</p><p>Additional survey findings.</p><a rel="tag" href="/tag/field-notes/">Field Notes</a></main></body></html>';
     }
     $files['tag/field-notes/index.html'] = '<main><h1>Field Notes</h1><section>' . $cards . '</section></main>';
-    $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files));
+    $result = (new ArtifactCompiler())->compile(array('class_namespace' => 'journal', 'entrypoint' => 'index.html', 'files' => $files));
     $plan = $result->toWordPressSitePlanView()['wordpress_site_plan'];
     $template = array_column($plan['templates'], 'canonical_block_markup', 'slug')['tag-field-notes'] ?? '';
     if ($mismatched) {
@@ -45,6 +46,24 @@ foreach (array('button', 'control-box', 'mismatched-control-box') as $form) {
         }
         if (!preg_match('~<summary aria-label="Share">[^<]*(?:(?!</summary>).)*<img\b~s', $template)) {
             throw new RuntimeException('The control-box disclosure must render its labelled artwork in the summary.');
+        }
+        $document = new DOMDocument();
+        @$document->loadHTML($template . '<details class="wp-block-details"><summary>Ordinary disclosure</summary></details>');
+        $summary = (new DOMXPath($document))->query('//summary[@aria-label="Share"]')->item(0);
+        $ordinary = (new DOMXPath($document))->query('//summary[not(@aria-label)]')->item(0);
+        $bootstrap = array_column($plan['writes'], 'payload', 'target_path')['functions.php']['data'];
+        // Check the delivered CSS in each context, using the emitted markup
+        // so class pruning or publishing cannot silently break the rule.
+        preg_match("~wp_add_inline_style\\( '[^']+', '([^']*\\.wp-block-query[^']*)'~", $bootstrap, $front);
+        preg_match("~'block_editor_settings_all'.*?'css' => '([^']*)'[^\n]*'__unstableType' => 'theme'~s", $bootstrap, $editor);
+        foreach (array('front end' => $front[1] ?? '', 'editor' => $editor[1] ?? '') as $context => $css) {
+            foreach (array('' => 'list-style:none', '::-webkit-details-marker' => 'display:none') as $pseudo => $declaration) {
+                preg_match_all('~([^{}]+)' . preg_quote($pseudo, '~') . '\\{' . $declaration . '\\}~', $css, $rules);
+                $matches = static fn(DOMElement $element): bool => (bool) array_filter($rules[1], static fn(string $selector): bool => CssSelectorMatcher::matches($element, CssSelectorMatcher::parse(trim($selector)))['matches']);
+                if (!$summary instanceof DOMElement || !$ordinary instanceof DOMElement || !$matches($summary) || $matches($ordinary)) {
+                    throw new RuntimeException('The share disclosure alone must hide its native marker in the ' . $context . '.');
+                }
+            }
         }
     }
     if (!str_contains($template, 'wp:query ') || !str_contains($template, '"inherit":true') || !str_contains($template, '<!-- wp:details ') || !str_contains($template, 'Get link') || !str_contains($template, 'Email')
