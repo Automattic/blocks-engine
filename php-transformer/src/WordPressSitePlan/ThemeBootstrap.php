@@ -1091,17 +1091,24 @@ PHP;
         // of every imported post. Keep source ownership for publication clients.
         $postTemplates = self::sharedPostStylesheetTemplates($expanded, $pages);
         $representatives = array();
-        foreach ($postTemplates as $source => $template) $representatives[$template] ??= $source;
-        $designScope = static function (array $scope) use ($postTemplates): array {
-            if ('post' !== $scope['kind'] || !isset($postTemplates[$scope['source_path']])) return $scope;
-            return array('kind' => 'post_template', 'template' => $postTemplates[$scope['source_path']], 'source_path' => $scope['source_path']);
+        foreach ($postTemplates as $source => $templates) foreach ($templates as $template) $representatives[$template] ??= $source;
+        $designScope = static function (array $scope, ?string $route) use ($postTemplates, $representatives): array {
+            if ('post' !== $scope['kind'] || !isset($postTemplates[$scope['source_path']])) return array($scope);
+            $scopes = array();
+            foreach ($postTemplates[$scope['source_path']] as $template) {
+                if (null !== $route && $representatives[$template] !== $route) continue;
+                $scopes[] = array('kind' => 'post_template', 'template' => $template, 'source_path' => $scope['source_path']);
+            }
+            return $scopes;
         };
         $result = array();
         foreach ($expanded as $row) {
-            if (isset($row['route'], $postTemplates[$row['route']]) && $representatives[$postTemplates[$row['route']]] !== $row['route']) continue;
-            $row['scope'] = $designScope($row['scope']);
-            if (isset($row['scopes'])) $row['scopes'] = array_map($designScope, $row['scopes']);
-            $row['condition'] = self::compactStylesheetCondition($row['scopes'] ?? array($row['scope']));
+            $scopes = array();
+            foreach ($row['scopes'] ?? array($row['scope']) as $scope) array_push($scopes, ...$designScope($scope, $row['route'] ?? null));
+            if (array() === $scopes) continue;
+            $row['scope'] = $scopes[0];
+            if (isset($row['scopes']) || count($scopes) > 1) $row['scopes'] = $scopes;
+            $row['condition'] = self::compactStylesheetCondition($scopes);
             $result[] = $row;
         }
         return $result;
@@ -1114,7 +1121,7 @@ PHP;
      *
      * @param list<array<string,mixed>> $rows
      * @param list<array<string,mixed>> $pages
-     * @return array<string,string> Post source paths whose template can share CSS.
+     * @return array<string,list<string>> Templates that can share each post's CSS.
      */
     private static function sharedPostStylesheetTemplates(array $rows, array $pages): array
     {
@@ -1122,7 +1129,12 @@ PHP;
         foreach ($pages as $page) {
             if ('post' !== ($page['post_type'] ?? null)) continue;
             $source = $page['source_path'];
-            $templates[$page['route_template'] ?? 'single'][] = $source;
+            $template = $page['route_template'] ?? 'single';
+            $templates[$template][] = $source;
+            // Authored chrome can borrow this source's CSS without changing
+            // the template used by the imported post.
+            $authored = $page['authored_stylesheet_template'] ?? $template;
+            if ($authored !== $template) $templates[$authored][] = $source;
             $sequences[$source] = array();
             foreach ($rows as $row) {
                 if (!empty($row['fallback'])) continue;
@@ -1135,7 +1147,7 @@ PHP;
         $shared = array();
         foreach ($templates as $template => $sources) {
             foreach ($sources as $source) if ($sequences[$source] !== $sequences[$sources[0]]) continue 2;
-            foreach ($sources as $source) $shared[$source] = (string) $template;
+            foreach ($sources as $source) $shared[$source][] = (string) $template;
         }
         return $shared;
     }

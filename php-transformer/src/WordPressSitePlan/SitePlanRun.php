@@ -450,6 +450,8 @@ final class SitePlanRun
         $pages = $articleChrome['pages'];
         $templates = $articleChrome['templates'];
         $parts = $articleChrome['parts'];
+        $runtimeDeclarations = $articleChrome['runtime_declarations'];
+        $runtimeEntityRecords = $articleChrome['runtime_entity_records'];
         ThemeTemplates::shareAuthoredTitle($templates, $parts, $pages);
         if (array() !== $parts) $themeProjection['theme']['templateParts'] = array_values(array_map(static fn(array $part): array => array('name' => $part['slug'], 'title' => $part['title'], 'area' => $part['area']), $parts));
         // Template-group lifting settles post bodies and can add featured images.

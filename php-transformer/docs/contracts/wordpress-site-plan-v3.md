@@ -417,6 +417,11 @@ identities the kept entity lists in `replaced_fallback_identities`), and the
 remaining page bindings renumber on the final page markup. Consumers apply
 bindings to synced pattern documents as they do to template parts.
 
+A derived per-post device template that carries runtime bindings owns a separate
+`wordpress-site-plan/templates/<slug>.html` source path. Bindings to factored
+chrome use that path; bindings to the editable post body keep the post path.
+Each binding's occurrence and position address the markup of its owning document.
+
 Consumers persist declared entities and resolve their references to integer IDs.
 They do not rediscover menu equivalence. The plan validator checks declarations
 and reference ownership together; the resolver projects entity asset references

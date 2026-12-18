@@ -1,0 +1,113 @@
+<?php
+declare(strict_types=1);
+
+namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
+
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\Support\DocumentVariantIds;
+use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
+
+/** Locates sibling alternatives, not responsive islands within an article. */
+final class PostDeviceDocuments
+{
+    /** @return list<array{offset:int,length:int,device:string}> */
+    public static function roots(BlockMarkupIndex $index): array
+    {
+        $siblings = array();
+        foreach ($index->ranges() as $range) {
+            $attrs = PostBlocks::sourceAttributes(substr($index->markup, $range['offset'], $range['length']));
+            $attributes = $attrs['metadata']['blocksEngineRuntimeAttributes'] ?? array();
+            $classes = (string) ($attrs['className'] ?? '');
+            foreach ($attrs['wrappers'] ?? array() as $wrapper) {
+                $attributes += $wrapper['attributes'] ?? array();
+                $classes .= ' ' . ($wrapper['attributes']['class'] ?? '');
+            }
+            $device = $attributes[CaptureEvidence::DEVICE_DOCUMENT] ?? null;
+            if (null === $device && array_key_exists(CaptureEvidence::DOCUMENT_SCOPE, $attributes)) {
+                foreach (preg_split('/\s+/', trim($classes)) ?: array() as $class) {
+                    $device = CaptureEvidence::deviceDocumentProfile($class);
+                    if (null !== $device) break;
+                }
+            }
+            if (!is_string($device) || '' === $device) continue;
+            $parent = $index->parent($range);
+            $siblings[$parent['offset'] ?? -1][] = $range + array('device' => $device);
+        }
+        $bundles = array_values(array_filter($siblings, static fn(array $copies): bool => count($copies) > 1 && count($copies) === count(array_unique(array_column($copies, 'device')))));
+        return 1 === count($bundles) ? $bundles[0] : array();
+    }
+
+    /** Compare only the capture's variant IDs, not arbitrary differences in body markup. */
+    public static function bodyIdentity(string $body, string $device): string
+    {
+        $suffix = DocumentVariantIds::suffixForClass(CaptureEvidence::ATTRIBUTE_PREFIX . $device . '-document');
+        if (null === $suffix || '' === $suffix) return $body;
+        // Block JSON escapes the hyphen pair to keep comments valid.
+        $jsonSuffix = str_replace('--', '\\u002d\\u002d', $suffix);
+        if (!str_contains($body, $suffix) && !str_contains($body, $jsonSuffix)) return $body;
+
+        $edits = array();
+        foreach (HtmlTagScanner::scan($body, '*') as $tag) {
+            if (!str_contains($tag['attributes'], $suffix)) continue;
+            // Consume complete attribute values so a quoted example is not an attribute.
+            $attrs = preg_replace_callback(
+                '~([^\s=]+)(\s*=\s*)("[^"]*"|\'[^\']*\'|[^\s]+)|[^\s=]+~',
+                static function (array $match) use ($suffix): string {
+                    $name = strtolower($match[1]);
+                    if (!isset($match[2]) || !in_array($name, array('id', 'href', 'class'), true)) return $match[0];
+                    $token = $match[3];
+                    $quote = '"' === $token[0] || "'" === $token[0] ? $token[0] : '';
+                    $value = '' === $quote ? $token : substr($token, 1, -1);
+                    return $match[1] . $match[2] . $quote . self::attributeIdentity($name, $value, $suffix) . $quote;
+                },
+                $tag['attributes'],
+            ) ?? $tag['attributes'];
+            $end = $tag['offset'] + strlen($tag['tag']) - 1;
+            $edits[$end - strlen($tag['attributes'])] = array(strlen($tag['attributes']), $attrs);
+        }
+        foreach (HtmlTagScanner::scan($body, '#comment') as $comment) {
+            $tag = $comment['tag'];
+            if ((!str_contains($tag, $jsonSuffix) && !str_contains($tag, $suffix)) || !preg_match('/^<!--\s+wp:\S+\s+(\{.*\})\s*\/?-->$/s', $tag, $block, PREG_OFFSET_CAPTURE)) continue;
+            [$json, $offset] = $block[1];
+            // Consume JSON string tokens (including escaped quotes) without
+            // re-encoding unrelated attributes or normalizing their whitespace.
+            $string = '"((?:[^"\\\\]++|\\\\.)*)"';
+            $attrs = preg_replace_callback(
+                '~' . $string . '(?:(\s*:\s*)' . $string . ')?~s',
+                static function (array $match) use ($suffix, $jsonSuffix): string {
+                    if (!isset($match[3])) return $match[0];
+                    $value = self::attributeIdentity($match[1], $match[3], $jsonSuffix);
+                    if ($value === $match[3]) $value = self::attributeIdentity($match[1], $value, $suffix);
+                    return '"' . $match[1] . '"' . $match[2] . '"' . $value . '"';
+                },
+                $json,
+            ) ?? $json;
+            $edits[$comment['offset'] + $offset] = array(strlen($json), $attrs);
+        }
+        ksort($edits);
+        $identity = '';
+        $cursor = 0;
+        foreach ($edits as $offset => [$length, $markup]) {
+            $identity .= substr($body, $cursor, $offset - $cursor) . $markup;
+            $cursor = $offset + $length;
+        }
+        return $identity . substr($body, $cursor);
+    }
+
+    private static function attributeIdentity(string $name, string $value, string $suffix): string
+    {
+        if (in_array($name, array('class', 'className'), true)) {
+            // The editor hook re-expresses the ID itself; authored classes stay literal.
+            $pattern = '~(^|\s)(' . preg_quote(EngineMarker::EDITOR_ANCHOR_PREFIX, '~') . '\S+)' . preg_quote($suffix, '~') . '(?=\s|$)~';
+            return preg_replace($pattern, '$1$2', $value) ?? $value;
+        }
+        if (in_array($name, array('href', 'url'), true)) {
+            if (!str_starts_with($value, '#') || strlen($value) <= strlen($suffix) + 1) return $value;
+        } elseif (!in_array($name, array('id', 'anchor'), true) || strlen($value) <= strlen($suffix)) {
+            return $value;
+        }
+        return str_ends_with($value, $suffix) ? substr($value, 0, -strlen($suffix)) : $value;
+    }
+}
