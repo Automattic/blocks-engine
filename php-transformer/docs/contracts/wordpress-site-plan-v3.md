@@ -252,6 +252,14 @@ at import time, including archive URLs. The generated theme registers no route
 resolver, permalink filter, or rewrite rules. Future posts belong to
 WordPress's native archive query.
 
+When multiple converted tag archives have the same presentation after resolving
+captured term and listing data, the largest equivalent group shares `tag.html`.
+Those archives record `archive.shared_template: 'tag'` instead of duplicating
+`presentation_markup`. The template lists its captured members and their page
+sizes in `shared_tag_archives`. WordPress resolves other tags through the same
+template, with its default archive page size. Distinct designs retain their
+own template; explicitly declared `tag.html` surfaces are never replaced.
+
 If presentation cannot become an inherited Query Loop, the term keeps its name,
 parent, membership, and pagination ownership but omits `presentation_markup` and
 its per-term template. The info diagnostic

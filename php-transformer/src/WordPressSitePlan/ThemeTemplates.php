@@ -693,13 +693,13 @@ final class ThemeTemplates
         }
         foreach ($archives as $entity) {
             if (!isset($entity['archive']) || !self::archiveOwnsBoundShell($entity['archive']['source_path'], $part)) continue;
-            $boundTemplates[] = $dateTemplates[$entity['archive']['source_path']] ?? TemplateSlugs::forArchive($entity);
+            $boundTemplates[] = $entity['archive']['shared_template'] ?? $dateTemplates[$entity['archive']['source_path']] ?? TemplateSlugs::forArchive($entity);
             if ('author' === $entity['kind']) foreach ($plan['templates'] as $template) {
                 if ('author' === $template['slug'] && ($template['source_path'] ?? null) === $entity['archive']['source_path']) $boundTemplates[] = 'author';
             }
         }
         if ('inline_shared_shell' === ($part['placement']['kind'] ?? null)) foreach ($plan['templates'] as $template) if (in_array($part['slug'], $template['shell_frame'] ?? array(), true)) $boundTemplates[] = $template['slug'];
-        if ('inline_shared_shell' === ($part['placement']['kind'] ?? null)) foreach ($archives as $entity) if (isset($entity['archive']) && in_array($entity['archive']['source_path'], $part['placement']['source_paths'] ?? array(), true)) foreach ($plan['templates'] as $template) if (($template['source_path'] ?? null) === $entity['archive']['source_path'] && (($dateTemplates[$entity['archive']['source_path']] ?? TemplateSlugs::forArchive($entity)) === ($template['slug'] ?? null) || ('author' === $entity['kind'] && 'author' === ($template['slug'] ?? null))) && str_contains($template['canonical_block_markup'], '"slug":"' . $part['slug'] . '"')) $boundTemplates[] = $template['slug'];
+        if ('inline_shared_shell' === ($part['placement']['kind'] ?? null)) foreach ($archives as $entity) if (isset($entity['archive']) && in_array($entity['archive']['source_path'], $part['placement']['source_paths'] ?? array(), true)) foreach ($plan['templates'] as $template) if (($template['source_path'] ?? null) === $entity['archive']['source_path'] && (($entity['archive']['shared_template'] ?? $dateTemplates[$entity['archive']['source_path']] ?? TemplateSlugs::forArchive($entity)) === ($template['slug'] ?? null) || ('author' === $entity['kind'] && 'author' === ($template['slug'] ?? null))) && str_contains($template['canonical_block_markup'], '"slug":"' . $part['slug'] . '"')) $boundTemplates[] = $template['slug'];
         // The new-page template renders the page lifecycle's chrome.
         if (in_array('page', $boundTemplates, true)) $boundTemplates[] = self::AUTHORED_PAGE;
         // A shell reference held by shared frame chrome renders where the

@@ -293,7 +293,8 @@ foreach ($inputs as $id => $dir) {
     $tagQueries = array();
     foreach ($plan['taxonomy_entities'] ?? array() as $term) {
         if ('post_tag' !== ($term['taxonomy'] ?? null)) continue;
-        if (preg_match('/<!-- wp:query\s+\{[^\n]*?"inherit"\s*:\s*true[^\n]*?-->/', (string) ($term['archive']['presentation_markup'] ?? ''))) $tagQueries[] = $term['archive']['source_path'];
+        $presentation = $term['archive']['presentation_markup'] ?? $templateMarkup[$term['archive']['shared_template'] ?? ''] ?? '';
+        if (preg_match('/<!-- wp:query\s+\{[^\n]*?"inherit"\s*:\s*true[^\n]*?-->/', $presentation)) $tagQueries[] = $term['archive']['source_path'];
     }
     sort($tagQueries);
     $diagnostics = array();
