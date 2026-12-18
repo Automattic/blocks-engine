@@ -8,7 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 /** Run a converted archive's main query with the captured page size. */
 final class ArchivePageSizes
 {
-    private static function capturedSize(string $markup): int
+    public static function capturedSize(string $markup): int
     {
         if (!str_contains($markup, WordPressSitePlan::LISTING_QUERY_CLASS)) return 0;
         foreach ((new BlockMarkupIndex($markup))->ranges() as $range) {
@@ -27,6 +27,10 @@ final class ArchivePageSizes
         $terms = $authors = $dates = array();
         $hasSizes = false;
         foreach ($templates as $template) {
+            foreach ($template['shared_tag_archives'] ?? array() as $member) {
+                $terms['post_tag:' . $member['slug']] = $member['page_size'];
+                $hasSizes = true;
+            }
             $term = $template['taxonomy_archive'] ?? null;
             $author = $template['author_archive'] ?? null;
             $date = $template['date_archive'] ?? null;
