@@ -336,19 +336,29 @@ final class PostChrome
         }
         $deviceShared = count($deviceEvidence) > 1 ? $this->sharedIdentities($deviceEvidence) : array();
         $authoredDevice = null;
+        $deviceFallbacks = array();
         foreach ($bound as $slug => &$posts) {
             $owners = 0;
             $authored = null;
             foreach (array_intersect_key($posts, $deviceEvidence) as $i => $post) {
                 $base = $bySlug[$slug];
-                if (count($deviceEvidence) < 2 || 1 !== substr_count($base['canonical_block_markup'], '<!-- wp:post-content')) continue;
+                if (count($deviceEvidence) < 2 || 1 !== substr_count($base['canonical_block_markup'], '<!-- wp:post-content')) {
+                    $deviceFallbacks[$i] = self::deviceFallback($post, 'missing_device_template_evidence', 'No peer capture or usable template slot was available.');
+                    continue;
+                }
                 [$prefix, $slot, $suffix] = self::deviceTemplateFrame($base);
                 $device = $this->factorDeviceDocuments($post, $deviceRoots[$i], $deviceShared, $slot);
-                if (null === $device) continue;
+                if (null === $device) {
+                    $deviceFallbacks[$i] = self::deviceFallback($post, 'unproven_device_body', 'The article boundaries could not be established in every device document.');
+                    continue;
+                }
                 $authored ??= array('representative' => $i, 'markup' => $device['authored']);
                 unset($posts[$i]);
                 ++$owners;
-                if (null === $device['body']) continue;
+                if (null === $device['body']) {
+                    $deviceFallbacks[$i] = self::deviceFallback($post, 'distinct_device_bodies', 'The device documents have distinct article bodies.');
+                    continue;
+                }
                 $markup = $prefix . $device['template'] . $suffix;
                 $source = $post['source_path'];
                 $bindingSource = array() === $this->postBoundBlockRanges($runtimeDeclarations, $runtimeEntityRecords, $post) ? null : $source;
@@ -362,7 +372,10 @@ final class PostChrome
                         static fn(string $path, int $offset, int $length): ?array => self::deviceBindingLanding($device['edits'], $path, $templateSource, $offset, $length, strlen($prefix)),
                         resetProjectedAnchor: true,
                     );
-                    if (null === $projection) continue;
+                    if (null === $projection) {
+                        $deviceFallbacks[$i] = self::deviceFallback($post, 'device_binding_reprojection_failed', 'Factoring could not preserve the runtime bindings.');
+                        continue;
+                    }
                     $runtimeDeclarations = $projection['declarations'];
                     $runtimeEntityRecords = $projection['records'];
                     $pages[$i]['_projected_source_block_markup'] = $device['body'];
@@ -555,6 +568,11 @@ final class PostChrome
             if (!isset($page['metadata']['featured_image']) && isset($this->projectedFeaturedImages[$source])) $pages[$index]['metadata']['featured_image'] = $this->projectedFeaturedImages[$source];
             if (isset($this->projectedFields[$source])) $pages[$index]['metadata']['post_meta'] = ($page['metadata']['post_meta'] ?? array()) + $this->projectedFields[$source];
         }
+        foreach ($deviceFallbacks as $index => $finding) {
+            // A decline in the device pass is not a fallback if the general
+            // article pass was still able to extract the chrome.
+            if ($pages[$index]['canonical_block_markup'] === $deviceEvidence[$index]['canonical_block_markup']) ($this->recordFinding)($finding);
+        }
         foreach ($this->orderRetained as $finding) ($this->recordFinding)($finding);
         return array('pages' => $pages, 'parts' => $parts, 'templates' => array_values($bySlug), 'runtime_declarations' => $runtimeDeclarations, 'runtime_entity_records' => $runtimeEntityRecords);
     }
@@ -737,10 +755,22 @@ final class PostChrome
         return $matches($postRoots, $layoutRoots, $post, $layout);
     }
 
+    /** @return array<string,string> */
+    private static function deviceFallback(array $post, string $reason, string $message): array
+    {
+        return array(
+            'code' => 'wordpress_site_plan_post_device_chrome_retained',
+            'unit' => 'page',
+            'source_path' => $post['source_path'],
+            'reason_code' => $reason,
+            'message' => 'Retained the captured post content. ' . $message,
+        );
+    }
+
     /**
      * Cut each proven body in place, retaining route-specific controls in its template.
      *
-     * @param list<array{offset:int,length:int}> $roots
+     * @param list<array{offset:int,length:int,device:string}> $roots
      * @return array{template:string,authored:string,body:?string,edits:list<array{offset:int,length:int,markup:string,body?:bool}>}|null
      */
     private function factorDeviceDocuments(array $post, array $roots, array $shared, string $slot): ?array
@@ -760,7 +790,7 @@ final class PostChrome
             $start = $children[0]['offset'];
             $last = $children[count($children) - 1];
             $length = $last['offset'] + $last['length'] - $start;
-            $bodies[] = substr($copy, $start, $length);
+            $bodies[$root['device']] = substr($copy, $start, $length);
             $edits = array(array('offset' => $start, 'length' => $length, 'markup' => '<!-- wp:post-content /-->', 'body' => true));
             $omissions = array();
             $title = false;
@@ -796,9 +826,14 @@ final class PostChrome
                 $templateEdits[] = $edit;
             }
         }
-        // A native post has one editable body. Do not flatten device-specific
-        // payloads, including IDs used by controls in the surrounding chrome.
-        $body = 1 === count(array_unique($bodies)) ? reset($bodies) : null;
+        // A native post has one editable body. Compare the device copies
+        // without capture suffixes, but keep the desktop original verbatim.
+        $body = $bodies['desktop'] ?? reset($bodies);
+        foreach ($bodies as $device => $copy) {
+            if ($copy === $body || (isset($bodies['desktop']) && PostDeviceDocuments::bodyIdentity($copy, $device) === $body)) continue;
+            $body = null;
+            break;
+        }
         usort($templateEdits, static fn(array $a, array $b): int => $a['offset'] <=> $b['offset']);
         return array('template' => $template, 'authored' => $authored, 'body' => $body, 'edits' => $templateEdits);
     }

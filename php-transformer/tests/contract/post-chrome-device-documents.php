@@ -14,6 +14,7 @@ $cases = array(
     'devices' => array(true, false, false, false),
     'single + leaf' => array(false, true, false, false),
     'devices + leaf' => array(true, true, false, false),
+    'devices + article anchors' => array(true, true, false, false),
     'different device bodies' => array(true, true, true, false),
     'devices + sidebar form' => array(true, true, false, true),
 );
@@ -24,10 +25,15 @@ foreach ($cases as $case => [$devices, $leaf, $differentBodies, $form]) {
         $date = '2026-01-0' . ($i + 1);
         $files['index.html'] .= '<a href="/' . $slug . '.html">' . $title . '</a>';
         $chrome = '<header><p>Journal header</p></header><main><article class="post-column"><h1 class="post-title">' . $title . '</h1><time datetime="' . $date . '">' . $date . '</time><div class="entry"><p>Intro for ' . $slug . '</p><p>Middle for ' . $slug . '</p><p>End for ' . $slug . '</p></div>' . ($leaf ? '<div class="actions"><button type="button" id="like-' . $slug . '">Like</button></div>' : '') . '</article><aside class="journal-sidebar"><p>About the journal</p></aside></main><footer><p>Journal footer</p></footer>';
+        if ('devices + article anchors' === $case) {
+            $chrome = str_replace('<p>Middle for ', '<h2 id="prompt-1">Prompt one</h2><p><a href="#prompt-1">Jump to prompt</a></p><p>Middle for ', $chrome);
+        }
         if ($form) $chrome = str_replace('</aside>', '<form name="contact-form"><label>Email <input name="email" type="email"></label><button type="submit">Send</button></form></aside>', $chrome);
         $capture = '';
-        foreach (array('desktop', 'mobile') as $profile) {
+        $profiles = 'devices + article anchors' === $case && 1 === $i ? array('mobile', 'desktop') : array('desktop', 'mobile');
+        foreach ($profiles as $profile) {
             $copy = $differentBodies && 'mobile' === $profile ? str_replace('Middle for ', 'Mobile-only middle for ', $chrome) : $chrome;
+            if ('devices + article anchors' === $case && 'mobile' === $profile) $copy = str_replace('prompt-1"', 'prompt-1--data-blocks-engine-capture-mobile"', $copy);
             $capture .= '<div class="data-blocks-engine-capture-' . $profile . '-document" data-blocks-engine-capture-device-document="' . $profile . '" data-blocks-engine-capture-document-scope="">' . $copy . '</div>';
         }
         $style = 'devices + leaf' === $case ? '<style>.post-column{max-width:' . (800 + $i) . 'px}</style>' : '';
@@ -35,6 +41,7 @@ foreach ($cases as $case => [$devices, $leaf, $differentBodies, $form]) {
     }
     $plan = $compiler->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
     $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
+    $fallbacks = array_column(array_filter($plan['diagnostics'], static fn(array $row): bool => 'wordpress_site_plan_post_device_chrome_retained' === $row['code']), null, 'source_path');
     $single = $templates['single'];
     $assert = static function (bool $condition, string $message) use ($case): void {
         if (!$condition) throw new RuntimeException($case . ': ' . $message);
@@ -82,9 +89,17 @@ foreach ($cases as $case => [$devices, $leaf, $differentBodies, $form]) {
         if ($differentBodies) {
             $assert(str_contains($body, 'Mobile-only middle for ' . $slug) && str_contains($body, '>Middle for ' . $slug), 'both distinct bodies survive');
             $assert(!str_contains($templates[$post['route_template']], '<!-- wp:post-title'), 'retained captures still use their original frame');
+            $diagnostic = $fallbacks[$post['source_path']] ?? array();
+            $assert('page' === ($diagnostic['unit'] ?? null) && 'distinct_device_bodies' === ($diagnostic['reason_code'] ?? null), 'each retained post reports why device factoring was declined');
             continue;
         }
+        $assert(!isset($fallbacks[$post['source_path']]), 'factored posts do not report a device fallback');
         $assert(!str_contains($body, '<h1') && str_contains($body, 'End for ' . $slug), 'post content keeps the article without the title');
+        if ('devices + article anchors' === $case) {
+            $assert(str_contains($body, '<h2') && str_contains($body, 'id="prompt-1"') && str_contains($body, 'href="#prompt-1"') && str_contains($body, '"anchor":"prompt-1"'), 'the editable body keeps the desktop heading and fragment link');
+            $assert(!str_contains($body, 'data-blocks-engine-capture-mobile'), 'the editable body has no mobile-suffixed anchors');
+            $assert('single' !== $post['route_template'] && !str_contains($templates[$post['route_template']], 'Prompt one'), 'the imported template owns the chrome, not the article heading');
+        }
         if (!$devices || !$leaf) continue;
         $assert(1 === substr_count($body, 'Intro for ' . $slug) && !str_contains($body, 'like-'), 'one editable body with no per-post controls');
         $template = $templates[$post['route_template'] ?? 'single'];
