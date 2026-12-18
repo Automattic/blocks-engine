@@ -4,8 +4,11 @@ declare(strict_types=1);
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\BindingAnchors;
 
-foreach (array('proven' => true, 'ambiguous' => false) as $case => $proven) {
+$cases = array('proven' => array(true, false), 'ambiguous' => array(false, false), 'provider form' => array(true, true));
+foreach ($cases as $case => [$proven, $withForm]) {
     $files = array('index.html' => '<h1>Journal</h1>');
     // Different sections: neither post's route-specific chrome merges into the other's design.
     foreach (array('2026/alpha', '2025/beta') as $i => $path) {
@@ -14,9 +17,10 @@ foreach (array('proven' => true, 'ambiguous' => false) as $case => $proven) {
         $date = '2026-01-0' . ($i + 1);
         $body = '<div class="entry-content" id="body-' . $slug . '"><p>Article for ' . $slug . '</p><p>End for ' . $slug . '</p></div>';
         $files['index.html'] .= '<a href="/' . $path . '.html">' . $title . '</a>';
+        $chrome = $withForm ? '<div class="actions"><button type="button" id="like-' . $slug . '">Like</button></div><aside><form name="contact-form"><label>Email <input name="email" type="email"></label><button type="submit">Send</button></form></aside>' : '';
         $files[$path . '.html'] = '<!doctype html><html><head><title>' . $title . '</title><script type="application/ld+json">{"@type":"BlogPosting","headline":"' . $title . '","datePublished":"' . $date . '"}</script></head><body><main><article>'
             . ($proven ? '<h1>' . $title . '</h1>' : '') . '<time datetime="' . $date . '">' . $date . '</time>' . $body
-            . '<ul class="labels"><li>Label ' . $slug . '</li></ul></article></main></body></html>';
+            . $chrome . '<ul class="labels"><li>Label ' . $slug . '</li></ul></article></main></body></html>';
     }
     $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
     $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
@@ -35,10 +39,32 @@ foreach (array('proven' => true, 'ambiguous' => false) as $case => $proven) {
             $assert(str_contains($template, 'Label ' . $slug) && !str_contains($body, 'Label ') && !str_contains($body, '<h1'), 'route-specific chrome stays outside the article');
             $assert(str_contains($templates['single'], '<!-- wp:post-date'), 'new posts get the same design');
             $assert(!in_array('wordpress_site_plan_post_chrome_order_retained', array_column($plan['diagnostics'], 'code'), true), 'a factored post reports no retained order');
+            if ($withForm) {
+                $assert(str_contains($template, 'like-' . $slug) && !str_contains($templates['single'], 'like-'), 'only the imported template keeps the route-specific control before the form');
+                $assert(!str_contains($body, '<form'), 'the provider form is not part of the editable article');
+            }
         } else {
             $assert(str_contains($body, 'Label ' . $slug), 'declined factoring retains the capture');
             $findings = array_filter($plan['diagnostics'], static fn(array $row): bool => ($row['source_path'] ?? null) === $post['source_path'] && 'page' === ($row['unit'] ?? null) && str_starts_with($row['code'], 'wordpress_site_plan_post_chrome_') && !empty($row['reason_code']));
             $assert(array() !== $findings, 'declined factoring reports a page-specific reason');
+        }
+    }
+    if ($withForm) {
+        $formTemplates = array('single');
+        foreach (array('2026/alpha.html', '2025/beta.html') as $path) $formTemplates[] = $posts[$path]['route_template'];
+        $documents = array_column($plan['templates'], 'source_path', 'slug');
+        $forms = array();
+        foreach (BindingAnchors::anchoredDeclarations($plan, $plan['runtime_records'] ?? array(), $plan['runtime_entity_records'] ?? array()) as $declaration) {
+            foreach ($declaration['payload']['entities'] ?? array() as $entity) foreach ($entity['bindings'] ?? array() as $binding) {
+                if ('form' === $binding['role']) $forms[$binding['source_path']][] = $binding;
+            }
+        }
+        foreach ($formTemplates as $slug) {
+            $source = 'wordpress-site-plan/templates/' . $slug . '.html';
+            $bindings = $forms[$source] ?? array();
+            if (($documents[$slug] ?? null) !== $source || 1 !== count($bindings) || !BindingAnchors::positionMatches($bindings[0]['position'], new BlockMarkupIndex($templates[$slug]), $bindings[0]['search_block_markup'])) {
+                throw new RuntimeException('Expected one exact provider form binding in ' . $slug);
+            }
         }
     }
 }

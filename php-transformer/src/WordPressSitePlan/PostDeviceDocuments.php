@@ -12,6 +12,8 @@ use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 /** Locates sibling alternatives, not responsive islands within an article. */
 final class PostDeviceDocuments
 {
+    public const SLOT_ID_SUFFIX = 'blocksEngineDeviceIdSuffix';
+
     /** @return list<array{offset:int,length:int,device:string}> */
     public static function roots(BlockMarkupIndex $index): array
     {

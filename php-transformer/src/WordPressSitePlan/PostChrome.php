@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\Support\DocumentVariantIds;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
@@ -335,7 +336,7 @@ final class PostChrome
             $deviceRoots[$i] = $roots;
         }
         $deviceShared = count($deviceEvidence) > 1 ? $this->sharedIdentities($deviceEvidence) : array();
-        $authoredDevice = null;
+        $authoredArticle = null;
         $deviceFallbacks = array();
         foreach ($bound as $slug => &$posts) {
             $owners = 0;
@@ -352,20 +353,19 @@ final class PostChrome
                     $deviceFallbacks[$i] = self::deviceFallback($post, 'unproven_device_body', 'The article boundaries could not be established in every device document.');
                     continue;
                 }
-                $authored ??= array('representative' => $i, 'markup' => $device['authored']);
                 unset($posts[$i]);
                 ++$owners;
+                $templateSource = null;
                 if (null === $device['body']) {
                     $deviceFallbacks[$i] = self::deviceFallback($post, 'distinct_device_bodies', 'The device documents have distinct article bodies.');
-                    continue;
+                } else {
+                    $templateSource = $this->installRouteArticle($pages, $i, $device['body'], $prefix . $device['template'] . $suffix, $device['edits'], strlen($prefix), $base, $bySlug, $parts, $runtimeDeclarations, $runtimeEntityRecords);
+                    if (false === $templateSource) $deviceFallbacks[$i] = self::deviceFallback($post, 'device_binding_reprojection_failed', 'Factoring could not preserve the runtime bindings.');
                 }
-                if (!$this->installRouteArticle($pages, $i, $device['body'], $prefix . $device['template'] . $suffix, $device['edits'], strlen($prefix), $base, $bySlug, $parts, $runtimeDeclarations, $runtimeEntityRecords)) {
-                    $deviceFallbacks[$i] = self::deviceFallback($post, 'device_binding_reprojection_failed', 'Factoring could not preserve the runtime bindings.');
-                    continue;
-                }
+                $authored ??= self::authoredRepresentative($device, $i, $post['source_path'], strlen($prefix), $templateSource ?: null);
             }
-            if (null !== $authored && $owners > ($authoredDevice['owners'] ?? 0)) {
-                $authoredDevice = $authored + array('base' => $slug, 'owners' => $owners);
+            if (null !== $authored && $owners > ($authoredArticle['owners'] ?? 0)) {
+                $authoredArticle = $authored + array('base' => $slug, 'owners' => $owners);
             }
         }
         unset($posts);
@@ -507,28 +507,35 @@ final class PostChrome
                     ($this->recordFinding)(self::retainedFinding('wordpress_site_plan_post_chrome_retained', $post, $cut, self::ARTICLE_DECLINES[$cut]));
                     continue;
                 }
-                if (!$this->installRouteArticle($pages, $i, $cut['body'], $prefix . $cut['template'] . $suffix, $cut['edits'], strlen($prefix), $base, $bySlug, $parts, $runtimeDeclarations, $runtimeEntityRecords)) {
+                $templateSource = $this->installRouteArticle($pages, $i, $cut['body'], $prefix . $cut['template'] . $suffix, $cut['edits'], strlen($prefix), $base, $bySlug, $parts, $runtimeDeclarations, $runtimeEntityRecords);
+                if (false === $templateSource) {
                     ($this->recordFinding)(self::retainedFinding('wordpress_site_plan_post_chrome_retained', $post, 'binding_reprojection_failed', self::ARTICLE_DECLINES['binding_reprojection_failed']));
                     continue;
                 }
                 // The route template now owns the outside variation that kept
                 // the article whole.
                 unset($this->orderRetained[$post['source_path']]);
-                $authored ??= array('representative' => $i, 'markup' => $cut['authored']);
+                $authored ??= self::authoredRepresentative($cut, $i, $post['source_path'], strlen($prefix), $templateSource);
                 ++$owners;
             }
-            if (null !== $authored && $owners > ($authoredDevice['owners'] ?? 0)) {
-                $authoredDevice = $authored + array('base' => $slug, 'owners' => $owners);
+            if (null !== $authored && $owners > ($authoredArticle['owners'] ?? 0)) {
+                $authoredArticle = $authored + array('base' => $slug, 'owners' => $owners);
             }
         }
-        if (null !== $authoredDevice && $authoredDevice['owners'] >= ($canonicalSize['post'] ?? 0)) {
-            $base = $bySlug[$authoredDevice['base']];
-            [$prefix, $slot, $suffix] = self::deviceTemplateFrame($base);
-            $authored = $prefix . str_replace('<!-- wp:post-content /-->', $slot, $authoredDevice['markup']) . $suffix;
+        if (null !== $authoredArticle && $authoredArticle['owners'] >= ($canonicalSize['post'] ?? 0)) {
+            $base = $bySlug[$authoredArticle['base']];
+            [$prefix, , $suffix] = self::deviceTemplateFrame($base);
+            $authored = $prefix . $authoredArticle['markup'] . $suffix;
             $canonical['post'] = $this->deviceTemplate($base, $authored, $bySlug, $parts);
+            $projection = self::bindAuthoredForms($runtimeDeclarations, $runtimeEntityRecords, $authoredArticle, $authored);
+            if (null !== $projection) {
+                $bySlug[$canonical['post']]['source_path'] = 'wordpress-site-plan/templates/single.html';
+                $runtimeDeclarations = $projection['declarations'];
+                $runtimeEntityRecords = $projection['records'];
+            }
             // The hierarchy template uses this capture's chrome even when no
             // imported post is routed to it.
-            $pages[$authoredDevice['representative']]['authored_stylesheet_template'] = 'single';
+            $pages[$authoredArticle['representative']]['authored_stylesheet_template'] = 'single';
         }
         foreach ($canonical as $type => $design) {
             $hierarchy = 'post' === $type ? 'single' : 'page';
@@ -799,24 +806,33 @@ final class PostChrome
      * Cut each proven body in place, retaining route-specific controls in its template.
      *
      * @param list<array{offset:int,length:int,device:string}> $roots
-     * @return array{template:string,authored:string,body:?string,edits:list<array{offset:int,length:int,markup:string,body?:bool}>}|null
+     * @return array{template:string,authored:string,body:?string,edits:array,omissions:array}|null
      */
     private function factorDeviceDocuments(array $post, array $roots, array $shared, string $slot): ?array
     {
         $markup = $post['canonical_block_markup'];
         if (str_contains($markup, '<!-- wp:post-content')) return null;
         $template = $authored = $markup;
-        $templateEdits = array();
+        $edits = array();
+        $omissions = array();
         $bodies = array();
+        // Match the stored body's chosen copy, even when desktop is not first.
+        $devices = array_column($roots, 'device');
+        $default = in_array('desktop', $devices, true) ? 'desktop' : end($devices);
         foreach (array_reverse($roots) as $root) {
-            $cut = $this->cutArticle(substr($markup, $root['offset'], $root['length']), $post, $shared, $slot);
+            $deviceSlot = $root['device'] === $default ? $slot : self::deviceVariantSlot($slot, $root['device']);
+            $cut = $this->cutArticle(substr($markup, $root['offset'], $root['length']), $post, $shared, $deviceSlot);
             if (is_string($cut)) return null;
             $bodies[$root['device']] = $cut['body'];
             $authored = substr_replace($authored, $cut['authored'], $root['offset'], $root['length']);
             $template = substr_replace($template, $cut['template'], $root['offset'], $root['length']);
             foreach ($cut['edits'] as $edit) {
                 $edit['offset'] += $root['offset'];
-                $templateEdits[] = $edit;
+                $edits[] = $edit;
+            }
+            foreach ($cut['omissions'] as $edit) {
+                $edit['offset'] += $root['offset'];
+                $omissions[] = $edit;
             }
         }
         // A native post has one editable body. Compare the device copies
@@ -827,8 +843,8 @@ final class PostChrome
             $body = null;
             break;
         }
-        usort($templateEdits, static fn(array $a, array $b): int => $a['offset'] <=> $b['offset']);
-        return array('template' => $template, 'authored' => $authored, 'body' => $body, 'edits' => $templateEdits);
+        usort($edits, static fn(array $a, array $b): int => $a['offset'] <=> $b['offset']);
+        return array('template' => $template, 'authored' => $authored, 'body' => $body, 'edits' => $edits, 'omissions' => $omissions);
     }
 
     /**
@@ -837,7 +853,7 @@ final class PostChrome
      * route-specific chrome stays in the route template. The authored copy
      * also drops the leaves that name this post (anchors, self-links).
      *
-     * @return array{template:string,authored:string,body:string,edits:list<array{offset:int,length:int,markup:string,body?:bool}>}|string The cut, or the reason it was declined.
+     * @return array{template:string,authored:string,body:string,edits:list<array{offset:int,length:int,markup:string,body?:bool}>,omissions:list<array{offset:int,length:int,markup:string}>}|string The cut, or the reason it was declined.
      */
     private function cutArticle(string $copy, array $post, array $shared, string $slot): array|string
     {
@@ -849,7 +865,7 @@ final class PostChrome
         $start = $children[0]['offset'];
         $last = $children[count($children) - 1];
         $length = $last['offset'] + $last['length'] - $start;
-        $edits = array(array('offset' => $start, 'length' => $length, 'markup' => '<!-- wp:post-content /-->', 'body' => true));
+        $edits = array(array('offset' => $start, 'length' => $length, 'markup' => $slot, 'body' => true));
         $omissions = array();
         $title = false;
         $date = false;
@@ -876,24 +892,25 @@ final class PostChrome
             foreach ($replacements as $edit) $result = substr_replace($result, $edit['markup'], $edit['offset'], $edit['length']);
             return $result;
         };
-        $authored = $apply(array_merge($edits, $omissions));
-        $edits[0]['markup'] = $slot;
-        return array('template' => $apply($edits), 'authored' => $authored, 'body' => substr($copy, $start, $length), 'edits' => $edits);
+        usort($edits, static fn(array $a, array $b): int => $a['offset'] <=> $b['offset']);
+        return array('template' => $apply($edits), 'authored' => $apply(array_merge($edits, $omissions)), 'body' => substr($copy, $start, $length), 'edits' => $edits, 'omissions' => $omissions);
     }
 
     /**
      * Give one post its own route template around its cut article: rebase
      * runtime bindings onto the body or the template, then route the post.
-     * False when its bindings cannot be preserved; nothing changes then.
+     * Returns the new binding source (null if unbound), or false on failure
+     * to preserve bindings. Nothing changes on failure.
      *
      * @param array<int,array<string,mixed>> $pages
      * @param list<array{offset:int,length:int,markup:string,body?:bool}> $edits
      */
-    private function installRouteArticle(array &$pages, int|string $index, string $body, string $markup, array $edits, int $shift, array $base, array &$bySlug, array &$parts, array &$runtimeDeclarations, array &$runtimeEntityRecords): bool
+    private function installRouteArticle(array &$pages, int|string $index, string $body, string $markup, array $edits, int $shift, array $base, array &$bySlug, array &$parts, array &$runtimeDeclarations, array &$runtimeEntityRecords): string|null|false
     {
         $post = $pages[$index];
         $source = $post['source_path'];
         $bindingSource = array() === $this->postBoundBlockRanges($runtimeDeclarations, $runtimeEntityRecords, $post) ? null : $source;
+        $templateSource = null;
         if (null !== $bindingSource) {
             $templateSource = 'wordpress-site-plan/templates/' . self::deviceTemplateSlug($markup, $bindingSource) . '.html';
             $projection = BindingAnchors::reproject(
@@ -914,7 +931,31 @@ final class PostChrome
         $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($body);
         $pages[$index]['route_template'] = $target;
         $pages[$index]['metadata']['post_meta']['_wp_page_template'] = $target;
-        return true;
+        return $templateSource;
+    }
+
+    /**
+     * Once bindings move to a route template, only its authored omissions
+     * still affect their positions. Otherwise use the original capture edits.
+     *
+     * @return array{representative:int|string,markup:string,source:string,edits:list<array<string,mixed>>,shift:int}
+     */
+    private static function authoredRepresentative(array $cut, int|string $index, string $source, int $shift, ?string $templateSource): array
+    {
+        $edits = $cut['edits'];
+        if (null !== $templateSource) {
+            $source = $templateSource;
+            $edits = array();
+            foreach ($cut['omissions'] as $edit) {
+                $landing = self::deviceBindingLanding($cut['edits'], '', $templateSource, $edit['offset'], $edit['length'], $shift);
+                if (null !== $landing) $edits[] = array_replace($edit, array('offset' => $landing[1]));
+            }
+            $shift = 0;
+        } else {
+            $edits = array_merge($edits, $cut['omissions']);
+        }
+        usort($edits, static fn(array $a, array $b): int => $a['offset'] <=> $b['offset']);
+        return array('representative' => $index, 'markup' => $cut['authored'], 'source' => $source, 'edits' => $edits, 'shift' => $shift);
     }
 
     /** @return array{string,int}|null */
@@ -971,6 +1012,16 @@ final class PostChrome
         return array(substr($markup, 0, $offset), '<!-- wp:post-content ' . BlockAttributes::encode($attrs) . ' /-->', substr($markup, $offset + strlen($slot)));
     }
 
+    /** The block renders before its parent, so carry the device suffix on the slot itself. */
+    private static function deviceVariantSlot(string $slot, string $device): string
+    {
+        $suffix = DocumentVariantIds::suffixForClass(CaptureEvidence::ATTRIBUTE_PREFIX . $device . '-document');
+        if (null === $suffix || '' === $suffix) return $slot;
+        $attrs = PostBlocks::sourceAttributes($slot);
+        $attrs['metadata'][PostDeviceDocuments::SLOT_ID_SUFFIX] = $suffix;
+        return '<!-- wp:post-content ' . BlockAttributes::encode($attrs) . ' /-->';
+    }
+
     private static function deviceTemplateSlug(string $markup, ?string $bindingSource): string
     {
         return 'single-post-article-' . substr(hash('sha256', $bindingSource . "\0" . $markup), 0, 12);
@@ -995,6 +1046,43 @@ final class PostChrome
         }
         unset($part);
         return $slug;
+    }
+
+    /**
+     * The authored hierarchy template renders the representative's chrome,
+     * so each form copy anchored there also binds in `single`. The entity
+     * keeps its representative binding; `single` adds one exact placement.
+     *
+     * @param array{source:string,edits:list<array<string,mixed>>,shift:int} $representative
+     * @return array{declarations:array,records:array}|null
+     */
+    private static function bindAuthoredForms(array $declarations, array $records, array $representative, string $authored): ?array
+    {
+        $source = 'wordpress-site-plan/templates/single.html';
+        $index = new BlockMarkupIndex($authored);
+        $bound = false;
+        $projection = RuntimeEntityManifest::project($declarations, $records, static function (array $inline) use ($representative, $index, $source, &$bound): array {
+            foreach ($inline as &$declaration) {
+                if ('forms' !== ($declaration['type'] ?? null) || !is_array($declaration['payload']['entities'] ?? null)) continue;
+                foreach ($declaration['payload']['entities'] as &$entity) {
+                    foreach ($entity['bindings'] ?? array() as $binding) {
+                        $position = $binding['position'] ?? null;
+                        if ('form' !== ($binding['role'] ?? null) || $representative['source'] !== ($binding['source_path'] ?? null) || !is_int($position['offset'] ?? null)) continue;
+                        $landing = self::deviceBindingLanding($representative['edits'], '', $source, $position['offset'], strlen($binding['search_block_markup']), $representative['shift']);
+                        $copy = null === $landing || $source !== $landing[0] ? null : BindingAnchors::atOffset($binding, $index, $landing[1]);
+                        if (null === $copy) continue;
+                        $copy['source_path'] = $source;
+                        $copy['projected_anchor'] = EntityBindings::projectedAnchor($copy);
+                        $entity['bindings'][] = $copy;
+                        $bound = true;
+                    }
+                }
+                unset($entity);
+            }
+            unset($declaration);
+            return $inline;
+        });
+        return $bound ? $projection : null;
     }
 
     private function hasDeclaredEmptyTitle(array $post): bool

@@ -98,7 +98,9 @@ final class SharedTagTemplate
             if (null === $ref['key']) return null;
             $anchor = $ref['anchor'];
             if (1 !== $anchor['occurrence'] || 1 !== substr_count($markup, $anchor['search_block_markup'])) return null;
-            $binding = self::rebaseBinding($anchor, $index);
+            $search = $anchor['search_block_markup'];
+            if (1 !== substr_count($design, $search)) return null;
+            $binding = BindingAnchors::atOffset($anchor, $index, (int) strpos($design, $search));
             if (null === $binding) return null;
             $offset = $binding['position']['offset'];
             if (isset($claims[$offset])) return null;
@@ -161,21 +163,6 @@ final class SharedTagTemplate
             }
         }
         return $sources;
-    }
-
-    /** Only move an anchor if its complete block is still present and unambiguous. */
-    private static function rebaseBinding(array $binding, BlockMarkupIndex $index): ?array
-    {
-        $search = $binding['search_block_markup'] ?? '';
-        if ('' === $search || 1 !== substr_count($index->markup, $search)) return null;
-        $offset = strpos($index->markup, $search);
-        foreach ($index->ranges() as $i => $range) {
-            if ($range['offset'] !== $offset || $range['length'] !== strlen($search)) continue;
-            $binding['occurrence'] = 1;
-            $binding['position'] = array('schema' => 'blocks-engine/runtime-binding-position/v1', 'block_index' => $i, 'offset' => $offset, 'length' => strlen($search));
-            return $binding;
-        }
-        return null;
     }
 
     /** @param list<string> $postRoutes */
