@@ -179,10 +179,10 @@ final class PostBlocks
             $slice = (string) preg_replace('/(<a\b[^>]*?)\s+href="[^"]*"/', '$1', $slice, 1);
             return (string) preg_replace_callback('/^<!-- wp:button(?: \{.*?\})? -->/s', static fn (): string => '<!-- wp:button ' . BlockAttributes::encode($attrs) . ' -->', $slice, 1);
         }
-        if ('paragraph' !== $name || 1 !== preg_match('/^\s*<p\b[^>]*>\s*<a\b[^>]*>(.*?)<\/a>\s*<\/p>\s*$/s', (string) preg_replace('/^<!-- wp:paragraph(?: \{.*?\})? -->|<!-- \/wp:paragraph -->$/s', '', $slice), $match)) return null;
-        $readMore = array('content' => trim($match[1]));
-        foreach (array('className', 'style') as $key) if (isset($attrs[$key])) $readMore[$key] = $attrs[$key];
-        return '<!-- wp:read-more ' . BlockAttributes::encode($readMore) . ' /-->';
+        if ('paragraph' !== $name || 1 !== preg_match('/^\s*(<p\b[^>]*>\s*<a\b[^>]*>)(.*?)<\/a>\s*<\/p>\s*$/s', (string) preg_replace('/^<!-- wp:paragraph(?: \{.*?\})? -->|<!-- \/wp:paragraph -->$/s', '', $slice), $match)) return null;
+        $nodes = HtmlMarkupParser::htmlMarkupNodes($match[1]);
+        if ('p' !== ($nodes[0]['name'] ?? null) || 'a' !== ($nodes[1]['name'] ?? null)) return null;
+        return ListingReadMoreProjection::block(trim($match[2]), $nodes[0]['attributes'], $nodes[1]['attributes'], $attrs);
     }
 
     public static function featuredImage(string $slice, bool $isLink = true): string
