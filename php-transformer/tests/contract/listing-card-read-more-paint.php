@@ -11,7 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PostBlocks;
 
 $css = '<style>.jump-link > .continue-link { color:#946200; font-size:16px; font-weight:700; text-transform:uppercase; text-decoration:none } .jump-link .continue-link:hover { background-color:#ffe9bc }</style>';
-$link = static fn(string $href): string => '<div class="jump-link"><a class="continue-link" href="' . $href . '">Read more</a></div>';
+$link = static fn(string $href): string => '<div class="jump-link"><a class="continue-link" style="box-shadow:inset 0 0 0 1px #b00" href="' . $href . '">Read more</a></div>';
 $files = array('index.html' => $css . '<main><h1>Field journal</h1>' . $link('/notes/river/') . '</main>');
 $cards = '';
 foreach (array('river', 'wood') as $slug) {
@@ -34,25 +34,10 @@ $classes = preg_split('/\s+/', (string) ($attrs['className'] ?? '')) ?: array();
 if (array('continue-link') !== $classes) throw new RuntimeException('The read-more must carry its own link identity, not the sibling or paragraph classes: ' . $match[0]);
 
 // Model core's anchor, then run the generated projection registered by the theme.
-function add_filter(string $name, Closure $callback): void
-{
-    $GLOBALS['paintFilters'][$name] = $callback;
-}
-function esc_attr(string $value): string
-{
-    return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-}
-function safecss_filter_attr(string $value): string
-{
-    return $value;
-}
+require dirname(__DIR__) . '/Support/listing-link-renderer-fixture.php';
 $bootstrap = array_column($plan['writes'], 'payload', 'target_path')['functions.php']['data'];
-if (1 !== preg_match("/add_filter\( 'render_block_core\/read-more', static function .*?\n\}, 10, 2 \);/s", $bootstrap, $filter)) {
-    throw new RuntimeException('The theme did not emit the read-more projection.');
-}
-eval($filter[0]);
 $anchor = '<a class="wp-block-read-more ' . esc_attr(implode(' ', $classes)) . '" href="/notes/wood">' . $attrs['content'] . '</a>';
-$render = $GLOBALS['paintFilters']['render_block_core/read-more'];
+$render = listingLinkRenderer($bootstrap, 'read-more');
 $rendered = str_replace($match[0], $render($anchor, array('attrs' => $attrs)), $template);
 if ($anchor !== $render($anchor, array('attrs' => array()))) throw new RuntimeException('Leave unrelated read-more blocks alone.');
 
@@ -71,7 +56,7 @@ $paint = static function (string $markup, string $source) use ($plan): array {
             foreach (CssValueSplitter::splitTopLevel(substr($css, $start, $boundary - $start), array(',')) as $selector) {
                 $selector = trim($selector);
                 if (!CssSelectorMatcher::matches($link, CssSelectorMatcher::parse($selector), true)['matches']) continue;
-                foreach (CssRuleAnalyzer::declarations(substr($css, $boundary + 1, $end - $boundary - 1), array('color', 'font-size', 'font-weight', 'text-transform', 'background-color')) as $declaration) {
+                foreach (CssRuleAnalyzer::declarations(substr($css, $boundary + 1, $end - $boundary - 1), array('color', 'font-size', 'font-weight', 'text-transform', 'background-color', 'box-shadow')) as $declaration) {
                     $paint[$declaration['name']] = array($declaration['value'], $selector);
                 }
             }
@@ -83,7 +68,7 @@ $staticMarkup = $templates['home'] ?? array_column($plan['pages'], 'canonical_bl
 $static = $paint($staticMarkup, 'index.html');
 if (!str_contains($static['color'][0] ?? '', '#946200') || !str_contains($static['font-size'][0] ?? '', '16px') || '700' !== ($static['font-weight'][0] ?? null)
     || 'uppercase' !== ($static['text-transform'][0] ?? null) || '#ffe9bc' !== ($static['background-color'][0] ?? null)
-    || !str_ends_with($static['background-color'][1], ':hover')
+    || !str_contains($static['box-shadow'][0] ?? '', 'inset 0 0 0 1px #b00') || !str_ends_with($static['background-color'][1], ':hover')
     || $static !== $paint($rendered, 'tag/field-notes/index.html')) {
     throw new RuntimeException('The rendered query link must retain the static link’s color, weight, transform and hover paint.');
 }

@@ -394,7 +394,9 @@ PHP;
             $lines[] = "add_filter( 'render_block_core/read-more', static function ( string \$content, array \$block ): string { if ( ! in_array( 'blocks-engine-listing-overlay', preg_split( '/\\s+/', (string) ( \$block['attrs']['className'] ?? '' ) ) ?: array(), true ) ) return \$content; \$tag = new WP_HTML_Tag_Processor( \$content ); if ( \$tag->next_tag( 'A' ) ) { \$tag->set_attribute( 'aria-hidden', 'true' ); \$tag->set_attribute( 'tabindex', '-1' ); } return \$tag->get_updated_html(); }, 10, 2 );";
         }
         self::serve($lines, $served, $units, 'listing_overlay');
-        if (self::markupContains($documents, ListingReadMoreProjection::CARRIER)) $lines[] = ListingReadMoreProjection::bootstrap();
+        $hasReadMoreCarrier = self::markupContains($documents, ListingReadMoreProjection::CARRIER);
+        $hasDateCarrier = self::markupContains($documents, ListingReadMoreProjection::DATE_CARRIER);
+        if ($hasReadMoreCarrier || $hasDateCarrier) $lines[] = ListingReadMoreProjection::bootstrap($hasReadMoreCarrier, $hasDateCarrier);
         self::serve($lines, $served, $units, 'listing_read_more');
         $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void {";
         $lines[] = '    $blocks_engine_page_id = ' . self::DOCUMENT_ID_EXPRESSION . ';';
@@ -878,8 +880,12 @@ PHP;
             break;
         }
         if ($hasListingQuery) {
-            $editorCss .= self::LISTING_QUERY_CSS . self::EDITOR_LISTING_QUERY_CSS;
-            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-listing-query', false, array(), null ); wp_enqueue_style( 'blocks-engine-listing-query' ); wp_add_inline_style( 'blocks-engine-listing-query', " . var_export(self::LISTING_QUERY_CSS, true) . " ); } );";
+            $listingCss = self::LISTING_QUERY_CSS;
+            if (self::markupContains($documents, 'blocks-engine-listing-share')) {
+                $listingCss .= '.wp-block-details.blocks-engine-listing-share>summary{list-style:none}.wp-block-details.blocks-engine-listing-share>summary::-webkit-details-marker{display:none}';
+            }
+            $editorCss .= $listingCss . self::EDITOR_LISTING_QUERY_CSS;
+            $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-listing-query', false, array(), null ); wp_enqueue_style( 'blocks-engine-listing-query' ); wp_add_inline_style( 'blocks-engine-listing-query', " . var_export($listingCss, true) . " ); } );";
         }
         if ('' !== $collectionCss) {
             $editorCss .= $collectionCss;
