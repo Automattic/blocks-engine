@@ -43,7 +43,7 @@ final class BindingAnchors
 
     /**
      * Every entity binding names the document that renders its block: a page,
-     * or a shared template part that chrome containing the entity moved into.
+     * template, template part, or synced pattern.
      *
      * @param array<int,array<string,mixed>> $declarations @param array<int,array<string,mixed>> $pages @param array<int,array<string,mixed>> $parts @param array<int,array<string,mixed>> $assets
      */
@@ -90,28 +90,60 @@ final class BindingAnchors
      */
     public static function rebased(array $declarations, array $records, array $before, array $after, callable $rewrite): ?array
     {
+        $before = array_filter($before, static fn(string $markup, string $source): bool => isset($after[$source]) && $markup !== $after[$source], ARRAY_FILTER_USE_BOTH);
+        return self::reproject($declarations, $records, $before, $after, static fn(string $source, int $offset): array => array($source, strlen($rewrite(substr($before[$source], 0, $offset)))));
+    }
+
+    /**
+     * Re-anchor unchanged blocks on the documents they land in after a rewrite.
+     * A null landing or a missing block aborts the projection.
+     *
+     * @param array<string,string> $before @param array<string,string> $after Markup keyed by source path.
+     * @param callable(string,int,int):?array{string,int} $landing Destination path and offset for an original block range.
+     * @param bool $resetProjectedAnchor Whether the destination is also the source for subsequent canonicalization.
+     * @return array{declarations:array,records:array}|null
+     */
+    public static function reproject(array $declarations, array $records, array $before, array $after, callable $landing, bool $resetProjectedAnchor = false): ?array
+    {
         $indexes = array();
+        $origins = array();
         $detached = false;
-        $rebase = static function (array $binding) use ($before, $after, $rewrite, &$indexes, &$detached): array {
+        $rebase = static function (array $binding) use ($before, $after, $landing, $resetProjectedAnchor, &$indexes, &$origins, &$detached): array {
             $source = $binding['source_path'] ?? null; $search = $binding['search_block_markup'] ?? null; $occurrence = $binding['occurrence'] ?? null;
-            if (!is_string($source) || !isset($before[$source], $after[$source]) || $before[$source] === $after[$source] || !is_string($search) || !is_int($occurrence)) return $binding;
-            $offset = is_int($binding['position']['offset'] ?? null) ? $binding['position']['offset'] : self::occurrenceOffset($before[$source], $search, $occurrence);
-            $moved = null === $offset ? null : strlen($rewrite(substr($before[$source], 0, $offset)));
-            $index = $indexes[$source] ??= new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($after[$source]);
+            if (!is_string($source) || !isset($before[$source]) || !is_string($search) || !is_int($occurrence)) return $binding;
+            $offset = $binding['position']['offset'] ?? null;
+            if (!is_int($offset)) $offset = self::occurrenceOffset($before[$source], $search, $occurrence);
+            [$target, $moved] = (null === $offset ? null : $landing($source, $offset, strlen($search))) ?? array(null, null);
+            // Distinct bound blocks cannot collapse onto one destination block.
+            $origin = array($source, $offset);
+            if (!isset($after[$target]) || (isset($origins[$target][$moved]) && $origins[$target][$moved] !== $origin)) {
+                $detached = true;
+                return $binding;
+            }
+            $origins[$target][$moved] = $origin;
+            $index = $indexes[$target] ??= new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($after[$target]);
             $blockIndex = null;
-            foreach ($index->ranges() as $candidate => $range) if ($range['offset'] === $moved && $search === substr($after[$source], $range['offset'], $range['length'])) { $blockIndex = $candidate; break; }
+            foreach ($index->ranges() as $candidate => $range) if ($range['offset'] === $moved && $search === substr($index->markup, $range['offset'], $range['length'])) { $blockIndex = $candidate; break; }
             if (null === $blockIndex) {
                 $detached = true;
                 return $binding;
             }
-            $binding['occurrence'] = \Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner::occurrenceAtOffset($after[$source], $search, $moved);
-            if (isset($binding['position'])) $binding['position'] = array('schema' => 'blocks-engine/runtime-binding-position/v1', 'block_index' => $blockIndex, 'offset' => $moved, 'length' => strlen($search));
+            $binding['source_path'] = $target;
+            $binding['occurrence'] = \Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner::occurrenceAtOffset($index->markup, $search, $moved);
+            if ($resetProjectedAnchor || isset($binding['position'])) $binding['position'] = array('schema' => 'blocks-engine/runtime-binding-position/v1', 'block_index' => $blockIndex, 'offset' => $moved, 'length' => strlen($search));
+            if ($resetProjectedAnchor) $binding['projected_anchor'] = EntityBindings::projectedAnchor($binding);
             return $binding;
         };
-        $projection = RuntimeEntityManifest::project($declarations, $records, static function (array $inline) use ($rebase): array {
+        $projection = RuntimeEntityManifest::project($declarations, $records, static function (array $inline) use ($rebase, $before, &$detached): array {
             foreach ($inline as &$declaration) foreach ($declaration['payload']['entities'] ?? array() as $entityIndex => $entity) {
                 if (!is_array($entity) || !is_array($entity['bindings'] ?? null)) continue;
                 foreach ($entity['bindings'] as $bindingIndex => $binding) if (is_array($binding)) $declaration['payload']['entities'][$entityIndex]['bindings'][$bindingIndex] = $rebase($binding);
+                // A superseded script still belongs to the captured page, and
+                // its proof requires a binding on that document.
+                if (!empty($entity['superseded_scripts'])) {
+                    $sources = array_column($declaration['payload']['entities'][$entityIndex]['bindings'], 'source_path');
+                    foreach ($entity['superseded_scripts'] as $script) if (isset($before[$script['source_path']]) && !in_array($script['source_path'], $sources, true)) $detached = true;
+                }
             }
             unset($declaration);
             return $inline;

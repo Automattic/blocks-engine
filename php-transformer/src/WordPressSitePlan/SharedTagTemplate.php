@@ -151,7 +151,9 @@ final class SharedTagTemplate
     {
         $sources = array();
         foreach ($templates as $template) {
-            if (is_string($template['source_path'] ?? null)) $sources[$template['source_path']] = $template;
+            // A generated template's binding path does not represent another capture.
+            $generated = 'generated_native_lifecycle' === ($template['source_relation'] ?? null) && ($template['source_path'] ?? null) === 'wordpress-site-plan/' . ($template['target_path'] ?? '');
+            if (is_string($template['source_path'] ?? null) && !$generated) $sources[$template['source_path']] = $template;
             $members = $template['shared_tag_archives'] ?? null;
             if (!is_array($members)) continue;
             foreach ($members as $member) {

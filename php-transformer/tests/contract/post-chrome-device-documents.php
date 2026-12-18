@@ -5,22 +5,25 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\BindingAnchors;
 
 $compiler = new ArtifactCompiler();
 $cases = array(
-    'single' => array(false, false, false),
-    'devices' => array(true, false, false),
-    'single + leaf' => array(false, true, false),
-    'devices + leaf' => array(true, true, false),
-    'different device bodies' => array(true, true, true),
+    'single' => array(false, false, false, false),
+    'devices' => array(true, false, false, false),
+    'single + leaf' => array(false, true, false, false),
+    'devices + leaf' => array(true, true, false, false),
+    'different device bodies' => array(true, true, true, false),
+    'devices + sidebar form' => array(true, true, false, true),
 );
-foreach ($cases as $case => [$devices, $leaf, $differentBodies]) {
+foreach ($cases as $case => [$devices, $leaf, $differentBodies, $form]) {
     $files = array('index.html' => '<h1>Journal</h1>');
     foreach (array('alpha', 'beta', 'gamma') as $i => $slug) {
         $title = ucfirst($slug) . ' story';
         $date = '2026-01-0' . ($i + 1);
         $files['index.html'] .= '<a href="/' . $slug . '.html">' . $title . '</a>';
         $chrome = '<header><p>Journal header</p></header><main><article class="post-column"><h1 class="post-title">' . $title . '</h1><time datetime="' . $date . '">' . $date . '</time><div class="entry"><p>Intro for ' . $slug . '</p><p>Middle for ' . $slug . '</p><p>End for ' . $slug . '</p></div>' . ($leaf ? '<div class="actions"><button type="button" id="like-' . $slug . '">Like</button></div>' : '') . '</article><aside class="journal-sidebar"><p>About the journal</p></aside></main><footer><p>Journal footer</p></footer>';
+        if ($form) $chrome = str_replace('</aside>', '<form name="contact-form"><label>Email <input name="email" type="email"></label><button type="submit">Send</button></form></aside>', $chrome);
         $capture = '';
         foreach (array('desktop', 'mobile') as $profile) {
             $copy = $differentBodies && 'mobile' === $profile ? str_replace('Middle for ', 'Mobile-only middle for ', $chrome) : $chrome;
@@ -39,6 +42,21 @@ foreach ($cases as $case => [$devices, $leaf, $differentBodies]) {
     $assert(str_contains($single, 'journal-sidebar'), 'single keeps the sidebar');
     $posts = array_filter($plan['pages'], static fn(array $page): bool => 'post' === $page['post_type']);
     $assert(3 === count($posts), 'all articles import as posts');
+    if ($form) {
+        $units = array_merge($plan['pages'], $plan['templates'], $plan['template_parts'], $plan['synced_patterns'] ?? array());
+        $units = array_filter($units, static fn(array $unit): bool => isset($unit['source_path']));
+        $documents = array_column($units, 'canonical_block_markup', 'source_path');
+        $assert(count($units) === count($documents), 'every document has a distinct source path');
+        $forms = array();
+        foreach (BindingAnchors::anchoredDeclarations($plan, $plan['runtime_records'] ?? array(), $plan['runtime_entity_records'] ?? array()) as $declaration) {
+            foreach ($declaration['payload']['entities'] ?? array() as $entity) foreach ($entity['bindings'] ?? array() as $binding) {
+                $source = $binding['source_path'];
+                $assert(isset($documents[$source]) && substr_count($documents[$source], $binding['search_block_markup']) >= $binding['occurrence'], 'binding has its declared occurrence in its owning document');
+                if ('form' === $binding['role']) $forms[] = $source;
+            }
+        }
+        foreach ($posts as $post) $assert(2 === count(array_keys($forms, 'wordpress-site-plan/templates/' . $post['route_template'] . '.html', true)), 'both device forms bind to the post template');
+    }
     if ($devices && $leaf) {
         $assert(2 === substr_count($single, '<!-- wp:post-content'), 'both device copies have a body slot in the hierarchy template');
         $assert(!str_contains($single, 'like-'), 'authored posts do not inherit a captured post’s control');
