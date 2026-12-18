@@ -22,10 +22,11 @@ foreach (array(3 => 'Estuary', 2 => 'Pond', 1 => 'Stream') as $day => $title) {
 }
 $files[] = array('path' => 'website/2026/05/index.html', 'content' => '<main>' . implode('', array_slice($cards, 0, 2)) . '</main>');
 $termArchives = array();
+$form = '<aside><form action="https://example.org/contact" method="post"><label>Email <input type="email" name="email" required></label><button type="submit">Send</button></form></aside>';
 foreach (array('Waterways' => array($cards[0]), 'Wetlands' => array_slice($cards, 0, 2), 'Fieldwork' => $cards) as $name => $listing) {
     $route = '/collections/' . $name;
     $extra = 'Fieldwork' === $name ? '<aside><p>Field notes</p></aside>' : '';
-    $files[] = array('path' => 'website' . $route . '/index.html', 'content' => '<main><p>Entries about <span class="archive-label" style="color:#235789">' . $name . '</span></p>' . implode('', $listing) . $extra . '</main>');
+    $files[] = array('path' => 'website' . $route . '/index.html', 'content' => '<main><p>Entries about <span class="archive-label" style="color:#235789">' . $name . '</span></p>' . implode('', $listing) . $extra . $form . '</main>');
     $termArchives[] = array('path' => $route . '/index.html', 'kind' => 'term-archive', 'sourceUrl' => 'https://example.org' . $route, 'name' => $name);
 }
 $index = json_encode(array('schema' => 'capture/content-index/v1', 'posts' => $posts, 'terms' => $termArchives), JSON_THROW_ON_ERROR);
@@ -38,6 +39,35 @@ if (isset($templates['tag-waterways']) || isset($templates['tag-wetlands']) || !
 $resolved = (new WordPressSitePlanResolver())->resolve($plan, array('theme_uri' => 'https://example.org/wp-content/themes/field-journal'));
 $resolvedTemplates = array_column($resolved['templates'], 'resolved_block_markup', 'slug');
 if ($shared !== ($resolvedTemplates['tag'] ?? null) || !str_contains($resolvedTemplates['tag-fieldwork'] ?? '', 'Field notes')) throw new RuntimeException('Resolution preserves the shared design and the distinct archive.');
+
+// Mirror the importer's preflight: only actual plan documents are addressable,
+// and only one provider can claim a given source occurrence.
+$documents = array();
+foreach (array('pages', 'templates', 'template_parts', 'synced_patterns') as $group) {
+    foreach ($resolved[$group] ?? array() as $document) {
+        if (isset($document['source_path'])) $documents[$document['source_path']] ??= $document;
+    }
+}
+$claims = $forms = array();
+foreach (array_merge($resolved['runtime_declarations'], $resolved['runtime_entity_resolution']) as $declaration) {
+    foreach ($declaration['payload']['entities'] ?? $declaration['entities'] ?? array() as $entity) {
+        foreach ($entity['bindings'] ?? array() as $binding) {
+            $source = $binding['source_path'];
+            $markup = $documents[$source]['resolved_block_markup'] ?? '';
+            $search = $binding['search_block_markup'];
+            $occurrence = $binding['occurrence'];
+            $claim = $source . "\n" . hash('sha256', $search) . "\n" . $occurrence;
+            if ($occurrence < 1 || substr_count($markup, $search) < $occurrence || isset($claims[$claim])) {
+                throw new RuntimeException('Every provider binding must claim a unique occurrence in an emitted document: ' . $source);
+            }
+            $claims[$claim] = true;
+            if ('forms' === $declaration['type']) $forms[$documents[$source]['slug']][] = $entity;
+        }
+    }
+}
+if (1 !== count($forms['tag'] ?? array()) || 1 !== count($forms['tag-fieldwork'] ?? array()) || 2 !== count($forms['tag'][0]['replaced_fallback_identities'] ?? array())) {
+    throw new RuntimeException('The shared form must cover both captured fallbacks without changing the form on the distinct archive.');
+}
 foreach (array('date-2026-05' => 2, 'tag-fieldwork' => 3) as $slug => $count) {
     $template = $templates[$slug] ?? '';
     if (!str_contains($template, '"inherit":true') || !str_contains($template, '"perPage":' . $count) || !str_contains($template, 'wp:query-pagination-next')) {

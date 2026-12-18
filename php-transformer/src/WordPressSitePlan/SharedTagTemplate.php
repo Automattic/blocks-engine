@@ -21,11 +21,19 @@ final class SharedTagTemplate
     public static function fold(array $templates, array $entities, array $pages, array &$declarations, array &$records): array
     {
         if (in_array('tag', array_column($templates, 'slug'), true)) return $templates;
+        $archiveSources = array();
+        foreach ($templates as $template) {
+            if ('post_tag' === ($template['taxonomy_archive']['taxonomy'] ?? null)) $archiveSources[$template['source_path']] = true;
+        }
+        if (count($archiveSources) < 2) return $templates;
         $bindings = array();
-        foreach ($declarations as $declaration) {
+        foreach ($declarations as $di => $declaration) {
             $payload = $declaration['payload'] ?? array();
             $entitiesInDeclaration = RuntimeEntityManifest::SCHEMA === ($payload['schema'] ?? null) ? RuntimeEntityManifest::resolve($payload, $records) : ($payload['entities'] ?? array());
-            foreach ($entitiesInDeclaration as $entity) foreach ($entity['bindings'] ?? array() as $binding) $bindings[$binding['source_path']][] = $binding;
+            foreach ($entitiesInDeclaration as $ei => $entity) foreach ($entity['bindings'] ?? array() as $bi => $binding) {
+                if (!isset($archiveSources[$binding['source_path']])) continue;
+                $bindings[$binding['source_path']][] = array('declaration' => $di, 'entity' => $ei, 'binding' => $bi, 'anchor' => $binding, 'key' => EntityEquivalence::key($entity, $declaration['type'] ?? ''));
+            }
         }
         $terms = array();
         foreach ($entities as $entity) if ('post_tag' === ($entity['taxonomy'] ?? null)) $terms[$entity['slug']] = $entity;
@@ -45,14 +53,16 @@ final class SharedTagTemplate
             }
             $design = self::design($markup, $term['name'], $archive['source_route'], $routes);
             if (null === $design) continue;
-            foreach ($bindings[$template['source_path']] ?? array() as $binding) {
-                if (null === self::rebaseBinding($binding, new BlockMarkupIndex($design))) continue 2;
-            }
-            $groups[$design][$index] = array('slug' => $archive['slug'], 'source_path' => $template['source_path'], 'page_size' => $size);
+            $claims = self::claims($bindings[$template['source_path']] ?? array(), $markup, $design);
+            if (null === $claims) continue;
+            // Identical markup is not enough: the same provider entities must
+            // own the same occurrences on every captured member.
+            $signature = hash('sha256', serialize(array_map(static fn(array $claim): array => array($claim['declaration'], $claim['key'], $claim['anchor']['position']['length'], $claim['anchor']['leaf'] ?? null), $claims)));
+            $groups[$design][$signature][$index] = array('archive' => array('slug' => $archive['slug'], 'source_path' => $template['source_path'], 'page_size' => $size), 'claims' => $claims);
         }
         $design = '';
         $members = array();
-        foreach ($groups as $candidate => $group) {
+        foreach ($groups as $candidate => $variants) foreach ($variants as $group) {
             if (count($group) > count($members) || (count($group) === count($members) && strcmp($candidate, $design) < 0)) {
                 $design = $candidate;
                 $members = $group;
@@ -67,25 +77,77 @@ final class SharedTagTemplate
         $shared['reconciliation_identity'] = WordPressSitePlan::identity('template', $shared['source_path'], $shared['target_path']);
         $shared['canonical_block_markup'] = $design;
         $shared['content_hash'] = WordPressSitePlan::contentHash($design);
-        $shared['shared_tag_archives'] = array_values($members);
-        $sources = array_fill_keys(array_column($members, 'source_path'), true);
-        $blockIndex = new BlockMarkupIndex($design);
-        $projection = RuntimeEntityManifest::project($declarations, $records, static function (array $inline) use ($sources, $blockIndex): array {
-            foreach ($inline as &$declaration) foreach ($declaration['payload']['entities'] ?? array() as $entityIndex => $entity) {
-                foreach ($entity['bindings'] ?? array() as $bindingIndex => $binding) {
-                    if (isset($sources[$binding['source_path']])) $declaration['payload']['entities'][$entityIndex]['bindings'][$bindingIndex] = self::rebaseBinding($binding, $blockIndex);
-                }
-            }
-            unset($declaration);
-            return $inline;
-        });
-        $declarations = $projection['declarations'];
-        $records = $projection['records'];
+        $shared['shared_tag_archives'] = array_column($members, 'archive');
+        if (array() !== $members[$first]['claims']) {
+            $projection = RuntimeEntityManifest::project($declarations, $records, static fn(array $inline): array => self::shareClaims($inline, array_column($members, 'claims'), $shared['source_path']));
+            $declarations = $projection['declarations'];
+            $records = $projection['records'];
+        }
         return array_values(array_diff_key(array_replace($templates, array($first => $shared)), array_diff_key($members, array($first => true))));
     }
 
-    /** @return array<string,array<string,mixed>> Templates indexed by all represented source paths. */
-    public static function sources(array $templates): array
+    /** Index complete, disjoint claims by their byte offsets in the shared design. */
+    private static function claims(array $bindings, string $markup, string $design): ?array
+    {
+        if (array() === $bindings) return array();
+        $claims = array();
+        $index = new BlockMarkupIndex($design);
+        foreach ($bindings as $ref) {
+            // A multi-placement entity or a script supersession proof cannot be
+            // collapsed as a whole. Leave the archive's override in place.
+            if (null === $ref['key']) return null;
+            $anchor = $ref['anchor'];
+            if (1 !== $anchor['occurrence'] || 1 !== substr_count($markup, $anchor['search_block_markup'])) return null;
+            $binding = self::rebaseBinding($anchor, $index);
+            if (null === $binding) return null;
+            $offset = $binding['position']['offset'];
+            if (isset($claims[$offset])) return null;
+            $claims[$offset] = array_replace($ref, array('anchor' => $binding));
+        }
+        ksort($claims, SORT_NUMERIC);
+        $end = 0;
+        foreach ($claims as $offset => $claim) {
+            if ($offset < $end) return null;
+            $end = $offset + $claim['anchor']['position']['length'];
+        }
+        return $claims;
+    }
+
+    /** Keep the representative's entity for each occurrence, with all fallback identities it replaces. */
+    private static function shareClaims(array $declarations, array $members, string $source): array
+    {
+        $touched = array();
+        foreach ($members[0] as $offset => $ref) {
+            $di = $ref['declaration'];
+            $kept = &$declarations[$di]['payload']['entities'][$ref['entity']];
+            $anchor = $ref['anchor'];
+            $anchor['source_path'] = $source;
+            $kept['bindings'][$ref['binding']] = $anchor;
+            $identities = array();
+            foreach ($members as $index => $claims) {
+                $ei = $claims[$offset]['entity'];
+                $entity = $declarations[$di]['payload']['entities'][$ei];
+                foreach (array_merge(array($entity['fallback_identity'] ?? null), $entity['replaced_fallback_identities'] ?? array()) as $identity) {
+                    if (is_string($identity) && '' !== $identity) $identities[$identity] = true;
+                }
+                if (0 !== $index) {
+                    unset($declarations[$di]['payload']['entities'][$ei]);
+                    $touched[$di] = true;
+                }
+            }
+            if (count($identities) > 1) {
+                $replaced = array_keys($identities);
+                sort($replaced, SORT_STRING);
+                $kept['replaced_fallback_identities'] = $replaced;
+            }
+            unset($kept);
+        }
+        foreach (array_keys($touched) as $di) $declarations[$di]['payload']['entities'] = array_values($declarations[$di]['payload']['entities']);
+        return $declarations;
+    }
+
+    /** @return array<string,array<string,mixed>> Reporting views for each represented capture, not binding targets. */
+    public static function reportingSources(array $templates): array
     {
         $sources = array();
         foreach ($templates as $template) {
