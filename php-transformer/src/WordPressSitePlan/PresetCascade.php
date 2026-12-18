@@ -232,12 +232,11 @@ final class PresetCascade
                         if (1 === preg_match('/!\s*important\s*$/i', $parts[1])) $important[$family] = true;
                     }
                 }
-            } elseif (1 === preg_match(self::STATE_PSEUDO, (string) $part['prelude'])) {
-                // A nested interaction state (`&:hover{…}`, Tailwind v4)
-                // restyles the parent rule's subject.
-                foreach (self::families(self::nestedProperties((string) $part['body'])) as $family) $this->indexState($prelude, $family);
             }
         }
+        // A nested interaction state (`&:hover{…}`, or Tailwind v4's
+        // `@media (hover:hover){&:hover{…}}`) restyles the parent rule's subject.
+        foreach (self::families(self::nestedStateProperties($nested)) as $family) $this->indexState($prelude, $family);
         $boxFamilies = array();
         foreach ($nested as $part) {
             if (!isset($part['declarations'])) continue;
@@ -301,6 +300,7 @@ final class PresetCascade
         // the link's own classes: a wrapper class the rule's parent requires
         // and the block lacks means the rule styles another control's link.
         foreach ($subject['link_parent_classes'] ?? array() as $class) if (!isset($tokens['class:' . $class])) return false;
+        if (isset($subject['link_parent_any']) && array() === array_intersect_key(array_flip($subject['link_parent_any']), $tokens)) return false;
         if (array() !== array_intersect_key(array_flip($subject['negated']), $tokens)) return false;
         if (array() !== $subject['tokens'] && array() === array_intersect_key(array_flip($subject['tokens']), $tokens)) return false;
         if (isset($tokens[self::KNOWN_ATTRIBUTES])) {
@@ -400,10 +400,18 @@ final class PresetCascade
                 // state rule for every other button link.
                 $count = count($parsed['compounds']);
                 if ($count > 1 && '>' === ($parsed['combinators'][$count - 2] ?? null) && in_array('wp-block-button__link', $subject['compound']['classes'] ?? array(), true)) {
+                    $parent = $parsed['compounds'][$count - 2];
                     $subject['link_parent_classes'] = array_values(array_filter(
-                        $parsed['compounds'][$count - 2]['classes'] ?? array(),
+                        $parent['classes'] ?? array(),
                         static fn(string $class): bool => 1 !== preg_match('/^(?:wp-|has-|is-)/', $class)
                     ));
+                    // A rule shared by several controls names their parents
+                    // as alternatives (`:is(.control-a,.control-b) > link`):
+                    // the link's wrapper must carry one of those classes.
+                    $alternatives = array() === $subject['link_parent_classes'] ? self::requiredSubjectTokens($parent) : null;
+                    if (null !== $alternatives && array() === array_filter($alternatives, static fn(string $token): bool => 1 !== preg_match('/^class:(?!(?:wp-|has-|is-))/', $token))) {
+                        $subject['link_parent_any'] = $alternatives;
+                    }
                 }
             }
             $this->stateTokens[$family][] = $subject + array('attributes' => self::subjectAttributes($selector));
@@ -433,6 +441,24 @@ final class PresetCascade
             if (!$possible) return false;
         }
         return true;
+    }
+
+    /**
+     * Properties a nested interaction state declares, also inside nested
+     * conditional at-rules.
+     *
+     * @param list<array<string,mixed>> $parts
+     */
+    private static function nestedStateProperties(array $parts): string
+    {
+        $properties = array();
+        foreach ($parts as $part) {
+            if (isset($part['declarations'])) continue;
+            $prelude = (string) $part['prelude'];
+            if (1 === preg_match(self::STATE_PSEUDO, $prelude)) $properties[] = self::nestedProperties((string) $part['body']);
+            elseif ('' !== (string) ($part['at_rule'] ?? '')) $properties[] = self::nestedStateProperties((new CssStylesheetTransformer())->splitStyleRuleBody((string) $part['body']));
+        }
+        return implode(' ', $properties);
     }
 
     /** Property names declared anywhere in a nested rule body, through further nesting and conditions. */
