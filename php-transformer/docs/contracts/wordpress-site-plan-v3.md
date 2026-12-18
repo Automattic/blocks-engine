@@ -385,6 +385,14 @@ Post article chrome (one single template) and listing cards (one query loop
 template) keep one copy of repeated markup. They do so only when the kept copy
 renders the same menus as every dropped copy; otherwise the posts or the listing
 stay as captured, so no menu entity is left without a reference.
+A post that no shared design absorbs (a single document, or each copy of a
+device document) still factors when its article body is proven: its own derived
+`single-post-article-<hash>` template holds the title, date, chrome and the
+`core/post-content` slot, and `post_content` holds only the article. When that
+declines, the post keeps its captured content and the plan reports a page
+warning, `wordpress_site_plan_post_chrome_retained` (single documents) or
+`wordpress_site_plan_post_device_chrome_retained` (device documents), whose
+`reason_code` names why.
 
 Synced patterns follow the same token-and-entity model. `core/tabs` admits only a
 tab list and its panels, so content a captured selectable set leaves unchanged is
@@ -417,14 +425,15 @@ identities the kept entity lists in `replaced_fallback_identities`), and the
 remaining page bindings renumber on the final page markup. Consumers apply
 bindings to synced pattern documents as they do to template parts.
 
-A derived per-post device template that carries runtime bindings owns a separate
+A derived per-post template that carries runtime bindings owns a separate
 `wordpress-site-plan/templates/<slug>.html` source path. Bindings to factored
 chrome use that path; bindings to the editable post body keep the post path.
 Each binding's occurrence and position address the markup of its owning document.
-When the authored `single` template is built from a representative device
-capture, it takes the source path `wordpress-site-plan/templates/single.html`
-and each provider form entity anchored in that capture's chrome gains one more
-binding there, one per device copy, so new posts render the native control too.
+When the authored `single` template uses chrome from a device or single-document
+capture with provider forms, it takes the source path
+`wordpress-site-plan/templates/single.html`. Each form binding in the retained
+chrome gains a corresponding placement there, so new posts render the native
+control too.
 
 Consumers persist declared entities and resolve their references to integer IDs.
 They do not rediscover menu equivalence. The plan validator checks declarations
