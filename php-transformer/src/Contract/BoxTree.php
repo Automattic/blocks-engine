@@ -42,6 +42,13 @@ final class BoxTree
     /** The optional `rule_matches` table a sidecar may carry ({@see self::ruleMatches()}). */
     public const RULE_MATCHES_SCHEMA = 'blocks-engine/rule-matches/v1';
 
+    /**
+     * Prefix of the engine class an author selector compiles to from a
+     * route's {@see self::ruleMatches()} table. A route without the table
+     * keeps the authored selector, and its elements carry no such class.
+     */
+    public const RULE_MATCH_CLASS_PREFIX = 'be-m-';
+
     /** Every schema {@see self::read()} accepts. */
     public const SCHEMAS = array(self::SCHEMA, self::SCHEMA_V3);
 

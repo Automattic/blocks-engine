@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
@@ -73,6 +74,8 @@ final class PostChrome
     private bool $uniformTemplate = false;
     /** Whether post content is the inner children of a hoisted template frame. */
     private bool $framedContent = false;
+    /** Whether layouts compare without rule-match classes: some of the template's posts carry them and others none. */
+    private bool $ruleMatchBlind = false;
     /** The post type whose articles are being factored: posts, or pages that share an article layout. */
     private string $articleType = 'post';
 
@@ -293,6 +296,7 @@ final class PostChrome
         $this->relatedTermScopes = array();
         $this->uniformTemplate = null === $templates;
         $this->framedContent = false;
+        $this->ruleMatchBlind = false;
         $this->articleType = 'post';
         if (null === $templates) {
             $result = $this->factorArticleChrome($pages, $parts, $runtimeDeclarations, $runtimeEntityRecords);
@@ -327,6 +331,10 @@ final class PostChrome
             $this->articleType = (string) reset($posts)['post_type'];
             $baseTemplate = $bySlug[$slug];
             $this->framedContent = str_contains($baseTemplate['canonical_block_markup'], WordPressSitePlan::FRAME_CONTENT_CLASS);
+            // A post captured without box-tree rule matches keeps the authored
+            // selectors its peers compiled to classes, so the same chrome
+            // differs only by those classes. Compare it without them.
+            $this->ruleMatchBlind = 1 < count(array_unique(array_map(static fn(array $post): bool => str_contains($post['canonical_block_markup'], BoxTree::RULE_MATCH_CLASS_PREFIX), $posts)));
             // Peers establish article boundaries even when optional chrome
             // later divides this template's posts into singleton layouts.
             if (count($posts) < 2) continue;
@@ -362,7 +370,7 @@ final class PostChrome
                 // An absent title on an explicitly untitled post is not a
                 // different layout. The titled peer supplies the title slot.
                 if ($hasUntitled) $identityMarkup = preg_replace('/<!-- wp:post-title(?:\s+\{.*?\})?\s*\/-->/', '', $identityMarkup) ?? $identityMarkup;
-                $identity = ChromeIdentity::markup($identityMarkup);
+                $identity = ChromeIdentity::markup($this->ruleMatchNeutral($identityMarkup));
                 $groups[$identity][$index] = $post;
             }
             // Grouping is speculative; only the final factoring pass owns findings.
@@ -670,6 +678,13 @@ final class PostChrome
         return $matches($postRoots, $layoutRoots, $post, $layout);
     }
 
+    /** Markup without rule-match classes, when this template's layouts compare blind to them. */
+    private function ruleMatchNeutral(string $markup): string
+    {
+        if (!$this->ruleMatchBlind) return $markup;
+        return preg_replace('/\s*(?<![\w-])' . preg_quote(BoxTree::RULE_MATCH_CLASS_PREFIX, '/') . '[a-f0-9]+(?![\w-])/', '', $markup) ?? $markup;
+    }
+
     private function hasDeclaredEmptyTitle(array $post): bool
     {
         return '' === ($post['metadata']['declared_content']['title'] ?? null);
@@ -729,7 +744,9 @@ final class PostChrome
         // Prefer the depth-bounded encoding regardless of source post order.
         // Equivalent native wrapper chains compare equal, but must not replace
         // a folded template required by a deeper member's content.
-        uasort($documents, static fn(array $a, array $b): int => preg_match_all('~<!-- wp:[a-z0-9-]+/layout-shell ~', $b['template']) <=> preg_match_all('~<!-- wp:[a-z0-9-]+/layout-shell ~', $a['template']));
+        // Then prefer a template carrying rule-match classes: it keeps the
+        // authored classes too, so it renders on a post captured without them.
+        uasort($documents, static fn(array $a, array $b): int => (preg_match_all('~<!-- wp:[a-z0-9-]+/layout-shell ~', $b['template']) <=> preg_match_all('~<!-- wp:[a-z0-9-]+/layout-shell ~', $a['template'])) ?: (substr_count($b['template'], BoxTree::RULE_MATCH_CLASS_PREFIX) <=> substr_count($a['template'], BoxTree::RULE_MATCH_CLASS_PREFIX)));
         // A post's related term scope is part of its template: posts whose
         // queries differ cannot share one single template, whatever their
         // other markup. Name each scope's posts so each gets its own.
@@ -807,12 +824,12 @@ final class PostChrome
         // values (a hero image). Per-post evidence in block metadata and post
         // blocks (a title an untitled post lacks) render from the post itself,
         // so a post whose only differences are those renders the shared one.
-        $rendered = static fn(string $markup): string => preg_replace_callback('/<!-- wp:([a-z0-9\/-]+) (\{.*?\})(\s*\/?)-->/s', static function (array $match): string {
+        $rendered = fn(string $markup): string => $this->ruleMatchNeutral(preg_replace_callback('/<!-- wp:([a-z0-9\/-]+) (\{.*?\})(\s*\/?)-->/s', static function (array $match): string {
             $attrs = json_decode($match[2], true);
             if (!is_array($attrs)) return $match[0];
             unset($attrs['metadata']);
             return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . $match[3] . '-->';
-        }, preg_replace('/<!-- wp:post-(?!content\b)[a-z-]+(?:\s+\{.*?\})?\s*\/-->/s', '', $markup) ?? $markup) ?? $markup;
+        }, preg_replace('/<!-- wp:post-(?!content\b)[a-z-]+(?:\s+\{.*?\})?\s*\/-->/s', '', $markup) ?? $markup) ?? $markup);
         foreach ($postTemplates as $index => $template) {
             if ($rendered($template) === $rendered((string) $single)) $postTemplates[$index] = $single;
         }
