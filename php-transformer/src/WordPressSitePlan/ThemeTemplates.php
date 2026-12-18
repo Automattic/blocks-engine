@@ -480,15 +480,15 @@ final class ThemeTemplates
              if (array_filter($templates, static fn(array $template): bool => $template['slug'] === $slug)) throw new InvalidArgumentException('A native archive template collides with a declared template.');
              $content = (string) $entity['archive']['presentation_markup'];
              $before = ''; $after = '';
+              $nestedShellMarkup = '';
               foreach ($bound as $part) {
-                  if (!in_array('archive', $part['placement']['template_slugs'] ?? array(), true) || str_contains($content, '"slug":"' . $part['slug'] . '"') || self::contentCarriesChrome($content, $part['area'])) continue;
+                  if (!self::archiveOwnsBoundShell($entity['archive']['source_path'], $part) || str_contains($content, '"slug":"' . $part['slug'] . '"') || self::contentCarriesChrome($content, $part['area'])) continue;
                  $reference = '<!-- wp:template-part {"slug":"' . $part['slug'] . '","area":"' . $part['area'] . '","tagName":"' . $part['tag_name'] . '","className":"blocks-engine-shell-transport"} /-->' . "\n";
                  $wrapper = $part['placement']['template_wrappers']['archive'] ?? null;
+                 $nestedShellMarkup .= $part['canonical_block_markup'];
                  if (is_array($wrapper) && is_string($wrapper['opening'] ?? null) && is_string($wrapper['closing'] ?? null)) $reference = $wrapper['opening'] . "\n" . $reference . $wrapper['closing'] . "\n";
                   if ('footer' === $part['area']) $after .= $reference; else $before .= $reference;
               }
-              $nestedShellMarkup = '';
-              foreach ($bound as $part) if (in_array('archive', $part['placement']['template_slugs'] ?? array(), true)) $nestedShellMarkup .= (string) $part['canonical_block_markup'];
               foreach ($parts as $part) {
                   if ('inline_shared_shell' !== ($part['placement']['kind'] ?? null) || !in_array($entity['archive']['source_path'], $part['placement']['source_paths'] ?? array(), true) || str_contains($content . $nestedShellMarkup, '"slug":"' . $part['slug'] . '"') || self::contentCarriesChrome($content, $part['area'])) continue;
                   $reference = '<!-- wp:template-part {"slug":"' . $part['slug'] . '","area":"' . $part['area'] . '","tagName":"' . $part['tag_name'] . '","className":"blocks-engine-shell-transport"} /-->' . "\n";
@@ -658,6 +658,14 @@ final class ThemeTemplates
         );
     }
 
+    /** A captured archive restores extracted chrome, not the generic archive's fallback. */
+    private static function archiveOwnsBoundShell(string $sourcePath, array $part): bool
+    {
+        return in_array('archive', $part['placement']['template_slugs'] ?? array(), true)
+            && 'native_template_fallback' !== ($part['provenance']['reason'] ?? null)
+            && isset($part['provenance']['sources'][$sourcePath]);
+    }
+
     /**
      * Prove a template part is placed where its placement says, and nowhere
      * else: every template it binds (its placement's template slugs, the
@@ -683,10 +691,12 @@ final class ThemeTemplates
         foreach ($plan['date_archives'] ?? array() as $entity) {
             if (isset($dateTemplates[$entity['archive']['source_path']])) $archives[] = $entity + array('kind' => 'date');
         }
-        if (in_array('archive', $part['placement']['template_slugs'] ?? array(), true)) foreach ($archives as $entity) {
-            if (!isset($entity['archive'])) continue;
+        foreach ($archives as $entity) {
+            if (!isset($entity['archive']) || !self::archiveOwnsBoundShell($entity['archive']['source_path'], $part)) continue;
             $boundTemplates[] = $dateTemplates[$entity['archive']['source_path']] ?? TemplateSlugs::forArchive($entity);
-            if ('author' === $entity['kind']) $boundTemplates[] = 'author';
+            if ('author' === $entity['kind']) foreach ($plan['templates'] as $template) {
+                if ('author' === $template['slug'] && ($template['source_path'] ?? null) === $entity['archive']['source_path']) $boundTemplates[] = 'author';
+            }
         }
         if ('inline_shared_shell' === ($part['placement']['kind'] ?? null)) foreach ($plan['templates'] as $template) if (in_array($part['slug'], $template['shell_frame'] ?? array(), true)) $boundTemplates[] = $template['slug'];
         if ('inline_shared_shell' === ($part['placement']['kind'] ?? null)) foreach ($archives as $entity) if (isset($entity['archive']) && in_array($entity['archive']['source_path'], $part['placement']['source_paths'] ?? array(), true)) foreach ($plan['templates'] as $template) if (($template['source_path'] ?? null) === $entity['archive']['source_path'] && (($dateTemplates[$entity['archive']['source_path']] ?? TemplateSlugs::forArchive($entity)) === ($template['slug'] ?? null) || ('author' === $entity['kind'] && 'author' === ($template['slug'] ?? null))) && str_contains($template['canonical_block_markup'], '"slug":"' . $part['slug'] . '"')) $boundTemplates[] = $template['slug'];

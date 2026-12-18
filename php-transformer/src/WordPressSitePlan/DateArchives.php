@@ -85,22 +85,48 @@ final class DateArchives
             $archive = $template['date_archive'] ?? null;
             if (!is_array($archive)) continue;
             $query = $archive['query'];
-            $period = implode(':', array($query['year'], $query['monthnum'] ?? 0, $query['day'] ?? 0));
+            $period = self::periodKey($query);
             $byPeriod[$period][rawurldecode($archive['source_route'])] = $template['slug'] . '.php';
         }
         if (array() === $byPeriod) return '';
         $code = <<<'PHP'
 add_filter( 'date_template_hierarchy', static function ( array $templates ): array {
-    $period = implode( ':', array( (int) get_query_var( 'year' ), (int) get_query_var( 'monthnum' ), (int) get_query_var( 'day' ) ) );
+    $period = PERIOD_KEY;
     $captures = CAPTURED_DATE_TEMPLATES[ $period ] ?? array();
     if ( ! $captures ) return $templates;
-    $request = '/' . trim( rawurldecode( (string) ( $GLOBALS['wp']->request ?? '' ) ), '/' );
-    if ( (int) get_query_var( 'paged' ) > 1 ) $request = preg_replace( '~/page/[0-9]+$~', '', $request );
+    REQUEST_PATH
     array_unshift( $templates, $captures[ $request ] ?? reset( $captures ) );
     return $templates;
 } );
 PHP;
-        return str_replace('CAPTURED_DATE_TEMPLATES', BootstrapData::literal($byPeriod), $code);
+        return strtr($code, array(
+            'CAPTURED_DATE_TEMPLATES' => BootstrapData::literal($byPeriod),
+            'PERIOD_KEY' => self::periodKeyExpression('get_query_var'),
+            'REQUEST_PATH' => str_replace("\n", "\n    ", self::requestPathStatements('get_query_var')),
+        ));
+    }
+
+    /** @param array<string,int> $query */
+    public static function periodKey(array $query): string
+    {
+        return implode(':', array($query['year'], $query['monthnum'] ?? 0, $query['day'] ?? 0));
+    }
+
+    public static function periodKeyExpression(string $get): string
+    {
+        return "implode( ':', array( (int) {$get}( 'year' ), (int) {$get}( 'monthnum' ), (int) {$get}( 'day' ) ) )";
+    }
+
+    /** Use the same capture for template selection and the main query, including paged requests. */
+    public static function requestPathStatements(string $get): string
+    {
+        return str_replace('GET_VAR', $get, <<<'PHP'
+$request = '/' . trim( rawurldecode( (string) ( $GLOBALS['wp']->request ?? '' ) ), '/' );
+if ( (int) GET_VAR( 'paged' ) > 1 ) {
+    $base = preg_quote( $GLOBALS['wp_rewrite']->pagination_base ?? 'page', '~' );
+    $request = preg_replace( '~/' . $base . '/[0-9]+$~', '', $request );
+}
+PHP);
     }
 
     /** Test the publication's local calendar date, as WordPress's date query does. */
