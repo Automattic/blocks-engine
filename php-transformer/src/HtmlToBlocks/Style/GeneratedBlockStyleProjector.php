@@ -820,7 +820,7 @@ final class GeneratedBlockStyleProjector
                 $marker,
                 $wrapper . '{display:contents!important}'
                     . $button . '{display:contents!important}'
-                    . $link . '{box-sizing:border-box;width:' . $intrinsicWidth . '!important;height:auto!important;min-height:auto!important;word-break:normal!important}'
+                    . $link . '{box-sizing:border-box;width:' . $intrinsicWidth . '!important;height:auto!important;min-height:auto!important;word-break:normal!important;overflow-wrap:inherit!important}'
             );
             return;
         }
@@ -868,17 +868,18 @@ final class GeneratedBlockStyleProjector
             $controlStyle,
             $this->styleResolver->authorStructuralDeclarations($control)
         ) ? '' : ';min-width:0';
-        // Core's link `word-break:break-word` turns every character into a soft
-        // wrap opportunity, so the wrapper's min-content contribution collapses
-        // to one glyph and a squeezed row stacks the label letter by letter.
-        // Restore the initial value at Core's weight; this sheet follows Core's,
-        // and an authored word-break projected onto the link still outranks it.
+        // Core's link `word-break:break-word` (`overflow-wrap:anywhere` in
+        // newer releases) turns every character into a soft wrap opportunity,
+        // so the wrapper's min-content contribution collapses to one glyph and
+        // a squeezed row stacks the label letter by letter. Restore the
+        // source's line breaking at Core's weight; this sheet follows Core's,
+        // and an authored value projected onto the link still outranks it.
         $generatedStyles->registerDirectFlexButton(
             $marker,
             $wrapper . '{display:block!important;gap:0!important' . $wrapperFloor . '}'
                 . $button . '{display:block!important;margin:0!important;min-width:0' . ($stretchesCrossAxis ? ';width:100%!important' : '') . '}'
                 . $link . '{box-sizing:border-box' . ($stretchesCrossAxis ? ';width:100%!important' : '') . '}'
-                . $button . '>.wp-block-button__link{word-break:normal}'
+                . $button . '>.wp-block-button__link{word-break:normal;overflow-wrap:inherit}'
                 . ($hasWidth || ! $isFlex ? '' : $wrapper . '{width:auto!important}')
                 . ($isGrid ? $button . '{width:100%}' : '')
                 . ($isFlex ? $button . '{' . (! $isColumn || $stretchesCrossAxis ? 'width:100%!important;' : '') . 'height:100%}' . $link . '{' . ($fillsBorderBox ? 'box-sizing:border-box!important;' : '') . (! $hasWidth && (! $isColumn || $stretchesCrossAxis) ? 'width:100%!important;' : '') . 'height:100%}' : '')
