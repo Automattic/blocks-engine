@@ -16,6 +16,16 @@ final class PresetThemeStyles
     /** Elements whose user-agent style sets their own font-family instead of inheriting it. */
     private const FONT_RESET_TAGS = array('button', 'input', 'select', 'textarea', 'code', 'kbd', 'samp', 'pre');
 
+    /** A class rule-match compilation puts on the elements a selector matched (ten hash digits, extended on collision). */
+    private const COMPILED_CLASS = '/^be-m-[0-9a-f]{10}(?:[0-9a-f]{6}){0,9}$/D';
+
+    /**
+     * A route-variant gate (RouteStylesheetDeliveries): `:where()` listing
+     * the root, with or without its descendants, by route or route-set class.
+     * It narrows a rule to some routes, never to some elements.
+     */
+    private const ROUTE_GATE = ':where\((?::root(?:\.be-rs?-[0-9a-f]+|:(?:not|is)\(\.be-rs?-[0-9a-f]+\))?(?:\s+\*)?(?:\s*,\s*(?=:root))?)+\)';
+
     /** CSS-wide keywords a link element colour may state instead of a colour. */
     private const CSS_WIDE_KEYWORDS = array('inherit', 'initial', 'revert', 'revert-layer', 'unset');
 
@@ -236,9 +246,8 @@ final class PresetThemeStyles
                         $kept = 'font-family:' . $rawValue;
                         $selector .= ':where(' . implode(',', $keepers) . ')';
                     }
-                } elseif (preg_match('/^\.[a-zA-Z_][a-zA-Z0-9_-]*(?::not\(:where\(\.blocks-engine-role-(?:' . implode('|', EngineMarker::ROLE_KINDS) . ')(?:\s*,\s*\.blocks-engine-role-(?:' . implode('|', EngineMarker::ROLE_KINDS) . '))*\)\))?$/', trim($selector))) {
+                } elseif (null !== ($ownClass = self::soleClassArm(trim($selector)))) {
                     $excluded = array();
-                    $ownClass = substr((string) strtok(trim($selector), ':'), 1);
                     foreach ($this->fontDefaults as $target => $font) {
                         if ('body' !== $target && $this->rendersDefaultFont($target, $rawValue) && !$this->hasCompetingFont($target, $ownClass)) $excluded[] = $target;
                     }
@@ -253,6 +262,27 @@ final class PresetThemeStyles
             }
             return $rules;
         });
+    }
+
+    /**
+     * The class an arm selects when nothing else narrows it but engine
+     * scoping: `.cls`, optionally kept off engine roles
+     * (`:not(:where(.blocks-engine-role-richtext))`), gated to some routes
+     * (ROUTE_GATE, as a suffix or as the root ancestor), and listed in an
+     * `:is()` beside its engine subject twin
+     * (`:where(.blocks-engine-role-richtext.blocks-engine-subject.blocks-engine-subject-class-…)`).
+     * Route variants and role projection spell a source class rule this way;
+     * every element it selects carries the class or stands for it.
+     */
+    private static function soleClassArm(string $selector): ?string
+    {
+        $roles = '(?:' . implode('|', EngineMarker::ROLE_KINDS) . ')';
+        $class = '\.([a-zA-Z_][a-zA-Z0-9_-]*)(?::not\(:where\(\.blocks-engine-role-' . $roles . '(?:\s*,\s*\.blocks-engine-role-' . $roles . ')*\)\))?';
+        $twin = ':where\(\.blocks-engine-role-' . $roles . '\.' . EngineMarker::SUBJECT_BASE_CLASS . '\.' . EngineMarker::SUBJECT_CLASS_PREFIX . '[0-9a-f]+\)(?::not\(\.be-c-\d+\))*';
+        $gate = '(?:' . self::ROUTE_GATE . ')';
+        if (1 === preg_match('/^' . $class . $gate . '?$/', $selector, $match)) return $match[1];
+        if (1 === preg_match('/^' . $gate . '\s+:is\(' . $class . '\s*,\s*' . $twin . '\)$/', $selector, $match)) return $match[1];
+        return null;
     }
 
     /**
@@ -411,6 +441,10 @@ final class PresetThemeStyles
         if (null === $this->renderedClasses) return false;
         foreach (self::requiredSubjectClasses($subject) as $class) {
             if (isset($this->renderedClasses['all'][$class]) && !isset($this->renderedClasses['headings'][$class])) return true;
+            // A compiled match class is put only on the captured elements its
+            // selector matched: when no document renders it (their blocks
+            // dropped it), it reaches nothing, and is never published later.
+            if (1 === preg_match(self::COMPILED_CLASS, $class) && !isset($this->renderedClasses['all'][$class])) return true;
         }
         return false;
     }
