@@ -345,7 +345,7 @@ final class PostChrome
                 [$prefix, $slot, $suffix] = self::deviceTemplateFrame($base);
                 $device = $this->factorDeviceDocuments($post, $deviceRoots[$i], $deviceShared, $slot);
                 if (null === $device) continue;
-                $authored ??= $device['authored'];
+                $authored ??= array('representative' => $i, 'markup' => $device['authored']);
                 unset($posts[$i]);
                 ++$owners;
                 if (null === $device['body']) continue;
@@ -374,7 +374,7 @@ final class PostChrome
                 $pages[$i]['metadata']['post_meta']['_wp_page_template'] = $target;
             }
             if (null !== $authored && $owners > ($authoredDevice['owners'] ?? 0)) {
-                $authoredDevice = array('base' => $slug, 'markup' => $authored, 'owners' => $owners);
+                $authoredDevice = $authored + array('base' => $slug, 'owners' => $owners);
             }
         }
         unset($posts);
@@ -500,6 +500,9 @@ final class PostChrome
             [$prefix, $slot, $suffix] = self::deviceTemplateFrame($base);
             $authored = $prefix . str_replace('<!-- wp:post-content /-->', $slot, $authoredDevice['markup']) . $suffix;
             $canonical['post'] = $this->deviceTemplate($base, $authored, $bySlug, $parts);
+            // The hierarchy template uses this capture's chrome even when no
+            // imported post is routed to it.
+            $pages[$authoredDevice['representative']]['authored_stylesheet_template'] = 'single';
         }
         foreach ($canonical as $type => $design) {
             $hierarchy = 'post' === $type ? 'single' : 'page';

@@ -6,6 +6,7 @@ require dirname(__DIR__, 2) . '/vendor/autoload.php';
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\BindingAnchors;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap;
 
 $compiler = new ArtifactCompiler();
 $cases = array(
@@ -29,7 +30,8 @@ foreach ($cases as $case => [$devices, $leaf, $differentBodies, $form]) {
             $copy = $differentBodies && 'mobile' === $profile ? str_replace('Middle for ', 'Mobile-only middle for ', $chrome) : $chrome;
             $capture .= '<div class="data-blocks-engine-capture-' . $profile . '-document" data-blocks-engine-capture-device-document="' . $profile . '" data-blocks-engine-capture-document-scope="">' . $copy . '</div>';
         }
-        $files[$slug . '.html'] = '<!doctype html><html><head><title>' . $title . '</title><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"' . $title . '","datePublished":"' . $date . '"}</script></head><body>' . ($devices ? $capture : $chrome) . '</body></html>';
+        $style = 'devices + leaf' === $case ? '<style>.post-column{max-width:' . (800 + $i) . 'px}</style>' : '';
+        $files[$slug . '.html'] = '<!doctype html><html><head>' . $style . '<title>' . $title . '</title><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"' . $title . '","datePublished":"' . $date . '"}</script></head><body>' . ($devices ? $capture : $chrome) . '</body></html>';
     }
     $plan = $compiler->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
     $templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
@@ -42,6 +44,19 @@ foreach ($cases as $case => [$devices, $leaf, $differentBodies, $form]) {
     $assert(str_contains($single, 'journal-sidebar'), 'single keeps the sidebar');
     $posts = array_filter($plan['pages'], static fn(array $page): bool => 'post' === $page['post_type']);
     $assert(3 === count($posts), 'all articles import as posts');
+    if ('devices + leaf' === $case) {
+        $deliveries = ThemeBootstrap::stylesheetDelivery($plan['assets'], $plan['pages'], $plan['theme']['document_roots'] ?? array())['enqueues'];
+        $template = array_column($posts, 'route_template', 'source_path')['alpha.html'];
+        $assert('single' !== $template, 'the representative still uses its imported template');
+        $representative = array_filter($deliveries, static fn(array $row): bool => 'alpha.html' === $row['route']);
+        $assert(array() !== $representative, 'the representative has route stylesheets');
+        foreach ($representative as $row) {
+            $assert(str_contains($row['condition'], "'' === get_page_template_slug( get_queried_object_id() )"), 'the representative’s route stylesheet also loads for unpinned posts');
+            $assert(str_contains($row['condition'], "'" . $template . "' === get_page_template_slug( get_queried_object_id() )"), 'the representative’s route stylesheet still loads for its imported template');
+        }
+        $bootstrap = array_column($plan['writes'], 'payload', 'target_path')['functions.php']['data'];
+        $assert(str_contains($bootstrap, "['kind'=>'post_template','template'=>'single']"), 'the editor publishes a stylesheet scope for single');
+    }
     if ($form) {
         $units = array_merge($plan['pages'], $plan['templates'], $plan['template_parts'], $plan['synced_patterns'] ?? array());
         $units = array_filter($units, static fn(array $unit): bool => isset($unit['source_path']));
