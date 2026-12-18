@@ -660,6 +660,8 @@ PHP;
         }
         $dateHierarchy = DateArchives::templateHierarchy($templates);
         if ('' !== $dateHierarchy) $lines[] = $dateHierarchy;
+        $archivePageSizes = ArchivePageSizes::bootstrap($templates);
+        if ('' !== $archivePageSizes) $lines[] = $archivePageSizes;
         // Route-owned single chrome fills slots in the shared template frame.
         if (self::markupContains($templates, 'blocksEngineSingleChrome')) $lines[] = EntryContentTemplates::bootstrap();
         self::serve($lines, $served, $units, 'template_frame');

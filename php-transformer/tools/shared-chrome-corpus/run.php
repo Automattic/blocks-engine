@@ -37,6 +37,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactNormalizer;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\PayloadReader;
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\ChromeJournal\MemoryChromeJournalStore;
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
@@ -81,10 +82,17 @@ foreach ($inputs as $id => $dir) {
         continue;
     }
     if (is_file($dir . '/capture-receipt.json')) {
-        $decodedReceipt = json_decode((string) file_get_contents($dir . '/capture-receipt.json'), true);
-        $receipt = is_array($decodedReceipt) ? $decodedReceipt : array();
-        $websiteRoot = is_string($receipt['websiteRoot'] ?? null) ? $receipt['websiteRoot'] : 'website';
-        $siteRoot = $dir . '/' . $websiteRoot;
+        $decodedReceipt = json_decode((string) file_get_contents($dir . '/capture-receipt.json', false, null, 0, ArtifactNormalizer::MAX_REPORT_FILE_BYTES + 1), true);
+        if (CaptureEvidence::CAPTURE_RECEIPT_SCHEMA === ($decodedReceipt['schema'] ?? null)) {
+            $receipt = $decodedReceipt;
+            $websiteRoot = is_string($receipt['websiteRoot'] ?? null) ? ArtifactPath::safeRelativePath($receipt['websiteRoot']) : 'website';
+            $captureRoot = realpath($dir);
+            $siteRoot = '' === $websiteRoot ? false : realpath($dir . '/' . $websiteRoot);
+            if (false === $siteRoot || !is_dir($siteRoot) || !str_starts_with($siteRoot, $captureRoot . DIRECTORY_SEPARATOR)) {
+                fwrite(STDERR, "Invalid websiteRoot in capture receipt: {$dir}\n");
+                exit(1);
+            }
+        }
     }
     $files = array();
     if (is_file($siteRoot) && str_ends_with(strtolower($siteRoot), '.zip')) {
@@ -106,7 +114,8 @@ foreach ($inputs as $id => $dir) {
     } else {
         $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($siteRoot, FilesystemIterator::SKIP_DOTS));
         foreach ($iterator as $file) {
-            if (!$file->isFile()) continue;
+            // GNU tar can unpack macOS metadata as AppleDouble sidecars.
+            if (!$file->isFile() || str_starts_with($file->getFilename(), '._')) continue;
             $path = str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen(rtrim($siteRoot, '/')) + 1));
             $files[$path] = (string) file_get_contents($file->getPathname());
         }
@@ -119,20 +128,17 @@ foreach ($inputs as $id => $dir) {
     $prefix = $websiteRoot . '/';
     if (str_starts_with($entrypoint, $prefix)) $entrypoint = substr($entrypoint, strlen($prefix));
     $entry = in_array($entrypoint, $routeFiles, true) ? $entrypoint : (in_array('index.html', $routeFiles, true) ? 'index.html' : $routeFiles[0]);
-    // Media travels as payload references, as Static Site Importer sends it:
-    // the shell decision reads markup and styles, never binary bytes.
+    // Staged imports transport source, reports and media as verified payload
+    // references, as SSI does. The compiler hydrates only what it needs.
     $artifactFiles = array();
     $reports = array();
+    $staged = in_array($dir, $captures, true);
     $mimeDetector = new finfo(FILEINFO_MIME_TYPE);
     foreach ($files as $path => $content) {
         $mime = (string) $mimeDetector->buffer($content);
         $file = array('path' => $prefix . $path, 'mime_type' => $mime, 'payload_reference' => array('schema' => 'blocks-engine/payload-reference/v1', 'id' => $path, 'bytes' => strlen($content), 'sha256' => hash('sha256', $content)));
-        if (ArtifactNormalizer::isReferenceBackedBinary($file)) {
-            $artifactFiles[] = $file;
-        } else {
-            $artifactFiles[] = array('path' => $file['path'], 'content' => $content);
-            if (BoxTree::isSidecarPath($file['path'])) $reports[] = $file['path'];
-        }
+        if (BoxTree::isSidecarPath($file['path'])) $reports[] = $file['path'];
+        $artifactFiles[] = $staged || ArtifactNormalizer::isReferenceBackedBinary($file) ? $file : array('path' => $file['path'], 'content' => $content);
     }
     try {
         // SSI reads receipt-declared evidence from the capture root, outside
@@ -144,14 +150,21 @@ foreach ($inputs as $id => $dir) {
             foreach (array_unique(array_filter(array_merge(array('capture-receipt.json'), $declaredReports), 'is_string')) as $report) {
                 $path = ArtifactPath::safeRelativePath($report);
                 $file = '' === $path ? false : realpath($dir . '/' . $path);
-                if (false === $file || !str_starts_with($file, $captureRoot . DIRECTORY_SEPARATOR) || !is_file($file)) {
-                    throw new InvalidArgumentException('Missing capture report: ' . $report);
+                if ('' !== $path && false === $file && !is_link($dir . '/' . $path)) continue;
+                if (false === $file || is_link($dir . '/' . $path) || !str_starts_with($file, $captureRoot . DIRECTORY_SEPARATOR) || !is_file($file)) {
+                    throw new InvalidArgumentException('Invalid capture report: ' . $report);
                 }
                 $content = file_get_contents($file, false, null, 0, ArtifactNormalizer::MAX_REPORT_FILE_BYTES + 1);
                 if (false === $content) throw new InvalidArgumentException('Unreadable capture report: ' . $report);
                 if (strlen($content) > ArtifactNormalizer::MAX_REPORT_FILE_BYTES) throw new InvalidArgumentException('Capture report exceeds the per-file budget: ' . $report);
                 $artifactFiles = array_values(array_filter($artifactFiles, static fn(array $row): bool => $row['path'] !== $path));
-                $artifactFiles[] = array('path' => $path, 'content' => $content);
+                if ($staged) {
+                    $idForReport = 'report:' . $path;
+                    $files[$idForReport] = $content;
+                    $artifactFiles[] = array('path' => $path, 'payload_reference' => array('schema' => 'blocks-engine/payload-reference/v1', 'id' => $idForReport, 'bytes' => strlen($content), 'sha256' => hash('sha256', $content)));
+                } else {
+                    $artifactFiles[] = array('path' => $path, 'content' => $content);
+                }
                 $reports[] = $path;
             }
         }
@@ -164,7 +177,7 @@ foreach ($inputs as $id => $dir) {
         );
         if (is_string($receipt['source']['url'] ?? null)) $artifact['provenance'] = array('source_url' => $receipt['source']['url']);
         $compiler = new ArtifactCompiler();
-        if (in_array($dir, $captures, true)) {
+        if ($staged) {
             if (isset($options['site-slug'])) {
                 // SSI resolves the theme identity before preparing the shared plan.
                 $artifact['class_namespace'] = $options['site-slug'];
@@ -291,7 +304,9 @@ foreach ($inputs as $id => $dir) {
     if (in_array($dir, $captures, true)) {
         $results[array_key_last($results)]['listing_query_declines'] = $listingDeclines;
         $results[array_key_last($results)]['tag_archives_with_query'] = $tagQueries;
-        $results[array_key_last($results)]['tag_template_count'] = count(array_filter($plan['writes'] ?? array(), static fn(array $write): bool => 1 === preg_match('~^templates/tag-[^/]+\.html$~', (string) ($write['target_path'] ?? ''))));
+        $writePaths = array_column($plan['writes'] ?? array(), 'target_path');
+        $results[array_key_last($results)]['tag_template_count'] = count(preg_grep('~^templates/tag-[^/]+\.html$~', $writePaths));
+        $results[array_key_last($results)]['shared_tag_template_count'] = (int) in_array('templates/tag.html', $writePaths, true);
     }
 }
 usort($results, static fn(array $a, array $b): int => strcmp($a['site'], $b['site']));

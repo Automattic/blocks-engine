@@ -710,11 +710,9 @@ final class ListingQueryLoops
             $sliceIndex = new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($slice);
             $postBodies = $bodySlots[$card['offset']];
             $slotted[] = array() !== $postBodies;
-            $singleImage = 1 === count(array_filter($sliceIndex->ranges(), static function (array $range) use ($sliceIndex): bool {
-                if (array() !== $sliceIndex->children($range)) return false;
-                $leaf = substr($sliceIndex->markup, $range['offset'], $range['length']);
-                return 'image' === PostBlocks::sourceBlockName($leaf) || str_contains($leaf, '/responsive-media ');
-            }));
+            // Count bindable thumbnails, not every image leaf. A lowered
+            // disclosure can contain a decorative image (its trigger icon).
+            $singleImage = 1 === count(array_filter($sliceIndex->ranges(), fn(array $range): bool => array() === $sliceIndex->children($range) && null !== $this->cardImageSlot($sliceIndex, $range, $card['route'])));
             foreach ($sliceIndex->ranges() as $range) {
                 // The card's rendering of its own post body is one opaque
                 // post-content slot: bodies of different posts never share a
@@ -803,8 +801,8 @@ final class ListingQueryLoops
         foreach ($rows[0] as $index => $first) {
             $optional = in_array(null, array_column($rows, $index), true);
             if ('share-control' === $first['name']) {
-                $identity = ChromeIdentity::markup($first['markup']);
-                if (array_filter($rows, static fn(array $row): bool => ChromeIdentity::markup($row[$index]['markup']) !== $identity)) return null;
+                $identity = self::shareIdentity($first['markup']);
+                if (array_filter($rows, static fn(array $row): bool => self::shareIdentity($row[$index]['markup']) !== $identity)) return null;
                 $bound[$first['offset']] = $first['markup'];
                 continue;
             }
@@ -922,13 +920,14 @@ final class ListingQueryLoops
             if (self::isShareControl(substr($cardIndex->markup, $range['offset'], $range['length']))) {
                 // A matching menu in the single post is not article prose.
                 $shareEnd = $range['offset'] + $range['length'];
-                $leaves[] = array('offset' => $range['offset'], 'body' => false, 'text' => true);
+                $leaves[] = array('offset' => $range['offset'], 'body' => false, 'text' => true, 'excerpt' => false);
                 continue;
             }
             if (array() !== $cardIndex->children($range)) continue;
             $leaf = substr($cardIndex->markup, $range['offset'], $range['length']);
             $identity = self::leafIdentity($leaf);
-            $leaves[] = array('offset' => $range['offset'], 'body' => !$this->isInlineMedia($leaf) && isset($articleLeaves[$identity]) && array() === $this->anchors($leaf) && 'body' === $this->classifyCardBlock($leaf, $post, $route, $postIndex), 'text' => '' !== ListingExcerptProjection::text($leaf));
+            $excerpt = 'paragraph' === PostBlocks::sourceBlockName($leaf) && ListingExcerptProjection::matches($leaf, $post);
+            $leaves[] = array('offset' => $range['offset'], 'body' => !$this->isInlineMedia($leaf) && isset($articleLeaves[$identity]) && array() === $this->anchors($leaf) && 'body' === $this->classifyCardBlock($leaf, $post, $route, $postIndex), 'text' => '' !== ListingExcerptProjection::text($leaf), 'excerpt' => $excerpt);
         }
         $bodies = array();
         $end = -1;
@@ -939,7 +938,9 @@ final class ListingQueryLoops
             foreach ($leaves as $leaf) {
                 if ($leaf['offset'] < $range['offset'] || $leaf['offset'] >= $range['offset'] + $range['length']) continue;
                 if (!$leaf['body']) continue 2;
-                $text = $text || $leaf['text'];
+                // A wrapper holding only the declared excerpt is not a body
+                // slot, even if the excerpt is also the first body paragraph.
+                $text = $text || ($leaf['text'] && !$leaf['excerpt']);
             }
             if (!$text) continue;
             $bodies[$range['offset']] = true;
@@ -1236,6 +1237,24 @@ final class ListingQueryLoops
             }
         }
         return false;
+    }
+
+    private static function shareIdentity(string $markup): string
+    {
+        // A control box and a literal button can lower the same decorative
+        // trigger icon with different spans and padding. Compare the icon
+        // asset and accessible label, and still compare the complete menu.
+        $markup = preg_replace_callback('~(<summary\b[^>]*>)(.*?)(</summary>)~s', static function (array $match): string {
+            if ('' !== ListingExcerptProjection::text($match[2]) || !preg_match('~^(?:\s|</?span\b[^>]*>|<img\b[^>]*>)+$~', $match[2])) return $match[0];
+            foreach (HtmlMarkupParser::htmlMarkupNodes($match[2]) as $node) {
+                $allowed = 'img' === ($node['name'] ?? null) ? array('src', 'alt', 'class', 'style') : array('class', 'style');
+                if (array_diff(array_keys($node['attributes'] ?? array()), $allowed)) return $match[0];
+            }
+            $icon = PostBlocks::leadImage($match[2]);
+            if (null === $icon || '' !== $icon['alt']) return $match[0];
+            return $match[1] . $icon['asset_token'] . $match[3];
+        }, $markup) ?? $markup;
+        return ChromeIdentity::markup($markup);
     }
 
     private static function isShareControl(string $slice): bool
