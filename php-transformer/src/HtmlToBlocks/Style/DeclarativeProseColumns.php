@@ -34,6 +34,10 @@ final class DeclarativeProseColumns
             $visit = function (DOMElement $element, float $left, float $available, bool $inGrid = false, bool $flexItem = false, bool $gridItem = false) use (&$visit, &$best, &$candidates, $resolver, $viewport, $bare, $rem): void {
                 $properties = array('display', 'position', 'visibility', 'width', 'max-width', 'padding', 'padding-left', 'padding-right', 'margin', 'margin-left', 'margin-right', 'margin-inline', 'grid-template-columns', 'gap', 'column-gap', 'flex-direction', 'flex-flow', 'align-items', 'align-self', 'justify-self', 'grid-column-start', 'grid-column', 'grid-area');
                 $s = $resolver->authorViewport->atViewport($element, $properties, $viewport);
+                // A length a custom property supplies (a site's max content
+                // width token) computes at this viewport; an unresolvable one
+                // stays unknown and fails closed below.
+                foreach ($s as $property => $value) if (str_contains($value, 'var(') && '' !== ($resolved = $resolver->customProperties->resolveAtViewport($value, $element, $viewport))) $s[$property] = $resolved;
                 $tag = strtolower($element->tagName);
                 if (in_array($tag, array('header', 'footer', 'nav', 'aside', 'form'), true) || $element->hasAttribute('hidden') || in_array($s['display'] ?? '', array('none', 'inline-flex'), true) || in_array($s['position'] ?? '', array('absolute', 'fixed'), true) || 'hidden' === ($s['visibility'] ?? '')) return;
                 // A column flex container stretches each item across its inline
