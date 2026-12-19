@@ -71,6 +71,9 @@ final class PostChrome
     /** @var array<int,array<string,mixed>> The plan's taxonomy entities. */
     private array $taxonomyEntities = array();
 
+    private PostBylineDates $bylineDates;
+    private PostLabelRows $labelRows;
+
     /** Whether every post renders one single template, with no layout groups. */
     private bool $uniformTemplate = false;
     /** Whether post content is the inner children of a hoisted template frame. */
@@ -133,6 +136,7 @@ final class PostChrome
      */
     public function extractBlockThemeChrome(array $pages, array $declarations, array $records): array
     {
+        $this->collectBylineDates($pages);
         $templates = array();
         $shells = array();
         $capturedComments = null;
@@ -247,7 +251,7 @@ final class PostChrome
                 if (array() !== $templateIndex->children($range)) continue;
                 $kind = $this->classifyBlock($slice, $post, (string) ($post['route']['path'] ?? ''), $markupIndex);
                 if (preg_match('/<time\b[^>]*datetime=/i', $slice)) $kind = 'date';
-                if ('title' === $kind || 'date' === $kind) $replacements[] = $range + array('markup' => 'title' === $kind ? PostBlocks::title($slice) : PostBlocks::date($slice));
+                if ('title' === $kind || 'date' === $kind) $replacements[] = $range + array('markup' => 'title' === $kind ? PostBlocks::title($slice) : $this->bylineDate($slice));
             }
             usort($replacements, static fn(array $a, array $b): int => $b['offset'] <=> $a['offset']);
             foreach ($replacements as $replacement) $template = substr_replace($template, $replacement['markup'], $replacement['offset'], $replacement['length']);
@@ -292,6 +296,8 @@ final class PostChrome
         $this->projectedFeaturedImages = array();
         $this->orderRetained = array();
         $this->taxonomyEntities = $taxonomyEntities;
+        $this->labelRows = new PostLabelRows($taxonomyEntities);
+        $this->collectBylineDates($pages);
         $this->relatedTermScopes = array();
         $this->uniformTemplate = null === $templates;
         $this->framedContent = false;
@@ -910,6 +916,7 @@ final class PostChrome
         $title = false;
         $date = false;
         $itemEnd = 0;
+        $labelSlots = $this->labelRows->slots($local, $post);
         foreach ($local->ranges() as $range) {
             $offset = $range['offset'];
             if ($offset < $itemEnd || ($offset >= $start && $offset < $start + $length)) continue;
@@ -917,16 +924,26 @@ final class PostChrome
             // A restored item names the current post on purpose. Neither its
             // link nor its literal date is a slot for this post's metadata.
             if (SelfExcludingChrome::isItem($slice)) $itemEnd = $offset + $range['length'];
-            if ($offset < $itemEnd || array() !== $local->children($range)) continue;
+            if ($offset < $itemEnd) continue;
+            if (isset($labelSlots[$offset])) {
+                $edits[] = $range + array('markup' => $labelSlots[$offset]);
+                $itemEnd = $offset + $range['length'];
+                continue;
+            }
+            if (array() !== $local->children($range)) continue;
             if ($offset < $start && !$title && $this->headingMatchesPostTitle($slice, $post)) {
                 $edits[] = $range + array('markup' => PostBlocks::title($slice));
                 $title = true;
             } elseif (!$date && 'date' === $this->classifyBlock($slice, $post, $route, $local)) {
-                $edits[] = $range + array('markup' => PostBlocks::date($slice, linkToPost: str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)));
+                $edits[] = $range + array('markup' => $this->bylineDate($slice, str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)));
                 $date = true;
             } elseif ($this->bylineNamesAuthor($slice, $post)) {
                 $edits[] = $range + array('markup' => PostBlocks::author($slice));
-            } elseif (!isset($shared[($this->chromeIdentity)($slice)]) && (isset(PostBlocks::sourceAttributes($slice)['anchor']) || (str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)))) {
+            } elseif (!isset($shared[($this->chromeIdentity)($slice)])
+                && (isset(PostBlocks::sourceAttributes($slice)['anchor']) || (str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)))
+                && !ListingQueryLoops::isShareTrigger($slice, $local, $range)) {
+                // A share trigger is part of the authored footer's layout,
+                // even if its source ID differs from post to post.
                 $omissions[] = $range + array('markup' => '');
             }
         }
@@ -1415,14 +1432,19 @@ final class PostChrome
      *
      * @return array{range:?array,slots:array<int,string>,fields:array}
      */
-    private function bodySelection(BlockMarkupIndex $index, array $post, string $route, array $shared, array $posts, ?int $featuredOffset = null, bool $keepOutsideVariation = false): array
+    private function bodySelection(BlockMarkupIndex $index, array $post, string $route, array $shared, array $posts, ?int $featuredOffset = null, bool $keepOutsideVariation = false, ?array $labelSlots = null): array
     {
         $fallback = array('range' => null, 'slots' => array(), 'fields' => array(), 'featured' => null);
         $titleEnd = $this->hasDeclaredEmptyTitle($post) ? 0 : null;
         $varying = array();
         $itemEnd = 0;
+        $labelSlots ??= $this->labelRows->slots($index, $post);
         foreach ($index->ranges() as $range) {
             if ($range['offset'] < $itemEnd) continue;
+            if (isset($labelSlots[$range['offset']])) {
+                $itemEnd = $range['offset'] + $range['length'];
+                continue;
+            }
             $slice = substr($index->markup, $range['offset'], $range['length']);
             if (SelfExcludingChrome::isItem($slice)) $itemEnd = $range['offset'] + $range['length'];
             if ($range['offset'] < $itemEnd || array() !== $index->children($range)) continue;
@@ -1596,7 +1618,7 @@ final class PostChrome
             // A date linked to its own post (Blogger's timestamp permalink)
             // varies only by that post's URL and date: post-date renders both.
             if ('date' === $this->classifyBlock($slice, $post, $route, $index) && $this->listings->linksOnlyToRoute($slice, $route)) {
-                $slots[$leaf['offset']] = PostBlocks::date($slice);
+                $slots[$leaf['offset']] = $this->bylineDate($slice);
                 continue;
             }
             if ('paragraph' === PostBlocks::sourceBlockName($slice)) {
@@ -1801,16 +1823,18 @@ final class PostChrome
             if (null !== $contentRange) { $contentRange = null; break; }
             $contentRange = $candidate;
         }
+        $labelSlots = $this->labelRows->slots($index, $post);
         $slots = array();
         $fields = array();
         $featured = null;
         if (null === $contentRange) {
-            $selection = $this->bodySelection($index, $post, $route, $shared, $posts, $featuredOffset);
+            $selection = $this->bodySelection($index, $post, $route, $shared, $posts, $featuredOffset, labelSlots: $labelSlots);
             $contentRange = $selection['range'];
             $slots = $selection['slots'];
             $fields = $selection['fields'];
             $featured = $selection['featured'];
         }
+        $slots = $labelSlots + $slots;
         $template = '';
         $body = '';
         $title = false;
@@ -1902,7 +1926,7 @@ final class PostChrome
         // its own text or controls is chrome, media included.
         $mediaOnly = preg_match('/<(?:img|video|picture|audio)\b/i', str_replace('\\u003c', '<', $slice)) && '' === ListingExcerptProjection::text($slice);
         // Shared chrome that holds a byline still renders each post's author.
-        if ('' !== $identity && isset($shared[$identity]) && !$mediaOnly && !$this->holdsAuthorByline($index, $range, $post)) {
+        if ('' !== $identity && isset($shared[$identity]) && !$mediaOnly && !$this->holdsPostTermsSlot($range, $slots) && !$this->holdsAuthorByline($index, $range, $post)) {
             return array('template' => $slice, 'body' => '', 'title' => false, 'date' => false, 'shared' => true, 'content' => false, 'retained' => array());
         }
         // A closed dialog opens on demand, so it can neither host the post
@@ -1922,7 +1946,7 @@ final class PostChrome
                 return array('template' => PostBlocks::title($slice), 'body' => '', 'title' => true, 'date' => false, 'shared' => false, 'content' => false, 'retained' => array());
             }
             if ('date' === $kind) {
-                return array('template' => PostBlocks::date($slice), 'body' => '', 'title' => false, 'date' => true, 'shared' => false, 'content' => false, 'retained' => array());
+                return array('template' => $this->bylineDate($slice), 'body' => '', 'title' => false, 'date' => true, 'shared' => false, 'content' => false, 'retained' => array());
             }
             if (!$varyingUrls && ('comments' === $kind || 'chrome' === $kind || 'share' === $kind || 'skip' === $kind)) {
                 return $empty;
@@ -1975,6 +1999,34 @@ final class PostChrome
             $slice = substr($slice, 0, $relative) . $replacement['markup'] . substr($slice, $relative + $replacement['length']);
         }
         return array('template' => $slice, 'body' => $body, 'title' => $foundTitle, 'date' => $foundDate, 'shared' => $foundShared, 'content' => $emittedContent, 'retained' => $retained);
+    }
+
+    /** @param array{offset:int,length:int} $range @param array<int,string> $slots */
+    private function holdsPostTermsSlot(array $range, array $slots): bool
+    {
+        foreach ($slots as $offset => $slot) if ($offset > $range['offset'] && $offset < $range['offset'] + $range['length'] && str_contains($slot, '<!-- wp:post-terms ')) return true;
+        return false;
+    }
+
+    /** @param array<int,array<string,mixed>> $pages */
+    private function collectBylineDates(array $pages): void
+    {
+        $this->bylineDates = new PostBylineDates();
+        foreach ($pages as $post) {
+            if (!in_array($post['post_type'] ?? null, array('post', 'page'), true) || !isset($post['publication_timestamp']) || !empty($post['synthetic'])) continue;
+            $index = new BlockMarkupIndex($post['canonical_block_markup']);
+            $route = (string) ($post['route']['path'] ?? '');
+            foreach ($index->ranges() as $range) {
+                if (array() !== $index->children($range)) continue;
+                $slice = substr($index->markup, $range['offset'], $range['length']);
+                if (preg_match('/(?<!\d)\d{4}(?!\d)/', ListingExcerptProjection::text($slice)) && 'date' === $this->classifyBlock($slice, $post, $route, $index)) $this->bylineDates->observe($slice);
+            }
+        }
+    }
+
+    private function bylineDate(string $slice, bool $linkToPost = false): string
+    {
+        return PostBlocks::date($slice, linkToPost: $linkToPost, format: $this->bylineDates->format($slice));
     }
 
     /** @param array<string,mixed> $post */

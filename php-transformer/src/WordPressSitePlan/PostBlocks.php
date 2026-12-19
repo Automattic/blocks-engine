@@ -37,18 +37,18 @@ final class PostBlocks
         return '<!-- wp:post-title' . (array() === $attrs ? '' : ' ' . BlockAttributes::encode($attrs)) . ' /-->';
     }
 
-    public static function date(string $slice, bool $listingCard = false, bool $linkToPost = false): string
+    public static function date(string $slice, bool $listingCard = false, bool $linkToPost = false, ?string $format = null): string
     {
         // A date-bearing leaf can also carry an authored label and icon. Split
         // only the date (including its link), never discard the surrounding copy.
-        $labelled = self::labelledDate($slice, $listingCard);
+        $labelled = self::labelledDate($slice, $listingCard, $format);
         if (null !== $labelled) return $labelled;
         $attrs = array();
         $blockAttrs = self::sourceAttributes($slice);
         if ($linkToPost || true === ($blockAttrs['isLink'] ?? false)) $attrs['isLink'] = true;
         if (is_array($blockAttrs['style'] ?? null)) $attrs['style'] = $blockAttrs['style'];
         if ($listingCard) self::keepDateTextColor($attrs, $blockAttrs, $slice);
-        $format = PublicationDate::visibleFormat(trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($slice), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? ''));
+        $format ??= PublicationDate::visibleFormat(trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($slice), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? ''));
         if (null !== $format) {
             $attrs['format'] = $format;
         }
@@ -83,7 +83,7 @@ final class PostBlocks
      * Keep inline ancestors balanced on either side of the dynamic date. The
      * outer paragraph becomes a row, so post-date is never nested in RichText.
      */
-    private static function labelledDate(string $slice, bool $listingCard): ?string
+    private static function labelledDate(string $slice, bool $listingCard, ?string $format): ?string
     {
         if (!preg_match('/<time\b[^>]*datetime=/i', $slice)) return null;
         $document = self::document($slice);
@@ -100,7 +100,7 @@ final class PostBlocks
             if ($element->hasAttribute('class')) $dateClasses[] = $element->getAttribute('class');
         }
         $dateSource = array('className' => implode(' ', array_unique($dateClasses)), 'isLink' => 'a' === $target->tagName);
-        $date = self::date('<!-- wp:paragraph ' . BlockAttributes::encode($dateSource) . ' -->' . self::serializer($slice, $document)($target) . '<!-- /wp:paragraph -->', $listingCard);
+        $date = self::date('<!-- wp:paragraph ' . BlockAttributes::encode($dateSource) . ' -->' . self::serializer($slice, $document)($target) . '<!-- /wp:paragraph -->', $listingCard, format: $format);
         return self::splitAround($slice, $document, $target, $date);
     }
 

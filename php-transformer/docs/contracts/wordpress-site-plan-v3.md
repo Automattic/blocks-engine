@@ -394,6 +394,16 @@ warning, `wordpress_site_plan_post_chrome_retained` (single documents) or
 `wordpress_site_plan_post_device_chrome_retained` (device documents), whose
 `reason_code` names why.
 
+Post footer label rows whose links match the imported post tags become
+`core/post-terms` for `post_tag`. The row remains in the template when a post
+has no tags; the block itself renders nothing. The captured label wrapper and
+term links keep their authored CSS selectors, rather than relying on match
+classes the native block cannot render. The authored single also keeps the
+share trigger in the source footer layout even if its capture ID varies by post.
+Byline date formats are shared across matching captures: a single-digit day
+distinguishes `d` from `j`, while two-digit days do not vote. Conflicting
+samples retain their source format instead of forcing a site-wide preference.
+
 Lists in post chrome can share one ordered union when every member capture is
 exactly that list with its own route's items removed. The saved native item
 blocks retain their content and carry `metadata.blocksEngineOmitCurrent`; the

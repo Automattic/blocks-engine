@@ -101,6 +101,16 @@ foreach (array('.a .b' => ".{$descendant}.{$descendant}", 'main p + p' => ":wher
     rmc_assert(CssSelectorMatcher::specificityCounts(CssSelectorMatcher::parse($authored)) === CssSelectorMatcher::specificityCounts(CssSelectorMatcher::parse($restated)), "{$restated} keeps the weight of {$authored}");
 }
 
+// Native terms replace both the byline wrapper and its links at render time.
+$chip = '.byline.post-labels a';
+$chipSource = str_replace('<p class="b" data-blocks-engine-node-id="n4">One</p>', '<span class="byline post-labels" data-blocks-engine-node-id="n6"><a rel="tag" href="/tag/one/" data-blocks-engine-node-id="n4">One</a></span>', $html);
+$chipCss = '.byline{line-height:24px}' . $chip . '{display:inline-block;border:1px solid;padding:3px 8px}';
+[$compiled] = rmc_compile(sprintf($chipSource, $chipCss), rmc_tree(array_merge($ids, array('n6')), array(
+    array('.byline', array(array('text' => '.byline')), array('desktop' => array(array('n6')))),
+    array($chip, array(array('text' => $chip)), array('desktop' => array(array('n4')))),
+)));
+rmc_assert($chipCss === $compiled, 'the chip and line-height rules keep selectors that match native term output');
+
 // Selectors the table cannot vouch for keep their authored text.
 $kept = array(
     'unmatched_reason' => array('.a .b', array(array('text' => '.a .b', 'unmatched_reason' => 'time-budget')), array('desktop' => array(array()))),
