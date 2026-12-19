@@ -198,6 +198,8 @@ final class ArtifactStylesheets
                     $assets[] = array( 'path' => 'inline-style-' . $inlineIndex . '.css', 'source_path' => 'inline-style', 'content' => $content, 'source_hash' => hash('sha256', $content), 'media' => StyleTagScanner::authorMedia($attributes), 'type' => HtmlTagScanner::attribute($attributes, 'type') );
                 }
                 $assets[array_key_last($assets)]['capture_only'] = StyleTagScanner::isCaptureOnly($attributes);
+                $profiles = trim(HtmlTagScanner::attribute($attributes, CaptureEvidence::DEVICE_STYLE));
+                if ('' !== $profiles) $assets[array_key_last($assets)][CaptureEvidence::DEVICE_STYLE] = $profiles;
                 continue;
             }
             $tag = $tagRecord['tag'];
@@ -210,6 +212,8 @@ final class ArtifactStylesheets
             if ( is_array($file) ) {
                 $assets[] = array( 'path' => $path, 'source_path' => $sourcePathForLink, 'content' => $file['content'], 'source_hash' => (string) ($file['provenance']['hash'] ?? hash('sha256', $file['content']) ), 'media' => StyleTagScanner::authorMedia((string) $tag), 'type' => HtmlTagScanner::attribute((string) $tag, 'type') );
                 $assets[array_key_last($assets)]['stylesheet_activation'] = $activation[$tagRecord['offset']];
+                $profiles = trim(HtmlTagScanner::attribute($tag, CaptureEvidence::DEVICE_STYLE));
+                if ('' !== $profiles) $assets[array_key_last($assets)][CaptureEvidence::DEVICE_STYLE] = $profiles;
             }
         }
         return $this->stylesheetOccurrenceCache[$cacheKey] = $assets;

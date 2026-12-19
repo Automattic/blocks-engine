@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
@@ -84,7 +85,7 @@ final class StylesheetAnalysisComposer
     {
         if ( array() !== $authorStyles->stylesheetAssets() ) {
             $payloads = array_values(array_filter($authorStyles->stylesheetAssets(), static fn (array $asset): bool => '' !== trim($asset['content'])));
-            return array_map(static fn (array $asset): array => array('content' => CssSyntaxScanner::closedAtEnd($asset['content']), 'source_path' => $asset['source_path'], 'source_hash' => $asset['source_hash'], 'capture_only' => ! empty($asset['capture_only'])), $payloads);
+            return array_map(static fn (array $asset): array => array('content' => CssSyntaxScanner::closedAtEnd($asset['content']), 'source_path' => $asset['source_path'], 'source_hash' => $asset['source_hash'], 'capture_only' => ! empty($asset['capture_only']), CaptureEvidence::DEVICE_STYLE => $asset[CaptureEvidence::DEVICE_STYLE] ?? ''), $payloads);
         }
 
         $payloads = array();
@@ -185,6 +186,7 @@ final class StylesheetAnalysisComposer
                 $rule['source_path'] = $payload['source_path'];
                 $rule['source_hash'] = $payload['source_hash'];
                 $rule['capture_only'] = ! empty($payload['capture_only']);
+                $rule[CaptureEvidence::DEVICE_STYLE] = $payload[CaptureEvidence::DEVICE_STYLE] ?? '';
                 $composed['rules'][] = $rule;
             }
         }
@@ -206,6 +208,7 @@ final class StylesheetAnalysisComposer
                 continue;
             }
             $assets[] = array( 'path' => $asset['path'], 'source_path' => is_string($asset['source_path'] ?? null) ? $asset['source_path'] : $asset['path'], 'content' => $asset['content'], 'source_hash' => is_string($asset['source_hash'] ?? null) ? $asset['source_hash'] : hash('sha256', $asset['content']), 'media' => ArrayField::string($asset, 'media') );
+            if (isset($asset[CaptureEvidence::DEVICE_STYLE])) $assets[array_key_last($assets)][CaptureEvidence::DEVICE_STYLE] = $asset[CaptureEvidence::DEVICE_STYLE];
             if (isset($asset['stylesheet_activation'])) $assets[array_key_last($assets)]['stylesheet_activation'] = $asset['stylesheet_activation'];
             if ( ! empty($asset['capture_only']) ) $assets[array_key_last($assets)]['capture_only'] = true;
             if ( is_string($asset['cascade_content'] ?? null) ) $assets[array_key_last($assets)]['cascade_content'] = $asset['cascade_content'];

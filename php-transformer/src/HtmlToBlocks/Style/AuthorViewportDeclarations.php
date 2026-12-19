@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
@@ -69,13 +70,15 @@ final class AuthorViewportDeclarations
      *
      * Capture disclosure CSS remains available for presentation, but callers
      * judging source visibility can exclude the producer's runtime rules.
+     * When lifting fixed image dimensions, respect the device-only island's
+     * stylesheet activation instead of treating it as a viewport breakpoint.
      *
      * @param list<string> $properties
      * @return array<string, string>
      */
-    public function reference(DOMElement $element, array $properties, bool $excludeCaptureDisclosure = false): array
+    public function reference(DOMElement $element, array $properties, bool $excludeCaptureDisclosure = false, bool $respectDeviceIsland = false): array
     {
-        return $this->atViewport($element, $properties, StyleResolver::DESKTOP_REFERENCE_WIDTH, $excludeCaptureDisclosure);
+        return $this->atViewport($element, $properties, StyleResolver::DESKTOP_REFERENCE_WIDTH, $excludeCaptureDisclosure, respectDeviceIsland: $respectDeviceIsland);
     }
 
     /**
@@ -87,7 +90,7 @@ final class AuthorViewportDeclarations
      * @param list<string> $stateClasses
      * @return array<string, string>
      */
-    public function atViewport(DOMElement $element, array $properties, float $viewportWidth, bool $excludeCaptureDisclosure = false, array $stateClasses = array(), string $pseudoElement = '', ?float $viewportHeight = null): array
+    public function atViewport(DOMElement $element, array $properties, float $viewportWidth, bool $excludeCaptureDisclosure = false, array $stateClasses = array(), string $pseudoElement = '', ?float $viewportHeight = null, bool $respectDeviceIsland = false): array
     {
         $pseudoElement = strtolower($pseudoElement);
         $authorStyles = $this->session->authorStyleAnalysis();
@@ -105,6 +108,19 @@ final class AuthorViewportDeclarations
         // Only rules one of whose selectors' subject the element could match
         // are matched; every other rule is a supported non-match (#6752).
         $rules = $selectorCache->styleRuleCandidates($element, $declaring['collection'], $declaring['index']);
+        if ($respectDeviceIsland) {
+            // A device-only island can live under a shared document root.
+            // A selector match there does not activate another device's sheet.
+            for ($node = $element; $node instanceof DOMElement; $node = $node->parentNode) {
+                $device = trim($node->getAttribute(CaptureEvidence::DEVICE_ONLY));
+                if ('' === $device) continue;
+                $rules = array_filter($rules, static function (array $rule) use ($device): bool {
+                    $profiles = trim(ArrayField::string($rule, CaptureEvidence::DEVICE_STYLE));
+                    return '' === $profiles || in_array($device, preg_split('/\s+/', $profiles) ?: array(), true);
+                });
+                break;
+            }
+        }
         $matches = static function (string $selector) use ($element, $selectorCache, $parsedBySelector): bool {
             $match = $selectorCache->matches($element, $selector, $parsedBySelector[ $selector ] ?? array());
 
@@ -156,7 +172,7 @@ final class AuthorViewportDeclarations
      * evaluated here, so each kept rule carries none.
      *
      * @param list<array<string, mixed>> $styleRules
-     * @return array{rules: list<array{selectors: list<string>, declarations: array<string, string>, conditions: list<string>, layer: mixed}>, parsed: array<string, array<string, mixed>>}
+     * @return array{rules: list<array{selectors: list<string>, declarations: array<string, string>, conditions: list<string>, layer: mixed, 'data-blocks-engine-capture-device-style': string}>, parsed: array<string, array<string, mixed>>}
      */
     private function rules(array $styleRules, float $viewportWidth, ?float $viewportHeight = null): array
     {
@@ -217,6 +233,7 @@ final class AuthorViewportDeclarations
                 'declarations' => ArrayField::array($rule, 'declarations'),
                 'conditions' => array(),
                 'layer' => $rule['layer'] ?? null,
+                CaptureEvidence::DEVICE_STYLE => $rule[CaptureEvidence::DEVICE_STYLE] ?? '',
             );
             foreach ( $pseudoSelectors as $name => $hosts ) {
                 if ( array() === $hosts ) {
@@ -227,6 +244,7 @@ final class AuthorViewportDeclarations
                     'declarations' => ArrayField::array($rule, 'declarations'),
                     'conditions' => array(),
                     'layer' => $rule['layer'] ?? null,
+                    CaptureEvidence::DEVICE_STYLE => $rule[CaptureEvidence::DEVICE_STYLE] ?? '',
                 );
             }
         }

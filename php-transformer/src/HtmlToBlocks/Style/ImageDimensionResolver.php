@@ -481,7 +481,8 @@ final class ImageDimensionResolver
             }
             $declarations = $this->styles->authorViewport->reference(
                 $wrapper,
-                array_merge(array( $property, 'display', 'position', 'float' ), $paddingProperties)
+                array_merge(array( $property, 'display', 'position', 'float' ), $paddingProperties),
+                respectDeviceIsland: true
             );
             $value = CssValueInspector::comparable(CssValueInspector::withoutImportant((string) ($declarations[ $property ] ?? '')));
             if ( $inherits ) {
