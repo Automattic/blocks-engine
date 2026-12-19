@@ -907,11 +907,12 @@ final class GeneratedBlockStyleProjector
     }
 
     /**
-     * Whether the control's parent is a flex column that stretches it, per
-     * author condition stack of the parent ('' is the resting rule). A
+     * Whether the control's parent is a flex column or a grid that stretches
+     * it, per author condition stack of the parent ('' is the resting rule). A
      * `flex-col sm:flex-row` row stretches its items on phones only, which the
      * reference-viewport answer of {@see self::stretchesAcrossColumnFlex()}
-     * cannot see. Empty unless some condition stretches the control.
+     * cannot see; a column that becomes a grid at a breakpoint keeps filling
+     * its track there. Empty unless some condition stretches the control.
      *
      * @return array<string, bool> Keys are condition stacks joined by `{`.
      */
@@ -921,13 +922,16 @@ final class GeneratedBlockStyleProjector
         if ( ! $parent instanceof DOMElement || LayoutParticipation::FLEX_ITEM !== LayoutParticipation::resolve($control, $this->styleResolver)->context ) {
             return array();
         }
-        $groups = $this->styleResolver->conditionalStyle()->authoredControlPresentation($parent, array( 'display', 'flex-direction', 'align-items' ));
+        $groups = $this->styleResolver->conditionalStyle()->authoredControlPresentation($parent, array( 'display', 'flex-direction', 'align-items', 'justify-items' ));
         $stretches = array();
         foreach ( $groups as $conditions => $declarations ) {
             $style = array_merge($groups[''] ?? array(), $declarations);
-            $stretches[$conditions] = in_array(CssValueInspector::declared($style, 'display'), array( 'flex', 'inline-flex' ), true)
-                && str_starts_with(CssValueInspector::declared($style, 'flex-direction'), 'column')
-                && $this->columnFlexChildStretches($style, $control);
+            $display = CssValueInspector::declared($style, 'display');
+            $stretches[$conditions] = in_array($display, array( 'grid', 'inline-grid' ), true)
+                ? $this->gridChildStretches($style, $control)
+                : in_array($display, array( 'flex', 'inline-flex' ), true)
+                    && str_starts_with(CssValueInspector::declared($style, 'flex-direction'), 'column')
+                    && $this->columnFlexChildStretches($style, $control);
         }
 
         return in_array(true, $stretches, true) ? $stretches : array();
@@ -984,6 +988,26 @@ final class GeneratedBlockStyleProjector
         $alignItems = CssValueInspector::declared($parentStyle, 'align-items');
 
         return '' === $alignItems || in_array($alignItems, array( 'stretch', 'normal' ), true);
+    }
+
+    /**
+     * Whether a grid item fills its track's inline size: `justify-self` and
+     * the parent's `justify-items` both resolve to the stretching default,
+     * and the control has an automatic width.
+     *
+     * @param array<string, string> $parentStyle
+     */
+    private function gridChildStretches(array $parentStyle, DOMElement $control): bool
+    {
+        $width = CssValueInspector::declared($this->styleResolver->resolvedSourceStateDeclarations($control), 'width');
+        $justifySelf = CssValueInspector::comparable(
+            (string) ($this->styleResolver->structuralPresentationDeclarations($control)['justify-self'] ?? '')
+        );
+        if ( ! in_array($width, array( '', 'auto' ), true) || ! in_array($justifySelf, array( '', 'auto', 'normal', 'stretch' ), true) ) {
+            return false;
+        }
+
+        return in_array(CssValueInspector::declared($parentStyle, 'justify-items'), array( '', 'normal', 'stretch', 'legacy' ), true);
     }
 
     /**
