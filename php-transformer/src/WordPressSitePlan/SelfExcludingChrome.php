@@ -12,8 +12,11 @@ final class SelfExcludingChrome
 {
     public const MARKER = 'blocksEngineOmitCurrent';
 
-    /** @return array<int,list<array{offset:int,length:int,markup:string}>> */
-    public static function edits(array $posts, callable $bodyRange, callable $identity): array
+    /**
+     * @param array<string,string> $postIdentities Reconciliation identities keyed by plan route.
+     * @return array<int,list<array{offset:int,length:int,markup:string}>>
+     */
+    public static function edits(array $posts, callable $bodyRange, callable $identity, array $postIdentities): array
     {
         $regions = array();
         foreach ($posts as $key => $post) {
@@ -44,7 +47,8 @@ final class SelfExcludingChrome
                 foreach ($best as $key => $member) {
                     $items = '';
                     foreach ($ordered as $id => $item) {
-                        $items .= self::mark($member['items'][$id] ?? $item);
+                        $item = $member['items'][$id] ?? $item;
+                        $items .= self::mark($item['markup'], $postIdentities[$item['target']] ?? $item['target']);
                     }
                     $edits[$key][] = array('offset' => $member['offset'], 'length' => $member['length'], 'markup' => $items);
                 }
@@ -215,13 +219,13 @@ final class SelfExcludingChrome
         return count($ordered) === count($items) ? $ordered : null;
     }
 
-    private static function mark(array $item): string
+    private static function mark(string $markup, string $target): string
     {
-        return preg_replace_callback('/^<!-- wp:([^\s]+)(?:\s+(\{.*?\}))?\s*-->/s', static function (array $match) use ($item): string {
+        return preg_replace_callback('/^<!-- wp:([^\s]+)(?:\s+(\{.*?\}))?\s*-->/s', static function (array $match) use ($target): string {
             $attrs = PostBlocks::sourceAttributes($match[0]);
-            $attrs['metadata'][self::MARKER] = $item['target'];
+            $attrs['metadata'][self::MARKER] = $target;
             return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . ' -->';
-        }, $item['markup'], 1) ?? $item['markup'];
+        }, $markup, 1) ?? $markup;
     }
 
     public static function bootstrap(): string
@@ -229,11 +233,16 @@ final class SelfExcludingChrome
         return <<<'PHP'
 add_filter( 'render_block', static function ( string $content, array $block ): string {
     $target = $block['attrs']['metadata']['blocksEngineOmitCurrent'] ?? null;
-    if ( ! is_string( $target ) || ! str_starts_with( $target, '/' ) || str_starts_with( $target, '//' ) || ! is_singular() ) return $content;
-    $permalink = get_permalink( get_queried_object_id() );
+    if ( ! is_string( $target ) || ! is_singular() ) return $content;
+    // Use the queried post's import identity even when its served URL differs
+    // from the plan route. Nested queries must not change that identity.
+    $id = get_queried_object_id();
+    if ( preg_match( '/\A[a-f0-9]{64}\z/', $target ) ) {
+        return $target === get_post_meta( $id, '_blocks_engine_reconciliation_identity', true ) ? '' : $content;
+    }
+    if ( ! str_starts_with( $target, '/' ) || str_starts_with( $target, '//' ) ) return $content;
+    $permalink = get_permalink( $id );
     if ( ! is_string( $permalink ) ) return $content;
-    // The marker records a canonical local item destination, not the loop's
-    // global post. Nested queries must not change the singular page identity.
     if ( wp_parse_url( $permalink, PHP_URL_QUERY ) ) return $content;
     $path = wp_parse_url( $permalink, PHP_URL_PATH );
     $base = wp_parse_url( home_url( '/' ), PHP_URL_PATH );

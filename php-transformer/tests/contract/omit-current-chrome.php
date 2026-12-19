@@ -16,6 +16,7 @@ function wp_parse_url(string $url, int $component): mixed { return parse_url($ur
 function home_url(string $path): string { return 'https://example.test' . $path; }
 function get_queried_object_id(): int { return 1; }
 function get_permalink(int $id): ?string { return $GLOBALS['omitCurrentPermalink']; }
+function get_post_meta(int $id, string $key, bool $single): string { return '_blocks_engine_reconciliation_identity' === $key ? $GLOBALS['omitCurrentIdentity'] : ''; }
 
 $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
@@ -25,15 +26,16 @@ $compile = static function (array $lists, bool $feed = false, bool $device = fal
     foreach ($lists as $post => $items) {
         $title = 'Article ' . $post;
         $tag = $feed ? 'article' : 'li';
-        $items = implode('', array_map(static fn(string $item): string => '<' . $tag . '><a href="/posts/' . $item . '.html">Item ' . $item . '</a></' . $tag . '>', $items));
+        $items = implode('', array_map(static fn(string $item): string => '<' . $tag . '><a href="/2026/12/' . $item . '.html">Item ' . $item . '</a></' . $tag . '>', $items));
         $list = $feed ? '<div role="feed">' . $items . '</div>' : '<ul>' . $items . '</ul>';
         $body = '<main><article><h1>' . $title . '</h1><div class="entry-content"><p>Unique body for ' . $post . '.</p><p>More about ' . $post . '.</p><p>End of ' . $post . '.</p></div></article><aside><h2>Popular reading</h2>' . $list . '</aside></main>';
         if ($device) $body = implode('', array_map(static fn(string $profile): string => '<div class="data-blocks-engine-capture-' . $profile . '-document" data-blocks-engine-capture-document-scope="" data-blocks-engine-capture-device-document="' . $profile . '">' . $body . '</div>', array('desktop', 'mobile')));
-        $files[] = array('path' => 'posts/' . $post . '.html', 'metadata' => array('post_type' => 'post'), 'content' => '<html><head><title>' . $title . '</title></head><body>' . $body . '</body></html>');
+        $files[] = array('path' => '2026/12/' . $post . '.html', 'metadata' => array('post_type' => 'post'), 'content' => '<html><head><title>' . $title . '</title></head><body>' . $body . '</body></html>');
     }
     return (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
 };
-$lists = array('A' => array('B', 'C'), 'B' => array('A', 'C'), 'C' => array('A', 'B'));
+$legacyPost = 'blog-post_10';
+$lists = array($legacyPost => array('B', 'C'), 'B' => array($legacyPost, 'C'), 'C' => array($legacyPost, 'B'));
 $plan = $compile($lists);
 WordPressSitePlan::assertValid($plan);
 $posts = array_filter($plan['pages'], static fn(array $page): bool => 'post' === $page['post_type']);
@@ -53,18 +55,22 @@ foreach ((new BlockMarkupIndex($markup))->ranges() as $range) {
     preg_match('~<li\b.*?</li>~s', $block, $html);
     $items[] = array($html[0], array('attrs' => PostBlocks::sourceAttributes($block), 'blockName' => 'core/list-item'));
 }
-$lists['D'] = array('A', 'B', 'C');
+$identities = array_column($posts, 'reconciliation_identity', 'source_path');
+$lists['D'] = array($legacyPost, 'B', 'C');
 foreach ($lists as $post => $expected) {
-    $GLOBALS['omitCurrentPermalink'] = 'https://example.test/posts/' . strtolower($post) . '/';
+    $sourcePath = '2026/12/' . $post . '.html';
+    $GLOBALS['omitCurrentIdentity'] = $identities[$sourcePath] ?? '';
+    // The importer can serve the original Blogger URL instead of the plan route.
+    $GLOBALS['omitCurrentPermalink'] = 'https://example.test/' . ($post === $legacyPost ? $sourcePath : '2026/12/' . strtolower($post) . '/');
     $actual = '';
     foreach ($items as [$html, $block]) {
         foreach ($GLOBALS['omitCurrentFilters']['render_block'] ?? array() as $filter) $html = $filter($html, $block);
         $actual .= $html;
     }
-    $expectedHtml = implode('', array_map(static fn(string $item): string => '<li><a href="/posts/' . strtolower($item) . '">Item ' . $item . '</a></li>', $expected));
+    $expectedHtml = implode('', array_map(static fn(string $item): string => '<li><a href="/2026/12/' . strtolower($item) . '">Item ' . $item . '</a></li>', $expected));
     $assert($expectedHtml === $actual, 'Visible item HTML matches the source order and content for ' . $post . '.');
 }
-foreach (array('conflicting order' => array('B' => array('C', 'A')), 'unrelated omission' => array('A' => array('B'), 'B' => array('C'), 'C' => array('A'))) as $label => $override) {
+foreach (array('conflicting order' => array('B' => array('C', $legacyPost)), 'unrelated omission' => array($legacyPost => array('B'), 'B' => array('C'), 'C' => array($legacyPost))) as $label => $override) {
     $negative = $compile(array_replace(array_slice($lists, 0, 3), $override));
     $assert(!str_contains(implode('', array_column($negative['templates'], 'canonical_block_markup')), 'blocksEngineOmitCurrent'), 'Cannot infer the union with ' . $label . '.');
 }

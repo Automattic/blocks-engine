@@ -610,7 +610,11 @@ final class PostChrome
         $peers = array();
         foreach ($bound as $posts) $peers += array_filter($posts, static fn(array $post): bool => 'post' === $post['post_type']);
         if (count($peers) < 2) return array();
-        $edits = SelfExcludingChrome::edits($peers, fn(BlockMarkupIndex $index, array $post): ?array => $this->articleBodyRange($index, $post, $post['route']['path'], array()), $this->chromeIdentity);
+        $postIdentities = array();
+        foreach ($this->allPosts as $post) {
+            $postIdentities[$post['route']['path']] = $post['reconciliation_identity'];
+        }
+        $edits = SelfExcludingChrome::edits($peers, fn(BlockMarkupIndex $index, array $post): ?array => $this->articleBodyRange($index, $post, $post['route']['path'], array()), $this->chromeIdentity, $postIdentities);
         if (array() === $edits) return array();
         $normalized = array();
         foreach ($edits as $index => $replacements) {
