@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorListCompactor;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Closure;
@@ -94,7 +95,7 @@ final class DeclarationAddressedClasses
      */
     private static function peerNeutral(string $surface): string
     {
-        if (!preg_match(self::PATTERN, $surface)) return $surface;
+        if (!preg_match('/:(?:is|where|matches|-webkit-any|-moz-any)\(/i', $surface)) return $surface;
         return self::reduceAlternatives($surface) ?? $surface;
     }
 
@@ -125,11 +126,39 @@ final class DeclarationAddressedClasses
                     trim($alternative)
                 ) ?? $alternative;
             }
-            $siblings = array_values(array_unique($siblings));
+            $siblings = self::siblingWeight(substr($selector, 0, $group['start']), $own, $siblings) ?? array_values(array_unique($siblings));
             sort($siblings, SORT_STRING);
             $selector = substr_replace($selector, implode(',', array_merge($own, $siblings)), $group['start'] + 1, $group['end'] - $group['start'] - 1);
         }
         return $selector;
+    }
+
+    /**
+     * What sibling alternatives add to a list the control already matches
+     * through its own: nothing under `:where()`, and under `:is()` only the
+     * specificity of the list's most specific alternative. A route that
+     * gathers a different set of other selectors into the same generated
+     * list (an editor restatement of every rule that hides an element) then
+     * leaves the control's address alone unless it changes that weight.
+     * Null keeps the siblings' text when an alternative cannot be weighed.
+     *
+     * @param list<string> $own @param list<string> $siblings
+     * @return list<string>|null
+     */
+    private static function siblingWeight(string $before, array $own, array $siblings): ?array
+    {
+        if (array() === $siblings) return array();
+        if (preg_match('/:where$/i', $before)) return array();
+        $weight = array(0, 0, 0);
+        foreach (array_merge($own, $siblings) as $alternative) {
+            $parsed = CssSelectorMatcher::parse(trim($alternative));
+            // A pseudo-class without arguments weighs as a class, whether
+            // or not the matcher can evaluate it (`:fullscreen`).
+            if (!($parsed['supported'] ?? false)) $parsed = CssSelectorMatcher::parse((string) preg_replace('/(?<![:\\\\]):[a-zA-Z-]+(?![\w(-])/', '.blocks-engine-pseudo-class', trim($alternative)));
+            if (!($parsed['supported'] ?? false)) return null;
+            $weight = max($weight, array_values(CssSelectorMatcher::specificityCounts($parsed)));
+        }
+        return array('__specificity(' . implode(',', $weight) . ')__');
     }
 
     /**
