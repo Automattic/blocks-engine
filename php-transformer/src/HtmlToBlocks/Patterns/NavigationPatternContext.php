@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\WordPress\CapturedDialogBlockContract;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
@@ -2652,6 +2653,21 @@ final class NavigationPatternContext
         }
         if ( array() === $resets ) {
             return;
+        }
+
+        // A menu panel adopted as a captured dialog swaps its resting classes
+        // when it opens (`hidden` at rest). Key the reset on the classes it
+        // keeps in both states, or the list stops shedding the panel's frame
+        // exactly when the menu shows.
+        $restingState = CapturedDialogBlockContract::restingState(json_decode(SourceDom::attr($navigation, 'data-blocks-engine-resting-state'), true));
+        if ( array() !== $restingState ) {
+            $closed = SourceDom::tokens((string) ($restingState['closed']['class'] ?? ''));
+            $opened = SourceDom::tokens((string) ($restingState['opened']['class'] ?? ''));
+            $swapped = array_merge(array_diff($closed, $opened), array_diff($opened, $closed));
+            $classes = array_values(array_diff($classes, $swapped));
+            if ( array() === $classes ) {
+                return;
+            }
         }
 
         // Descendant, not child: core nests the container inside its responsive
