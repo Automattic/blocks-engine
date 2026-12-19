@@ -606,7 +606,10 @@ final class ImageLowering
             && ! $this->sourceElementClassifier->hasResponsiveMediaAlternatives($mediaParent);
         $observedWidths = null;
         $observedSource = '';
-        if ( ! $nativeImage && ! $independentGalleryImage && $this->sourceElementClassifier->requiresResponsiveImageCarrier($image, $hasDisplayWidth) ) {
+        // Local query aliases keep their density selection even when the box
+        // evidence was captured before those URLs were made distinct.
+        $sharedFileWidthFamily = null === $picture && $this->imageUrls->hasSharedFileWidthFamily($image);
+        if ( ! $nativeImage && ! $independentGalleryImage && ! $sharedFileWidthFamily && $this->sourceElementClassifier->requiresResponsiveImageCarrier($image, $hasDisplayWidth) ) {
             // Complete box evidence can replace the size a width family derived
             // from candidate selection. The attachment can then own selection.
             if ( null === $picture && '' !== trim(SourceDom::attr($image, 'src')) && $this->sourceElementClassifier->hasWidthDescriptorFamily($image) ) {
@@ -788,15 +791,16 @@ final class ImageLowering
                 $this->observedSourceSizeClassName($observedWidths)
             );
         } elseif ( null === $picture
-            && $this->sourceElementClassifier->hasSameResourceWidthFamily($image)
+            && ($sharedFileWidthFamily || $this->sourceElementClassifier->hasSameResourceWidthFamily($image))
             && $this->styleResolver->imageBox()->responsiveImageUsesSourceSize($image)
             && ! $hasDisplayWidth() ) {
-            // A same-resource family replays its selected density on the front
-            // end. Restate the captured size for the editor, which has no srcset.
+            // Let the browser's selected density size the image. For an
+            // identical-URL family, retain the existing captured-size carrier;
+            // for distinct queries it can override the corrected selection.
             $attrs['className'] = SourceDom::mergeClassNames(
                 (string) ($attrs['className'] ?? ''),
                 self::RESPONSIVE_IMAGE_SOURCE_SIZE_CLASS,
-                $this->observedSourceSizeClassName($this->session->boxTreeWrapperEvidence()->borderBoxWidths($image))
+                $sharedFileWidthFamily ? '' : $this->observedSourceSizeClassName($this->session->boxTreeWrapperEvidence()->borderBoxWidths($image))
             );
         }
 

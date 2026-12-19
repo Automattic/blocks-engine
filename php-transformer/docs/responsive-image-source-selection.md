@@ -21,7 +21,10 @@ it uses the largest candidate from a uniform-ratio family, or the largest
 candidate matching the observed box ratio when the ratios differ. Missing
 viewport or rendition evidence can leave the original `responsive-media`
 fallback in place. This exception does not apply to `<picture>` source
-selection.
+selection. If the fallback and all width candidates resolve to one captured
+file but candidates have distinct queries, the native image replays the
+candidates instead of using observed widths. The queries stay on the resolved
+asset URL so the browser can distinguish candidates without additional files.
 
 Art direction in a raster `<picture>` now lowers natively too: ordered sources
 replay the authored viewport switch, including crops, without needing pixel
@@ -58,8 +61,11 @@ the first fetch fixes the image's density.
 - The consumer binds each authored raster candidate to its exact captured bytes,
   including the candidates in `core/image` selection metadata, and rebinds the
   selection's `src` together with the image.
-  Its shared `SrcsetParser` distinguishes separator commas from URL commas;
-  source-selection descriptors cannot be applied to a promoted larger rendition.
+  Its shared `SrcsetParser` distinguishes separator commas from URL commas.
+  When intake maps a local width family with distinct queries to its own bare
+  file path, the parser keeps the candidate queries so attachment binding does
+  not collapse browser selection. Source-selection descriptors cannot be applied
+  to a promoted larger rendition.
   Core's original-image URL carries the authored bytes when upload processing
   replaces attachment "full" with a scaled image.
 - The consumer's existing `wp-image-{id}` editor control owns replacement. A new
