@@ -21,13 +21,15 @@ final class TableElementContext
      * @param Closure(DOMElement, array<int, array<string, mixed>>): ?array<string, mixed>                    $singleColumnLayoutTableGroupBlock
      * @param Closure(DOMElement, array<int, array<string, mixed>>): ?array<string, mixed>                    $mediaLayoutTableColumnsBlock
      * @param Closure(DOMElement): array<string, mixed>                                                       $tableAttributes
+     * @param Closure(DOMElement): bool                                                                       $dropRenderlessCellElements
      */
     public function __construct(
         private readonly TableClassificationPolicy $classificationPolicy,
         private readonly Closure $nestedLayoutTableColumnsBlock,
         private readonly Closure $singleColumnLayoutTableGroupBlock,
         private readonly Closure $mediaLayoutTableColumnsBlock,
-        private readonly Closure $tableAttributes
+        private readonly Closure $tableAttributes,
+        private readonly Closure $dropRenderlessCellElements
     ) {
     }
 
@@ -69,6 +71,12 @@ final class TableElementContext
     public function tableAttributes(DOMElement $element): array
     {
         return ($this->tableAttributes)($element);
+    }
+
+    /** Whether the table's RichText-lossy cell elements all render nothing and were removed. */
+    public function dropRenderlessCellElements(DOMElement $element): bool
+    {
+        return ($this->dropRenderlessCellElements)($element);
     }
 
 }

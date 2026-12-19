@@ -12,6 +12,8 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceStyleResolut
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RichTextRoundTrip;
+use Closure;
 use DOMElement;
 
 /**
@@ -37,6 +39,58 @@ final class TableAttributesBuilder
     {
         $this->sourceStyles()->invalidateSelectorMatches();
         $this->navigationToggleSuppressor->forgetCoreNavigationRecognitions();
+    }
+
+    /**
+     * A cell element with no text that RichText cannot keep (an empty `<div>`
+     * or `<span>`) would make core/table save different markup from what was
+     * stored. When every such element renders nothing, removing it keeps the
+     * table native instead of falling back to core/html. Returns whether anything was removed; with
+     * one element that `$keepsElement` holds on to, nothing is.
+     *
+     * @param Closure(DOMElement): bool $keepsElement
+     */
+    public function dropRenderlessCellElements(DOMElement $table, Closure $keepsElement): bool
+    {
+        // A detached core/html island fragment has no author styles that
+        // could prove an element renders nothing.
+        if ( $this->session->usesFallbackReductionMode() ) {
+            return false;
+        }
+
+        $drops = array();
+        foreach ( $table->getElementsByTagName('*') as $cell ) {
+            if ( ! $cell instanceof DOMElement || ! in_array(strtolower($cell->tagName), array( 'td', 'th' ), true) || ! SourceDom::belongsToTable($cell, $table) ) {
+                continue;
+            }
+            // Lossiness is judged on the saved form, without capture evidence
+            // attributes; the clone keeps the source's element order.
+            $sourceElements = SourceDom::subtreeElements($cell);
+            $savedElements = SourceDom::subtreeElements(SourceDom::canonicalizedSerializationClone($cell));
+            foreach ( RichTextRoundTrip::lossyElements($savedElements[0]) as $lossy ) {
+                $element = $sourceElements[array_search($lossy, $savedElements, true)];
+                if ( $keepsElement($element) ) {
+                    return false;
+                }
+                $drops[] = $element;
+            }
+        }
+        if ( array() === $drops ) {
+            return false;
+        }
+
+        foreach ( $drops as $element ) {
+            // Whitespace inside the element may be the only space between
+            // two text runs; it stays as one space.
+            if ( '' !== $element->textContent && $element->ownerDocument instanceof \DOMDocument ) {
+                $element->parentNode?->replaceChild($element->ownerDocument->createTextNode(' '), $element);
+            } else {
+                $element->parentNode?->removeChild($element);
+            }
+        }
+        $this->onSourceMarkupMutated();
+
+        return true;
     }
 
     /**
