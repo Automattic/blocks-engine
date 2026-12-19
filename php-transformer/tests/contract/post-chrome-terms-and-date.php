@@ -77,7 +77,10 @@ foreach (array(true, false) as $padded) {
                 foreach ($row->getElementsByTagName('a') as $link) $rendered[] = $link->textContent;
                 sort($rendered);
                 $assert($terms === $rendered, 'Native post terms render exactly the current post tags.');
-                if (array() === $terms) $assert(!$row->hasChildNodes(), 'An untagged post renders the empty source row.');
+                $labels = $xpath->query('.//*[contains(concat(" ", normalize-space(@class), " "), " post-labels ")]', $row)->length;
+                $assert((array() === $terms ? 0 : 1) === $labels, 'Labels render only for tagged posts.');
+                // Untagged source rows carry only .post-footer-line-2; core/post-terms renders nothing without terms.
+                if (array() === $terms) $assert('' === trim($row->textContent), 'An untagged post renders the empty source row.');
                 $assert(str_contains($html, 'December ' . ($padded ? sprintf('%02d', $day) : $day) . ', 2020'), 'The date format renders from current post data.');
             } finally {
                 $GLOBALS['post'] = $previous;
