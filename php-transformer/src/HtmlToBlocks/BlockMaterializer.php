@@ -16,6 +16,13 @@ final class BlockMaterializer
     /** Block metadata key holding source hooks a dynamic block renders for scripts. */
     public const RUNTIME_ATTRIBUTES_KEY = 'blocksEngineRuntimeAttributes';
 
+    /**
+     * Native resting state a block cannot save. The render filter restores
+     * it on the materialized root, an inert element's with its `role` and
+     * `aria-*`.
+     */
+    public const CORE_CARRIED_STATE_ATTRIBUTES = array('hidden', 'inert');
+
     /** Capture presentation hooks every native block root restores on render. */
     public const RESTORED_CAPTURE_ATTRIBUTES = array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT);
 
@@ -96,12 +103,21 @@ final class BlockMaterializer
                 && preg_match('/^\s*<a\b[^>]*\s' . preg_quote(CaptureEvidence::VIEWPORT_ENTRANCE, '/') . '=/i', (string) ($attrs['content'] ?? ''))) {
                 unset($runtimeAttributes[CaptureEvidence::VIEWPORT_ENTRANCE]);
             }
-            // Preserve native hidden state without changing the block identity.
-            // A block cannot save `hidden`, so the generic render filter
-            // restores it on the materialized root, where page scripts can
-            // remove it again (`row.hidden = !phone`).
-            if ($sourceFacts->sourceElement->hasAttribute('hidden')) {
-                $runtimeAttributes['hidden'] = $sourceFacts->sourceElement->getAttribute('hidden');
+            // Preserve native hidden and inert state without changing the
+            // block identity. A block cannot save either, so the generic
+            // render filter restores it on the materialized root, where page
+            // scripts can remove it again (`row.hidden = !phone`). The
+            // element's role and ARIA state travel with it: a carousel slide
+            // left inert keeps `aria-hidden` and its slide description.
+            $state = array_values(array_filter(self::CORE_CARRIED_STATE_ATTRIBUTES, $sourceFacts->sourceElement->hasAttribute(...)));
+            foreach ($state as $stateAttribute) {
+                $runtimeAttributes[$stateAttribute] = $sourceFacts->sourceElement->getAttribute($stateAttribute);
+            }
+            if (in_array('inert', $state, true)) {
+                foreach ($sourceFacts->sourceElement->attributes ?? array() as $attribute) {
+                    $attributeName = strtolower($attribute->nodeName);
+                    if ('role' === $attributeName || 1 === preg_match('/^aria-[a-z]+$/D', $attributeName)) $runtimeAttributes[$attributeName] ??= (string) $attribute->nodeValue;
+                }
             }
             if ( array() !== $runtimeAttributes ) {
                 $attrs['metadata'][self::RUNTIME_ATTRIBUTES_KEY] = $runtimeAttributes;
