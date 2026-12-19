@@ -419,6 +419,15 @@ final class EngineSupportCss
         }
         if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS) ) {
             $parts[] = self::inlineLayoutCarrierBoxCss(AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS, $serializedBlocks);
+            // The editor's links are click-through, so neither a click nor
+            // hover reaches a boxless carrier around one (a card link around
+            // other elements): a click on its text selected the group around
+            // it (#8183). In the canvas that carrier takes a block box at
+            // rest: its content is a block, or a flex or grid item the box
+            // becomes. An inline box sent the caret for a second carrier
+            // around a block into the first. A carrier the block's own
+            // controls styled keeps its box.
+            $parts[] = ':where(:root .editor-styles-wrapper p.' . AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . ':not(.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . ',[style*=margin],[style*=padding],[style*=border]):has(>a))[contenteditable="true"]{display:block}';
             if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS . ' ' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS) ) {
                 // A text-only link's carrier keeps an inline box, which a flex
                 // or grid parent blockifies into the same item, and which,

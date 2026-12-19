@@ -8,12 +8,15 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 // Carrier paragraphs the front end keeps boxless (`display:contents`) could
 // not be edited: in the editor such a paragraph is the RichText root, an
 // element with no box cannot take focus, and a click on its text selected the
-// group around it (#5797). This covers the carriers earlier fixes left
-// boxless: links that wrap other elements, a link alone in its block, a
-// non-link inline layout carrier, and a link that is a flex item with its own
-// margin and `order`. In the editor canvas each now takes a block box, and the
-// box restates what the link owned as the item, so the canvas keeps the
-// front-end order. The front end keeps the boxless carriers.
+// group around it (#8183). This covers the link carriers earlier fixes left
+// boxless: links that wrap other elements, a link alone in its block, a link
+// that is a flex item with its own
+// margin and `order`, and a layout-owning link in a positioned flex header
+// over a full-bleed background image (a brand lockup with a positioned
+// tagline), where the click fell through to the image behind it. In the
+// editor canvas each now takes a block box, and the box restates what the
+// link owned as the item, so the canvas keeps the front-end order. The front
+// end keeps the boxless carriers.
 $page = '<!DOCTYPE html><html><head><style>'
     . 'body{font:16px/1.5 sans-serif}a{color:#165525}'
     . '.site-title a{text-decoration:none;font-size:24px}'
@@ -21,13 +24,20 @@ $page = '<!DOCTYPE html><html><head><style>'
     . '.meta span{display:block;font-size:12px}.meta strong{display:block;font-size:20px}'
     . '.byline{display:flex;gap:12px}.byline strong{display:block;margin-bottom:4px}.byline span{display:block}'
     . '.entry{display:flex;flex-direction:column}.more{display:block;margin-top:20px;text-decoration:none;order:4;align-self:flex-start}'
+    . '.cover{position:relative;isolation:isolate;min-height:600px;display:flex;flex-direction:column}'
+    . '.cover-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;pointer-events:none}'
+    . '.topbar{position:relative;z-index:3;display:flex;justify-content:space-between;align-items:flex-start;height:64px}'
+    . '.lockup{position:relative;display:inline-block;text-decoration:none;line-height:1;padding-bottom:18px}'
+    . '.lockup-main{display:block;font-size:40px;font-weight:900}.lockup-over{position:absolute;left:34%;top:48%;display:block}'
     . '</style></head><body>'
     . '<header><div class="site-title"><a class="brand" href="/">Brand Name</a></div></header>'
     . '<main>'
     . '<a class="hero-link" href="/video/"><div class="meta"><span>Start here · Topic</span><strong>Post A title</strong></div><div class="note"><b>Video and article</b><span>Watch the explanation first.</span></div></a>'
     . '<div class="byline"><div class="avatar">AB</div><div><strong>Author Name</strong><span>Role line.</span></div></div>'
     . '<article class="entry"><h2>Post B</h2><a class="more" href="/post-b/">Read More</a><p>Excerpt.</p></article>'
-    . '</main></body></html>';
+    . '</main>'
+    . '<section class="cover"><img class="cover-photo" src="photo.jpg" alt="" width="1600" height="900"><div class="topbar"><a class="lockup" href="/"><span class="lockup-main">LOCKUP</span><span class="lockup-over">tagline</span></a><a href="/contact/">Contact</a></div><h2>Cover heading</h2></section>'
+    . '</body></html>';
 
 $result = (new HtmlTransformer())->transform($page)->toArray();
 $blocks = (string) ($result['serialized_blocks'] ?? '');
@@ -47,8 +57,8 @@ $frontEnd = $css('editor');
 // The shapes this covers import as boxless carriers.
 $shapes = array(
     'link around other elements' => '/<p class="blocks-engine-inline-layout-carrier[^"]*blocks-engine-propagated-link[^"]*"[^>]*><a href="\/video\/"><strong>Post A title/',
-    'non-link inline layout carrier' => '/<p class="blocks-engine-inline-layout-carrier"><strong>Author Name/',
     'flex item link' => '/<p class="[^"]*blocks-engine-synthetic-paragraph[^"]*"[^>]*><a class="more"/',
+    'layout-owning header link' => '/<p class="(?![^"]*blocks-engine-inline-anchor-carrier)[^"]*blocks-engine-synthetic-paragraph[^"]*"[^>]*><a class="lockup"/',
 );
 foreach ($shapes as $name => $pattern) {
     if (1 !== preg_match($pattern, $blocks)) throw new RuntimeException($name . ': the shape no longer imports as a boxless carrier: ' . $blocks);
@@ -62,7 +72,7 @@ $expected = array(
     ),
     'inline layout carrier' => array(
         ':where(p.blocks-engine-inline-layout-carrier){display:contents}',
-        ':where(:root .editor-styles-wrapper p.blocks-engine-inline-layout-carrier:not(.blocks-engine-inline-anchor-carrier,[style*=margin],[style*=padding],[style*=border]))[contenteditable="true"]{display:block}',
+        ':where(:root .editor-styles-wrapper p.blocks-engine-inline-layout-carrier:not(.blocks-engine-inline-anchor-carrier,[style*=margin],[style*=padding],[style*=border]):has(>a))[contenteditable="true"]{display:block}',
     ),
 );
 foreach ($expected as $name => [$boxless, $box]) {
