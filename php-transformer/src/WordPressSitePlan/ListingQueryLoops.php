@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
+use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 
 /**
  * Turns a listing page's repeated post cards into a core query loop.
@@ -1255,6 +1256,20 @@ final class ListingQueryLoops
             return $match[1] . $icon['asset_token'] . $match[3];
         }, $markup) ?? $markup;
         return ChromeIdentity::markup($markup);
+    }
+
+    /**
+     * The share trigger's anchor identifies a control, not a permalink to the captured post.
+     *
+     * @param array{offset:int,length:int} $range
+     */
+    public static function isShareTrigger(string $slice, BlockMarkupIndex $index, array $range): bool
+    {
+        if (!in_array('sharing-button', self::blockClasses($slice), true) || null === self::shareSummary($slice, PostBlocks::sourceAttributes($slice))) return false;
+        for ($parent = $index->parent($range); null !== $parent; $parent = $index->parent($parent)) {
+            if (self::isShareControl(substr($index->markup, $parent['offset'], $parent['length']))) return true;
+        }
+        return false;
     }
 
     private static function isShareControl(string $slice): bool

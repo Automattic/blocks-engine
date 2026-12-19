@@ -55,6 +55,10 @@ foreach ($cases as $case => [$devices, $leaf, $differentBodies, $form]) {
             $chrome = str_replace('<p>Middle for ', '<h2 id="prompt-1" data-blocks-engine-capture-responsive-fragment="prompt-1">Prompt one</h2><p><a href="#prompt-1">Jump to prompt</a></p><p>Middle for ', $chrome);
         }
         if ($form) $chrome = str_replace('</aside>', '<form name="contact-form"><label>Email <input name="email" type="email"></label><button type="submit">Send</button></form></aside>', $chrome);
+        if ('devices + leaf' === $case) {
+            // The share trigger precedes the label row in the flex layout.
+            $chrome = str_replace('</article>', '<div class="post-bottom"><div class="post-footer"><p class="post-footer-line-2">Article labels</p></div><div class="post-share-buttons post-share-buttons-bottom"><button type="button" id="share-' . $slug . '" class="sharing-button" aria-label="Share">Share</button><div class="share-buttons-container" hidden><p>Sharing options</p></div></div></div></article>', $chrome);
+        }
         $capture = '';
         $profiles = 'devices + article anchors' === $case && 1 === $i ? array('mobile', 'desktop') : array('desktop', 'mobile');
         foreach ($profiles as $profile) {
@@ -62,7 +66,7 @@ foreach ($cases as $case => [$devices, $leaf, $differentBodies, $form]) {
             if ('devices + article anchors' === $case && 'mobile' === $profile) $copy = str_replace('id="prompt-1"', 'id="prompt-1--data-blocks-engine-capture-mobile"', $copy);
             $capture .= '<div class="data-blocks-engine-capture-' . $profile . '-document" data-blocks-engine-capture-device-document="' . $profile . '" data-blocks-engine-capture-document-scope="">' . $copy . '</div>';
         }
-        $style = 'devices + leaf' === $case ? '<style>.post-column{max-width:' . (800 + $i) . 'px}</style>' : '';
+        $style = 'devices + leaf' === $case ? '<style>.post-column{max-width:' . (800 + $i) . 'px}.post-bottom{display:flex}.post-footer{order:1;flex:1}.post-share-buttons-bottom{margin-right:16px}.sharing-button{width:24px;padding:0}</style>' : '';
         $files[$slug . '.html'] = '<!doctype html><html><head>' . $style . '<title>' . $title . '</title><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","headline":"' . $title . '","datePublished":"' . $date . '"}</script></head><body>' . ($devices ? $capture : $chrome) . '</body></html>';
     }
     $plan = $compiler->compile(array('entrypoint' => 'index.html', 'files' => $files))->toArray()['source_reports']['wordpress_site_plan'];
@@ -78,6 +82,7 @@ foreach ($cases as $case => [$devices, $leaf, $differentBodies, $form]) {
     $posts = array_filter($plan['pages'], static fn(array $page): bool => 'post' === $page['post_type']);
     $assert(3 === count($posts), 'all articles import as posts');
     if ('devices + leaf' === $case) {
+        $assert(1 === preg_match('/post-footer-line-2.*?<button\b[^>]*>\s*Share\s*<\/button>/s', $single), 'the authored footer keeps the share button that gives the label row its inset');
         $deliveries = ThemeBootstrap::stylesheetDelivery($plan['assets'], $plan['pages'], $plan['theme']['document_roots'] ?? array())['enqueues'];
         $template = array_column($posts, 'route_template', 'source_path')['alpha.html'];
         $assert('single' !== $template, 'the representative still uses its imported template');

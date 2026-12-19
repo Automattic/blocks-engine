@@ -376,13 +376,18 @@ final class RuleMatchSelectorCompilation
      * ignores, would apply), a button's to its `core/button` wrapper, and
      * RichText strips a format tag's class onto a carrier nested inside the
      * kept tag, where relative values such as `bolder` or `0.875em` compound.
+     * core/post-terms also replaces the captured footer label wrapper and
+     * its term links, so neither can carry a compiled class.
      * Such an element gets no class; the selector keeps its authored text
      * beside the compiled one, which still matches the element itself.
      */
     private static function relocatesClass(DOMElement $element): bool
     {
         $tag = strtolower($element->tagName);
-        return in_array($tag, self::RELOCATED_CLASS_TAGS, true) || isset(RichTextMaterializer::FORMAT_TAG_DEFAULTS[$tag]);
+        return in_array($tag, self::RELOCATED_CLASS_TAGS, true)
+            || isset(RichTextMaterializer::FORMAT_TAG_DEFAULTS[$tag])
+            || ('a' === $tag && in_array('tag', preg_split('/\s+/', strtolower($element->getAttribute('rel'))) ?: array(), true))
+            || in_array('post-labels', preg_split('/\s+/', $element->getAttribute('class')) ?: array(), true);
     }
 
     /**

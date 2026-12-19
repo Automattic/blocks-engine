@@ -939,7 +939,11 @@ final class PostChrome
                 $date = true;
             } elseif ($this->bylineNamesAuthor($slice, $post)) {
                 $edits[] = $range + array('markup' => PostBlocks::author($slice));
-            } elseif (!isset($shared[($this->chromeIdentity)($slice)]) && (isset(PostBlocks::sourceAttributes($slice)['anchor']) || (str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)))) {
+            } elseif (!isset($shared[($this->chromeIdentity)($slice)])
+                && (isset(PostBlocks::sourceAttributes($slice)['anchor']) || (str_contains($slice, '<a ') && $this->listings->linksOnlyToRoute($slice, $route)))
+                && !ListingQueryLoops::isShareTrigger($slice, $local, $range)) {
+                // A share trigger is part of the authored footer's layout,
+                // even if its source ID differs from post to post.
                 $omissions[] = $range + array('markup' => '');
             }
         }
