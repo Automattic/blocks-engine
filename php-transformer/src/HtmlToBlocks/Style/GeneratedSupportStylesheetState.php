@@ -656,11 +656,15 @@ final class GeneratedSupportStylesheetState
             if (!str_contains($serializedBlocks, $className)) {
                 continue;
             }
+            // A restated important size steps aside for the block's own size.
+            $selector = static fn (string $value): string => CssValueInspector::isImportant($value)
+                ? BlockOwnedImportantGuard::prelude(':root .' . $className, 'font-size')
+                : ':root .' . $className;
             if ('' !== $rules['base']) {
-                $parts[] = ':root .' . $className . '{font-size:' . $rules['base'] . '}';
+                $parts[] = $selector($rules['base']) . '{font-size:' . $rules['base'] . '}';
             }
             foreach ($rules['conditional'] as $condition => $value) {
-                $parts[] = $condition . '{:root .' . $className . '{font-size:' . $value . '}'
+                $parts[] = $condition . '{' . $selector($value) . '{font-size:' . $value . '}'
                     . str_repeat('}', substr_count($condition, '{') + 1);
             }
         }

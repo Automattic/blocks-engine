@@ -118,6 +118,7 @@ final class AuthorStylesheetProjector
         }
         // Engine class tokens must not satisfy an authored class substring.
         $projected = $context->authorStyles->classAttributeSelectors()->stylesheet($projected);
+        $projected = BlockOwnedImportantGuard::stylesheet($projected, $context->emittedMarkup);
         $ids = ScopedAnchorSelectorProjection::identities($context->authorStyles);
         $projected = EngineMarker::compactDeviceScope($projected);
         if ( array() !== $ids ) {
