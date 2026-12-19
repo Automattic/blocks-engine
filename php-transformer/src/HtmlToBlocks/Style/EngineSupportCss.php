@@ -1209,6 +1209,14 @@ final class EngineSupportCss
             // The authored aspect-ratio/height sizes the hero, not core's 430px floor.
             $parts[] = ':root .wp-block-cover.' . CoverPattern::SOURCE_SIZED_CLASS . '{min-height:0}';
         }
+        if ( str_contains($serializedBlocks, CoverPattern::UNDER_GENERATED_CONTENT_CLASS) ) {
+            // A source background paints beneath the element's ::before and
+            // ::after; core's positioned media follows them in tree order.
+            // Stack it below them, inside a context the cover owns.
+            $under = ':root .wp-block-cover.' . CoverPattern::UNDER_GENERATED_CONTENT_CLASS;
+            $parts[] = $under . '{isolation:isolate}';
+            $parts[] = $under . '>.wp-block-cover__image-background,' . $under . '>.wp-block-cover__video-background,' . $under . '>.wp-block-cover__background,' . $under . '>.wp-block-cover__gradient-background{z-index:-1}';
+        }
         if ( str_contains($serializedBlocks, CoverPattern::FILL_CLASS) ) {
             $fill = ':root .wp-block-cover.' . CoverPattern::FILL_CLASS . '>.wp-block-cover__inner-container';
             $parts[] = $fill . '{flex:1 1 auto;align-self:stretch;display:flex;flex-direction:column}';
