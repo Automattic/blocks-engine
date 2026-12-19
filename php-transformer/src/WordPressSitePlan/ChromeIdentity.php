@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\RenderEquivalentMarkup;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 
 /**
  * The canonical form two captures of the same chrome share.
@@ -194,6 +195,7 @@ final class ChromeIdentity
 
     public static function markup(string $markup): string
     {
+        $markup = self::withoutRouteStateAliases($markup);
         $markup = self::runtimeStateIdentity($markup);
         $markup = self::dialogPanelStateIdentity($markup);
         $markup = self::nativeWrapperEncoding($markup);
@@ -229,6 +231,26 @@ final class ChromeIdentity
         // between them is read as tags.
         $markup = implode('', array_map(static fn (string $piece): string => str_starts_with($piece, '<!--') ? $piece : RenderEquivalentMarkup::canonical($piece, true), preg_split('/(<!--.*?-->)/s', $markup, -1, PREG_SPLIT_DELIM_CAPTURE) ?: array($markup)));
         return ChromeStackingIdentity::normalize(ShellLandmarkPolicy::withoutResponsiveCorrespondenceMarkup($markup));
+    }
+
+    /**
+     * A responsive capture moves a class only the small-viewport document
+     * carried to an alias named by the class's hash. When that class marks
+     * the served route (a disclosure class, a current-state class, or a class
+     * in the same chrome naming a current state), the alias is route state as
+     * the class is: each route aliases its own disclosed panel and current
+     * item. Other aliases are sampled evidence and stay significant.
+     */
+    private static function withoutRouteStateAliases(string $markup): string
+    {
+        if (!str_contains($markup, CaptureEvidence::RESPONSIVE_CLASS_PREFIX)) return $markup;
+        $pattern = '/("className"\s*:\s*"|\bclass=")([^"]*)"/';
+        $states = array_merge(SourceClassIdentity::DISCLOSURE_CLASSES, SourceClassIdentity::CURRENT_STATE_CLASSES);
+        preg_match_all($pattern, $markup, $lists);
+        foreach ($lists[2] as $list) foreach (preg_split('/\s+/', trim($list)) ?: array() as $class) if (SourceClassIdentity::containsCurrentStateToken($class)) $states[] = $class;
+        $aliases = array();
+        foreach (array_unique($states) as $class) $aliases[CaptureEvidence::RESPONSIVE_CLASS_PREFIX . substr(hash('sha256', $class), 0, 12)] = true;
+        return preg_replace_callback($pattern, static fn(array $match): string => $match[1] . implode(' ', array_filter(preg_split('/\s+/', trim($match[2])) ?: array(), static fn(string $class): bool => !isset($aliases[$class]))) . '"', $markup) ?? $markup;
     }
 
     /**
