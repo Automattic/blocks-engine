@@ -335,6 +335,13 @@ final class PostChrome
             $deviceEvidence[$i] = $post;
             $deviceRoots[$i] = $roots;
         }
+        $normalized = $this->normalizeSelfExcludingChrome($bound, $runtimeDeclarations, $runtimeEntityRecords);
+        $pages = array_replace($pages, $normalized);
+        foreach ($deviceEvidence as $i => $post) {
+            if (!isset($normalized[$i])) continue;
+            $deviceEvidence[$i] = $normalized[$i];
+            $deviceRoots[$i] = PostDeviceDocuments::roots(new BlockMarkupIndex($normalized[$i]['canonical_block_markup']));
+        }
         $deviceShared = count($deviceEvidence) > 1 ? $this->sharedIdentities($deviceEvidence) : array();
         $authoredArticle = null;
         $deviceFallbacks = array();
@@ -362,7 +369,7 @@ final class PostChrome
                     $templateSource = $this->installRouteArticle($pages, $i, $device['body'], $prefix . $device['template'] . $suffix, $device['edits'], strlen($prefix), $base, $bySlug, $parts, $runtimeDeclarations, $runtimeEntityRecords);
                     if (false === $templateSource) $deviceFallbacks[$i] = self::deviceFallback($post, 'device_binding_reprojection_failed', 'Factoring could not preserve the runtime bindings.');
                 }
-                $authored ??= self::authoredRepresentative($device, $i, $post['source_path'], strlen($prefix), $templateSource ?: null);
+                $authored = self::preferAuthoredRepresentative($authored, $device, $i, $post['source_path'], strlen($prefix), $templateSource ?: null);
             }
             if (null !== $authored && $owners > ($authoredArticle['owners'] ?? 0)) {
                 $authoredArticle = $authored + array('base' => $slug, 'owners' => $owners);
@@ -515,7 +522,7 @@ final class PostChrome
                 // The route template now owns the outside variation that kept
                 // the article whole.
                 unset($this->orderRetained[$post['source_path']]);
-                $authored ??= self::authoredRepresentative($cut, $i, $post['source_path'], strlen($prefix), $templateSource);
+                $authored = self::preferAuthoredRepresentative($authored, $cut, $i, $post['source_path'], strlen($prefix), $templateSource);
                 ++$owners;
             }
             if (null !== $authored && $owners > ($authoredArticle['owners'] ?? 0)) {
@@ -595,6 +602,39 @@ final class PostChrome
         }
         foreach ($this->orderRetained as $finding) ($this->recordFinding)($finding);
         return array('pages' => $pages, 'parts' => $parts, 'templates' => array_values($bySlug), 'runtime_declarations' => $runtimeDeclarations, 'runtime_entity_records' => $runtimeEntityRecords);
+    }
+
+    /** Normalize only outside a proven body, before shared identities and template grouping. */
+    private function normalizeSelfExcludingChrome(array &$bound, array &$declarations, array &$records): array
+    {
+        $peers = array();
+        foreach ($bound as $posts) $peers += array_filter($posts, static fn(array $post): bool => 'post' === $post['post_type']);
+        if (count($peers) < 2) return array();
+        $postIdentities = array();
+        foreach ($this->allPosts as $post) {
+            $postIdentities[$post['route']['path']] = $post['reconciliation_identity'];
+        }
+        $edits = SelfExcludingChrome::edits($peers, fn(BlockMarkupIndex $index, array $post): ?array => $this->articleBodyRange($index, $post, $post['route']['path'], array()), $this->chromeIdentity, $postIdentities);
+        if (array() === $edits) return array();
+        $normalized = array();
+        foreach ($edits as $index => $replacements) {
+            $post = $peers[$index];
+            $source = $post['source_path'];
+            $before = $markup = $post['canonical_block_markup'];
+            foreach (array_reverse($replacements) as $edit) $markup = substr_replace($markup, $edit['markup'], $edit['offset'], $edit['length']);
+            // Refuse only the route whose runtime-owned markup cannot move.
+            $projection = BindingAnchors::reproject($declarations, $records, array($source => $before), array($source => $markup), static fn(string $path, int $offset, int $length): ?array => self::deviceBindingLanding($replacements, $path, $path, $offset, $length, 0), resetProjectedAnchor: true);
+            if (null === $projection) continue;
+            $declarations = $projection['declarations'];
+            $records = $projection['records'];
+            $post['canonical_block_markup'] = $markup;
+            $post['content_hash'] = WordPressSitePlan::contentHash($markup);
+            $post['_projected_source_block_markup'] = $markup;
+            $normalized[$index] = $post;
+        }
+        foreach ($bound as &$posts) $posts = array_replace($posts, array_intersect_key($normalized, $posts));
+        unset($posts);
+        return $normalized;
     }
 
     /**
@@ -869,10 +909,15 @@ final class PostChrome
         $omissions = array();
         $title = false;
         $date = false;
+        $itemEnd = 0;
         foreach ($local->ranges() as $range) {
             $offset = $range['offset'];
-            if (($offset >= $start && $offset < $start + $length) || array() !== $local->children($range)) continue;
+            if ($offset < $itemEnd || ($offset >= $start && $offset < $start + $length)) continue;
             $slice = substr($copy, $offset, $range['length']);
+            // A restored item names the current post on purpose. Neither its
+            // link nor its literal date is a slot for this post's metadata.
+            if (SelfExcludingChrome::isItem($slice)) $itemEnd = $offset + $range['length'];
+            if ($offset < $itemEnd || array() !== $local->children($range)) continue;
             if ($offset < $start && !$title && $this->headingMatchesPostTitle($slice, $post)) {
                 $edits[] = $range + array('markup' => PostBlocks::title($slice));
                 $title = true;
@@ -932,6 +977,13 @@ final class PostChrome
         $pages[$index]['route_template'] = $target;
         $pages[$index]['metadata']['post_meta']['_wp_page_template'] = $target;
         return $templateSource;
+    }
+
+    /** Prefer a proven full list over an arbitrary capture's partial list. */
+    private static function preferAuthoredRepresentative(?array $current, array $cut, int|string $index, string $source, int $shift, ?string $templateSource): array
+    {
+        if (null !== $current && (str_contains($current['markup'], SelfExcludingChrome::MARKER) || !str_contains($cut['authored'], SelfExcludingChrome::MARKER))) return $current;
+        return self::authoredRepresentative($cut, $index, $source, $shift, $templateSource);
     }
 
     /**
@@ -1368,9 +1420,12 @@ final class PostChrome
         $fallback = array('range' => null, 'slots' => array(), 'fields' => array(), 'featured' => null);
         $titleEnd = $this->hasDeclaredEmptyTitle($post) ? 0 : null;
         $varying = array();
+        $itemEnd = 0;
         foreach ($index->ranges() as $range) {
-            if (array() !== $index->children($range)) continue;
+            if ($range['offset'] < $itemEnd) continue;
             $slice = substr($index->markup, $range['offset'], $range['length']);
+            if (SelfExcludingChrome::isItem($slice)) $itemEnd = $range['offset'] + $range['length'];
+            if ($range['offset'] < $itemEnd || array() !== $index->children($range)) continue;
             $kind = $this->classifyBlock($slice, $post, $route, $index);
             // Without a title, the publication date still anchors the article
             // start. Otherwise enclosing chrome can win by counting related
@@ -1457,6 +1512,9 @@ final class PostChrome
                     break;
                 }
                 $following = $nested;
+            }
+            foreach ($items as $item) {
+                if (str_contains(substr($sectionIndex->markup, $item['offset'], $item['length']), '"' . SelfExcludingChrome::MARKER . '":')) return null;
             }
             return array('heading' => ($this->chromeIdentity)($heading), 'items' => $items);
         };
@@ -1836,6 +1894,7 @@ final class PostChrome
         if (!$varyingUrls && (preg_match('/\b(?:social|share-button|twitter-share)\b/', $className) || preg_match('/\bcomments?\b/i', $className) || preg_match('/comment/i', $anchor))) {
             return $empty;
         }
+        if (SelfExcludingChrome::isItem($slice)) return array_replace($empty, array('shared' => true));
         $identity = ($this->chromeIdentity)($slice);
         // Shared markup is not proof of chrome ownership for media alone,
         // including serialized responsive media inside a shared wrapper: each

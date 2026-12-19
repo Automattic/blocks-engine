@@ -394,6 +394,17 @@ warning, `wordpress_site_plan_post_chrome_retained` (single documents) or
 `wordpress_site_plan_post_device_chrome_retained` (device documents), whose
 `reason_code` names why.
 
+Lists in post chrome can share one ordered union when every member capture is
+exactly that list with its own route's items removed. The saved native item
+blocks retain their content and carry `metadata.blocksEngineOmitCurrent`; the
+generated theme suppresses matching items using the queried post's persisted
+reconciliation identity, even when its served permalink differs from the plan
+route. Items without a known post identity retain local permalink matching.
+A new post that is not in the list sees the full union. Different item content,
+unrelated omissions, or an order the captures cannot establish are not evidence
+for merging lists. Lists inside the post's own `<article>` (related posts) are
+not candidates; they stay with related-query recognition.
+
 Synced patterns follow the same token-and-entity model. `core/tabs` admits only a
 tab list and its panels, so content a captured selectable set leaves unchanged is
 repeated in every `core/tab-panel`. A maximal block subtree whose serialized
