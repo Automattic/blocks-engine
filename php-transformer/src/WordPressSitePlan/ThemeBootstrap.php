@@ -609,6 +609,21 @@ PHP;
         self::serve($lines, $served, $units, 'editor_stylesheets');
         if (array() !== $parts) {
             $lines[] = "add_action( 'wp_enqueue_scripts', static function (): void { wp_register_style( 'blocks-engine-shell-transport', false, array(), null ); wp_enqueue_style( 'blocks-engine-shell-transport' ); wp_add_inline_style( 'blocks-engine-shell-transport', " . var_export(self::FRONTEND_SHELL_TRANSPORT_CSS, true) . " ); } );";
+            // A template the theme did not write (a plugin's, or one made in the
+            // Site Editor) references a part without the transport. Core then wraps
+            // the part in a box of its own, often a `<header>` that an authored
+            // element rule lays out, so the reference takes the theme's wrapper.
+            $lines[] = "add_filter( 'render_block_data', static function ( array \$block ): array {";
+            $lines[] = '    if ( \'core/template-part\' !== ( $block[\'blockName\'] ?? null ) ) return $block;';
+            $lines[] = '    $attrs = $block[\'attrs\'] ?? null; $tags = ' . var_export(array_column($parts, 'tag_name', 'slug'), true) . ';';
+            $lines[] = '    if ( ! is_array( $attrs ) || ! is_string( $attrs[\'slug\'] ?? null ) || ! isset( $tags[ $attrs[\'slug\'] ] ) ) return $block;';
+            $lines[] = '    if ( isset( $attrs[\'theme\'] ) && get_stylesheet() !== $attrs[\'theme\'] ) return $block;';
+            $lines[] = '    $classes = preg_split( \'/\s+/\', trim( (string) ( $attrs[\'className\'] ?? \'\' ) ), -1, PREG_SPLIT_NO_EMPTY );';
+            $lines[] = '    if ( in_array( \'blocks-engine-shell-transport\', $classes, true ) ) return $block;';
+            $lines[] = '    $block[\'attrs\'][\'className\'] = implode( \' \', array_merge( $classes, array( \'blocks-engine-shell-transport\' ) ) );';
+            $lines[] = '    $block[\'attrs\'][\'tagName\'] = $tags[ $attrs[\'slug\'] ];';
+            $lines[] = '    return $block;';
+            $lines[] = '} );';
         }
         // Decorative boxes must remain direct DOM children of their frame:
         // display:contents alone cannot preserve child or sibling selectors.
