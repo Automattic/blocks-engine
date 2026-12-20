@@ -3,11 +3,33 @@
 
 declare(strict_types=1);
 
-require dirname(__DIR__, 2) . '/vendor/autoload.php';
-
 use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\AssetReferenceCanonicalizer;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentRootContext;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\PageRoute;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanResolver;
+
+$src = dirname(__DIR__, 2) . '/src';
+$standalonePathFiles = array('AssetReferenceCanonicalizer.php', 'WordPressSitePlanResolver.php');
+
+// Mirror Static Site Importer's direct loads before registering Composer's autoloader.
+require_once $src . '/WordPressSitePlan/WordPressSitePlan.php';
+require_once $src . '/WordPressSitePlan/AssetReferenceCanonicalizer.php';
+require_once $src . '/WordPressSitePlan/WordPressSitePlanResolver.php';
+require_once $src . '/AssetAnalysis/CssUrlRewriter.php';
+require_once $src . '/AssetAnalysis/SrcsetParser.php';
+
+$token = WordPressSitePlan::TOKEN_PREFIX . 'logo}}';
+$canonicalizer = new AssetReferenceCanonicalizer(array(array('token' => 'logo', 'source_path' => 'site/img/logo.svg')));
+$canonical = $canonicalizer->reference('../img/logo.svg?v=1', 'site/pages//index.html/');
+$resolved = WordPressSitePlanResolver::referencesForWrite(
+    array(array('token' => 'logo', 'target_path' => 'assets/img/logo.svg')),
+    'https://example.com/theme',
+    'assets/css//style.css'
+);
+
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 $pathCases = array(
     // Input, POSIX directory, POSIX filename (without a suffix argument).
@@ -45,6 +67,8 @@ $check = static function (string $operation, string $path, mixed $expected, mixe
         $failures[] = sprintf('%s(%s): expected %s, got %s', $operation, var_export($path, true), var_export($expected, true), var_export($actual, true));
     }
 };
+$check('standalone canonicalization', 'site/pages//index.html/', $token . '?v=1', $canonical);
+$check('standalone stylesheet resolution', 'assets/css//style.css', array($token => '../img/logo.svg'), $resolved);
 foreach ( $pathCases as [$path, $directory, $filename] ) {
     $check('directory', $path, $directory, ArtifactPath::directory($path));
     $check('filename', $path, $filename, ArtifactPath::filename($path));
@@ -57,15 +81,19 @@ foreach ( $routeCases as [$path, $parent, $ancestors, $slug] ) {
 
 // These files operate on logical paths, not local files. Scan tokens rather
 // than comments so the regression guard also works on hosts with POSIX PHP.
-$scan = static function (string $name, string $source) use (&$failures): void {
+$scan = static function (string $name, string $source) use (&$failures, $standalonePathFiles): void {
     foreach ( token_get_all($source) as $token ) {
         if ( is_array($token) && in_array($token[0], array(T_STRING, T_NAME_FULLY_QUALIFIED), true)
             && in_array(strtolower(ltrim($token[1], '\\')), array('dirname', 'basename'), true) ) {
             $failures[] = sprintf('%s:%d uses host-dependent %s', $name, $token[2], $token[1]);
         }
+        if ( in_array($name, $standalonePathFiles, true) && is_array($token)
+            && in_array($token[0], array(T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED, T_NAME_RELATIVE), true)
+            && str_ends_with('\\' . strtolower($token[1]), '\\artifactpath') ) {
+            $failures[] = sprintf('%s:%d depends on ArtifactPath despite being loaded standalone', $name, $token[2]);
+        }
     }
 };
-$src = dirname(__DIR__, 2) . '/src';
 $files = array_merge(array($src . '/Path/ArtifactPath.php'), glob($src . '/WordPressSitePlan/*.php') ?: array());
 foreach ( $files as $file ) {
     $source = file_get_contents($file);
