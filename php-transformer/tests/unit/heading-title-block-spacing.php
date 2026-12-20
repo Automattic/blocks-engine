@@ -47,6 +47,14 @@ $cases = array(
     'stylesheet child rule block spans' => array( '<h1 class="hero"><span>Africa tells</span><span>its story</span><span>today.</span></h1>', 'Africa tells its story today.', '.hero>span{display:block}' ),
     'stylesheet rule outranked by a later inline rule' => array( '<h1 class="hero"><span>Wo</span><span>rd</span></h1>', 'Word', '.hero>span{display:block}.hero span{display:inline}' ),
     'stylesheet rule on other spans' => array( '<h1 class="hero"><span>Wo</span><span>rd</span></h1>', 'Word', '.card span{display:block}' ),
+    // A link or button the author boxed into a control (a call to action
+    // sitting beside the heading text) is not part of the heading's name.
+    'boxed call-to-action link in a heading' => array( '<h1 class="hero"><span>First line</span><span>Second line<a class="cta" href="/about/">About us <b>&#8599;</b></a></span></h1>', 'First line Second line', '.hero span{display:block}.cta{display:inline-flex}' ),
+    'button in a heading' => array( '<h1>Plans <button type="button">Compare</button></h1>', 'Plans' ),
+    'inline link in a heading stays' => array( '<h1>Welcome to <a href="/about/">the garden</a></h1>', 'Welcome to the garden' ),
+    'heading that is only a boxed link keeps its text' => array( '<h1 class="hero"><span>Lead</span></h1><h1><a class="cta" href="/x/">Only link</a> words</h1>', 'Lead', '.cta{display:inline-block}' ),
+    // A stacked line holding only a full stop ends the previous line.
+    'stacked full-stop line attaches to the previous word' => array( '<h1 class="hero"><span>First line</span><span>Second line<span class="dot">.</span></span></h1>', 'First line Second line.', '.hero span{display:block}' ),
 );
 foreach ( $cases as $name => $case ) {
     $got = $title($case[0], '', $case[2] ?? '');

@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\EditabilityPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Contract\EditabilityReport;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\GeneratedBlockRegistry;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LayoutShellBlockGenerator;
@@ -1715,10 +1716,33 @@ final class WrapperCoalescer
             if (!is_array($proof) || SourceDom::elementSelector($element) !== ($proof['wrapper_selector'] ?? null)) continue;
             $child = ($this->soleElementChild)($element);
             if ($child instanceof DOMElement && SourceDom::elementSelector($child) === ($proof['target_selector'] ?? null)) {
-                return $this->definesConsumedCustomProperties($element) || $this->resolvesDifferentlyAcrossViewports($element) ? null : $proof;
+                return $this->definesConsumedCustomProperties($element) || $this->resolvesDifferentlyAcrossViewports($element) || $this->takesSubtreeOutOfFlowOrClips($element) ? null : $proof;
             }
         }
         return null;
+    }
+
+    /**
+     * A proof compares the target's own box with and without the wrapper; it
+     * measures neither the target's siblings nor its overflowing descendants.
+     * An out-of-flow wrapper (`position:absolute|fixed`, a float) keeps its
+     * subtree out of its parent's flow: reduced, the target enters that flow
+     * and moves every sibling after it, including the static position of
+     * absolutely positioned siblings without offsets. A wrapper whose
+     * `overflow` clips stops clipping the target's descendants. The target
+     * box stays the same in both cases, so the proof does not cover them.
+     */
+    private function takesSubtreeOutOfFlowOrClips(DOMElement $element): bool
+    {
+        $declarations = $this->matchingAuthorDeclarations($element);
+        if (in_array(CssValueInspector::declared($declarations, 'position'), array('absolute', 'fixed'), true)) return true;
+        if (!in_array(CssValueInspector::declared($declarations, 'float'), array('', 'none'), true)) return true;
+        foreach (array('overflow', 'overflow-x', 'overflow-y') as $property) {
+            foreach (CssValueSplitter::splitTopLevelWhitespace(CssValueInspector::declared($declarations, $property)) as $value) {
+                if ('visible' !== $value) return true;
+            }
+        }
+        return false;
     }
 
     /** @var array<string, bool> */

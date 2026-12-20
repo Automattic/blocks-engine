@@ -3177,10 +3177,18 @@ JS;
      * that box, letting the track size the bare figure instead, and fold the
      * slide's own text box into a figure caption, so it converts as authored
      * content instead.
+     *
+     * A sized inline-level slide owns its box even around a lone image: the
+     * slides sit side by side as inline boxes in the list's line, and the
+     * block-level figure left by flattening would stack below its neighbours.
      */
     private function ownsAuthoredSlideBox(DOMElement $item, StyleResolver $styleResolver): bool
     {
-        return '' !== trim($item->textContent ?? '') && array() !== $styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($item, array('width', 'max-width', 'flex-basis'));
+        if (array() === $styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($item, array('width', 'max-width', 'flex-basis'))) {
+            return false;
+        }
+        return '' !== trim($item->textContent ?? '')
+            || str_starts_with(CssValueInspector::declared($styleResolver->sourceGeometryPresentationDeclarations($item), 'display'), 'inline-');
     }
 
     /** Preserve authored responsive image holders below the runtime slide. */
