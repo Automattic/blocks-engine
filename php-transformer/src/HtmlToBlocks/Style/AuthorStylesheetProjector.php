@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
@@ -48,6 +49,10 @@ final class AuthorStylesheetProjector
     private array $contentBoxOverrides = array();
 
     private readonly ButtonDeclarationRouting $buttonDeclarationRouting;
+
+    private ?string $layoutMarkup = null;
+    /** @var array{index: CssElementCandidateIndex, classes: array<int, array<string, int>>, names: list<string>}|null */
+    private ?array $layoutSubjects = null;
 
     /** Projects source selectors onto the block markup they convert to. */
     private readonly AuthorSelectorProjector $selectors;
@@ -268,11 +273,11 @@ final class AuthorStylesheetProjector
      * conditional resets, without changing display on ordinary source boxes.
      * Existing root-weighted projections already own their Core baseline.
      *
-     * @param array<string, list<DOMElement>> $subjects
+     * @param array{index: CssElementCandidateIndex, classes: array<int, array<string, int>>, names: list<string>}|null $subjects
      */
-    private function layoutDisplayRules(string $css, array $subjects): string
+    private function layoutDisplayRules(string $css, ?array $subjects): string
     {
-        if ( array() === $subjects ) return $css;
+        if ( null === $subjects ) return $css;
         return (new CssStylesheetTransformer())->transformStyleRules($css, static function (string $selector, string $body) use ($subjects): string {
             $display = SourceDeclarations::verbatim($body)['display'] ?? null;
             if ( null === $display ) return $selector . '{' . $body . '}';
@@ -282,9 +287,20 @@ final class AuthorStylesheetProjector
                 if ( str_contains($arm, '::') || str_contains($arm, ':root') ) continue;
                 $parsed = CssSelectorMatcher::parse($arm);
                 if ( ! $parsed['supported'] ) continue;
+                $byClass = array();
+                foreach ( $subjects['index']->candidates($parsed) as $element ) {
+                    foreach ( $subjects['classes'][spl_object_id($element)] as $order ) {
+                        $byClass[$order][] = $element;
+                    }
+                }
+                // Preserve class order and the matcher's per-class batch
+                // behavior when it exhausts its step budget.
+                ksort($byClass);
                 $classes = array();
-                foreach ( $subjects as $class => $elements ) {
-                    if ( array() !== CssSelectorMatcher::filterMatching($elements, $parsed, true) ) $classes[] = '.' . $class;
+                foreach ( $byClass as $order => $elements ) {
+                    if ( array() !== CssSelectorMatcher::filterMatching($elements, $parsed, true, $subjects['index']->cache) ) {
+                        $classes[] = '.' . $subjects['names'][$order];
+                    }
                 }
                 if ( array() !== $classes ) $targets[] = ':root:root ' . $arm . ':where(' . implode(',', $classes) . ')';
             }
@@ -298,23 +314,40 @@ final class AuthorStylesheetProjector
      * defaults from the same block metadata used by attribute normalization;
      * ordinary CSS-owned boxes must not gain another display projection.
      *
-     * @return array<string, list<DOMElement>>
+     * All stylesheets projected onto this markup share an index and match cache.
+     *
+     * @return array{index: CssElementCandidateIndex, classes: array<int, array<string, int>>, names: list<string>}|null
      */
-    private function implicitLayoutSubjects(string $markup): array
+    private function implicitLayoutSubjects(string $markup): ?array
     {
+        if ( $markup === $this->layoutMarkup ) return $this->layoutSubjects;
+        $classesByElement = array();
         $runtime = new \Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime();
         $subjects = array();
+        $classOrder = array();
+        $implicit = array();
         $document = \Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization::parseFragment($markup);
         foreach ( $document->getElementsByTagName('*') as $element ) {
             foreach ( SourceDom::tokens($element->getAttribute('class')) as $class ) {
                 if ( ! str_starts_with($class, 'wp-block-') ) continue;
-                $metadata = $runtime->blockMetadata('core/' . substr($class, 9));
-                if ( in_array($metadata['supports']['layout']['default']['type'] ?? '', array('flex', 'grid'), true) ) {
-                    $subjects[$class][] = $element;
+                if ( ! isset($implicit[$class]) ) {
+                    $metadata = $runtime->blockMetadata('core/' . substr($class, 9));
+                    $implicit[$class] = in_array($metadata['supports']['layout']['default']['type'] ?? '', array('flex', 'grid'), true);
+                }
+                if ( $implicit[$class] ) {
+                    $key = spl_object_id($element);
+                    $subjects[$key] = $element;
+                    $classOrder[$class] ??= count($classOrder);
+                    $classesByElement[$key][$class] = $classOrder[$class];
                 }
             }
         }
-        return $subjects;
+        $this->layoutMarkup = $markup;
+        return $this->layoutSubjects = array() === $subjects ? null : array(
+            'index' => new CssElementCandidateIndex($subjects),
+            'classes' => $classesByElement,
+            'names' => array_keys($classOrder),
+        );
     }
 
     /**

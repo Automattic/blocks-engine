@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
@@ -57,16 +58,17 @@ final class UnobservedAttribute
             return true;
         }
 
-        $elements = array();
-        foreach ( $document->getElementsByTagName('*') as $candidate ) {
-            $elements[] = $candidate;
-        }
+        // Keep separate candidate and match state for the two DOM snapshots.
+        $elements = $document->getElementsByTagName('*');
+        $withAttribute = new CssElementCandidateIndex($elements);
+        $withoutAttribute = null;
         $value = $element->getAttribute($name);
         foreach ( $selectors as $parsed ) {
-            $with = CssSelectorMatcher::filterMatching($elements, $parsed);
+            $with = $withAttribute->matching($parsed);
             $element->removeAttribute($name);
             try {
-                $without = CssSelectorMatcher::filterMatching($elements, $parsed);
+                $withoutAttribute ??= new CssElementCandidateIndex($elements);
+                $without = $withoutAttribute->matching($parsed);
             } finally {
                 $element->setAttribute($name, $value);
             }
