@@ -851,10 +851,13 @@ final class ShellCandidateDiscovery
      * whose own element is the nav landmark counts, so capture-variant
      * documents and site wrappers never qualify as that earlier chrome, and a
      * header that opens its own wrapper ahead of a main landmark never matches.
+     *
+     * A body-level header after that <nav> is the page's banner (a hero)
+     * when it holds the page heading and no navigation of its own.
      */
     private static function followsDocumentNavigation(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $row): bool
     {
-        if (!empty($row['document_level'])) return false;
+        if (!empty($row['document_level']) && (self::containsNavigation($row['markup']) || 1 !== preg_match('/<h1\b/i', $row['markup']))) return false;
         $navBefore = false;
         foreach ($index->topLevel() as $range) {
             if ($range['offset'] + $range['length'] <= $row['offset']) {
