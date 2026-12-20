@@ -949,15 +949,17 @@ final class ReadableFormBlockBuilder
         // The control's own label is a source fact the degraded form must
         // keep, so it rides on the control block as a real `<label>` rather
         // than being dropped with the rest of the replaced subtree.
+        // A label the walk keeps as flow content already paints the caption at
+        // its source position, so the control must not paint a second copy.
+        $label = $this->metadataBuilder->labelElement($control);
         $readableControlBlock = $control->isSameNode($presenter)
-            ? $this->controlBlockConverter->convert($control, $this->metadataBuilder->labelElement($control), $forceNative)
+            ? $this->controlBlockConverter->convert($control, null !== $label && $this->isFlowLabel($label) ? null : $label, $forceNative)
             : $this->controlBlockConverter->convertSubmitPresenter($presenter);
         if ( null === $readableControlBlock ) {
             return null;
         }
 
         $readableControlBlock['form_control_index'] = $this->controlIndices[(string) $control->getNodePath()];
-        $label = $this->metadataBuilder->labelElement($control);
         $readableControlBlock['form_field'] = array(
             'kind' => 'control',
             'label' => null !== $label ? $this->controlBlockConverter->labelMarkup($label)
@@ -1065,6 +1067,18 @@ final class ReadableFormBlockBuilder
             $path = $node;
         }
         return array('field' => $field, 'control' => $own);
+    }
+
+    /**
+     * A control's label rides on the control only when the walk reaches the
+     * label itself. A label whose parent holds no control (a caption row above
+     * the field's input wrapper) is lowered with that parent as flow content.
+     */
+    private function isFlowLabel(DOMElement $label): bool
+    {
+        $parent = $label->parentNode;
+
+        return $parent instanceof DOMElement && ! $parent->isSameNode($this->form) && 0 === $this->containedControlCount($parent);
     }
 
     /** How many of the build's inventory controls the element contains. */
