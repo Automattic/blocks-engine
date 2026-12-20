@@ -1765,6 +1765,20 @@ final class ShellExtraction
         $areas = array();
         foreach ($parts as $part) if ('inline_shared_shell' === ($part['placement']['kind'] ?? null) && in_array($part['area'] ?? null, array('header', 'footer'), true)) $areas[(string) $part['slug']] = (string) $part['area'];
         if (array() === $areas) return array('pages' => $pages, 'frames' => array(), 'generic_source' => null);
+        $lift = new NestedFooterLift($assets, array_column($parts, 'canonical_block_markup', 'slug'));
+        foreach ($pages as $index => $page) {
+            if (!empty($page['synthetic'])) continue;
+            $markup = (string) ($page['canonical_block_markup'] ?? '');
+            $frame = $this->shellFrame($markup, $areas);
+            $lifted = null === $frame ? null : $lift->lift($markup, strlen($markup) - strlen($frame['closing']), $areas, $page);
+            // The lift is kept when the page still has a frame, and no binding
+            // is anchored on the wrappers whose range it changes.
+            if (null === $lifted || null === $this->shellFrame($lifted['markup'], $areas)) continue;
+            $found = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array($lifted['wrapper']));
+            if ($found['blocked'] || array() !== $found['refs']) continue;
+            $pages[$index]['canonical_block_markup'] = $lifted['markup'];
+            $pages[$index]['content_hash'] = WordPressSitePlan::contentHash($lifted['markup']);
+        }
         // Without a heading/main landmark, repeated wrapper structure can
         // still prove the content boundary. Require the exact frame on every
         // captured route; a route-specific chain retains in-place transport.

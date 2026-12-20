@@ -7,8 +7,6 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\DeclarationCascade;
-use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
-use DOMDocument;
 use DOMElement;
 use DOMXPath;
 
@@ -40,8 +38,6 @@ use DOMXPath;
  */
 final class OutOfFlowSiblings
 {
-    private const MARKER = 'data-blocks-engine-flow-proof';
-    private const STATES = '/:(?:hover|focus(?:-visible|-within)?|active|visited|target)(?![\w-])/i';
     /** Declarations that make an ancestor the containing block or stacking context of a fixed descendant, or hide it. */
     private const CONTAINING = '/^(?:transform(?:-[a-z]+)?|translate|rotate|scale|perspective(?:-origin)?|filter|backdrop-filter|-webkit-backdrop-filter|contain(?:-[a-z-]+)?|container(?:-[a-z]+)?|will-change|content-visibility|opacity|mix-blend-mode|isolation|z-index|clip-path|mask(?:-[a-z-]+)?|zoom|visibility|animation(?:-name)?|offset(?:-[a-z]+)?)$/';
     /** Declarations a new ancestor may carry without reaching a fixed descendant: they neither inherit nor contain. */
@@ -58,27 +54,27 @@ final class OutOfFlowSiblings
         if ('' === trim($segments['leading'] . $segments['trailing'])) return false;
         $marked = array();
         foreach (array('leading' => 'l', 'opening' => 'o', 'content' => 'g', 'closing' => 'c', 'trailing' => 't') as $key => $prefix) {
-            $marked[$prefix] = self::marked(self::withParts($segments[$key], $parts), $prefix);
+            $marked[$prefix] = MarkedRender::marked(MarkedRender::withParts($segments[$key], $parts), $prefix);
         }
-        $before = self::document($marked['l'] . $marked['o'] . $marked['g'] . $marked['c'] . $marked['t'], $page);
-        $after = self::document($marked['o'] . $marked['l'] . $marked['g'] . $marked['t'] . $marked['c'], $page);
-        $rules = self::rules($assets);
+        $before = MarkedRender::document($marked['l'] . $marked['o'] . $marked['g'] . $marked['c'] . $marked['t'], $page);
+        $after = MarkedRender::document($marked['o'] . $marked['l'] . $marked['g'] . $marked['t'] . $marked['c'], $page);
+        $rules = MarkedRender::rules($assets);
         if (null === $rules) return false;
         $index = CssSubjectIndex::build($rules);
         $body = $before->getElementsByTagName('body')->item(0);
         if (!$body instanceof DOMElement) return false;
         $moved = array();
         foreach ($body->childNodes as $node) {
-            if ($node instanceof DOMElement && 1 === preg_match('/^[lt]-/', $node->getAttribute(self::MARKER))) $moved[] = $node->getAttribute(self::MARKER);
+            if ($node instanceof DOMElement && 1 === preg_match('/^[lt]-/', $node->getAttribute(MarkedRender::MARKER))) $moved[] = $node->getAttribute(MarkedRender::MARKER);
             elseif (XML_TEXT_NODE === $node->nodeType && '' !== trim((string) $node->textContent)) return false;
         }
         if (array() === $moved) return false;
-        $beforeElements = self::elements($before);
-        $afterElements = self::elements($after);
+        $beforeElements = MarkedRender::elements($before);
+        $afterElements = MarkedRender::elements($after);
         // Selectors that read siblings or descendants select the same elements.
         foreach ($rules as $order => $rule) {
             if (CssSelectorMatcher::dependsOnlyOnAncestors($rule['parsed_selector'])) continue;
-            if (self::matching($beforeElements, $rule) !== self::matching($afterElements, $rule)) return false;
+            if (MarkedRender::matching($beforeElements, $rule) !== MarkedRender::matching($afterElements, $rule)) return false;
         }
         foreach ($moved as $marker) {
             $fixed = self::outOfFlow($marker, $beforeElements, $afterElements, $index);
@@ -110,7 +106,7 @@ final class OutOfFlowSiblings
         $fixed = array();
         foreach ($old->childNodes as $child) {
             if ($child instanceof DOMElement) {
-                $found = self::outOfFlow($child->getAttribute(self::MARKER), $before, $after, $index);
+                $found = self::outOfFlow($child->getAttribute(MarkedRender::MARKER), $before, $after, $index);
                 if (null === $found) return null;
                 array_push($fixed, ...$found);
             } elseif (XML_TEXT_NODE === $child->nodeType && '' !== trim((string) $child->textContent)) {
@@ -138,10 +134,10 @@ final class OutOfFlowSiblings
             foreach (self::declarations($ancestor, $index) as $declaration) if (!self::reachesNothing($declaration, $ownRules)) return false;
         }
         // Everything the moved element holds matches the same rules.
-        $own = array_merge(array($moved), array_map(static fn(DOMElement $node): string => $node->getAttribute(self::MARKER), iterator_to_array((new DOMXPath($after[$moved]->ownerDocument))->query('.//*[@' . self::MARKER . ']', $after[$moved]) ?: array())));
+        $own = array_merge(array($moved), array_map(static fn(DOMElement $node): string => $node->getAttribute(MarkedRender::MARKER), iterator_to_array((new DOMXPath($after[$moved]->ownerDocument))->query('.//*[@' . MarkedRender::MARKER . ']', $after[$moved]) ?: array())));
         foreach ($own as $id) {
             if (!isset($before[$id], $after[$id])) return false;
-            foreach ($rules as $rule) if (self::matches($before[$id], $rule) !== self::matches($after[$id], $rule)) return false;
+            foreach ($rules as $rule) if (MarkedRender::matches($before[$id], $rule) !== MarkedRender::matches($after[$id], $rule)) return false;
         }
         $insets = array();
         foreach (array('top', 'right', 'bottom', 'left') as $side) $insets[$side] = !in_array(self::winner($element, $index, $side), array(null, 'auto'), true);
@@ -179,121 +175,6 @@ final class OutOfFlowSiblings
         return !$declaration['inline'] && isset($ownRules[$declaration['order'] . "\0" . $name]) && 1 !== preg_match('/^(?:inherit|unset|revert|revert-layer)$/', $value);
     }
 
-    /** The template part markup in place of each reference, as the source rendered it. */
-    private static function withParts(string $markup, array $parts): string
-    {
-        return (string) preg_replace_callback('/<!--\s*wp:template-part\s+(\{.*?\})\s*\/-->/s', static function (array $match) use ($parts): string {
-            $attrs = json_decode($match[1], true);
-            return $parts[(string) ($attrs['slug'] ?? '')] ?? $match[0];
-        }, $markup);
-    }
-
-    /** Every start tag outside comments carries its segment and ordinal. */
-    private static function marked(string $markup, string $prefix): string
-    {
-        $count = 0;
-        return (string) preg_replace_callback('/<!--.*?-->|<([a-z][a-z0-9-]*)(?=[\s\/>])/is', static function (array $match) use ($prefix, &$count): string {
-            if (!isset($match[1])) return $match[0];
-            return $match[0] . ' ' . self::MARKER . '="' . $prefix . '-' . $count++ . '"';
-        }, $markup);
-    }
-
-    /** @param array<string,mixed> $page */
-    private static function document(string $markup, array $page): DOMDocument
-    {
-        $document = HtmlSerialization::parseDocument('<html><body>' . $markup . '</body></html>');
-        foreach (array('html' => 'root_attributes', 'body' => 'body_attributes') as $tag => $key) {
-            $root = $document->getElementsByTagName($tag)->item(0);
-            foreach ((array) ($page['document_metadata'][$key] ?? array()) as $name => $value) if ($root instanceof DOMElement) $root->setAttribute((string) $name, (string) $value);
-        }
-        return $document;
-    }
-
-    /** @return array<string,DOMElement> Elements by marker, plus html and body. */
-    private static function elements(DOMDocument $document): array
-    {
-        $elements = array();
-        foreach ($document->getElementsByTagName('*') as $element) {
-            $marker = $element->getAttribute(self::MARKER);
-            $elements['' !== $marker ? $marker : $element->tagName] = $element;
-        }
-        return $elements;
-    }
-
-    /**
-     * The page's screen style rules that can match in a static render: rules
-     * behind an interaction state are dropped, `:only-child` is read as the
-     * `:first-child:last-child` it is, and a pseudo-element rule is read on its
-     * host element. Null when a rule stays unreadable.
-     *
-     * @param array<int,array<string,mixed>> $assets
-     * @return list<array<string,mixed>>|null
-     */
-    private static function rules(array $assets): ?array
-    {
-        $sheets = array_values(array_filter($assets, static fn(array $asset): bool => 'css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null) && 'editor' !== ($asset['stylesheet_target'] ?? null)));
-        $analysis = (new CssRuleAnalyzer())->analyze($sheets, '', array('*'), 8000000, 100000, 100000, 8);
-        if ($analysis['truncated']) return null;
-        $rules = array();
-        foreach ($analysis['rules'] as $rule) {
-            if (self::printOnly($rule['condition'] ?? null)) continue;
-            $selector = (string) $rule['selector'];
-            $element = true;
-            if (1 === preg_match('/^(.*?)(?:::?(?:before|after|first-line|first-letter)|::[a-z-]+(?:\([^()]*\))?)$/is', trim($selector), $host)) {
-                $selector = '' === trim($host[1]) ? '*' : $host[1];
-                $element = false;
-            }
-            if (1 === preg_match('/^:host\b/i', $selector)) continue;
-            $parsed = $rule['parsed_selector'];
-            if (!$element || !($parsed['supported'] ?? false) || null !== ($parsed['pseudo_state_suffix_span'] ?? null)) {
-                if (self::outsideArguments($selector, self::STATES)) continue;
-                $parsed = CssSelectorMatcher::parse((string) preg_replace(array('/:only-child(?![\w-])/i', '/:only-of-type(?![\w-])/i'), array(':first-child:last-child', ':first-of-type:last-of-type'), $selector));
-                if (!($parsed['supported'] ?? false) || null !== ($parsed['pseudo_state_suffix_span'] ?? null)) return null;
-            }
-            $rules[] = array('parsed_selector' => $parsed, 'element' => $element) + $rule;
-        }
-        return $rules;
-    }
-
-    /** Whether a pattern occurs outside any parenthesised argument, where it constrains the subject chain itself. */
-    private static function outsideArguments(string $selector, string $pattern): bool
-    {
-        $depth = 0;
-        $top = '';
-        foreach (str_split($selector) as $character) {
-            if (')' === $character) $depth = max(0, $depth - 1);
-            $top .= 0 === $depth ? $character : ' ';
-            if ('(' === $character) ++$depth;
-        }
-        return 1 === preg_match($pattern, $top);
-    }
-
-    /** @param array<string,mixed>|null $condition */
-    private static function printOnly(?array $condition): bool
-    {
-        if (null === $condition) return false;
-        if ('all' === ($condition['kind'] ?? null)) {
-            foreach ($condition['conditions'] ?? array() as $part) if (is_array($part) && self::printOnly($part)) return true;
-            return false;
-        }
-        return 'media' === ($condition['kind'] ?? null) && 1 === preg_match('/^\s*(?:only\s+)?print\s*$/i', (string) ($condition['query'] ?? ''));
-    }
-
-    /** @param array<string,DOMElement> $elements @param array<string,mixed> $rule @return list<string> */
-    private static function matching(array $elements, array $rule): array
-    {
-        $found = array();
-        foreach (CssSelectorMatcher::filterMatching($elements, $rule['parsed_selector'], true) as $element) $found[] = '' !== $element->getAttribute(self::MARKER) ? $element->getAttribute(self::MARKER) : $element->tagName;
-        sort($found);
-        return $found;
-    }
-
-    /** @param array<string,mixed> $rule */
-    private static function matches(DOMElement $element, array $rule): bool
-    {
-        return CssSelectorMatcher::matches($element, $rule['parsed_selector'], true)['matches'];
-    }
-
     /**
      * Every declaration that reaches the element itself under some condition,
      * its style attribute included.
@@ -305,7 +186,7 @@ final class OutOfFlowSiblings
     {
         $found = array();
         foreach (CssSubjectIndex::entries($element, $index) as ['rule' => $rule]) {
-            if (!$rule['element'] || !self::matches($element, $rule)) continue;
+            if (!$rule['element'] || !MarkedRender::matches($element, $rule)) continue;
             foreach ($rule['declarations'] as $declaration) array_push($found, ...self::longhands($declaration['name'], $declaration['value'], array('inline' => false, 'layer' => $rule['layer'], 'specificity' => $rule['specificity'], 'order' => $rule['order'], 'condition' => $rule['condition'])));
         }
         foreach (CssRuleAnalyzer::declarationList($element->getAttribute('style')) as $declaration) {
