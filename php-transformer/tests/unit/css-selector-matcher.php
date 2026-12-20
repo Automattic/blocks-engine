@@ -49,7 +49,24 @@ foreach (array('P', '#one', '.outer > .item.a', '.outer > :is(.final,.a)', ':is(
     $parsed = CssSelectorMatcher::parse($selector);
     $assert(CssSelectorMatcher::filterMatching($indexedElements, $parsed, true) === $candidateIndex->matching($parsed, true), "indexed matching preserves elements and order for {$selector}");
 }
+foreach (array(
+    ':where(p[data-value*=beta])' => array('one'),
+    ':is(span.final)' => array('target'),
+    ':where(p[data-value*=beta],input[type=text])' => array('one', 'control'),
+    ':is(:where(.final, #one), section > p):not(.unused)' => array('one', 'two', 'target'),
+    ':is(.final, [data-language-missing], *)' => array_map(static fn (DOMElement $element): string => $element->getAttribute('id'), $indexedElements),
+) as $selector => $expected) {
+    $parsed = CssSelectorMatcher::parse($selector);
+    $candidates = $candidateIndex->candidates($parsed);
+    $assert($expected === array_map(static fn (DOMElement $element): string => $element->getAttribute('id'), $candidates), "candidate buckets for {$selector}");
+    $assert(CssSelectorMatcher::filterMatching($indexedElements, $parsed, true) === $candidateIndex->matching($parsed, true), "indexed matching preserves elements and order for {$selector}");
+}
 $byId('target')->setAttribute('class', 'final');
+
+$xml = new DOMDocument();
+$xml->loadXML('<!DOCTYPE item [<!ATTLIST item status CDATA "ready">]><item/>');
+$xmlIndex = new CssElementCandidateIndex($xml->getElementsByTagName('*'));
+$assert(array($xml->documentElement) === $xmlIndex->matching(CssSelectorMatcher::parse('[status=ready]')), 'attribute buckets do not hide DTD defaults');
 
 $result = $match('div section > p + p', $byId('two'));
 $assert($result['supported'] && $result['matches'], 'matches adjacent sibling through a comment');

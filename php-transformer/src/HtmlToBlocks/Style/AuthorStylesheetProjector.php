@@ -287,8 +287,14 @@ final class AuthorStylesheetProjector
                 if ( str_contains($arm, '::') || str_contains($arm, ':root') ) continue;
                 $parsed = CssSelectorMatcher::parse($arm);
                 if ( ! $parsed['supported'] ) continue;
+                // Test only implicit-layout hosts. RichText carriers have no
+                // Core default of their own; the index rules out their tag
+                // and attribute hooks when no host carries them. Don't skip
+                // by engine prefix: control hooks can target a Core wrapper.
+                $candidates = $subjects['index']->candidates($parsed);
+                if ( array() === $candidates ) continue;
                 $byClass = array();
-                foreach ( $subjects['index']->candidates($parsed) as $element ) {
+                foreach ( $candidates as $element ) {
                     foreach ( $subjects['classes'][spl_object_id($element)] as $order ) {
                         $byClass[$order][] = $element;
                     }
@@ -2565,11 +2571,15 @@ final class AuthorStylesheetProjector
      */
     private function boxlessFigureDisplayProjection(string $prelude, string $body, array $declarations, bool $reachesImage, AuthorStylesheetProjectionContext $context): array
     {
+        // Only look for figure markers when this rule can affect an image's display.
+        if ( ! $reachesImage || ! isset($declarations['display']) ) {
+            return array( 'body' => $body, 'rules' => '', 'owned' => array() );
+        }
         $figures = array_values(array_filter(
             array( SourceBlockAttributeProjector::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS, SourceBlockAttributeProjector::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS ),
             static fn (string $class): bool => str_contains($context->emittedMarkup, $class)
         ));
-        if ( ! $reachesImage || array() === $figures || ! isset($declarations['display']) ) {
+        if ( array() === $figures ) {
             return array( 'body' => $body, 'rules' => '', 'owned' => array() );
         }
         $retained = array();
