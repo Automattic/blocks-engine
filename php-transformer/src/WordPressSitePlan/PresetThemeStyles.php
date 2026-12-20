@@ -275,6 +275,7 @@ final class PresetThemeStyles
         if (array() === $this->bodyClasses) return false;
         foreach (PresetValues::declarationPairs($body) as [$property, $literal]) {
             $expected = $this->bodyColorDefaults['background' === $property ? 'background-color' : $property] ?? null;
+            if ('background' === $property && null !== $expected && null !== $this->backgroundWithoutColor($literal, $expected)) return true;
             if (null !== $expected && CssColor::hex($this->values->resolve($literal)) === CssColor::hex($expected)) return true;
         }
         return false;
@@ -311,6 +312,15 @@ final class PresetThemeStyles
         $restated = $retained = array();
         foreach ($declarations as $pair) {
             [$property, $literal] = $pair;
+            // A background shorthand that also paints an image keeps the
+            // image on the body as longhands, which leave its colour to
+            // Global Styles; the colour still applies to other elements.
+            $split = 'background' === $property && 1 === $backgrounds && !isset($raised['body']['background']) && 1 !== preg_match('/!\s*important\s*$/i', $literal) && isset($this->bodyColorDefaults['background-color']) ? $this->backgroundWithoutColor($literal, $this->bodyColorDefaults['background-color']) : null;
+            if (null !== $split) {
+                $restated[] = array('background-color', $split['color']);
+                array_push($retained, ...$split['longhands']);
+                continue;
+            }
             $owned = !isset($raised['body'][$property]) && 1 !== preg_match('/!\s*important\s*$/i', $literal) && match ($property) {
                 'color', 'background-color' => isset($this->bodyColorDefaults[$property]) && ('color' === $property || 1 === $backgrounds) && CssColor::hex($this->values->resolve($literal)) === CssColor::hex($this->bodyColorDefaults[$property]),
                 'background' => 1 === $backgrounds && isset($this->bodyColorDefaults['background-color']) && CssColor::hex($this->values->resolve($literal)) === CssColor::hex($this->bodyColorDefaults['background-color']),
@@ -324,6 +334,50 @@ final class PresetThemeStyles
         $rules = array() === $retained ? array() : array(array('prelude' => $selector, 'body' => PresetValues::declarationText($retained)));
         if (!$canvas) $rules[] = array('prelude' => $selector . ':not(:where(body))', 'body' => PresetValues::declarationText($restated));
         return $rules;
+    }
+
+    /**
+     * A single-layer `background` shorthand that paints `$color` under an
+     * image, split into that colour and the longhands that restate the rest
+     * of the shorthand (omitted parts at their initial values), which leave
+     * `background-color` alone. Null when the colour differs, there is no
+     * image, or a token is not one the split can place.
+     *
+     * @return array{color:string,longhands:list<array{0:string,1:string}>}|null
+     */
+    private function backgroundWithoutColor(string $value, string $color): ?array
+    {
+        if (count(CssValueSplitter::splitTopLevel($value, array(','))) !== 1) return null;
+        $parts = array('color' => null, 'image' => array(), 'position' => array(), 'size' => array(), 'repeat' => array(), 'attachment' => array(), 'box' => array());
+        $segments = CssValueSplitter::splitTopLevel($value, array('/'));
+        if (count($segments) > 2) return null;
+        $sized = false;
+        foreach (array_merge(CssValueSplitter::splitTopLevelWhitespace($segments[0]), isset($segments[1]) ? array('/', ...CssValueSplitter::splitTopLevelWhitespace($segments[1])) : array()) as $token) {
+            $part = match (true) {
+                '/' === $token => null,
+                1 === preg_match('/^(?:url|(?:repeating-)?(?:linear|radial|conic)-gradient|(?:-webkit-)?image-set)\(/i', $token) => 'image',
+                1 === preg_match('/^(?:repeat-[xy]|repeat|space|round|no-repeat)$/i', $token) => 'repeat',
+                1 === preg_match('/^(?:scroll|fixed|local)$/i', $token) => 'attachment',
+                1 === preg_match('/^(?:border|padding|content)-box$/i', $token) => 'box',
+                1 === preg_match('/^(?:left|right|top|bottom|center|auto|cover|contain|0|[+-]?(?:\d+|\d*\.\d+)(?:[a-z]+|%)|calc\(.*\))$/i', $token) => $sized ? 'size' : 'position',
+                null === $parts['color'] && CssColor::hex($this->values->resolve($token)) === CssColor::hex($color) => 'color',
+                default => false,
+            };
+            if (false === $part) return null;
+            if (null === $part) $sized = true;
+            elseif ('color' === $part) $parts['color'] = $token;
+            else $parts[$part][] = $token;
+        }
+        if (null === $parts['color'] || 1 !== count($parts['image']) || count($parts['box']) > 2 || count($parts['attachment']) > 1) return null;
+        return array('color' => $parts['color'], 'longhands' => array(
+            array('background-image', $parts['image'][0]),
+            array('background-position', implode(' ', $parts['position']) ?: '0% 0%'),
+            array('background-size', implode(' ', $parts['size']) ?: 'auto'),
+            array('background-repeat', implode(' ', $parts['repeat']) ?: 'repeat'),
+            array('background-attachment', $parts['attachment'][0] ?? 'scroll'),
+            array('background-origin', $parts['box'][0] ?? 'padding-box'),
+            array('background-clip', $parts['box'][1] ?? $parts['box'][0] ?? 'border-box'),
+        ));
     }
 
     /**
