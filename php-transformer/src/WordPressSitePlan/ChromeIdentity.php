@@ -92,57 +92,6 @@ final class ChromeIdentity
         return implode('', $pieces);
     }
 
-    /**
-     * Identity ignores viewport-entrance evidence, so one shared copy stands
-     * for routes whose captures did and did not observe an element's entrance
-     * (the element was already visible when the observer attached). The copy
-     * keeps the entrance any member route observed: replaying it where the
-     * source happened not to animate is harmless; dropping it where the source
-     * animates is a regression. Elements correspond by position, so a member
-     * whose tag and block sequence differs from the copy contributes nothing.
-     *
-     * @param array<int|string,mixed> $members Member routes' copies of the same chrome.
-     */
-    public static function withMemberEntranceEvidence(string $markup, array $members): string
-    {
-        $name = CaptureEvidence::VIEWPORT_ENTRANCE;
-        $members = array_filter($members, static fn (mixed $member): bool => is_string($member) && $member !== $markup && str_contains($member, $name));
-        if (array() === $members) return $markup;
-        $split = static fn (string $value): array => preg_split('/(<!--.*?-->|<[a-zA-Z](?:[^<>"\']++|"[^"]*"|\'[^\']*\')*>)/s', $value, -1, PREG_SPLIT_DELIM_CAPTURE) ?: array($value);
-        $skeleton = static function (array $pieces): array {
-            $keys = array();
-            for ($i = 1, $count = count($pieces); $i < $count; $i += 2) {
-                $keys[] = preg_match('/^<!--\s*(\/?wp:\S+)/', $pieces[$i], $match) || preg_match('/^<([a-zA-Z][^\s\/>]*)/', $pieces[$i], $match) ? strtolower($match[1]) : '<!---->';
-            }
-            return $keys;
-        };
-        $pieces = $split($markup);
-        $shape = $skeleton($pieces);
-        $changed = false;
-        foreach ($members as $member) {
-            $memberPieces = $split($member);
-            if ($skeleton($memberPieces) !== $shape) continue;
-            for ($i = 1, $count = count($pieces); $i < $count; $i += 2) {
-                if (str_contains($pieces[$i], $name) || !str_contains($memberPieces[$i], $name)) continue;
-                if (str_starts_with($pieces[$i], '<!--')) {
-                    if (!preg_match('/^<!--\s*wp:(\S+)\s+(\{.*\})\s*\/?-->$/s', $memberPieces[$i], $source) || !preg_match('/^<!--\s*wp:(\S+)(?:\s+(\{.*\}))?\s*(\/?)-->$/s', $pieces[$i], $target)) continue;
-                    $from = json_decode($source[2], true);
-                    $attrs = '' === ($target[2] ?? '') ? array() : json_decode($target[2], true);
-                    if (!is_array($from) || !is_array($attrs)) continue;
-                    if (isset($from[$name])) $attrs[$name] = $from[$name];
-                    if (isset($from['metadata']['blocksEngineRuntimeAttributes'][$name])) $attrs['metadata']['blocksEngineRuntimeAttributes'][$name] = $from['metadata']['blocksEngineRuntimeAttributes'][$name];
-                    $pieces[$i] = '<!-- wp:' . $target[1] . ' ' . BlockAttributes::encode($attrs) . ' ' . ('' !== $target[3] ? '/' : '') . '-->';
-                } else {
-                    $entrance = HtmlTagScanner::attributes($memberPieces[$i])[$name] ?? null;
-                    if (!is_string($entrance)) continue;
-                    $pieces[$i] = preg_replace_callback('/\s*(\/?)>$/', static fn (array $end): string => HtmlSerialization::attributes(array($name => $entrance)) . $end[1] . '>', $pieces[$i], 1) ?? $pieces[$i];
-                }
-                $changed = true;
-            }
-        }
-        return $changed ? implode('', $pieces) : $markup;
-    }
-
     private static function documentClassIdentity(string $value, bool $legacy): string
     {
         $classes = array_filter(preg_split('/\s+/', trim($value)) ?: array(), static fn(string $class): bool => !str_starts_with($class, EngineMarker::EDITOR_ANCHOR_PREFIX));
