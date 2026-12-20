@@ -15,6 +15,10 @@ use DOMElement;
  * without children or end tag. So only an attributed void element survives;
  * any other textless element changes the saved markup and the editor flags the
  * block invalid unless a deprecated save happens to match.
+ *
+ * A textless element that wraps such an object (a link around an image) is not
+ * empty: its value holds the object, so create() applies it as a format around
+ * that object and toHTMLString() saves it back unchanged.
  */
 final class RichTextRoundTrip
 {
@@ -28,11 +32,24 @@ final class RichTextRoundTrip
             if ( 'br' === $tagName || '' !== trim($element->textContent, " \n\r\t\f") ) {
                 continue;
             }
-            if ( ! $element->hasAttributes() || ! in_array($tagName, self::VOID_TAGS, true) ) {
+            if ( in_array($tagName, self::VOID_TAGS, true) ? ! $element->hasAttributes() : ! self::holdsObject($element) ) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    /** Whether a descendant of `$element` survives as a line break or object. */
+    private static function holdsObject(DOMElement $element): bool
+    {
+        foreach ( $element->getElementsByTagName('*') as $descendant ) {
+            $tagName = strtolower($descendant->tagName);
+            if ( 'br' === $tagName || ( $descendant->hasAttributes() && in_array($tagName, self::VOID_TAGS, true) ) ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
