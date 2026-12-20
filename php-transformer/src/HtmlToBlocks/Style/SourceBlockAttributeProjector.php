@@ -64,6 +64,8 @@ final class SourceBlockAttributeProjector
     /** An image unwrapped from a paragraph whose line box it sized in the source. */
     public const PARAGRAPH_LINE_BOX_IMAGE_FIGURE_CLASS = 'blocks-engine-paragraph-line-box-image';
     public const SYNTHETIC_FILL_IMAGE_FIGURE_CLASS = 'blocks-engine-synthetic-image-figure-fill';
+    /** A fill image whose author `position` is `!important`, which a plain editor in-flow rule cannot reset. */
+    public const IMPORTANT_POSITION_FILL_IMAGE_FIGURE_CLASS = 'blocks-engine-important-position-fill-image';
     /**
      * A figure lowered from the source's ratio frame around an image pinned
      * out of flow inside it: the figure, not the image, owns that ratio box.
@@ -141,6 +143,7 @@ final class SourceBlockAttributeProjector
             self::SYNTHETIC_INLINE_IMAGE_FIGURE_CLASS,
             self::SYNTHETIC_STRUT_IMAGE_FIGURE_CLASS,
             self::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS,
+            self::IMPORTANT_POSITION_FILL_IMAGE_FIGURE_CLASS,
             self::RATIO_FRAME_IMAGE_FIGURE_CLASS,
             self::LAYER_FILL_IMAGE_FIGURE_CLASS,
             self::FILL_LAYER_IMAGE_FIGURE_CLASS,
@@ -299,6 +302,13 @@ final class SourceBlockAttributeProjector
                 }
             } elseif ( $this->sourceImageFillsParent($sourceElement) ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS);
+                // The canvas copy of an author `position:…!important` keeps
+                // its `!important`, so it beats the plain in-flow rule that
+                // makes a fill image selectable; the figure stays a layer
+                // under the foreground (#8701).
+                if ( array( 0, 0, 0 ) !== $this->styleResolver->authorImportantDeclarationSpecificity($sourceElement, array( 'position' )) ) {
+                    $attrs['className'] = SourceDom::mergeClassNames((string) $attrs['className'], self::IMPORTANT_POSITION_FILL_IMAGE_FIGURE_CLASS);
+                }
                 $parent = $sourceElement->parentNode;
                 // A figure that is the layer itself has no host to put in
                 // flow and no positioned layer later in its own box.

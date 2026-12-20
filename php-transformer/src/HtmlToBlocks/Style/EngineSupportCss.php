@@ -216,6 +216,11 @@ final class EngineSupportCss
                 // authored flex/grid layout and percentage sizing intact.
                 . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image{position:static}'
                 . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image{display:block;height:100%}'
+                // A plain author `position` that is more specific still wins
+                // over that default, as it does on the front end. An
+                // `!important` one beats it whatever the specificity, so put
+                // only that figure in flow with an important reset (#8701).
+                . ':root .editor-styles-wrapper figure.' . SourceBlockAttributeProjector::SYNTHETIC_FILL_IMAGE_FIGURE_CLASS . '.' . SourceBlockAttributeProjector::IMPORTANT_POSITION_FILL_IMAGE_FIGURE_CLASS . '.wp-block-image{position:static!important}'
                 // A full-bleed source layer can sit underneath a later content
                 // group. A figure box alone cannot be clicked through that group.
                 // Put its immediate host in editor flow so both native blocks
