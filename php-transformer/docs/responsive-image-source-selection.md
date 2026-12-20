@@ -2,7 +2,9 @@
 
 A plain `img` `srcset` outside `<picture>` describes one image at several
 resolutions. When its rendered width is known, it lowers to native `core/image`
-so the photo stays editable Media Library content. A descriptorless candidate
+so the photo stays editable Media Library content. A definite, non-percentage
+author height with an `auto` width also makes it known: the width follows the
+height and the image's aspect ratio. A descriptorless candidate
 is the 1x candidate. A density (`x`) family whose `src` is its 1x candidate (or
 that has no 1x candidate, so `src` becomes it) renders every density at the
 src's own size, so it lowers without a known width. `sizes` without `srcset`
