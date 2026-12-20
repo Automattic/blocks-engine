@@ -976,56 +976,61 @@ JS;
                 $item->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
             }
         }
-        foreach ( $items as $sourceItem ) {
-            [$item, $temporary] = $this->carouselItemInRoot($sourceItem, $element, $localList);
-            // Only simple image slides can use caption conversion. Rich slides
-            // retain their media, links and authored text through child conversion.
-            $image = $this->sourceElementClassifier->isSingleMediaSlide($item, 'img') && ! $this->ownsAuthoredSlideBox($item, $styleResolver) ? $item->getElementsByTagName('img')->item(0) : null;
-            if ( $image instanceof DOMElement ) {
-                // A slide image wrapped in its own link keeps that link.
-                $link = $image->parentNode instanceof DOMElement && 'a' === strtolower($image->parentNode->tagName) && $image->parentNode !== $item ? $image->parentNode : null;
-                $slide = $convertImage($image, $link);
-                if ( null === $slide || 'core/image' !== ($slide['blockName'] ?? null) ) {
-                    if ( $temporary ) {
-                        $item->parentNode?->removeChild($item);
-                    }
-                    return null;
-                }
-                $caption = $this->carouselItemCaption($item, $runtime);
-                if ( '' !== $caption ) {
-                    $slide['attrs']['caption'] = $caption;
-                    $slide = $blockFactory->create('core/image', $slide['attrs'], array());
-                }
-                $slide = $this->imageSlideContainers($slide, $image, $item, $styleResolver, $createBlock);
-            } else {
-                $geometryStyles = $this->carrySourceGeometryIntoBlockTree($item, $styleResolver);
-                try {
-                    $slideFallbacks = array();
-                    if ( $this->hasBackgroundImage($item) ) {
-                        // Convert the painted owner itself: child-only conversion
-                        // loses its background, including entirely empty slides.
-                        $item->setAttribute('style', $styleResolver->specificityResolvedPresentationStyle($item));
-                        $slide = $tree->element($item, $slideFallbacks, true);
-                        $children = null === $slide ? array() : array($slide);
-                    } else {
-                        $children = $tree->children($item, $slideFallbacks, true);
-                        $slide = $createBlock->createBlock('core/group', $styleResolver->presentationAttributes($item), $children, $item);
-                    }
-                    if ( array() === $children || array() !== $slideFallbacks ) {
+        $trackShareWidths = $this->withoutTrackShareWidths($items, $styleResolver);
+        try {
+            foreach ( $items as $sourceItem ) {
+                [$item, $temporary] = $this->carouselItemInRoot($sourceItem, $element, $localList);
+                // Only simple image slides can use caption conversion. Rich slides
+                // retain their media, links and authored text through child conversion.
+                $image = $this->sourceElementClassifier->isSingleMediaSlide($item, 'img') && ! $this->ownsAuthoredSlideBox($item, $styleResolver) ? $item->getElementsByTagName('img')->item(0) : null;
+                if ( $image instanceof DOMElement ) {
+                    // A slide image wrapped in its own link keeps that link.
+                    $link = $image->parentNode instanceof DOMElement && 'a' === strtolower($image->parentNode->tagName) && $image->parentNode !== $item ? $image->parentNode : null;
+                    $slide = $convertImage($image, $link);
+                    if ( null === $slide || 'core/image' !== ($slide['blockName'] ?? null) ) {
                         if ( $temporary ) {
                             $item->parentNode?->removeChild($item);
                         }
                         return null;
                     }
-                } finally {
-                    $this->restoreInlineStyles($geometryStyles);
+                    $caption = $this->carouselItemCaption($item, $runtime);
+                    if ( '' !== $caption ) {
+                        $slide['attrs']['caption'] = $caption;
+                        $slide = $blockFactory->create('core/image', $slide['attrs'], array());
+                    }
+                    $slide = $this->imageSlideContainers($slide, $image, $item, $styleResolver, $createBlock);
+                } else {
+                    $geometryStyles = $this->carrySourceGeometryIntoBlockTree($item, $styleResolver);
+                    try {
+                        $slideFallbacks = array();
+                        if ( $this->hasBackgroundImage($item) ) {
+                            // Convert the painted owner itself: child-only conversion
+                            // loses its background, including entirely empty slides.
+                            $item->setAttribute('style', $styleResolver->specificityResolvedPresentationStyle($item));
+                            $slide = $tree->element($item, $slideFallbacks, true);
+                            $children = null === $slide ? array() : array($slide);
+                        } else {
+                            $children = $tree->children($item, $slideFallbacks, true);
+                            $slide = $createBlock->createBlock('core/group', $styleResolver->presentationAttributes($item), $children, $item);
+                        }
+                        if ( array() === $children || array() !== $slideFallbacks ) {
+                            if ( $temporary ) {
+                                $item->parentNode?->removeChild($item);
+                            }
+                            return null;
+                        }
+                    } finally {
+                        $this->restoreInlineStyles($geometryStyles);
+                    }
+                }
+                $slide = $this->carrySourceSlideLayout($slide, $item, $styleResolver);
+                $slides[] = $slide;
+                if ( $temporary ) {
+                    $item->parentNode?->removeChild($item);
                 }
             }
-            $slide = $this->carrySourceSlideLayout($slide, $item, $styleResolver);
-            $slides[] = $slide;
-            if ( $temporary ) {
-                $item->parentNode?->removeChild($item);
-            }
+        } finally {
+            $this->restoreInlineStyles($trackShareWidths);
         }
 
         [$presentation, $initialSlide, $visibleSlides] = $this->slidePresentation($element, $list, $sourceItems, $pagerItems, $capturedGallery, $styleResolver, $firstOriginal);
@@ -3328,6 +3333,34 @@ JS;
             if (array() !== $declarations) {
                 $element->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations) . ';' . (string) $oldStyle);
             }
+        }
+        return $snapshot;
+    }
+
+    /**
+     * Floated slides line up in a track the source runtime sized inline, and
+     * an inline percentage width on a slide is a share of that track. The
+     * rebuilt track is a grid that does not carry the runtime width: each
+     * column is already one slide's slot, so the share would shrink the slide
+     * to a sliver of its column. Its width is the column's.
+     *
+     * @param array<int, DOMElement> $items
+     * @return array<int, array{element: DOMElement, style: ?string}> Snapshot for restoreInlineStyles().
+     */
+    private function withoutTrackShareWidths(array $items, StyleResolver $styleResolver): array
+    {
+        if ( ! $this->hasFloatedSlides($items, $styleResolver) ) {
+            return array();
+        }
+        $snapshot = array();
+        foreach ( $items as $item ) {
+            $declarations = SourceDeclarations::parse(SourceDom::attr($item, 'style'));
+            if ( ! str_ends_with(CssValueInspector::withoutImportant($declarations['width'] ?? ''), '%') ) {
+                continue;
+            }
+            $snapshot[] = array('element' => $item, 'style' => $item->getAttribute('style'));
+            unset($declarations['width']);
+            $item->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
         }
         return $snapshot;
     }

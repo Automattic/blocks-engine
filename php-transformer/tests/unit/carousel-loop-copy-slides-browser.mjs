@@ -14,8 +14,12 @@ const transform = `require 'vendor/autoload.php'; $r = (new Automattic\\BlocksEn
 // copies, so the window shows the first three originals. The copies are not
 // slides: the carousel keeps six, starting at the first original. The track
 // clears its floats with generated boxes, which must not take grid slots
-// ahead of the first slide once the track is a grid.
-const slide = (n, copy, exposed) => `<div role="listitem" class="story${copy ? ' story-copy' : ''}" aria-hidden="${exposed ? 'false' : 'true'}"><a href="/story-${n}/" class="story-link"><img src="https://example.test/${n}.jpg" alt="Story ${n}"><div class="story-title">Story ${n} headline</div></a></div>`;
+// ahead of the first slide once the track is a grid. The runtime left two
+// originals with an inline width that is a share of its 4200px track
+// (300/4200): the rebuilt grid has no such track, so those slides must not
+// shrink to that share of a grid column.
+const share = n => (4 === n || 6 === n ? ' style="width:7.14%"' : '');
+const slide = (n, copy, exposed) => `<div role="listitem" class="story${copy ? ' story-copy' : ''}" aria-hidden="${exposed ? 'false' : 'true'}"${copy ? '' : share(n)}><a href="/story-${n}/" class="story-link"><img src="https://example.test/${n}.jpg" alt="Story ${n}"><div class="story-title">Story ${n} headline</div></a></div>`;
 const slides = [
     ...[5, 6].map(n => slide(n, true, false)),
     ...[1, 2, 3, 4, 5, 6].map(n => slide(n, false, n <= 3)),
@@ -49,6 +53,7 @@ const measure = page => page.evaluate(() => {
     return {
         stories: images.map(image => image.alt),
         visibleSlides: images.filter(visible).map(image => image.alt),
+        widths: images.map(image => Math.round(image.getBoundingClientRect().width)),
     };
 });
 
@@ -70,6 +75,7 @@ try {
     assert.deepEqual(actual.stories, ['Story 1', 'Story 2', 'Story 3', 'Story 4', 'Story 5', 'Story 6'], 'each story is one slide, in source order');
     assert.equal(attributes.initialSlide, 0, 'the carousel starts at the first original');
     assert.deepEqual(actual.visibleSlides, expected.visibleSlides, 'the window shows the slides the source showed');
+    assert.ok(actual.widths.every(width => width === actual.widths[0] && width > 100), `every story keeps the slide width, not a share of the source track: ${actual.widths}`);
     await page.close();
 } finally {
     await browser.close();
