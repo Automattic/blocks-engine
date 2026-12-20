@@ -175,6 +175,7 @@ final class DesignSystem
      * @param list<string> $literalColors Painted opaque colours without a token (retained for report compatibility).
      * @param array<string,string> $buttonVariation Dominant look scoped to matching button blocks when an element would reach unowned values.
      * @param array<string,string> $nearShades Opaque hex of each near shade the palette omits => hex of its family's representative token (nearShadeColor()).
+     * @param list<array{slug:string,name:string,gradient:string}> $gradients Gradient presets for gradients several blocks repeat (withBlockGradients()).
      */
     /** @var list<array{slug:string,name:string,color:string,role:string,weight:int}> */
     public readonly array $colors;
@@ -196,6 +197,7 @@ final class DesignSystem
         public readonly array $literalColors = array(),
         public readonly array $buttonVariation = array(),
         public readonly array $nearShades = array(),
+        public readonly array $gradients = array(),
     ) {
         // Every preset in a category gets a display name a person can tell
         // apart from its siblings; slugs never change here.
@@ -627,7 +629,7 @@ final class DesignSystem
         }
         $elements = $this->elements;
         if (array() === $button) unset($elements['button']); else $elements['button'] = $button;
-        return new self($this->colors, $this->fontSizes, $this->fontFamilies, $this->spacing, $this->layout, $this->root, $elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades);
+        return new self($this->colors, $this->fontSizes, $this->fontFamilies, $this->spacing, $this->layout, $this->root, $elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades, $this->gradients);
     }
 
     /** @return list<string> */
@@ -749,7 +751,7 @@ final class DesignSystem
             $used[$slug] = true;
             $fontFamilies[] = array('slug' => $slug, 'name' => $name, 'fontFamily' => $stack, 'key' => (string) $key, 'role' => 'family', 'weight' => 0);
         }
-        return new self($this->colors, $fontSizes, $fontFamilies, $this->spacing, $this->layout, $this->root, $this->elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades);
+        return new self($this->colors, $fontSizes, $fontFamilies, $this->spacing, $this->layout, $this->root, $this->elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades, $this->gradients);
     }
 
     /**
@@ -818,7 +820,47 @@ final class DesignSystem
             $colors[] = array('slug' => $slug, 'name' => self::colorName($hex), 'color' => $hex, 'role' => self::BLOCK_COLOR_ROLE, 'weight' => 0);
         }
         ksort($nearShades, SORT_STRING);
-        return new self($colors, $this->fontSizes, $this->fontFamilies, $this->spacing, $this->layout, $this->root, $this->elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $nearShades);
+        return new self($colors, $this->fontSizes, $this->fontFamilies, $this->spacing, $this->layout, $this->root, $this->elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $nearShades, $this->gradients);
+    }
+
+    /**
+     * The system with a gradient preset for each literal gradient that
+     * several blocks carry (`style.color.gradient`). A gradient an author
+     * class paints on many elements reaches each block as the same literal;
+     * as a preset the theme declares it once, blocks reference it
+     * (`var:preset|gradient|<slug>`), and a Global Styles edit restyles
+     * them all. A gradient one block carries is that block's own value and
+     * stays literal; one that reads a custom property is not one value.
+     *
+     * @param list<string> $markups
+     */
+    public function withBlockGradients(array $markups): self
+    {
+        $counts = array();
+        foreach ($markups as $markup) {
+            if (!preg_match_all('/<!-- wp:[a-z0-9\/-]+ (\{.*?\}) \/?-->/s', $markup, $matches)) continue;
+            foreach ($matches[1] as $json) {
+                $value = json_decode($json, true)['style']['color']['gradient'] ?? null;
+                if (!is_string($value) || '' === trim($value) || str_contains($value, 'var') || null !== $this->gradientSlug($value)) continue;
+                $counts[$value] = ($counts[$value] ?? 0) + 1;
+            }
+        }
+        $counts = array_filter($counts, static fn(int $count): bool => $count > 1);
+        if (array() === $counts) return $this;
+        uksort($counts, static fn(string $a, string $b): int => ($counts[$b] <=> $counts[$a]) ?: strcmp($a, $b));
+        $gradients = $this->gradients;
+        foreach (array_keys($counts) as $value) {
+            $number = count($gradients) + 1;
+            $gradients[] = array('slug' => 'gradient-' . $number, 'name' => 'Gradient ' . $number, 'gradient' => $value);
+        }
+        return new self($this->colors, $this->fontSizes, $this->fontFamilies, $this->spacing, $this->layout, $this->root, $this->elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades, $gradients);
+    }
+
+    /** Slug of the gradient preset (withBlockGradients()) whose value is exactly this literal, or null. */
+    public function gradientSlug(string $value): ?string
+    {
+        foreach ($this->gradients as $gradient) if ($gradient['gradient'] === $value) return $gradient['slug'];
+        return null;
     }
 
     /**
@@ -874,7 +916,7 @@ final class DesignSystem
         if (array() === $added) return $this;
         ksort($added, SORT_STRING);
         array_push($colors, ...array_values($added));
-        return new self($colors, $this->fontSizes, $this->fontFamilies, $this->spacing, $this->layout, $this->root, $this->elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades);
+        return new self($colors, $this->fontSizes, $this->fontFamilies, $this->spacing, $this->layout, $this->root, $this->elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades, $this->gradients);
     }
 
     /**
@@ -945,7 +987,7 @@ final class DesignSystem
             if (array() === $values) unset($elements[$element]); else $elements[$element] = $values;
         }
         if ($elements === $this->elements) return $this;
-        return new self($this->colors, $this->fontSizes, $this->fontFamilies, $this->spacing, $this->layout, $this->root, $elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades);
+        return new self($this->colors, $this->fontSizes, $this->fontFamilies, $this->spacing, $this->layout, $this->root, $elements, $this->rootPx, $this->documentCount, $this->literalColors, $this->buttonVariation, $this->nearShades, $this->gradients);
     }
 
     public function buttonVariationSlug(): ?string
@@ -1006,7 +1048,7 @@ final class DesignSystem
     /** @return array<string,mixed> */
     public function report(): array
     {
-        return array(
+        $report = array(
             'schema' => self::SCHEMA,
             'document_count' => $this->documentCount,
             'tolerances' => array('color_delta_e76' => self::COLOR_TOLERANCE, 'color_consolidation_delta_e76' => self::COLOR_CONSOLIDATION_DISTANCE, 'font_size_px' => self::FONT_SIZE_TOLERANCE_PX, 'spacing_px' => self::SPACING_TOLERANCE_PX),
@@ -1018,6 +1060,10 @@ final class DesignSystem
             'spacing' => array_map(static fn(array $step): array => array('slug' => $step['slug'], 'size' => $step['size'], 'weight' => $step['weight']), $this->spacing),
             'layout' => array_map(static fn(array $width): string => $width['value'], $this->layout),
         );
+        // Present only when a gradient preset exists, so reports of sites
+        // without one keep their shape.
+        if (array() !== $this->gradients) $report['gradients'] = array_map(static fn(array $gradient): array => array('slug' => $gradient['slug'], 'gradient' => $gradient['gradient']), $this->gradients);
+        return $report;
     }
 
     /**

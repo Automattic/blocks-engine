@@ -112,6 +112,7 @@ final class PresetBlockBinding
         $d = new PresetBlockDraft($name, $html, $classes, $attributes, $style, $declarations, $tokens, $observed, $supports, $isLink, $deviceOverridden, $buttonLook);
         if (!$colorsOnly) $this->buttons->bindButtonLook($d, $variation);
         $this->bindColorPresets($d);
+        $this->bindGradientPreset($d);
         $this->bindLinkColor($d);
         if (!$colorsOnly) {
             $bindWrapperOrLink = $isLink || in_array($name, self::WRAPPER_BLOCKS, true);
@@ -269,6 +270,24 @@ final class PresetBlockBinding
             array_push($d->addClasses, ...array_map(static fn(string $class): string => sprintf($class, $slug), $added));
             ++$d->bound;
         }
+    }
+
+    /**
+     * A block gradient equal to a gradient preset (DesignSystem::
+     * withBlockGradients()) as its inline preset variable
+     * (`var:preset|gradient|<slug>`). The declaration keeps its place in the
+     * cascade and paints the same gradient, so state, media and class rules
+     * resolve exactly as before; no `!important` preset class is added.
+     */
+    private function bindGradientPreset(PresetBlockDraft $d): void
+    {
+        if (!in_array($d->name, array_merge(self::WRAPPER_BLOCKS, self::LINK_BLOCKS), true)) return;
+        $literal = $d->style->color->gradient ?? null;
+        if (!is_string($literal) || str_starts_with($literal, 'var:')) return;
+        $slug = $this->system->gradientSlug($literal);
+        if (null === $slug) return;
+        if ($this->cascade->safe('background', $d->tokens, array(), true, false, $reason, true) && $this->values->inlinePreset($d->style->color, 'gradient', 'gradient', $slug, $d->declarations, 'background', $literal)) ++$d->bound;
+        else $this->tally->refuse($reason ?? 'inconsistent_source');
     }
 
     /**
