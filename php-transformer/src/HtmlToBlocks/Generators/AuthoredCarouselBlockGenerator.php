@@ -41,6 +41,8 @@ final class AuthoredCarouselBlockGenerator
     public const LOCAL_NAME = 'authored-carousel';
     /** Marks a rebuilt control whose artwork is author-painted generated content. */
     private const SOURCE_PAINTED_CONTROL_CLASS = 'blocks-engine-authored-carousel__control--source-painted';
+    /** Marks a track carousel whose source slides float, so the engine owns the track row. */
+    private const FLOATED_SLIDES_CLASS = 'blocks-engine-authored-carousel--floated-slides';
     /**
      * Below a recorded breakpoint the rail is hidden and the stage spans the
      * carousel. The root attribute scopes each rule to opted-in instances.
@@ -491,6 +493,11 @@ JS;
         $style .= '.blocks-engine-authored-carousel--overlay-controls>.blocks-engine-authored-carousel__source-stage{grid-column:1/-1}'
             . ':where(.blocks-engine-authored-carousel__control--source-box){display:grid;align-content:start;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:inherit}';
         $style .= '.blocks-engine-authored-carousel--source-control-artwork .blocks-engine-authored-carousel__previous:not(:where(.blocks-engine-authored-carousel__control--source-painted))::before,.blocks-engine-authored-carousel--source-control-artwork .blocks-engine-authored-carousel__next:not(:where(.blocks-engine-authored-carousel__control--source-painted))::before{content:none}';
+        // Floated slides line up only inside a track wide enough to hold them,
+        // a width the source runtime set inline and the rebuilt track does not
+        // carry. A source track rule (`display:block` on its class) must not
+        // replace the engine row with a block that wraps the floats into rows.
+        $style .= '.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track{display:grid}';
         $style .= '.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track{display:flex!important}.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track>*{display:none!important}.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track>.blocks-engine-authored-carousel__slide--active{display:block!important;position:relative!important;flex:0 0 calc(100% / var(--blocks-engine-carousel-visible));width:calc(100% / var(--blocks-engine-carousel-visible))}';
         $style .= '[data-carousel-arrows="false"]>.blocks-engine-authored-carousel__controls{display:none!important}';
         $style .= '.blocks-engine-authored-carousel--show-status>.blocks-engine-authored-carousel__status{position:static;width:auto;height:auto;margin:0;clip:auto;overflow:visible;white-space:normal}';
@@ -1086,6 +1093,7 @@ JS;
                 SourceDom::boundedClassTokens((string) $sourceScope['stageClassName']),
                 $positionedStage ? array('blocks-engine-authored-carousel--positioned-stage') : array(),
                 $overlayControls ? array('blocks-engine-authored-carousel--overlay-controls') : array(),
+                'track' === $presentation && $this->hasFloatedSlides($items, $styleResolver) ? array(self::FLOATED_SLIDES_CLASS) : array(),
                 $status instanceof DOMElement ? SourceDom::boundedClassTokens($styleResolver->hiddenState()->liveRegionVisibilityClassName($status)) : array()
             ))),
             'sourceControlClasses' => $sourceScope['controlClassName'],
@@ -3189,6 +3197,21 @@ JS;
         }
         return '' !== trim($item->textContent ?? '')
             || str_starts_with(CssValueInspector::declared($styleResolver->sourceGeometryPresentationDeclarations($item), 'display'), 'inline-');
+    }
+
+    /**
+     * Whether a source slide floats at the reference viewport.
+     *
+     * @param array<int, DOMElement> $items
+     */
+    private function hasFloatedSlides(array $items, StyleResolver $styleResolver): bool
+    {
+        foreach ($items as $item) {
+            if (in_array(CssValueInspector::declared($styleResolver->authorViewport->reference($item, array('float')), 'float'), array('left', 'right', 'inline-start', 'inline-end'), true)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Preserve authored responsive image holders below the runtime slide. */
