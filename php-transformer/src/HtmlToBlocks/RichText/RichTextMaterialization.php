@@ -55,4 +55,10 @@ interface RichTextMaterialization
     public function containsNativeSvgImageObject(string $content): bool;
 
     public function stripDecorativeSvg(string $content): string;
+
+    /**
+     * The element's markup (its own tag included when `$includeElement`) with
+     * each text run an author rule paints owning that colour inline.
+     */
+    public function markupWithOwnedTextColors(DOMElement $element, bool $includeElement, bool $ownElementColor = false): string;
 }
