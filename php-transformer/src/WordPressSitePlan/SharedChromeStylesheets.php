@@ -2691,7 +2691,7 @@ final class SharedChromeStylesheets
 
     private static function stylesheetDirectory(string $path): string
     {
-        $directory = str_replace('\\', '/', dirname($path));
+        $directory = str_replace('\\', '/', ArtifactPath::directory($path));
         return in_array($directory, array('.', '/', ''), true) ? '' : $directory;
     }
 

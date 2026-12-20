@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
@@ -667,7 +668,7 @@ final class PostChrome
             }
             $parents = array();
             foreach ($layout['members'] as $member) {
-                $parent = dirname('/' . trim((string) ($member['route']['path'] ?? ''), '/'));
+                $parent = ArtifactPath::directory('/' . trim((string) ($member['route']['path'] ?? ''), '/'));
                 $parents[$parent] = ($parents[$parent] ?? 0) + 1;
             }
             arsort($parents);

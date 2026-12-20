@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 use InvalidArgumentException;
@@ -325,7 +326,7 @@ final class PageStylesheets
         foreach (array_merge(array((string) json_encode($documents, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)), array_map(static fn (array $asset): string => ArrayField::string($asset, 'content'), $assets)) as $text) {
             if (preg_match_all('/\{\{wordpress-site-plan:asset:([^}]+)\}\}/', $text, $matches)) $named += array_fill_keys($matches[1], true);
             if (preg_match_all('/(?:url\(\s*|' . \Automattic\BlocksEngine\PhpTransformer\Css\CssImport::PREFIX . '(?!url\()|(?:href|src)=)\\\\?["\']?([^"\'()\s\\\\]+)/i', $text, $matches)) {
-                foreach ($matches[1] as $reference) $named[strtolower(basename((string) parse_url($reference, PHP_URL_PATH)))] = true;
+                foreach ($matches[1] as $reference) $named[strtolower(ArtifactPath::filename((string) parse_url($reference, PHP_URL_PATH)))] = true;
             }
         }
         $parents = array();
@@ -366,14 +367,14 @@ final class PageStylesheets
             $source = (string) ($asset['source_path'] ?? '');
             // Projection can empty distinct generated resources. Empty bytes
             // are not evidence that those resource identities are equivalent.
-            $pages = 'css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null) && '' !== trim($asset['content']) && !isset($asset['payload_reference']) && !isset($asset['content_base64']) && !isset($parents[$source]) && !isset($named[(string) ($asset['token'] ?? '')]) && !isset($named[strtolower(basename((string) ($asset['target_path'] ?? '')))]) && !isset($named[strtolower(basename($source))]) ? $pagesOf($asset) : null;
+            $pages = 'css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null) && '' !== trim($asset['content']) && !isset($asset['payload_reference']) && !isset($asset['content_base64']) && !isset($parents[$source]) && !isset($named[(string) ($asset['token'] ?? '')]) && !isset($named[strtolower(ArtifactPath::filename((string) ($asset['target_path'] ?? '')))]) && !isset($named[strtolower(ArtifactPath::filename($source))]) ? $pagesOf($asset) : null;
             if (null === $pages || array() === $pages) {
                 $merged[] = $asset;
                 continue;
             }
             $contract = array_diff_key($asset, array_flip(self::PAGE_STYLESHEET_IDENTITY_FIELDS));
             ksort($contract);
-            $key = hash('sha256', serialize(array($contract, dirname($source), dirname((string) $asset['target_path']), $index < $firstManaged, !empty($asset['stylesheet_instances']))));
+            $key = hash('sha256', serialize(array($contract, ArtifactPath::directory($source), ArtifactPath::directory((string) $asset['target_path']), $index < $firstManaged, !empty($asset['stylesheet_instances']))));
             $folded = false;
             foreach ($heads[$key] ?? array() as $position) {
                 $head = $merged[$position];

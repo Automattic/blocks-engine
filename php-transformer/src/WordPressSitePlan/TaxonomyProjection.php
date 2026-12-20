@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\DeclaredContent;
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlMarkupParser;
 
@@ -56,7 +57,7 @@ final class TaxonomyProjection
             if (!is_string($source) || !is_string($route) || isset($declared['archive_sources'][$source]) || !self::isTermRoute($route)) continue;
             preg_match(self::TERM_ROUTE, $route, $termMatch);
             $taxonomy = in_array($termMatch[1], array('tag', 'tags'), true) ? 'post_tag' : 'category';
-            $slug = basename($route);
+            $slug = PageRoute::slug($route);
             if (!self::supportedTermSpelling($route, $slug)) {
                 $diagnostics[] = array('code' => 'wordpress_site_plan_taxonomy_archive_unsupported_spelling', 'severity' => 'info', 'message' => 'A captured taxonomy route or slug spelling is outside the canonical term vocabulary, so the collection stays explicitly unproven.', 'source_path' => $source, 'source_route' => $route);
                 continue;
@@ -92,7 +93,7 @@ final class TaxonomyProjection
                 if (!preg_match('~^' . preg_quote($route, '~') . '/page/[1-9][0-9]{0,5}$~', $archiveRoute)) continue;
                 $archiveDocuments[$archiveRoute] = $sibling;
             }
-            if ('' !== $name && '' !== $slug && basename($route) === $slug) {
+            if ('' !== $name && '' !== $slug) {
                 foreach ($listed as $articleRoute => $article) {
                     $articleSource = (string) $article['source_path'];
                     foreach ($linksBySource[$articleSource] ?? array() as $link) {
@@ -139,7 +140,7 @@ final class TaxonomyProjection
             if ($bodyIdentity) foreach ($archiveDocuments as $archiveRoute => $sibling) {
                 if ($archiveRoute !== $route) $paginationSources[(string) $sibling['source_path']] = true;
             }
-            $corroboratedBySlug[$taxonomy . ':' . $slug][] = array('source' => $source, 'route' => $route, 'taxonomy' => $taxonomy, 'slug' => $slug, 'heading' => $name, 'members' => $members, 'archive' => $archive, 'pagination_sources' => array_keys($paginationSources), 'parent_route' => 'category' === $taxonomy && str_contains($termMatch[2], '/') ? dirname($route) : null);
+            $corroboratedBySlug[$taxonomy . ':' . $slug][] = array('source' => $source, 'route' => $route, 'taxonomy' => $taxonomy, 'slug' => $slug, 'heading' => $name, 'members' => $members, 'archive' => $archive, 'pagination_sources' => array_keys($paginationSources), 'parent_route' => 'category' === $taxonomy && str_contains($termMatch[2], '/') ? ArtifactPath::directory($route) : null);
         }
         $paginationSourcesByArchive = array();
         $candidatesByRoute = array();
@@ -176,7 +177,7 @@ final class TaxonomyProjection
                 'archive' => $archive,
                 'evidence' => array('membership' => true, 'name' => true, 'archive' => true),
             );
-            if (null !== $parentRoute) $entity['parent'] = basename($parentRoute);
+            if (null !== $parentRoute) $entity['parent'] = PageRoute::slug($parentRoute);
             $entities[] = $entity;
         }
         return array('entities' => $entities, 'diagnostics' => $diagnostics, 'pagination_source_paths_by_archive' => $paginationSourcesByArchive, 'declared_entities' => $declared['unarchived']);
@@ -215,12 +216,12 @@ final class TaxonomyProjection
             if (1 < count($candidates)) {
                 foreach ($candidates as $candidate) $result['diagnostics'][] = array('code' => 'wordpress_site_plan_taxonomy_archive_ambiguous_term', 'severity' => 'info', 'message' => 'More than one captured taxonomy archive claims the same term slug, so none of them can prove ownership of that term.', 'source_path' => $candidate['source'], 'source_route' => $candidate['route']);
             } elseif (1 === count($candidates)) {
-                if (self::supportedTermSpelling($candidates[0]['route'], basename($candidates[0]['route']))) $archive = $candidates[0];
+                if (self::supportedTermSpelling($candidates[0]['route'], PageRoute::slug($candidates[0]['route']))) $archive = $candidates[0];
                 else $result['diagnostics'][] = array('code' => 'wordpress_site_plan_taxonomy_archive_unsupported_spelling', 'severity' => 'info', 'message' => 'A captured taxonomy route or slug spelling is outside the canonical term vocabulary, so the collection stays explicitly unproven.', 'source_path' => $candidates[0]['source'], 'source_route' => $candidates[0]['route']);
             }
             $termMembers = array_values(array_unique($members[$name] ?? array()));
             sort($termMembers, SORT_STRING);
-            $slug = null !== $archive ? basename($archive['route']) : self::termSlug($name);
+            $slug = null !== $archive ? PageRoute::slug($archive['route']) : self::termSlug($name);
             $bySlug[$slug][] = array('name' => $name, 'slug' => $slug, 'archive' => $archive, 'members' => $termMembers);
         }
         foreach ($bySlug as $slug => $group) {
@@ -270,7 +271,7 @@ final class TaxonomyProjection
         $sections = array();
         foreach ($pages as $page) {
             if ('post' !== ($page['post_type'] ?? null) || !empty($page['synthetic'])) continue;
-            $parent = dirname($page['route']['path']);
+            $parent = ArtifactPath::directory($page['route']['path']);
             // Calendar permalink parents are core date archives, not categories.
             if (preg_match('~^/[0-9]{4}(?:/(?:0[1-9]|1[0-2])(?:/(?:0[1-9]|[12][0-9]|3[01]))?)?$~', $parent)) continue;
             $sections[$parent][] = $page['source_path'];
@@ -288,7 +289,7 @@ final class TaxonomyProjection
                     continue 2;
                 }
             }
-            $slug = basename($route);
+            $slug = PageRoute::slug($route);
             if (!RouteSlug::isPublicTermSlug($slug)) continue;
             // Never give a different membership the identity of an existing term.
             foreach (array_merge($entities, array_values($result)) as $entity) if ('category' === ($entity['taxonomy'] ?? null) && $slug === $entity['slug']) continue 2;
@@ -484,7 +485,7 @@ final class TaxonomyProjection
             $changed = false;
             foreach ($byTerm as $key => $entity) {
                 if (!isset($entity['parent']) || isset($byTerm[($entity['taxonomy'] ?? $entity['kind']) . ':' . $entity['parent']])) continue;
-                $diagnostics[] = self::missingParentDiagnostic($entity['archive']['source_path'], $entity['archive']['source_route'], dirname($entity['archive']['source_route']));
+                $diagnostics[] = self::missingParentDiagnostic($entity['archive']['source_path'], $entity['archive']['source_route'], ArtifactPath::directory($entity['archive']['source_route']));
                 unset($byTerm[$key]);
                 $changed = true;
             }

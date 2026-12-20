@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\CssUrlRewriter;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use InvalidArgumentException;
 
 /** Maps browser-visible asset URLs to declared plan tokens. */
@@ -427,7 +428,7 @@ final class AssetReferenceCanonicalizer
 
     private static function relativeIdentity(string $reference, string $origin): string
     {
-        $base = '' === $origin || !str_contains($origin, '/') ? array() : explode('/', dirname($origin));
+        $base = '' === $origin || !str_contains($origin, '/') ? array() : explode('/', ArtifactPath::directory($origin));
         return self::segments(array_merge($base, explode('/', str_replace('\\', '/', $reference))));
     }
 

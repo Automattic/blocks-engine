@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
 use InvalidArgumentException;
 
@@ -42,7 +43,7 @@ final class PageRoute
      * The directory that holds the entrypoint document, which every derived
      * route is relative to; empty when the entrypoint sits at the artifact root.
      */
-    public static function entryRoot(array $documents): string { foreach ($documents as $document) { if (is_array($document) && (!empty($document['entrypoint']) || 'entrypoint' === ($document['source_relation'] ?? null)) && is_string($document['source_path'] ?? null)) { $dir = str_replace('\\', '/', dirname($document['source_path'])); return in_array($dir, array('.', '/', ''), true) ? '' : $dir; } } return ''; }
+    public static function entryRoot(array $documents): string { foreach ($documents as $document) { if (is_array($document) && (!empty($document['entrypoint']) || 'entrypoint' === ($document['source_relation'] ?? null)) && is_string($document['source_path'] ?? null)) { $dir = str_replace('\\', '/', ArtifactPath::directory($document['source_path'])); return in_array($dir, array('.', '/', ''), true) ? '' : $dir; } } return ''; }
 
     public static function fromSource(string $sourcePath, string $entryRoot = ''): string { $relative = self::withoutEntryRoot($sourcePath, $entryRoot); $segments = explode('/', preg_replace('/\.[A-Za-z0-9]+$/', '', $relative) ?? $relative); $segments = array_values(array_filter(array_map(static fn(string $segment): string => RouteSlug::publicSegment(self::decodedSegment($segment)), $segments), static fn(string $segment): bool => '' !== $segment)); if ('index' === end($segments)) array_pop($segments); return '/' . implode('/', $segments); }
 
@@ -68,12 +69,12 @@ final class PageRoute
         return RouteSlug::encodeUtf8($path);
     }
 
-    public static function parent(string $path): string { $parent = dirname($path); return '.' === $parent || '/' === $parent ? '/' : '/' . trim($parent, '/'); }
+    public static function parent(string $path): string { $parent = ArtifactPath::directory($path); return '.' === $parent || '/' === $parent ? '/' : '/' . trim($parent, '/'); }
 
     /** @return array<int,string> */
     public static function ancestors(string $path): array { $ancestors = array(); for ($parent = self::parent($path); '/' !== $parent; $parent = self::parent($parent)) $ancestors[] = $parent; return array_reverse($ancestors); }
 
-    public static function slug(string $path): string { return trim((string) basename($path), '/'); }
+    public static function slug(string $path): string { return ArtifactPath::filename($path); }
 
     /**
      * A page keeps its derived route, or the deterministic `-2`, `-3` variant a

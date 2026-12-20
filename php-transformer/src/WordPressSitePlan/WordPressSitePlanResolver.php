@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use InvalidArgumentException;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 
@@ -335,7 +336,8 @@ final class WordPressSitePlanResolver
 
     private static function relativePath(string $origin, string $target): string
     {
-        $from = '.' === dirname($origin) ? array() : explode('/', dirname($origin)); $to = explode('/', $target);
+        $directory = ArtifactPath::directory($origin);
+        $from = '.' === $directory ? array() : explode('/', $directory); $to = explode('/', $target);
         while (array() !== $from && array() !== $to && $from[0] === $to[0]) { array_shift($from); array_shift($to); }
         return str_repeat('../', count($from)) . implode('/', $to);
     }
