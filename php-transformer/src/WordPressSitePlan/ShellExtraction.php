@@ -1071,6 +1071,10 @@ final class ShellExtraction
             $placement = $inlineShell ? 'inline_shared_shell' : ($singlePage ? 'entry_shell' : 'shared_shell');
             if ($inlineShell) { $templateSlugs = array(); $excludedTemplateSlugs = array(); }
             elseif ($singlePage) $templateSlugs = WordPressSitePlan::NATIVE_TEMPLATE_SLUGS;
+            // The part keeps one member's copy; it also keeps the viewport
+            // entrances other members observed. Bound parts keep the exact
+            // copy their hoisted bindings address.
+            if (null === $bindingHoist && is_string($first['template_part_markup'] ?? null)) $first['template_part_markup'] = ChromeIdentity::withMemberEntranceEvidence($first['template_part_markup'], array_map(static fn(int $index): mixed => $candidates[$index][0]['template_part_markup'] ?? null, array_keys($withoutShells)));
             $partMarkup = is_array($absorbed) ? ShellCandidateDiscovery::landmarkPartMarkup($absorbed['markup'], $area) : ($inlineShell ? $first['template_part_markup'] : self::detachedPartMarkup($first, array_map(static fn(int $index): mixed => $candidates[$index][0] ?? null, array_keys($withoutShells))));
             // An entry shell renders on every route, but its in-page sections exist only on the entry page.
             if ($singlePage && !$inlineShell) $partMarkup = $this->links->qualifyShellFragments($partMarkup, $pages[array_key_first($applicable)]['source_path']);
