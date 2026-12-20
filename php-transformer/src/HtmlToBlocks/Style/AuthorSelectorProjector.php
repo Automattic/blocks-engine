@@ -2289,13 +2289,19 @@ final class AuthorSelectorProjector
      * type, universal or class compound can test without any context. The
      * target therefore reaches every `$kind` carrier with subject classes whose
      * source the compound matches, on any page. It stands in for the
-     * per-element arms of `$routedMarkers` only when every such carrier on this
-     * page is among them: none is routed elsewhere (a table or navigation
-     * subject, or a control that is also a RichText run, say). A routed marker without such a carrier (a
-     * presentation child that shares its control's marker, a carrier that
-     * carries no subject classes) keeps its own arm. This page's cascade is
-     * unchanged, and the arm text no longer depends on which other elements
-     * the page has.
+     * per-element arms of `$routedMarkers`. A routed marker without such a
+     * carrier (a presentation child that shares its control's marker, a
+     * carrier that carries no subject classes) keeps its own arm.
+     *
+     * A carrier the compound reaches but this rule does not route (a table or
+     * navigation subject, a control in a form the source retains, say) must
+     * stay unmatched. Control and semantic carriers name their marker as a
+     * class, so the target excludes those markers, `:not(.<marker>,…)`, inside
+     * its zero-specificity `:where()`; while they are fewer than the markers
+     * the target covers, that is shorter than an arm per covered marker.
+     * RichText carriers may name their marker only in an attribute, so any
+     * such carrier keeps every per-element arm. This page's cascade is
+     * unchanged either way.
      *
      * @param array<string, mixed> $parsed
      * @param list<string> $routedMarkers
@@ -2315,7 +2321,8 @@ final class AuthorSelectorProjector
             return null;
         }
         $routed = array_values(array_unique($routedMarkers));
-        if ( array() !== array_diff($carriers['reached'], $routed) ) {
+        $unrouted = array_values(array_diff($carriers['reached'], $routed));
+        if ( array() !== $unrouted && ('richtext' === $kind || count($unrouted) >= count(array_intersect($carriers['covered'], $routed))) ) {
             return null;
         }
         $classes = array( 'blocks-engine-role-' . $kind, EngineMarker::SUBJECT_BASE_CLASS );
@@ -2325,7 +2332,8 @@ final class AuthorSelectorProjector
         foreach ( array_values(array_unique(array_map('strval', $compound['classes'] ?? array()))) as $class ) {
             $classes[] = EngineMarker::subjectClassClass($class);
         }
-        return array( 'target' => ':where(.' . implode('.', $classes) . ')', 'rest' => array_values(array_diff($routed, $carriers['covered'])) );
+        $exclusion = array() === $unrouted ? '' : ':not(.' . implode(',.', $unrouted) . ')';
+        return array( 'target' => ':where(.' . implode('.', $classes) . $exclusion . ')', 'rest' => array_values(array_diff($routed, $carriers['covered'])) );
     }
 
     /**

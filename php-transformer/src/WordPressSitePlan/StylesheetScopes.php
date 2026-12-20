@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleTree;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\Css\PackedCascadeFootprint;
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use InvalidArgumentException;
 
@@ -262,7 +263,7 @@ final class StylesheetScopes
         // A member is still its own support sheet (sheets projected from
         // support, such as shared chrome, carry their own target) and has no
         // url() or statement whose meaning its file position decides.
-        $delivery = static fn(array $asset): ?string => 'engine-support' === ($asset['source'] ?? '') && 'css' === ($asset['kind'] ?? null) && str_starts_with(basename((string) ($asset['target_path'] ?? '')), 'engine-support-')
+        $delivery = static fn(array $asset): ?string => 'engine-support' === ($asset['source'] ?? '') && 'css' === ($asset['kind'] ?? null) && str_starts_with(ArtifactPath::filename((string) ($asset['target_path'] ?? '')), 'engine-support-')
             && is_string($asset['content'] ?? null) && 1 !== preg_match('/url\(|@import|@charset|@namespace/i', $asset['content'])
             ? serialize(array($asset['stylesheet_placement'] ?? '', $asset['stylesheet_target'] ?? 'both', $asset['media'] ?? '')) : null;
         $assets = self::withoutShadowedRules($assets, $delivery);

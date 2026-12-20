@@ -1441,9 +1441,9 @@ final class NavigationItemExtractor
             }
         }
 
-        // Captures that marked this item current where its URL cannot say so:
-        // the runtime marks it current on exactly those routes.
-        if ( is_array($currentSources) && array() !== $currentSources ) {
+        // An explicit list overrides URL matching, including an empty list
+        // when no capture marks this item current.
+        if ( is_array($currentSources) ) {
             $itemAttrs['metadata']['blocksEngineCurrentSources'] = array_values(array_filter($currentSources, 'is_string'));
         }
         // A URL-less parent painted by route is the section holding the

@@ -9,9 +9,10 @@ $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
 };
 $files = array('menu.css' => '.primary a{text-decoration:none}.primary .active>a{text-underline-offset:7px;text-decoration:underline}');
+// Mark Team on its own capture so this fixture still exercises leaf URL matching.
 foreach (array('index' => 'Home', 'nosotros' => 'Nosotros', 'team' => 'Team') as $slug => $title) {
     $files[$slug . '.html'] = '<html><head><title>' . $title . '</title><link rel="stylesheet" href="menu.css"></head><body><header><nav class="primary"><ul>'
-        . '<li' . ('index' === $slug ? ' class="active"' : '') . '><a href="index.html">Home</a></li><li' . ('nosotros' === $slug ? ' class="active"' : '') . '><a href="nosotros.html">Nosotros</a><ul><li><a href="team.html">Team</a></li></ul></li>'
+        . '<li' . ('index' === $slug ? ' class="active"' : '') . '><a href="index.html">Home</a></li><li' . ('nosotros' === $slug ? ' class="active"' : '') . '><a href="nosotros.html">Nosotros</a><ul><li' . ('team' === $slug ? ' class="active"' : '') . '><a href="team.html">Team</a></li></ul></li>'
         . '</ul></nav></header><main><h1>' . $title . '</h1><p>Content for ' . $title . '</p></main></body></html>';
 }
 $plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $files))->toWordPressSitePlanView()['wordpress_site_plan'];
@@ -37,7 +38,7 @@ foreach ($currentAssets as $asset) {
     $assert(array(array('kind' => 'global')) === $asset['scopes'], 'Current-item paint is independent of the captured route DOM.');
     $owners = array_column($asset['stylesheet_instances'] ?? array(), 'source_path');
     foreach (array('index.html', 'nosotros.html', 'team.html') as $source) {
-        $assert(in_array($source, $owners, true), 'Every menu route, including the current submenu parent and an inactive source DOM, enqueues current-item paint: ' . $source);
+        $assert(in_array($source, $owners, true), 'Every menu route, including the current submenu parent and child, enqueues current-item paint: ' . $source);
     }
     $editorStyles = \Automattic\BlocksEngine\PhpTransformer\Tests\Support\BootstrapStyles::registry($bootstrap, 'blocks_engine_presentation_styles');
     $assert(in_array($asset['target_path'], array_column($editorStyles, 'target_path'), true), 'The editor canvas receives shared current-item paint.');

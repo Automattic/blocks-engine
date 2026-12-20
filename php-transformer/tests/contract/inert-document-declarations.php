@@ -45,6 +45,23 @@ $assert('not_proven' === ($external['reference_semantics']['dynamic_client_asset
 try { $resolver->resolve($external, $options); $assert(false, 'active external script must reject'); }
 catch (InvalidArgumentException $error) { $assert(str_contains($error->getMessage(), 'cannot prove dynamic client asset'), 'active external script still rejects at proof gate'); }
 
+// Template content is inert (#8516): its scripts are not emitted references.
+$templatePlan = $compile('<!doctype html><html><head><title>T</title></head><body><main><h1>Page</h1><template id="empty"><div><script src="//shop.example.test/cart.js" type="module"></script></div></template></main></body></html>')['source_reports']['wordpress_site_plan'];
+$assert(array() === ($templatePlan['pages'][0]['document_metadata']['scripts'] ?? null), 'template scripts are not document scripts');
+$assert('proven' === ($templatePlan['reference_semantics']['dynamic_client_assets']['status'] ?? null), 'template external script leaves a proven plan');
+try {
+    $resolved = $resolver->resolve($templatePlan, $options);
+    $assert($options['theme_uri'] === ($resolved['resolution']['theme_uri'] ?? null), 'template-only script plan resolves with mandatory dynamic asset proof');
+} catch (Throwable $error) {
+    $assert(false, 'template-only script plan must resolve: ' . $error->getMessage());
+}
+$beside = $compile('<html><head></head><body><main><h1>Page</h1><template><script src="//shop.example.test/cart.js"></script></template><script src="https://cdn.example.test/active.js"></script></main></body></html>')['source_reports']['wordpress_site_plan'];
+$assert(array('https://cdn.example.test/active.js') === array_column($beside['pages'][0]['document_metadata']['scripts'] ?? array(), 'url'), 'only the active script beside a template is collected');
+try { $resolver->resolve($beside, $options); $assert(false, 'active external script beside a template must reject'); }
+catch (InvalidArgumentException $error) { $assert(str_contains($error->getMessage(), 'cannot prove dynamic client asset'), 'active external script beside a template still rejects'); }
+$shadow = $compile('<html><head></head><body><main><h1>Page</h1><div><template shadowrootmode="open"><script src="https://cdn.example.test/shadow.js"></script></template></div></main></body></html>')['source_reports']['wordpress_site_plan'];
+$assert(array('https://cdn.example.test/shadow.js') === array_column($shadow['pages'][0]['document_metadata']['scripts'] ?? array(), 'url'), 'declarative shadow root scripts stay active');
+
 // Source bytes remain intact: a comment-looking JS string is not an HTML comment.
 $body = 'window.example = "<!-- <meta name=raw><link href=raw.css> -->";';
 $json = '{"example":"<script src=raw.js><meta name=raw><link href=raw.css><title>Raw</title>"}';

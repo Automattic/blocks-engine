@@ -160,6 +160,11 @@ final class SvgDefinitionClips
         if ($bbox && 'path' === $tag) {
             return self::arcEllipse($shape->getAttribute('d')) ?? self::bboxShape($shape->getAttribute('d'));
         }
+        // User-space units are CSS pixels from the reference box origin, which
+        // is exactly the coordinate system of CSS `path()`.
+        if (!$bbox && 'path' === $tag) {
+            return self::userSpacePath($shape->getAttribute('d'));
+        }
         if ($bbox && in_array($tag, array('circle', 'ellipse'), true)) {
             $values = array();
             foreach (array('circle' === $tag ? 'r' : 'rx', 'circle' === $tag ? 'r' : 'ry', 'cx', 'cy') as $attr) {
@@ -211,6 +216,16 @@ final class SvgDefinitionClips
     {
         return XML_COMMENT_NODE === $node->nodeType
             || (XML_TEXT_NODE === $node->nodeType && '' === trim($node->textContent ?? ''));
+    }
+
+    /** SVG path data is the `path()` string grammar; anything else keeps the definition. */
+    private static function userSpacePath(string $d): ?string
+    {
+        $d = trim((string) preg_replace('/\s+/', ' ', $d));
+        if (1 !== preg_match('/^[Mm][-+\d.eE,\sLlHhVvCcSsQqTtAaZzMm]*$/D', $d) || 1 !== preg_match('/\d/', $d)) {
+            return null;
+        }
+        return 'path("' . $d . '")';
     }
 
     /** Two axis-aligned half arcs, optionally separated by a redundant moveto. */
