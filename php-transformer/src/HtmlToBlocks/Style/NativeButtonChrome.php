@@ -19,9 +19,6 @@ use DOMElement;
  */
 final class NativeButtonChrome
 {
-    /** Declarations that replace every family of the user-agent chrome. */
-    private const ALL_CHROME_PROPERTY = '/^(?:all|-webkit-appearance|appearance)$/';
-
     /** Declarations that replace one family of the user-agent chrome. */
     private const FAMILY_PROPERTY = array(
         'background' => '/^background(?:-.+)?$/',
@@ -54,9 +51,18 @@ final class NativeButtonChrome
             return array();
         }
         $families = self::FAMILY_PROPERTY;
-        foreach ( array_keys($resolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, null)) as $property ) {
-            if ( 1 === preg_match(self::ALL_CHROME_PROPERTY, (string) $property) ) {
+        foreach ( $resolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, null) as $property => $values ) {
+            if ( 'all' === $property ) {
                 return array();
+            }
+            // Normalize.css's appearance: button keeps the native rendering.
+            if ( 'appearance' === $property || '-webkit-appearance' === $property ) {
+                foreach ( $values as $value ) {
+                    if ( 'none' === CssValueInspector::comparable($value) ) {
+                        return array();
+                    }
+                }
+                continue;
             }
             foreach ( $families as $family => $pattern ) {
                 if ( 1 === preg_match($pattern, (string) $property) ) {

@@ -64,10 +64,13 @@ $form = (new HtmlTransformer())->transform(
 	. '<input type="button" class="contact-form-button contact-form-button-submit" value="Send">'
 	. '<button type="submit">Submit</button><button class="filled">Filled</button>'
 	. '<button class="responsive-fill">Responsive fill</button><button class="custom">Custom</button>'
-	. '<button class="interactive">Interactive</button></form>',
-	array('static_css' => '.contact-form-button { color:#9a988b; border:2px outset #000 }'
-		. '.filled { background:transparent } @media (max-width:600px) { .responsive-fill { background-color:red } }'
-		. '.custom { appearance:none } .interactive:hover { background-color:red }')
+	. '<button class="interactive">Interactive</button><button class="responsive-custom">Responsive custom</button>'
+	. '<button class="reset">Reset</button></form>',
+	array('static_css' => 'button,html input[type="button"],input[type="reset"],input[type="submit"]{-webkit-appearance:button}'
+		. '.contact-form-button { color:#9a988b; border:2px outset #000 }'
+		. '.filled { background:transparent } @media (max-width:600px) { .responsive-fill { background-color:red } .responsive-custom { -webkit-appearance:NoNe !important } }'
+		. '.custom { appearance:none } .interactive:hover { background-color:red } .reset { all:unset }'
+		. '.responsive-custom, .reset { color:#123456 }')
 )->toArray()['fallbacks'][0];
 $rows = array_column($form['presentation_graph']['controls'], 'control', 'index');
 $styles = static fn (int $index): array => $rows[$index]['styles'] ?? array();
@@ -80,4 +83,6 @@ $assert(array('background' => 'transparent') === $styles(3), 'authored transpare
 $assert(array() === $styles(4), 'responsive author fill suppresses base UA chrome');
 $assert(array('appearance' => 'none') === $styles(5), 'appearance reset suppresses UA chrome');
 $assert(array() === $styles(6), 'authored hover fill stays with the interaction stylesheet');
+$assert(isset($rows[7]) && ! isset($styles(7)['background_color']), 'mixed-case prefixed appearance reset at a breakpoint suppresses base UA chrome');
+$assert(isset($rows[8]) && ! isset($styles(8)['background_color']), 'authored all shorthand suppresses UA chrome');
 fwrite(STDOUT, "native button default background tests: passed\n");
