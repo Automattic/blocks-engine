@@ -599,10 +599,16 @@ final class DesignSystem
                 $carried['font_family'] = $carried['font_family'] || $declares(array('font-family'), array('font'));
                 $carried['font_size'] = $carried['font_size'] || $declares(array('font-size'), array('font'));
                 $carried['font_weight'] = $carried['font_weight'] || $declares(array('font-weight'), array('font'));
+                // A button that states no typeface renders the root typeface
+                // around it, so a root-matching family is safe in a dominant
+                // look. Where every button sits in root-family text the element
+                // yields that family to inheritance (ThemeJsonProjection), so it
+                // is safe whatever else the look shares.
+                $rootFamily = self::familyKey((string) ($this->root['font_family'] ?? '')) === self::familyKey($this->elements['button']['font_family'] ?? '');
+                $carried['font_family'] = $carried['font_family'] || ($rootFamily && ($dominant || true === ($this->root['button_family_inherited'] ?? false)));
                 if ($dominant) {
                     // Missing ownership vetoes only this field, not the rest of
                     // the dominant look. Matching inherited defaults are safe.
-                    $carried['font_family'] = $carried['font_family'] || self::familyKey((string) ($this->root['font_family'] ?? '')) === self::familyKey($this->elements['button']['font_family'] ?? '');
                     $carried['font_weight'] = $carried['font_weight'] || '400' === ($this->elements['button']['font_weight'] ?? null);
                     $carried['background'] = $carried['background'] || str_contains((string) ($attributes['className'] ?? ''), 'is-style-outline');
                     $carried['radius'] = isset($style['border']['radius']) || $declares(array('border-radius'), array('border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'));
