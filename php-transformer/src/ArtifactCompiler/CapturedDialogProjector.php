@@ -105,6 +105,10 @@ final class CapturedDialogProjector
                         if (1 !== count($roots)) continue;
                         $root = $roots[0];
                         $show = $component['slideshow'] ?? array();
+                        if ($this->rootHoldsContentBeyondSlides($scope, $root, $show)) {
+                            $diagnostics[] = $this->diagnostic('captured_slideshow_root_content', 'warning', 'A captured slideshow was not projected because its root holds visible content outside its slots and navigation controls.', array('source_path' => $path, 'selector' => $selector));
+                            continue;
+                        }
                         $native = $document->createElement('div');
                         $slides = array();
                         $missing = array();
@@ -273,6 +277,45 @@ final class CapturedDialogProjector
         if (str_starts_with($property, '--')) return 1 === preg_match('/\burl\s*\(/i', $value);
         return 1 === preg_match('/\burl\s*\(/i', $value)
             || 1 === preg_match('/^(?:transform|translate|rotate|scale|position|inset|top|right|bottom|left|z-index|display|visibility|opacity|transition(?:-[a-z]+)?|(?:min-|max-)?(?:width|height)|margin(?:-[a-z]+)*|flex(?:-basis)?)$/', $property);
+    }
+
+    /**
+     * A slideshow replaces its root with the frames alone, so the root may hold
+     * only what the frames carry: the captured slots, their loop clones, and
+     * the navigation controls (arrows, dot buttons, a numeric status). Visible
+     * text or media anywhere else in the root is content the slides would
+     * discard, so the source DOM stays as authored. Without slot evidence the
+     * frames themselves are the root's content.
+     *
+     * @param array<string, mixed> $show
+     */
+    private function rootHoldsContentBeyondSlides(DOMElement $scope, DOMElement $root, array $show): bool
+    {
+        $slots = array_values(array_filter(is_array($show['slots'] ?? null) ? $show['slots'] : array(), 'is_string'));
+        if (array() === $slots) return false;
+        $carried = array();
+        foreach (array_merge($slots, array($show['next'] ?? null, $show['previous'] ?? null)) as $selector) {
+            if (!is_string($selector) || '' === $selector) continue;
+            foreach ($this->selectorMatches($scope, array('selector' => $selector)) as $element) {
+                if (SourceDom::elementContains($element, $root)) return true;
+                if (SourceDom::elementContains($root, $element)) $carried[] = $element;
+            }
+        }
+        $isCarried = static function (DOMNode $node) use ($root, $carried): bool {
+            for ($node = $node instanceof DOMElement ? $node : $node->parentNode; $node instanceof DOMElement && !$node->isSameNode($root); $node = $node->parentNode) {
+                if (in_array(strtolower($node->tagName), array('script', 'style', 'template', 'noscript', 'button'), true) || 'button' === SourceDom::role($node)
+                    || 1 === preg_match('/(?:^|\s)(?:slick-cloned|swiper-slide-duplicate)(?:\s|$)/', $node->getAttribute('class'))
+                    || $node->hasAttribute('data-clone') || 'true' === $node->getAttribute('data-cloned') || 'clone' === $node->getAttribute('aria-roledescription')) return true;
+                foreach ($carried as $element) if ($element->isSameNode($node)) return true;
+            }
+            return false;
+        };
+        foreach ((new DOMXPath($root->ownerDocument ?? new DOMDocument()))->query('.//text()[normalize-space()] | .//img | .//picture | .//video | .//iframe', $root) ?: array() as $node) {
+            if ($node instanceof DOMElement || 1 === preg_match('/\p{L}/u', (string) $node->textContent)) {
+                if (!$isCarried($node)) return true;
+            }
+        }
+        return false;
     }
 
     /** @param array<string, mixed> $frame */
