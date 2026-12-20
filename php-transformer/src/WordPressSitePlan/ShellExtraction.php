@@ -1008,7 +1008,15 @@ final class ShellExtraction
             }
             [$templateWrappers, $withoutShells] = $this->templateChromeWrappers($pages, $applicable, $cluster['indexes'], $candidates, $area, $inlineShell, $withoutShells);
             [$shellBindings, $retainedForRuntimeBinding] = $this->shellBindings($runtimeDeclarations, $pages, $cluster['indexes'], $candidates, $area);
-            $bindingHoist = array() === $shellBindings || $retainedForRuntimeBinding ? null : $this->bindings->sharedShellBindingHoist($runtimeDeclarations, $pages, $cluster['indexes'], $shellBindings, $first, $area);
+            // The part keeps one member's copy, plus the viewport entrances
+            // other members observed. A binding hoist addresses the exact
+            // copy, so the entrances stay only if it still finds every bound block.
+            $observed = $first;
+            if (is_string($first['template_part_markup'] ?? null)) $observed['template_part_markup'] = ChromeIdentity::withMemberEntranceEvidence($first['template_part_markup'], array_map(static fn(int $index): mixed => $candidates[$index][0]['template_part_markup'] ?? null, $cluster['indexes']));
+            $hoist = fn(array $copy): ?array => array() === $shellBindings || $retainedForRuntimeBinding ? null : $this->bindings->sharedShellBindingHoist($runtimeDeclarations, $pages, $cluster['indexes'], $shellBindings, $copy, $area);
+            $bindingHoist = $hoist($observed);
+            if (null === $bindingHoist && $observed !== $first && null !== ($bindingHoist = $hoist($first))) $observed = $first;
+            $first = $observed;
             // Routes whose bound entities the canonical copy does not stand for
             // (a route stylesheet restyles the form) keep their shell
             // page-owned, as an unremovable shell does; the rest of the
@@ -1071,10 +1079,6 @@ final class ShellExtraction
             $placement = $inlineShell ? 'inline_shared_shell' : ($singlePage ? 'entry_shell' : 'shared_shell');
             if ($inlineShell) { $templateSlugs = array(); $excludedTemplateSlugs = array(); }
             elseif ($singlePage) $templateSlugs = WordPressSitePlan::NATIVE_TEMPLATE_SLUGS;
-            // The part keeps one member's copy; it also keeps the viewport
-            // entrances other members observed. Bound parts keep the exact
-            // copy their hoisted bindings address.
-            if (null === $bindingHoist && is_string($first['template_part_markup'] ?? null)) $first['template_part_markup'] = ChromeIdentity::withMemberEntranceEvidence($first['template_part_markup'], array_map(static fn(int $index): mixed => $candidates[$index][0]['template_part_markup'] ?? null, array_keys($withoutShells)));
             $partMarkup = is_array($absorbed) ? ShellCandidateDiscovery::landmarkPartMarkup($absorbed['markup'], $area) : ($inlineShell ? $first['template_part_markup'] : self::detachedPartMarkup($first, array_map(static fn(int $index): mixed => $candidates[$index][0] ?? null, array_keys($withoutShells))));
             // An entry shell renders on every route, but its in-page sections exist only on the entry page.
             if ($singlePage && !$inlineShell) $partMarkup = $this->links->qualifyShellFragments($partMarkup, $pages[array_key_first($applicable)]['source_path']);
