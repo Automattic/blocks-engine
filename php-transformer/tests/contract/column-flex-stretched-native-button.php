@@ -20,6 +20,8 @@ declare(strict_types=1);
  * - A `display:flex` button in a `flex-col sm:flex-row` row is stretched on
  *   phones only. It must fill the column there and hug its label above the
  *   breakpoint, where the row lays it out (#8496).
+ * - A `display:flex` button in a column that becomes a grid on phones is a
+ *   grid item there and fills its track (#8698).
  */
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
@@ -31,7 +33,7 @@ $css = 'body{margin:0;font:16px/1.5 sans-serif}main{padding:0 24px}'
     . '.flex-shrink-0{flex-shrink:0}.rounded-full{border-radius:9999px}.border-black{border:1px solid #000}.bg-white{background:#fff}'
     . '.px-6{padding-left:24px;padding-right:24px}.py-2{padding-top:8px;padding-bottom:8px}ul{margin:0}'
     . '.card{width:300px}.cart{height:34px;padding:0;border:1px solid #e32a99;background:#e32a99;color:#fff}'
-    . '.btn{padding:16px 28px;border:0;background:#333;color:#fff}@media (min-width:640px){.sm\\:flex-row{flex-direction:row}}'
+    . '.btn{padding:16px 28px;border:0;background:#333;color:#fff}@media (min-width:640px){.sm\\:flex-row{flex-direction:row}}@media (max-width:640px){.max-sm\\:grid{display:grid}}'
     . '@media (max-width:640px){.w-full{width:100%}}@media not all and (max-width:640px){.w-full{width:100%}}';
 $responsiveRow = '<div class="flex flex-col sm:flex-row gap-4"><button class="btn flex items-center justify-center"><span>Primero</span><i>&gt;</i></button><button class="btn flex items-center justify-center"><span>Segundo</span></button></div>';
 $button = '<button class="flex-shrink-0 rounded-full border-black bg-white px-6 py-2">Cancelar</button>';
@@ -42,6 +44,7 @@ $cases = array(
     'button opts out with align-self' => array('<div class="flex flex-col gap-4"><ul><li>Uno</li></ul>' . str_replace('flex-shrink-0', 'flex-shrink-0 self-start', $button) . '</div>', 'Cancelar', false),
     'flex button fills a column that is one only on phones' => array($responsiveRow, 'Primero', true),
     'flex button hugs its label in the same row on wide screens' => array($responsiveRow, 'Primero', false, 800),
+    'flex button fills the grid track its column becomes on phones' => array(str_replace('flex-col sm:flex-row', 'flex-col max-sm:grid', $responsiveRow), 'Primero', true),
     'full-width wrapper fill survives a shared link arm' => array(
         '<div class="card flex flex-col"><div class="w-full"><button class="cart flex w-full items-center justify-center rounded-full"><span>Añadir</span></button></div></div>'
             . '<div class="flex"><button class="w-full">Otro</button></div>',

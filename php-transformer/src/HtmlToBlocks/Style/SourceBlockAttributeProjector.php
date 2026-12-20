@@ -1011,8 +1011,8 @@ final class SourceBlockAttributeProjector
                 $classes[] = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-conditional-' . $property;
             }
         }
-        // So is a flex column's stretch that holds only under a condition
-        // (`flex-col sm:flex-row`): its generated link rule fills the column.
+        // So is a flex column's or grid's stretch that holds only under a
+        // condition (`flex-col sm:flex-row`): its generated link rule fills it.
         $conditionalWidth = self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-conditional-width';
         if ( '' === trim((string) ($declarations['width'] ?? ''))
             && array() === array_intersect(array( self::LAYOUT_NEUTRAL_BUTTON_CLASS . '-author-width', $conditionalWidth ), $classes)
