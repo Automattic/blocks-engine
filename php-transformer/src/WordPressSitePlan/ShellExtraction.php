@@ -1008,7 +1008,15 @@ final class ShellExtraction
             }
             [$templateWrappers, $withoutShells] = $this->templateChromeWrappers($pages, $applicable, $cluster['indexes'], $candidates, $area, $inlineShell, $withoutShells);
             [$shellBindings, $retainedForRuntimeBinding] = $this->shellBindings($runtimeDeclarations, $pages, $cluster['indexes'], $candidates, $area);
-            $bindingHoist = array() === $shellBindings || $retainedForRuntimeBinding ? null : $this->bindings->sharedShellBindingHoist($runtimeDeclarations, $pages, $cluster['indexes'], $shellBindings, $first, $area);
+            // The part keeps one member's copy whole. Chrome identity ignores
+            // viewport-entrance evidence, so prefer the member that observed
+            // the most entrances; a binding hoist addresses that exact copy,
+            // so fall back to the cluster's own copy when it cannot.
+            $representative = self::entranceRepresentative($pages, $first, $cluster['indexes'], $candidates);
+            $hoistable = array() !== $shellBindings && !$retainedForRuntimeBinding;
+            $bindingHoist = $hoistable ? $this->bindings->sharedShellBindingHoist($runtimeDeclarations, $pages, $cluster['indexes'], $shellBindings, $representative, $area) : null;
+            if ($hoistable && null === $bindingHoist && $representative !== $first) $bindingHoist = $this->bindings->sharedShellBindingHoist($runtimeDeclarations, $pages, $cluster['indexes'], $shellBindings, $representative = $first, $area);
+            $first = $representative;
             // Routes whose bound entities the canonical copy does not stand for
             // (a route stylesheet restyles the form) keep their shell
             // page-owned, as an unremovable shell does; the rest of the
@@ -2863,6 +2871,34 @@ final class ShellExtraction
     {
         $range = $this->discovery->topLevelShellRange(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup), $area, $candidateMarkup, $offset);
         return is_array($range) ? substr($markup, 0, $range['offset']) . $replacement . substr($markup, $range['offset'] + $range['length']) : null;
+    }
+
+    /**
+     * The member whose copy a shared part keeps. Members' captures can differ
+     * in which viewport entrances they observed (an element already visible
+     * when the observer attached records only its settled state), and the
+     * rest of each copy's state settled the same race, so the part keeps one
+     * whole member copy rather than combining evidence across members: the
+     * member that observed the most entrances among those the cluster's own
+     * preferences (the entry route's wordmark, scroll state) treat alike.
+     * Ties keep the cluster's copy, then the earliest member.
+     *
+     * @param array<int,array<string,mixed>> $pages @param array<string,mixed> $first @param list<int> $indexes @param array<int,array<int,array<string,mixed>>> $candidates
+     * @return array<string,mixed>
+     */
+    private static function entranceRepresentative(array $pages, array $first, array $indexes, array $candidates): array
+    {
+        foreach ($indexes as $index) if (!empty($first['wordmark_route_state']) && !empty($pages[$index]['entrypoint']) && ($pages[$index]['source_path'] ?? null) === ($first['source_path'] ?? null)) return $first;
+        $entrances = static fn(array $row): int => substr_count((string) ($row['template_part_markup'] ?? ''), CaptureEvidence::VIEWPORT_ENTRANCE);
+        $best = $first;
+        $most = $entrances($first);
+        foreach ($indexes as $index) {
+            $candidate = $candidates[$index][0] ?? null;
+            if (!is_array($candidate) || $entrances($candidate) <= $most || self::prefersScrollStateCarrier($first, $candidate) || self::prefersScrollStateCarrier($candidate, $first)) continue;
+            $best = $candidate;
+            $most = $entrances($candidate);
+        }
+        return $best;
     }
 
     /** @param array<string,mixed> $candidate @param array<string,mixed> $current */
