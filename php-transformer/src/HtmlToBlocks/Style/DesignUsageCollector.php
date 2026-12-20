@@ -504,7 +504,7 @@ final class DesignUsageCollector
             $own = $this->declarations($element, true);
             $ownFamily = self::clean($own['font-family'] ?? '');
             $ownFont = $this->resolver->typography()->restingFontShorthand($element);
-            if (null !== $ownFont) $ownFamily = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($ownFont, $element))['font-family'] ?? '';
+            if (null !== $ownFont) $ownFamily = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($ownFont, $element), true)['font-family'] ?? '';
             $observation = array(
                 'level' => (int) $tag[1],
                 'size_px' => $this->fontSize($own['font-size'] ?? null, $parent['size']),
@@ -569,10 +569,13 @@ final class DesignUsageCollector
         // Pending font substitutions are absent from the classified cascade.
         // Family and leading have independent longhand winners: a later family
         // does not prevent the shorthand from setting (or resetting) leading.
-        $leadingFont = $this->resolver->typography()->restingFontShorthand($element, 'line-height');
-        if (null !== $leadingFont) {
-            $expanded = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($leadingFont, $element));
-            if (isset($expanded['line-height'])) $declarations['line-height'] = $expanded['line-height'];
+        // A fluid size (`clamp()`) is pending too; it sets the other
+        // longhands as a fixed size would.
+        foreach (array('line-height', 'font-weight') as $property) {
+            $pendingFont = $this->resolver->typography()->restingFontShorthand($element, $property);
+            if (null === $pendingFont) continue;
+            $expanded = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($pendingFont, $element), true);
+            if (isset($expanded[$property])) $declarations[$property] = $expanded[$property];
         }
         $leading = self::clean($declarations['line-height'] ?? '');
         if ('' !== $leading && !in_array($leading, array('inherit', 'unset'), true)) {
@@ -647,7 +650,7 @@ final class DesignUsageCollector
             }
         }
         if (null !== $shorthand) {
-            $font = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($shorthand, $element));
+            $font = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($shorthand, $element), true);
             $context['family'] = isset($font['font-family']) && !str_contains($font['font-family'], 'var(') ? self::clean($font['font-family']) : null;
         } elseif (null !== $family && !in_array($family, array('inherit', 'unset'), true)) {
             $context['family'] = 'initial' === $family || str_contains($family, 'var(') ? null : self::clean($declarations['font-family']);
