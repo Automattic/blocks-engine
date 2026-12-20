@@ -193,10 +193,7 @@ final class RouteStateProjector
             $ordinals = array();
             foreach ($xpath->query('//*[self::nav or @role="navigation"]') ?: array() as $landmark) {
                 if (!$landmark instanceof DOMElement) continue;
-                $scope = $xpath->query('ancestor::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '][1]', $landmark)?->item(0);
-                $scope = $scope instanceof DOMElement ? (int) $xpath->evaluate('count(preceding::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '])', $scope) : -1;
-                $chrome = $xpath->query('ancestor::*[self::header or self::footer or @role="banner" or @role="contentinfo"][not(ancestor::main or ancestor::article)][1]', $landmark)?->item(0);
-                $region = $scope . ':' . (!$chrome instanceof DOMElement ? 'body' : ('footer' === strtolower($chrome->tagName) || 'contentinfo' === SourceDom::role($chrome) ? 'footer' : 'header'));
+                $region = self::navigationRegion($xpath, $landmark);
                 $ordinals[$region] = ($ordinals[$region] ?? -1) + 1;
                 $menuKeys[$landmark] = $region . ':' . $ordinals[$region] . ':' . strtolower($landmark->tagName);
             }
@@ -382,6 +379,20 @@ final class RouteStateProjector
         return $files;
     }
 
+    /**
+     * The capture document and chrome region (header, footer or body) a
+     * navigation sits in. Menus are counted within it, so a header menu is
+     * the same menu on every route wherever the page's own navigations fall
+     * in source order.
+     */
+    private static function navigationRegion(DOMXPath $xpath, DOMElement $navigation): string
+    {
+        $scope = $xpath->query('ancestor::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '][1]', $navigation)?->item(0);
+        $scope = $scope instanceof DOMElement ? (int) $xpath->evaluate('count(preceding::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '])', $scope) : -1;
+        $chrome = $xpath->query('ancestor::*[self::header or self::footer or @role="banner" or @role="contentinfo"][not(ancestor::main or ancestor::article)][1]', $navigation)?->item(0);
+        return $scope . ':' . (!$chrome instanceof DOMElement ? 'body' : ('footer' === strtolower($chrome->tagName) || 'contentinfo' === SourceDom::role($chrome) ? 'footer' : 'header'));
+    }
+
     private static function isNavigationLandmark(DOMElement $element): bool
     {
         return 'nav' === strtolower($element->tagName) || 'navigation' === SourceDom::role($element);
@@ -545,11 +556,11 @@ final class RouteStateProjector
             $positions = array();
             foreach ($xpath->query('//*[' . self::NAVIGATION_ROOT . '][not(ancestor::*[' . self::NAVIGATION_ROOT . '])]') ?: array() as $navigation) {
                 if (!$navigation instanceof DOMElement) continue;
-                // Navigations count within their captured document: a page's own
-                // navigations in one document do not shift the next one's chrome.
-                $scope = $xpath->query('ancestor::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '][1]', $navigation)?->item(0);
-                $scope = $scope instanceof DOMElement ? (int) $xpath->evaluate('count(preceding::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '])', $scope) : -1;
-                $position = $scope . ':' . ($positions[$scope] = ($positions[$scope] ?? -1) + 1);
+                // Navigations count within their captured document and chrome
+                // region: a page's own navigations (a list's pager before the
+                // banner it fixes over the page) do not shift its header's.
+                $region = self::navigationRegion($xpath, $navigation);
+                $position = $region . ':' . ($positions[$region] = ($positions[$region] ?? -1) + 1);
                 $itemPaths = self::relativeItemPaths($navigation);
                 foreach ($xpath->query('.//li | .//a[not(ancestor::li)]', $navigation) ?: array() as $item) {
                     if (!$item instanceof DOMElement) continue;
