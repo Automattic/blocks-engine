@@ -655,7 +655,11 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->wrapperCoalescer,
             $this->styleResolver->classRecipeTextColor(...),
             fn (DOMElement $control): ?DOMElement => $this->sourceTagProjectedClone($control, $this->svgMaterializer->materializeControlSpriteImages(...)),
-            $this->svgMaterializer->controlSpriteImageBlock(...)
+            $this->svgMaterializer->controlSpriteImageBlock(...),
+            function (DOMElement $input): ?array {
+                $fallbacks = array();
+                return $this->patterns($input, $fallbacks, array( Patterns\ButtonPattern::class ));
+            }
         );
         $this->projectedNavigation = new ProjectedNavigationConverter(
             $this->navigationToggleSuppressor,
@@ -2300,14 +2304,17 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $logicalControl = $logicalSourceElement ?? $sourceElement;
             $logicalControlPath = $logicalControl->getNodePath() ?? '';
             $sourceControlPath = $sourceElement->getNodePath() ?? '';
+            $logicalControlTag = strtolower($logicalControl->tagName);
             $hasAuthorControlProjection = in_array($name, array( 'core/button', 'core/buttons' ), true)
-                && in_array(strtolower($logicalControl->tagName), array( 'a', 'button' ), true)
-                && ($this->session->authorSelectorProjectionState()->isControlPath($logicalControlPath)
+                && ('a' === $logicalControlTag || Classification\FormControlClassifier::isNativeButton($logicalControl))
+                // Input selectors must follow the control when its tag changes.
+                && ('input' === $logicalControlTag
+                    || $this->session->authorSelectorProjectionState()->isControlPath($logicalControlPath)
                     || $this->session->authorSelectorProjectionState()->isControlPath($sourceControlPath)
                     || ('' !== $this->session->authorStyleAnalysis()->combinedCss()
-                        && (( 'a' === strtolower($logicalControl->tagName)
+                        && (( 'a' === $logicalControlTag
                                 && ('' !== trim(SourceDom::attr($logicalControl, 'class')) || '' !== trim(SourceDom::attr($logicalControl, 'id'))))
-                            || ( 'button' === $sourceTagName
+                            || ( Classification\FormControlClassifier::isNativeButton($sourceElement)
                                 && ('' !== trim(SourceDom::attr($sourceElement, 'class')) || '' !== trim(SourceDom::attr($sourceElement, 'id')))))));
             // Accordion headings project inherited control typography; keep the
             // standard fallback for properties core does not support (line-height).

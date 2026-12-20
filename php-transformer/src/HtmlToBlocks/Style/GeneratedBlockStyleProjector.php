@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LandmarkNavigationIdentity;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use DOMElement;
 
 /** Projects unsupported block styles into deterministic generated CSS. */
@@ -267,7 +268,7 @@ final class GeneratedBlockStyleProjector
             // Core makes native buttons inherit page typography. Revert only
             // unauthored font longhands to the button's UA values; inline
             // editor typography and authored font resets remain in control.
-            if ( 'button' === strtolower($sourceControl->tagName) && ! isset($sourceDeclarations['font']) ) {
+            if ( FormControlClassifier::isNativeButton($sourceControl) && ! isset($sourceDeclarations['font']) ) {
                 foreach ( array( 'font-family', 'font-size' ) as $property ) {
                     if ( ! isset($sourceDeclarations[$property]) ) {
                         $guardedDeclarations[':not([style*="' . $property . '"]):not([style*="font:"])'][] = $property . ':revert';
@@ -634,7 +635,7 @@ final class GeneratedBlockStyleProjector
     }
 
     /**
-     * The user-agent chrome families a source `<button>` keeps when the
+     * The user-agent chrome families a native source button keeps when the
      * core/button saves a `<button>`; a saved anchor keeps none.
      *
      * @param array<string, mixed> $attrs
@@ -649,7 +650,7 @@ final class GeneratedBlockStyleProjector
 
     /**
      * Revert the theme's button paint to the user-agent chrome the source
-     * `<button>` rendered with, for each family its author left unstated.
+     * button rendered with, for each family its author left unstated.
      * Each family yields to an inline block style, so the owner's own button
      * controls still win in the editor. Only the fill reads the button (its
      * authored interaction states), so it alone is keyed to the marker; the

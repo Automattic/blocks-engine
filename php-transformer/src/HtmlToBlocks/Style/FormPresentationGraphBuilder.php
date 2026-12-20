@@ -2049,7 +2049,8 @@ final class FormPresentationGraphBuilder
         if ( 'select' === $tag || 'textarea' === $tag ) {
             return true;
         }
-        return 'input' === $tag && ! in_array(strtolower(trim($element->getAttribute('type'))), array( 'submit', 'button', 'reset', 'image', 'hidden' ), true);
+        return 'input' === $tag && ! FormControlClassifier::isNativeButton($element)
+            && ! in_array(FormControlClassifier::controlType($element), array( 'image', 'hidden' ), true);
     }
 
     /**

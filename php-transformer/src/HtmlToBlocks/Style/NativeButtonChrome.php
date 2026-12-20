@@ -3,12 +3,13 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use DOMElement;
 
 /**
- * The browser's own button chrome on a source `<button>`.
+ * The browser's own chrome on a source button or button-type input.
  *
- * A `<button>` paints the user-agent control for each chrome family its
+ * A native button paints the user-agent control for each chrome family its
  * author never states: a `buttonface` fill, the user-agent border and square
  * corners. Lowered to core/button, the same element would take the theme's
  * button fill and pill radius instead, and any author radius (even the square
@@ -28,10 +29,11 @@ final class NativeButtonChrome
         'radius'     => '/^border(?:-[a-z]+)*-radius$/',
     );
 
-    /** Whether the button paints every family of the user-agent chrome. */
-    public static function userAgentPainted(DOMElement $element, StyleResolver $resolver): bool
+    /** Whether an explicit square radius would interfere with the UA-painted face. */
+    public static function userAgentFaceAndRadius(DOMElement $element, StyleResolver $resolver): bool
     {
-        return count(self::FAMILY_PROPERTY) === count(self::userAgentFamilies($element, $resolver));
+        $families = self::userAgentFamilies($element, $resolver);
+        return in_array('background', $families, true) && in_array('radius', $families, true);
     }
 
     /** Whether the button shows the user-agent `buttonface` fill. */
@@ -41,14 +43,14 @@ final class NativeButtonChrome
     }
 
     /**
-     * The chrome families (`background`, `border`, `radius`) a `<button>`
+     * The chrome families (`background`, `border`, `radius`) a native button
      * leaves to the user-agent stylesheet, at any viewport.
      *
      * @return list<string>
      */
     public static function userAgentFamilies(DOMElement $element, StyleResolver $resolver): array
     {
-        if ( 'button' !== strtolower($element->tagName) ) {
+        if ( ! FormControlClassifier::isNativeButton($element) ) {
             return array();
         }
         $families = self::FAMILY_PROPERTY;
