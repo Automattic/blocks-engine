@@ -24,15 +24,15 @@ final class BlockCommentClasses
     }
 
     /** @param callable(string):string $rewrite */
-    public static function rewrite(string $markup, callable $rewrite): string
+    public static function rewrite(string $markup, callable $rewrite, bool $keepEmpty = false): string
     {
-        return preg_replace_callback(self::COMMENT, static function (array $comment) use ($rewrite): string {
-            return preg_replace_callback(self::CLASS_VALUE, static function (array $match) use ($rewrite): string {
+        return preg_replace_callback(self::COMMENT, static function (array $comment) use ($rewrite, $keepEmpty): string {
+            return preg_replace_callback(self::CLASS_VALUE, static function (array $match) use ($rewrite, $keepEmpty): string {
                 $value = json_decode($match[2]);
                 if (!is_string($value)) return $match[0];
                 $changed = $rewrite($value);
                 if ($changed === $value) return $match[0];
-                if ('className' === $match[1] && '' === $changed && '' !== trim($value)) return '"className":null';
+                if (!$keepEmpty && 'className' === $match[1] && '' === $changed && '' !== trim($value)) return '"className":null';
                 $json = BlockAttributes::escapeJson((string) json_encode($changed, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
                 return substr($match[0], 0, -strlen($match[2])) . $json;
             }, $comment[0]) ?? $comment[0];

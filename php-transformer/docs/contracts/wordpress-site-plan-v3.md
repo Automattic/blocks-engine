@@ -385,6 +385,10 @@ Post article chrome (one single template) and listing cards (one query loop
 template) keep one copy of repeated markup. They do so only when the kept copy
 renders the same menus as every dropped copy; otherwise the posts or the listing
 stay as captured, so no menu entity is left without a reference.
+When factored article layouts differ only in compiled rule-match classes, they
+can share a copy with the union of those classes on corresponding carriers.
+The union is declined if an added class could activate a rule on a route where
+that carrier did not match. Stylesheet delivery remains route-owned.
 A post that no shared design absorbs (a single document, or each copy of a
 device document) still factors when its article body is proven: its own derived
 `single-post-article-<hash>` template holds the title, date, chrome and the

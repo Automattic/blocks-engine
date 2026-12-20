@@ -78,6 +78,8 @@ final class PostChrome
     private bool $uniformTemplate = false;
     /** Whether post content is the inner children of a hoisted template frame. */
     private bool $framedContent = false;
+    /** @var array<string,array<string,true>> CSS selector hooks each post can activate. */
+    private array $deliveredRuleMatches = array();
     /** The post type whose articles are being factored: posts, or pages that share an article layout. */
     private string $articleType = 'post';
 
@@ -287,10 +289,12 @@ final class PostChrome
      * @param array<int,array<string,mixed>> $parts
      * @param array<int,array<string,mixed>> $runtimeDeclarations
      * @param array<int,array<string,mixed>> $runtimeEntityRecords
+     * @param list<array<string,mixed>> $assets Stylesheet resources and delivery metadata.
      * @return array{pages:array<int,array<string,mixed>>,single:?string}
      */
-    public function extractArticleChrome(array $pages, array $parts, array $runtimeDeclarations = array(), array $runtimeEntityRecords = array(), ?array $templates = null, array $taxonomyEntities = array()): array
+    public function extractArticleChrome(array $pages, array $parts, array $runtimeDeclarations = array(), array $runtimeEntityRecords = array(), ?array $templates = null, array $taxonomyEntities = array(), array $assets = array()): array
     {
+        $this->deliveredRuleMatches = PostChromeRuleMatches::delivered($assets, $pages);
         $this->allPosts = array_values(array_filter($pages, static fn(array $page): bool => 'post' === ($page['post_type'] ?? null) && empty($page['synthetic'])));
         $this->projectedFields = array();
         $this->projectedFeaturedImages = array();
@@ -397,7 +401,7 @@ final class PostChrome
             $this->relatedSectionProjections = array();
             $this->peerSections = array();
             $this->relatedTermScopes = array();
-            $groups = array();
+            $groups = $markerPeers = $sourceTemplates = $identities = array();
             $finalFindings = $this->orderRetained;
             $hasUntitled = array() !== array_filter($posts, fn(array $post): bool => $this->hasDeclaredEmptyTitle($post));
             foreach ($posts as $index => $post) {
@@ -425,9 +429,25 @@ final class PostChrome
                 // An absent title on an explicitly untitled post is not a
                 // different layout. The titled peer supplies the title slot.
                 if ($hasUntitled) $identityMarkup = preg_replace('/<!-- wp:post-title(?:\s+\{.*?\})?\s*\/-->/', '', $identityMarkup) ?? $identityMarkup;
-                $identity = ChromeIdentity::markup($identityMarkup);
-                $groups[$identity][$index] = $post;
+                $identities[$index] = ChromeIdentity::markup($identityMarkup);
+                $source = $post['source_path'];
+                $sourceTemplates[$source] = preg_replace_callback('/<!-- wp:([a-z0-9\/-]+) (\{.*?\})(\s*\/?)-->/s', static function (array $match) use ($post): string {
+                    $attrs = json_decode($match[2], true);
+                    if (!is_array($attrs) || ($attrs['metadata']['name'] ?? null) !== ($post['title'] ?? null)) return $match[0];
+                    unset($attrs['metadata']['name']);
+                    return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . $match[3] . '-->';
+                }, $transformed['template']) ?? $transformed['template'];
+                $markerPeers[PostChromeRuleMatches::identity($sourceTemplates[$source])][$source] = $index;
             }
+            $ruleMatchGroups = array();
+            foreach ($markerPeers as $peers) {
+                $union = count($peers) > 1 ? PostChromeRuleMatches::union(array_intersect_key($sourceTemplates, $peers), $this->deliveredRuleMatches) : null;
+                if (null === $union) continue;
+                $key = ChromeIdentity::markup($union);
+                foreach ($peers as $index) $identities[$index] = $key;
+                $ruleMatchGroups[$key] = true;
+            }
+            foreach ($posts as $index => $post) $groups[$identities[$index]][$index] = $post;
             // Grouping is speculative; only the final factoring pass owns findings.
             $this->orderRetained = $finalFindings;
             $collected = array();
@@ -451,7 +471,7 @@ final class PostChrome
                         }
                     }
                 }
-                $factored = $this->factorArticleChrome($group, $parts, $runtimeDeclarations, $runtimeEntityRecords, $posts);
+                $factored = $this->factorArticleChrome($group, $parts, $runtimeDeclarations, $runtimeEntityRecords, $posts, requireRuleMatchUnion: isset($ruleMatchGroups[$identity]));
                 $layouts = array(array('members' => $group, 'factored' => $factored, 'scope' => '', 'identity' => $identity, 'merge_only' => $mergeOnly));
                 if (isset($factored['split'])) {
                     // One layout whose posts render different related term
@@ -460,7 +480,7 @@ final class PostChrome
                     $layouts = array();
                     foreach ($factored['split'] as $scope => $members) {
                         $members = array_intersect_key($group, array_flip($members));
-                        $layouts[] = array('members' => $members, 'factored' => $this->factorArticleChrome($members, $parts, $runtimeDeclarations, $runtimeEntityRecords, $posts, $group), 'scope' => (string) $scope, 'identity' => $identity, 'merge_only' => false);
+                        $layouts[] = array('members' => $members, 'factored' => $this->factorArticleChrome($members, $parts, $runtimeDeclarations, $runtimeEntityRecords, $posts, $group, requireRuleMatchUnion: isset($ruleMatchGroups[$identity])), 'scope' => (string) $scope, 'identity' => $identity, 'merge_only' => false);
                     }
                 }
                 foreach ($layouts as $layout) {
@@ -1164,7 +1184,7 @@ final class PostChrome
      * @param array<int,array<string,mixed>>|null $layout The layout group whose chrome these posts share, when they are one of its related term scopes.
      * @return array{pages:array<int,array<string,mixed>>,single:?string,split?:array<string,list<int>>}
      */
-    private function factorArticleChrome(array $pages, array $parts, array $runtimeDeclarations, array $runtimeEntityRecords, array $peers = array(), ?array $layout = null): array
+    private function factorArticleChrome(array $pages, array $parts, array $runtimeDeclarations, array $runtimeEntityRecords, array $peers = array(), ?array $layout = null, bool $requireRuleMatchUnion = false): array
     {
         $posts = array();
         $indexes = array();
@@ -1274,6 +1294,17 @@ final class PostChrome
             if (null !== ($transformed['featured'] ?? null)) $featuredImages[$indexes[$postIndex]] = $transformed['featured'];
             foreach ($transformed['fields'] ?? array() as $source => $values) $postMeta[$source] = ($postMeta[$source] ?? array()) + $values;
         }
+        $bySource = array();
+        foreach ($postTemplates as $index => $template) {
+            $source = $pages[$index]['source_path'] ?? null;
+            if (null !== $source) $bySource[$source] = $template;
+        }
+        $union = count($bySource) === count($postTemplates) ? PostChromeRuleMatches::union($bySource, $this->deliveredRuleMatches) : null;
+        // The final factoring pass can change the markup used to propose a
+        // group. If it no longer admits a union, keep route-owned templates.
+        if ($requireRuleMatchUnion && null === $union && count(array_unique($bySource)) > 1) {
+            return array('pages' => $pages, 'single' => null);
+        }
         // Commit fields only once the whole group can be factored. Related
         // cards can own fields on posts outside this layout group.
         foreach ($postMeta as $source => $values) $this->projectedFields[$source] = ($this->projectedFields[$source] ?? array()) + $values;
@@ -1297,8 +1328,13 @@ final class PostChrome
             unset($attrs['metadata']);
             return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . $match[3] . '-->';
         }, preg_replace('/<!-- wp:post-(?!content\b)[a-z-]+(?:\s+\{.*?\})?\s*\/-->/s', '', $markup) ?? $markup) ?? $markup;
-        foreach ($postTemplates as $index => $template) {
-            if ($rendered($template) === $rendered((string) $single)) $postTemplates[$index] = $single;
+        if (null !== $union) {
+            $single = $union;
+            $postTemplates = array_fill_keys(array_keys($postTemplates), $single);
+        } else {
+            foreach ($postTemplates as $index => $template) {
+                if ($rendered($template) === $rendered((string) $single)) $postTemplates[$index] = $single;
+            }
         }
         return array('pages' => $pages, 'single' => $single, 'post_templates' => $postTemplates);
     }
