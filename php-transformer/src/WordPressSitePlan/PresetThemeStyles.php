@@ -41,6 +41,9 @@ final class PresetThemeStyles
     /** Preset slugs of the projected font defaults, keyed like $fontDefaults. @var array<string,string> */
     private array $fontDefaultSlugs = array();
 
+    /** @var array<string,true> Classes the documents put on `<body>`. */
+    private array $bodyClasses = array();
+
     /** @var array<string,string> Concrete body colours owned by the emitted theme. */
     private array $bodyColorDefaults = array();
 
@@ -72,9 +75,11 @@ final class PresetThemeStyles
      * @param array<string,array<string,mixed>> $usageBySource
      * @param list<string>|null $markups
      * @param array<string,list<string>> $raisedRoot Per root usage key, the documents whose own body or bare link declarations outrank its Global Styles default (DesignSystem::dominantRoot()).
+     * @param list<string> $bodyClasses Classes the documents put on `<body>`.
      */
-    public function __construct(private readonly PresetValues $values, private readonly PresetCascade $cascade, array $usageBySource, ?array $markups, private readonly array $raisedRoot = array())
+    public function __construct(private readonly PresetValues $values, private readonly PresetCascade $cascade, array $usageBySource, ?array $markups, private readonly array $raisedRoot = array(), array $bodyClasses = array())
     {
+        $this->bodyClasses = array_fill_keys($bodyClasses, true);
         if (null !== $markups) {
             $this->renderedOwnFontTags = array();
             foreach ($markups as $markup) {
@@ -184,7 +189,7 @@ final class PresetThemeStyles
                 $longhands = $this->expandDefaultFontShorthand('body', $body);
                 $value = $family;
             }
-            if (null === $value && (array() === $this->bodyColorDefaults && null === PresetValues::declared(PresetValues::declarationPairs($body), 'font') || !preg_match('/(?:^|,)\s*(?:body|(?::root\s+)?body\.editor-styles-wrapper)\s*(?:,|$)/', $prelude)) && !$this->hasLinkArm($prelude)) return $prelude;
+            if (null === $value && (array() === $this->bodyColorDefaults && null === PresetValues::declared(PresetValues::declarationPairs($body), 'font') || !preg_match('/(?:^|,)\s*(?:body|(?::root\s+)?body\.editor-styles-wrapper)\s*(?:,|$)/', $prelude)) && !$this->hasLinkArm($prelude) && !$this->restatesBodyPaint($body)) return $prelude;
             $rawValue = $value ?? '';
             $rules = array();
             foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
@@ -270,8 +275,119 @@ final class PresetThemeStyles
                 }
                 $rules[] = array('prelude' => $selector, 'body' => $kept);
             }
-            return $rules;
+            return array_merge(...array_map(fn(array $rule): array => $this->yieldBodyRestatement($rule['prelude'], $rule['body'], $raised), $rules));
         });
+    }
+
+    /** Whether a rule may restate a body colour the emitted theme owns on a body class (yieldBodyRestatement()). */
+    private function restatesBodyPaint(string $body): bool
+    {
+        if (array() === $this->bodyClasses) return false;
+        foreach (PresetValues::declarationPairs($body) as [$property, $literal]) {
+            $expected = $this->bodyColorDefaults['background' === $property ? 'background-color' : $property] ?? null;
+            if ('background' === $property && null !== $expected && null !== $this->backgroundWithoutColor($literal, $expected)) return true;
+            if (null !== $expected && CssColor::hex($this->values->resolve($literal)) === CssColor::hex($expected)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * A class rule restating a root Global Styles value (the body colours or
+     * font) reaches the body when the source put its class on `<body>`, as
+     * the document root carries that class into WordPress. There the class
+     * outranks Global Styles' `body` rule, so a Styles edit never reaches the
+     * page while the body only repeats the default. The restated declarations
+     * leave the body (`:not(:where(body))` keeps the arm's specificity) and
+     * keep applying to every other element wearing the class; an editor
+     * restatement on the canvas root (`.x.editor-styles-wrapper`) only
+     * reaches the body, so it drops them. A document raising its own root
+     * value keeps it.
+     *
+     * @param array<string,array<string,true>> $raised
+     * @return list<array{prelude:string,body:string}>
+     */
+    private function yieldBodyRestatement(string $selector, string $body, array $raised): array
+    {
+        $rule = array(array('prelude' => $selector, 'body' => $body));
+        $subject = PresetCascade::subjectCompound($selector);
+        // The subject's leading classes must all be ones a body wears.
+        if (array() === $this->bodyClasses || str_contains($subject, '::') || 1 !== preg_match('/^(?:\.(?:\\\\.|[\w-])+)+/', $subject, $lead)) return $rule;
+        preg_match_all('/\.((?:\\\\.|[\w-])+)/', $lead[0], $classes);
+        $classes = array_map('stripslashes', $classes[1]);
+        $canvas = in_array('editor-styles-wrapper', $classes, true);
+        $classes = array_diff($classes, array('editor-styles-wrapper'));
+        if (array() === $classes || array() !== array_diff_key(array_flip($classes), $this->bodyClasses)) return $rule;
+        $declarations = PresetValues::declarationPairs($body);
+        $backgrounds = count(array_filter($declarations, static fn(array $pair): bool => str_starts_with($pair[0], 'background')));
+        $restated = $retained = array();
+        foreach ($declarations as $pair) {
+            [$property, $literal] = $pair;
+            // A background shorthand that also paints an image keeps the
+            // image on the body as longhands, which leave its colour to
+            // Global Styles; the colour still applies to other elements.
+            $split = 'background' === $property && 1 === $backgrounds && !isset($raised['body']['background']) && 1 !== preg_match('/!\s*important\s*$/i', $literal) && isset($this->bodyColorDefaults['background-color']) ? $this->backgroundWithoutColor($literal, $this->bodyColorDefaults['background-color']) : null;
+            if (null !== $split) {
+                $restated[] = array('background-color', $split['color']);
+                array_push($retained, ...$split['longhands']);
+                continue;
+            }
+            $owned = !isset($raised['body'][$property]) && 1 !== preg_match('/!\s*important\s*$/i', $literal) && match ($property) {
+                'color', 'background-color' => isset($this->bodyColorDefaults[$property]) && ('color' === $property || 1 === $backgrounds) && CssColor::hex($this->values->resolve($literal)) === CssColor::hex($this->bodyColorDefaults[$property]),
+                'background' => 1 === $backgrounds && isset($this->bodyColorDefaults['background-color']) && CssColor::hex($this->values->resolve($literal)) === CssColor::hex($this->bodyColorDefaults['background-color']),
+                'font-family' => $this->rendersDefaultFont('body', $literal),
+                default => false,
+            };
+            if ($owned) $restated[] = $pair;
+            else $retained[] = $pair;
+        }
+        if (array() === $restated) return $rule;
+        $rules = array() === $retained ? array() : array(array('prelude' => $selector, 'body' => PresetValues::declarationText($retained)));
+        if (!$canvas) $rules[] = array('prelude' => $selector . ':not(:where(body))', 'body' => PresetValues::declarationText($restated));
+        return $rules;
+    }
+
+    /**
+     * A single-layer `background` shorthand that paints `$color` under an
+     * image, split into that colour and the longhands that restate the rest
+     * of the shorthand (omitted parts at their initial values), which leave
+     * `background-color` alone. Null when the colour differs, there is no
+     * image, or a token is not one the split can place.
+     *
+     * @return array{color:string,longhands:list<array{0:string,1:string}>}|null
+     */
+    private function backgroundWithoutColor(string $value, string $color): ?array
+    {
+        if (count(CssValueSplitter::splitTopLevel($value, array(','))) !== 1) return null;
+        $parts = array('color' => null, 'image' => array(), 'position' => array(), 'size' => array(), 'repeat' => array(), 'attachment' => array(), 'box' => array());
+        $segments = CssValueSplitter::splitTopLevel($value, array('/'));
+        if (count($segments) > 2) return null;
+        $sized = false;
+        foreach (array_merge(CssValueSplitter::splitTopLevelWhitespace($segments[0]), isset($segments[1]) ? array('/', ...CssValueSplitter::splitTopLevelWhitespace($segments[1])) : array()) as $token) {
+            $part = match (true) {
+                '/' === $token => null,
+                1 === preg_match('/^(?:url|(?:repeating-)?(?:linear|radial|conic)-gradient|(?:-webkit-)?image-set)\(/i', $token) => 'image',
+                1 === preg_match('/^(?:repeat-[xy]|repeat|space|round|no-repeat)$/i', $token) => 'repeat',
+                1 === preg_match('/^(?:scroll|fixed|local)$/i', $token) => 'attachment',
+                1 === preg_match('/^(?:border|padding|content)-box$/i', $token) => 'box',
+                1 === preg_match('/^(?:left|right|top|bottom|center|auto|cover|contain|0|[+-]?(?:\d+|\d*\.\d+)(?:[a-z]+|%)|calc\(.*\))$/i', $token) => $sized ? 'size' : 'position',
+                null === $parts['color'] && CssColor::hex($this->values->resolve($token)) === CssColor::hex($color) => 'color',
+                default => false,
+            };
+            if (false === $part) return null;
+            if (null === $part) $sized = true;
+            elseif ('color' === $part) $parts['color'] = $token;
+            else $parts[$part][] = $token;
+        }
+        if (null === $parts['color'] || 1 !== count($parts['image']) || count($parts['box']) > 2 || count($parts['attachment']) > 1) return null;
+        return array('color' => $parts['color'], 'longhands' => array(
+            array('background-image', $parts['image'][0]),
+            array('background-position', implode(' ', $parts['position']) ?: '0% 0%'),
+            array('background-size', implode(' ', $parts['size']) ?: 'auto'),
+            array('background-repeat', implode(' ', $parts['repeat']) ?: 'repeat'),
+            array('background-attachment', $parts['attachment'][0] ?? 'scroll'),
+            array('background-origin', $parts['box'][0] ?? 'padding-box'),
+            array('background-clip', $parts['box'][1] ?? $parts['box'][0] ?? 'border-box'),
+        ));
     }
 
     /**
