@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorListCompactor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
@@ -111,10 +112,12 @@ final class PresetThemeStyles
             $inheritsKeyword = static fn(?string $value): bool => null === $value || in_array(strtolower(trim($value)), array('inherit', 'unset'), true);
             $inherits = !str_contains($body, '{') && $inheritsKeyword($font) && $inheritsKeyword($shorthand);
             $unconditional = array() === array_filter($ancestors, static fn(string $ancestor): bool => 1 !== preg_match('/^@layer(?:\s|$)/', $ancestor));
+            // A lone shorthand states its family as the longhand would.
+            $value = str_contains($body, '{') ? null : (null === $shorthand ? $font : (null === $font ? self::shorthandFamily($body) : null));
             foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array($prelude) as $selector) {
                 // Unconditional element defaults yield in bindStylesheet().
                 if (array() === $ancestors && preg_match('/^(?:body|h[1-6])$/i', trim($selector))) continue;
-                $this->fontRules[] = array('selector' => $selector, 'value' => null !== $shorthand || str_contains($body, '{') ? null : $font, 'inherits' => $inherits, 'unconditional' => $unconditional);
+                $this->fontRules[] = array('selector' => $selector, 'value' => $value, 'inherits' => $inherits, 'unconditional' => $unconditional);
             }
         }
     }
@@ -174,6 +177,13 @@ final class PresetThemeStyles
             }
             $value = PresetValues::declared(PresetValues::declarationPairs($body), 'font-family');
             if (str_contains($body, '{')) return $prelude;
+            // A lone `font` shorthand restating the root font yields its
+            // family like the longhand, from its expanded longhands.
+            $longhands = $body;
+            if (null === $value && null !== ($family = self::shorthandFamily($body)) && $this->rendersDefaultFont('body', $family)) {
+                $longhands = $this->expandDefaultFontShorthand('body', $body);
+                $value = $family;
+            }
             if (null === $value && (array() === $this->bodyColorDefaults && null === PresetValues::declared(PresetValues::declarationPairs($body), 'font') || !preg_match('/(?:^|,)\s*(?:body|(?::root\s+)?body\.editor-styles-wrapper)\s*(?:,|$)/', $prelude)) && !$this->hasLinkArm($prelude)) return $prelude;
             $rawValue = $value ?? '';
             $rules = array();
@@ -224,7 +234,7 @@ final class PresetThemeStyles
                     // A descendant heading rule (`.hero h1`) restating the
                     // heading element font yields it to Global Styles, as
                     // the plain `h1` rule does above.
-                    $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($kept), static fn(array $pair): bool => 'font-family' !== $pair[0])));
+                    $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($longhands), static fn(array $pair): bool => 'font-family' !== $pair[0])));
                 } elseif (!str_contains($subject = PresetCascade::subjectCompound($selector), '::') && 1 !== preg_match('/^(?:html|:root|:host)(?![\w-])|\.editor-styles-wrapper(?![\w-])/i', $subject) && !(preg_match(PresetCascade::TYPE_SELECTOR, $subject, $subjectType) && in_array(strtolower($subjectType[1]), self::FONT_RESET_TAGS, true))
                     && $this->rendersDefaultFont('body', $rawValue) && (!$this->hasInheritedFontCompetitor() || $this->selectsRootFontWrapper($selector))) {
                     // The rule restates the root Global Styles font, and no
@@ -240,7 +250,7 @@ final class PresetThemeStyles
                     // inherits where editor-only defaults out-weigh Global
                     // Styles on the canvas body.
                     $keepers = $this->rootFontKeepers($rawValue);
-                    $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($body), static fn(array $pair): bool => 'font-family' !== $pair[0])));
+                    $kept = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($longhands), static fn(array $pair): bool => 'font-family' !== $pair[0])));
                     if (array() !== $keepers) {
                         if ('' !== $kept) $rules[] = array('prelude' => $selector, 'body' => $kept);
                         $kept = 'font-family:' . $rawValue;
@@ -252,9 +262,9 @@ final class PresetThemeStyles
                         if ('body' !== $target && $this->rendersDefaultFont($target, $rawValue) && !$this->hasCompetingFont($target, $ownClass)) $excluded[] = $target;
                     }
                     if (array() !== $excluded) {
-                        $other = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($body), static fn(array $pair): bool => 'font-family' !== $pair[0])));
+                        $other = PresetValues::declarationText(array_values(array_filter(PresetValues::declarationPairs($longhands), static fn(array $pair): bool => 'font-family' !== $pair[0])));
                         if ('' !== $other) $rules[] = array('prelude' => $selector, 'body' => $other);
-                        $kept = 'font-family:' . PresetValues::declared(PresetValues::declarationPairs($body), 'font-family');
+                        $kept = 'font-family:' . $rawValue;
                         $selector .= ':not(:where(' . implode(',', $excluded) . '))';
                     }
                 }
@@ -304,6 +314,18 @@ final class PresetThemeStyles
             foreach ($longhands as $property => $value) $expanded[] = array($property, $value);
         }
         return $expanded === $declarations ? $body : PresetValues::declarationText($expanded);
+    }
+
+    /**
+     * The family of a rule's only font declaration when it is a `font`
+     * shorthand that expands (a fluid size allowed) without `!important`;
+     * null otherwise.
+     */
+    private static function shorthandFamily(string $body): ?string
+    {
+        $fonts = array_values(array_filter(PresetValues::declarationPairs($body), static fn(array $pair): bool => str_starts_with($pair[0], 'font')));
+        if (1 !== count($fonts) || 'font' !== $fonts[0][0] || 1 === preg_match('/!\s*important\s*$/i', $fonts[0][1])) return null;
+        return CssFontShorthand::expand($fonts[0][1], true)['font-family'] ?? null;
     }
 
     /** Whether a selector list has an arm isLinkArm() accepts. */
@@ -417,13 +439,15 @@ final class PresetThemeStyles
             // `wp-block-navigation__responsive-container-open`) never selects
             // a core/heading, whose only block class is `wp-block-heading`.
             if (array() !== preg_grep('/^class:wp-block-(?!heading$)[a-z0-9_-]+$/', $tokens['tokens'])) continue;
+            // A RichText carrier is an inline format inside a block, never a heading.
+            if (array() === array_filter(self::subjectArms($subject), static fn(string $arm): bool => 1 !== preg_match('/^' . CssSelectorListCompactor::RICHTEXT_CARRIER . '/', $arm))) continue;
             if ($this->classNeverOnHeading($subject)) continue;
             // Yielding `$withClass` on headings only changes headings that
             // carry it: a rule needing a class never rendered on such a
             // heading (`.font-serif` on other headings than `.font-heading`'s)
             // renders the same font with or without the yield.
             if (null !== $withClass && $this->classNeverOnHeadingWith($subject, $withClass)) continue;
-            if (null !== $rule['value'] && $this->rendersDefaultFont($tag, $rule['value'])) continue;
+            if (null !== $rule['value'] && $this->rendersDefaultTypeface($tag, $rule['value'])) continue;
             if (null !== $rule['value'] && $this->classRendersOwnFont($rule['selector'], $rule['value'])) continue;
             return true;
         }
@@ -545,6 +569,20 @@ final class PresetThemeStyles
     }
 
     /**
+     * Whether another rule's `font-family` renders the typeface Global
+     * Styles gives `$tag`: rendersDefaultFont(), or a stack with the same
+     * primary family that only differs in its fallbacks (DesignSystem::familyKey()).
+     * Such a rule cannot put another typeface between an element and that
+     * default, so it never competes with a yield.
+     */
+    private function rendersDefaultTypeface(string $tag, string $value): bool
+    {
+        if ($this->rendersDefaultFont($tag, $value)) return true;
+        $key = DesignSystem::familyKey($this->values->resolve($value));
+        return '' !== $key && $key === DesignSystem::familyKey($this->fontDefaults[$tag] ?? '');
+    }
+
+    /**
      * A class-only rule with another font never displaced by the dropped
      * declaration: every observed element carrying its classes, on every
      * document, rendered that rule's own font. Where both rules met, this one
@@ -614,7 +652,7 @@ final class PresetThemeStyles
     private function findInheritedFontCompetitor(): bool
     {
         foreach ($this->fontRules as $rule) {
-            if ($rule['inherits'] || (null !== $rule['value'] && $this->rendersDefaultFont('body', $rule['value']))) continue;
+            if ($rule['inherits'] || (null !== $rule['value'] && $this->rendersDefaultTypeface('body', $rule['value']))) continue;
             $subject = PresetCascade::subjectCompound($rule['selector']);
             // A button's link holds its label's inline text, never blocks.
             if (str_contains($subject, '::') || 1 === preg_match('/\.wp-block-button__link(?![\w-])/', $subject) || self::selectsDocumentRoot($subject)) continue;
@@ -642,11 +680,20 @@ final class PresetThemeStyles
         foreach (self::FONT_RESET_TAGS as $tag) {
             // A phrasing element no document renders cannot carry the rule's classes.
             if (null !== $this->renderedOwnFontTags && in_array($tag, self::OWN_FONT_PHRASING_TAGS, true) && !isset($this->renderedOwnFontTags[$tag])) continue;
-            if (!$this->tagRendersRootFont($tag)) $keepers[] = $tag;
+            if ($this->tagRendersRootFont($tag)) continue;
+            // Global Styles' button element reaches core's button elements;
+            // when it inherits the root font, only other buttons keep it.
+            $keepers[] = 'button' === $tag && $this->buttonInheritsRootFont() ? 'button:not(.wp-element-button,.wp-block-button__link)' : $tag;
         }
-        $button = $this->buttonFontDefault;
-        if (null !== $button && !in_array(strtolower(trim($button)), array('inherit', 'unset'), true) && !$this->values->sameFont($button, $this->fontDefaults['body'] ?? '')) $keepers[] = '.wp-block-button__link';
+        if (null !== $this->buttonFontDefault && !$this->buttonInheritsRootFont()) $keepers[] = '.wp-block-button__link';
         return $keepers;
+    }
+
+    /** Whether the theme's button element renders the root font: it inherits it or states it. */
+    private function buttonInheritsRootFont(): bool
+    {
+        $button = $this->buttonFontDefault;
+        return null !== $button && (in_array(strtolower(trim($button)), array('inherit', 'unset'), true) || $this->values->sameFont($button, $this->fontDefaults['body'] ?? ''));
     }
 
     /**
