@@ -61,7 +61,7 @@ $boundHeader = static function (string $slug, string $template, array $sources) 
 $routeHeaders = array('single-post-one' => 'header-one', 'single-post-two' => 'header-two', 'page-about' => 'header-about');
 foreach ($pages as $page) $parts[] = $boundHeader($routeHeaders[$page['route_template']], $page['route_template'], array($page['source_path']));
 $emitted = array_column($build($parts, $entities), null, 'slug');
-// Static date presentations are not emitted as date.html; date queries fall
+// Without a captured presentation, date queries fall
 // back to archive/index, which must carry the listing header.
 Assert::assertArrayNotHasKey('date', $emitted);
 Assert::assertArrayNotHasKey('archive', $emitted);

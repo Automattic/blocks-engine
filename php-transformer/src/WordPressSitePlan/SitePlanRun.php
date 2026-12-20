@@ -123,7 +123,7 @@ final class SitePlanRun
         $markups = array_values(array_filter(array_column($documents, 'block_markup'), 'is_string'));
         $stylesheets = array_values(array_filter(array_map(static fn(array $asset): ?string => 'css' === ($asset['kind'] ?? null) && is_string($asset['content'] ?? null) ? $asset['content'] : null, $assets), 'is_string'));
         $usageBySource = DesignSystem::usageBySource($documents);
-        $this->designSystem = DesignSystem::fromUsage($usageBySource, RootStyleOwnership::collect($assets, $usageBySource))?->withButtonElementsOwnedBy($markups, $stylesheets)->withBlockTypography($markups)->withBlockColors($markups)->withBlockNearShades($markups, $usageBySource, $stylesheets);
+        $this->designSystem = DesignSystem::fromUsage($usageBySource, RootStyleOwnership::collect($assets, $usageBySource))?->withButtonElementsOwnedBy($markups, $stylesheets)->withBlockTypography($markups)->withBlockColors($markups)->withBlockNearShades($markups, $usageBySource)->withBlockGradients($markups);
         $this->presetBinding = null === $this->designSystem ? null : new PresetBinding($this->designSystem, $assets, $usageBySource, $markups, array_values(array_unique(array_merge(array(), ...array_map(DocumentRootContext::bodyClasses(...), $documents)))));
         $this->timer?->start('compose.site_plan.routes');
         $tokens = $this->tokens($assets);
@@ -450,6 +450,8 @@ final class SitePlanRun
         $pages = $articleChrome['pages'];
         $templates = $articleChrome['templates'];
         $parts = $articleChrome['parts'];
+        $runtimeDeclarations = $articleChrome['runtime_declarations'];
+        $runtimeEntityRecords = $articleChrome['runtime_entity_records'];
         ThemeTemplates::shareAuthoredTitle($templates, $parts, $pages);
         if (array() !== $parts) $themeProjection['theme']['templateParts'] = array_values(array_map(static fn(array $part): array => array('name' => $part['slug'], 'title' => $part['title'], 'area' => $part['area']), $parts));
         // Template-group lifting settles post bodies and can add featured images.
@@ -477,6 +479,9 @@ final class SitePlanRun
         $menus = array_values(array_filter($menus, static fn(array $menu): bool => !isset($menu['token']) || str_contains($emittedMarkup, WordPressSitePlan::NAVIGATION_TOKEN_PREFIX . $menu['token'] . '}}')));
         $operations = PageOperations::plan($pages);
         $navigationMarkup = $emittedMarkup . "\n" . implode("\n", self::markups($menus));
+        // Markup is final: a source link class a dynamic post block renders
+        // on its wrapper reaches the bare link core generates inside it.
+        $assets = DynamicLinkWrapperSelectors::project($assets, $navigationMarkup);
         // Markup is final: an arm requiring a carrier no route has is dead.
         $assets = AbsentCarrierSelectors::prune($assets, $navigationMarkup . "\n" . json_encode(array($runtimeDeclarations, $runtimeEntityRecords), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
         // Delivery is final too: an arm requiring a root class no document
@@ -547,6 +552,8 @@ final class SitePlanRun
         // Factor only the final frame markup, after CSS delivery and pruning
         // have seen each decoration in its original template context.
         ThemeTemplates::shareFrameChrome($templates, $parts, $shellFrames['frames'], $themeProjection['theme'], $pruned['dropped_classes'] ?? array(), $pages);
+        $templates = SharedTagTemplate::fold($templates, $taxonomyProjection['entities'], $pages, $runtimeDeclarations, $runtimeEntityRecords);
+        $taxonomyProjection = TaxonomyProjection::withSharedTagPresentation($taxonomyProjection, $templates);
         $themeProjection = ThemeTemplates::withCustomTemplates($themeProjection, $pages, $sharedTemplateTitles, $templates);
         $routes = RouteTable::forPages($pages);
         foreach ($assets as &$asset) unset($asset['reference_origin']); unset($asset);
@@ -620,7 +627,7 @@ final class SitePlanRun
             'diagnostics' => array_merge($data['diagnostics'], $shellDiagnostics, $scriptLoading['diagnostics'], $taxonomyProjection['diagnostics'], $recoveryDiagnostics),
             // A dropped or rewritten unit is a warning on the plan, the same as withFindings().
             'quality' => array('status' => UnitFindings::status($data['status'], $unitFindings), 'pass' => 'failed' !== $data['status'], 'metrics' => array_diff_key($data['metrics'], array('transform_duration_ms' => true, 'step_timings' => true)) + array('empty_asset_count' => EmptyStylesheets::countWrites($assets, $assetWrites)), 'fallbacks' => $data['fallbacks'], 'core_html_fallback_evidence' => $this->input->coreHtmlFallbackEvidence, 'editability_policy' => $this->editabilityPolicy),
-            'reporting' => PlanReporting::summary($pages, $data, $this->input->coreHtmlFallbackEvidence, array_merge($shellDiagnostics, $scriptLoading['diagnostics'], $taxonomyProjection['diagnostics'], $recoveryDiagnostics), array_merge($this->surfaces, array_values(array_column(array_filter($templates, static fn(array $template): bool => isset($archiveSources[$template['source_path'] ?? ''])), null, 'source_path')))),
+            'reporting' => PlanReporting::summary($pages, $data, $this->input->coreHtmlFallbackEvidence, array_merge($shellDiagnostics, $scriptLoading['diagnostics'], $taxonomyProjection['diagnostics'], $recoveryDiagnostics), array_merge($this->surfaces, array_values(array_intersect_key(SharedTagTemplate::reportingSources($templates), $archiveSources)))),
         );
         $plan['reference_semantics']['navigation_entities'] = NavigationEntityProjection::REFERENCE_CONTRACT;
         if (array() !== $syncedPatterns) {
@@ -1005,7 +1012,7 @@ final class SitePlanRun
         $leadingChrome = $this->shellExtraction->withLeadingBoundChromeInHeader($documentChrome['pages'], $parts, $shells['runtime_declarations'], $assets);
         $parts = $leadingChrome['parts'];
         $shells['runtime_declarations'] = $leadingChrome['runtime_declarations'];
-        $shellFrames = $this->shellExtraction->hoistInlineShellFrames($leadingChrome['pages'], $parts, $shells['runtime_declarations']);
+        $shellFrames = $this->shellExtraction->hoistInlineShellFrames($leadingChrome['pages'], $parts, $shells['runtime_declarations'], $assets);
         $pages = $shellFrames['pages'];
         $folded = $this->shellExtraction->foldFrameTrailingChrome($shellFrames['frames'], $parts, $pages);
         $folded = $this->shellExtraction->foldFrameLeadingChrome($folded['frames'], $folded['parts'], $pages, $shells['runtime_declarations']);

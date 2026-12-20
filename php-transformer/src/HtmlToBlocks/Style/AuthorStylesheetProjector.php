@@ -1797,6 +1797,11 @@ final class AuthorStylesheetProjector
         if ( null === $selectors ) {
             return '';
         }
+        // An arm keeps the whitespace around it (`.toggle:hover {`). Each
+        // restated arm below appends its edited-property guard to the arm,
+        // so trailing whitespace would turn that guard into a descendant
+        // step and aim the declarations at the link's children instead.
+        $selectors = array_map('trim', $selectors);
         // Each matched native button, with the longhands of this rule that a
         // stronger source rule wins on it. The restatement below carries two
         // extra class weights, so it must leave those longhands to the winner.
@@ -2613,28 +2618,38 @@ final class AuthorStylesheetProjector
         }
         $variants = array();
         foreach ( $selectors as $selector ) {
-            $conditions = $context->selectorProjections->attributeStateProjectionConditions(trim($selector));
-            if ( array() === $conditions ) {
+            if ( array() === $context->selectorProjections->attributeStateProjectionConditions(trim($selector)) ) {
                 continue;
             }
-            // Derive the class form from this selector's own projection so it
-            // inherits every per-element safeguard (superseded toggles,
-            // rich-text exclusions, control and editor variants).
             $own = 1 === count($selectors) ? $projected : $this->selectors->rewriteSelectorPreludeOnce($selector, $context, $controlWrapper, $subjectArms, $semanticSubjectArms);
-            foreach ( CssStylesheetTransformer::splitSelectorList($own) ?? array() as $ownSelector ) {
-                $variant = $ownSelector;
-                foreach ( $conditions as $condition => $marker ) {
-                    $variant = str_replace($condition, '.' . $marker, $variant);
-                }
-                if ( $variant !== $ownSelector ) {
-                    $variants[] = trim($variant);
-                }
-            }
+            array_push($variants, ...$this->attributeStateVariants($selector, $own, $context));
         }
         if ( array() === $variants ) {
             return $projected;
         }
         return ( '' === trim($projected) ? '' : $projected . ',' ) . implode(',', array_values(array_unique($variants)));
+    }
+
+    /**
+     * Derive the class form from each arm after structural projection, so it
+     * retains the same guards and follows any compound moved into a block.
+     *
+     * @return list<string>
+     */
+    private function attributeStateVariants(string $selector, string $projected, AuthorStylesheetProjectionContext $context): array
+    {
+        $conditions = $context->selectorProjections->attributeStateProjectionConditions(trim($selector));
+        if ( array() === $conditions ) {
+            return array();
+        }
+        $variants = array();
+        foreach ( CssStylesheetTransformer::splitSelectorList($projected) ?? array() as $arm ) {
+            $variant = str_replace(array_keys($conditions), array_map(static fn (string $marker): string => '.' . $marker, array_values($conditions)), $arm);
+            if ( $variant !== $arm ) {
+                $variants[] = trim($variant);
+            }
+        }
+        return $variants;
     }
 
     /**
@@ -2841,7 +2856,11 @@ final class AuthorStylesheetProjector
                 $projected[] = NativeImageLeafPresentation::selectors(':where(.' . $marker . $conditions . ').wp-block-image', $this->selectors->selectorSpecificityShims($parsed, $context) . $suffix);
             }
             if ( $hasUnmarkedImage ) {
-                $this->pushScopedImageArm($projected, $selector, $this->selectors->projectImageSelector($selector, $parsed, $context), $context);
+                $arm = $this->selectors->projectImageSelector($selector, $parsed, $context);
+                $this->pushScopedImageArm($projected, $selector, $arm, $context);
+                foreach ( $this->attributeStateVariants($selector, $arm, $context) as $variant ) {
+                    $this->pushScopedImageArm($projected, $selector, $variant, $context);
+                }
             }
         }
         return implode(',', array_values(array_unique($projected)));
@@ -3562,7 +3581,11 @@ final class AuthorStylesheetProjector
                 $suffix = null === $parsed['pseudo_state_suffix_span'] ? '' : substr($selector, $parsed['pseudo_state_suffix_span']['start']);
                 $display = $this->navigationListBoxDisplay($box['display'] ?? null, $context->selectorProjections->navigationListShownDisplay($path));
                 $rendered = '' === $display ? $box : array('display' => $display) + $box;
-                if ('' !== $packing && $this->packsInlineItems($element)) $rendered['justify-content'] = $packing;
+                if ($context->selectorProjections->isInlineFlowNavigationList($path)) {
+                    if (isset($declarations['text-align'])) $rendered['text-align'] = $declarations['text-align'];
+                } elseif ('' !== $packing && $this->packsInlineItems($element)) {
+                    $rendered['justify-content'] = $packing;
+                }
                 if (array() === $rendered) continue;
                 $groups[$this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($rendered)][] = ':root ' . $target . $this->selectors->selectorSpecificityShims($parsed, $context) . $suffix;
             }
@@ -3718,11 +3741,13 @@ final class AuthorStylesheetProjector
                 )));
             }
             foreach ( $placements as $placed ) {
-                if ( $this->sourceItemsAreSpaceSeparated($placed['items'], $context) && ! $this->authorsItemAfterContent($placed['items'], $context) ) {
+                $legacyItems = array_filter($placed['items'], static fn (DOMElement $node): bool => ! $context->selectorProjections->isInlineFlowNavigationList($node->parentNode?->getNodePath() ?? ''));
+                if ( array() !== $legacyItems && $this->sourceItemsAreSpaceSeparated($legacyItems, $context) && ! $this->authorsItemAfterContent($legacyItems, $context) ) {
+                    $guard = $legacyItems === $placed['items'] ? '' : ':where(:not(.blocks-engine-navigation-inline-flow *))';
                     foreach ( $placed['display'] as $carrier ) {
-                        $carriers[] = $carrier . ':not(:last-child)';
+                        $carriers[] = $carrier . $guard . ':not(:last-child)';
                     }
-                    $spaces[] = $placed['rendered'] . ':not(:last-child)::after';
+                    $spaces[] = $placed['rendered'] . $guard . ':not(:last-child)::after';
                 }
             }
         }

@@ -26,18 +26,25 @@ if (!preg_match('/<img[^>]+class="([^"]+)"/', $content, $class) || !str_contains
 }
 
 $chrome = HeadlessChrome::find();
-// Report each frame's image width once every image has decoded. Frame
-// load can finish before a srcset candidate is laid out on a busy host.
+// Report each frame's image width once every frame is laid out at its own
+// width. On a loaded host a frame can pick its srcset candidate and report
+// load before its viewport has a size, so poll in real time until every
+// image has a box, then measure. Chrome dumps the DOM at --timeout.
 $measureWidths = <<<'HTML'
 <script>
 window.onload = () => {
-    const images = Array.from(document.querySelectorAll('iframe'), frame => frame.contentDocument.querySelector('img'));
-    Promise.allSettled(images.map(image => image.decode())).then(() => {
-        const report = document.createElement('pre');
-        report.id = 'widths';
-        report.textContent = JSON.stringify(images.map(image => image.getBoundingClientRect().width));
-        document.body.append(report);
-    });
+    const frames = Array.from(document.querySelectorAll('iframe'));
+    const images = frames.map(frame => frame.contentDocument.querySelector('img'));
+    const report = () => {
+        const pre = document.createElement('pre');
+        pre.id = 'widths';
+        pre.textContent = JSON.stringify(images.map(image => image.getBoundingClientRect().width));
+        document.body.append(pre);
+    };
+    const settled = () => frames.every((frame, i) => frame.contentWindow.innerWidth === frame.clientWidth
+        && images[i].complete && images[i].naturalWidth > 0 && images[i].getBoundingClientRect().width > 0);
+    const poll = attempt => settled() || attempt >= 500 ? report() : setTimeout(() => poll(attempt + 1), 20);
+    poll(0);
 };
 </script>
 HTML;
@@ -64,7 +71,7 @@ if ('' !== $chrome) {
         }
         $page .= $measureWidths;
         file_put_contents($dir . '/measure.html', $page);
-        $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --allow-file-access-from-files --force-device-scale-factor=2 --hide-scrollbars --virtual-time-budget=2000 --dump-dom ' . escapeshellarg('file://' . $dir . '/measure.html') . ' 2>/dev/null');
+        $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --allow-file-access-from-files --force-device-scale-factor=2 --hide-scrollbars --timeout=20000 --dump-dom ' . escapeshellarg('file://' . $dir . '/measure.html') . ' 2>/dev/null');
         if (!preg_match('/<pre id="widths">(.*?)<\/pre>/', $output, $measurement)) {
             throw new RuntimeException('Missing browser measurements.');
         }
@@ -156,7 +163,7 @@ if ('' !== $chrome) {
         }
         $page .= $measureWidths;
         file_put_contents($dir . '/measure.html', $page);
-        $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --allow-file-access-from-files --force-device-scale-factor=2 --hide-scrollbars --virtual-time-budget=2000 --dump-dom ' . escapeshellarg('file://' . $dir . '/measure.html') . ' 2>/dev/null');
+        $output = (string) shell_exec(HeadlessChrome::command($chrome) . ' --allow-file-access-from-files --force-device-scale-factor=2 --hide-scrollbars --timeout=20000 --dump-dom ' . escapeshellarg('file://' . $dir . '/measure.html') . ' 2>/dev/null');
         if (!preg_match('/<pre id="widths">(.*?)<\/pre>/', $output, $measurement)) {
             throw new RuntimeException('Missing browser measurements for the same-resource image.');
         }

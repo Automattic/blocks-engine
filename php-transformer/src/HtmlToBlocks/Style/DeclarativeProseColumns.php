@@ -17,9 +17,11 @@ final class DeclarativeProseColumns
     /**
      * The widest body paragraph's column per viewport (`columns`, empty when
      * normal flow centers it), and every body paragraph's column
-     * (`candidates`), which tell which columns the page carries at all.
+     * (`candidates`), which tell which columns the page carries at all. A
+     * column inside a main landmark also names that main's content box
+     * (`main`), which a template framed by the main already insets.
      *
-     * @return array{columns:list<array{viewport:int,left:float,width:float}>,candidates:list<array{viewport:int,left:float,width:float}>}
+     * @return array{columns:list<array{viewport:int,left:float,width:float,main?:array{left:float,width:float}}>,candidates:list<array{viewport:int,left:float,width:float}>}
      */
     public static function collect(DOMElement $body, StyleResolver $resolver): array
     {
@@ -31,7 +33,7 @@ final class DeclarativeProseColumns
         $rem = $resolver->typography()->documentRootFontSize($body);
         foreach (array(390, 1440) as $viewport) {
             $best = null;
-            $visit = function (DOMElement $element, float $left, float $available, bool $inGrid = false, bool $flexItem = false, bool $gridItem = false) use (&$visit, &$best, &$candidates, $resolver, $viewport, $bare, $rem): void {
+            $visit = function (DOMElement $element, float $left, float $available, bool $inGrid = false, bool $flexItem = false, bool $gridItem = false, ?array $main = null) use (&$visit, &$best, &$candidates, $resolver, $viewport, $bare, $rem): void {
                 $properties = array('display', 'position', 'visibility', 'width', 'max-width', 'padding', 'padding-left', 'padding-right', 'margin', 'margin-left', 'margin-right', 'margin-inline', 'grid-template-columns', 'gap', 'column-gap', 'flex-direction', 'flex-flow', 'align-items', 'align-self', 'justify-self', 'grid-column-start', 'grid-column', 'grid-area');
                 $s = $resolver->authorViewport->atViewport($element, $properties, $viewport);
                 $tag = strtolower($element->tagName);
@@ -47,7 +49,7 @@ final class DeclarativeProseColumns
                 // A contents box generates no box: its children lay out in
                 // the containing block it was given.
                 if ('contents' === ($s['display'] ?? '')) {
-                    foreach ($element->childNodes as $child) if ($child instanceof DOMElement) $visit($child, $left, $available, $inGrid, $flexItem, $gridItem);
+                    foreach ($element->childNodes as $child) if ($child instanceof DOMElement) $visit($child, $left, $available, $inGrid, $flexItem, $gridItem, $main);
                     return;
                 }
                 $length = static fn(string $value): ?float => CssFluidLength::evaluate($value, $viewport, 900, $available, null, $rem);
@@ -77,9 +79,10 @@ final class DeclarativeProseColumns
                 $pr = $length($s['padding-right'] ?? ($padding[1] ?? $padding[0])) ?? 0;
                 $left += $pl;
                 $width -= $pl + $pr;
+                if ('main' === $tag && null === $main) $main = array('left' => $left, 'width' => $width);
                 if (in_array($tag, DesignUsageCollector::BODY_TEXT_TAGS, true) && '' !== trim($element->textContent) && $width > 0 && $left >= 0 && $left + $width <= $viewport + 1) {
                     $candidates[] = array('viewport' => $viewport, 'left' => $left, 'width' => $width);
-                    if ($width > ($best['width'] ?? 0)) $best = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'grid' => $inGrid);
+                    if ($width > ($best['width'] ?? 0)) $best = array('viewport' => $viewport, 'left' => $left, 'width' => $width, 'grid' => $inGrid) + (null === $main ? array() : array('main' => $main));
                 }
                 $tracks = null;
                 if ('grid' === ($s['display'] ?? '')) {
@@ -96,7 +99,7 @@ final class DeclarativeProseColumns
                 $total = null === $tracks ? 0 : array_sum($tracks);
                 $auto = 0;
                 foreach ($children as $child) {
-                    if (null === $tracks) { $visit($child, $left, $width, $inGrid, $flex); continue; }
+                    if (null === $tracks) { $visit($child, $left, $width, $inGrid, $flex, false, $main); continue; }
                     // Auto-placed items fill the tracks in order, row by row;
                     // an item may name its start line.
                     $column = self::startLine($resolver->authorViewport->atViewport($child, array('grid-column-start', 'grid-column', 'grid-area'), $viewport));
@@ -104,7 +107,7 @@ final class DeclarativeProseColumns
                     if ($column < count($tracks) && $total > 0) {
                         $space = $width - $gap * (count($tracks) - 1);
                         $offset = array_sum(array_slice($tracks, 0, $column)) / $total * $space + $column * $gap;
-                        $visit($child, $left + $offset, $space * $tracks[$column] / $total, true, false, true);
+                        $visit($child, $left + $offset, $space * $tracks[$column] / $total, true, false, true, $main);
                     }
                 }
             };

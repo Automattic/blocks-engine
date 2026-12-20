@@ -1374,6 +1374,11 @@ final class SourceDom
         if ( ! $picture instanceof DOMElement || 'picture' !== strtolower($picture->tagName) ) {
             return '';
         }
+        return self::capturedImageRendition($image);
+    }
+
+    public static function capturedImageRendition(DOMElement $image): string
+    {
         $url = trim(self::attr($image, CaptureEvidence::CURRENT_SOURCE));
 
         return '' !== $url && ! str_starts_with(strtolower($url), 'data:') && self::safeFallbackUrl($url, 'src', 'img', true) ? $url : '';

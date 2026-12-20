@@ -341,9 +341,10 @@ final class DesignUsageCollector
      * (`candidates`), or null when the capture observed none. Body text is
      * what renders as a paragraph: a `p` or `address`, or a `div` holding
      * only a run of text, outside page chrome, forms and controls. A box
-     * outside its viewport is not a column.
+     * outside its viewport is not a column. A column inside a main landmark
+     * also names that main's content box (`main`).
      *
-     * @return array{columns:list<array{viewport:int,left:float,width:float}>,candidates:list<array{viewport:int,left:float,width:float}>}|null
+     * @return array{columns:list<array{viewport:int,left:float,width:float,main?:array{left:float,width:float}}>,candidates:list<array{viewport:int,left:float,width:float}>}|null
      */
     private function capturedProseColumns(DOMElement $body): ?array
     {
@@ -351,15 +352,19 @@ final class DesignUsageCollector
         $columns = $candidates = array();
         foreach ($body->getElementsByTagName('*') as $element) {
             if (! $element instanceof DOMElement || ! self::isBodyText($element)) continue;
+            $main = null;
             for ($ancestor = $element->parentNode; $ancestor instanceof DOMElement; $ancestor = $ancestor->parentNode) {
-                if (in_array(strtolower($ancestor->tagName), array('header', 'footer', 'aside', 'nav', 'form', 'a', 'button', 'label'), true)) continue 2;
+                $tag = strtolower($ancestor->tagName);
+                if (in_array($tag, array('header', 'footer', 'aside', 'nav', 'form', 'a', 'button', 'label'), true)) continue 2;
+                if ('main' === $tag) $main = $ancestor;
             }
+            $mainBoxes = null === $main ? array() : ($this->capture->renderedContentBoxes($main) ?? array());
             foreach ($this->capture->renderedBoxes($element) ?? array() as $box) {
                 $viewport = (int) round($box['viewport']);
                 if ($box['left'] < 0 || $box['left'] + $box['width'] > $viewport + 1) continue;
                 $column = array('viewport' => $viewport, 'left' => $box['left'], 'width' => $box['width']);
                 $candidates[] = $column;
-                if ($box['width'] > ($columns[$viewport]['width'] ?? 0)) $columns[$viewport] = $column;
+                if ($box['width'] > ($columns[$viewport]['width'] ?? 0)) $columns[$viewport] = $column + (isset($mainBoxes[$viewport]) ? array('main' => $mainBoxes[$viewport]) : array());
             }
         }
         if (array() === $columns) return null;
@@ -504,7 +509,7 @@ final class DesignUsageCollector
             $own = $this->declarations($element, true);
             $ownFamily = self::clean($own['font-family'] ?? '');
             $ownFont = $this->resolver->typography()->restingFontShorthand($element);
-            if (null !== $ownFont) $ownFamily = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($ownFont, $element))['font-family'] ?? '';
+            if (null !== $ownFont) $ownFamily = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($ownFont, $element), true)['font-family'] ?? '';
             $observation = array(
                 'level' => (int) $tag[1],
                 'size_px' => $this->fontSize($own['font-size'] ?? null, $parent['size']),
@@ -569,10 +574,13 @@ final class DesignUsageCollector
         // Pending font substitutions are absent from the classified cascade.
         // Family and leading have independent longhand winners: a later family
         // does not prevent the shorthand from setting (or resetting) leading.
-        $leadingFont = $this->resolver->typography()->restingFontShorthand($element, 'line-height');
-        if (null !== $leadingFont) {
-            $expanded = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($leadingFont, $element));
-            if (isset($expanded['line-height'])) $declarations['line-height'] = $expanded['line-height'];
+        // A fluid size (`clamp()`) is pending too; it sets the other
+        // longhands as a fixed size would.
+        foreach (array('line-height', 'font-weight') as $property) {
+            $pendingFont = $this->resolver->typography()->restingFontShorthand($element, $property);
+            if (null === $pendingFont) continue;
+            $expanded = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($pendingFont, $element), true);
+            if (isset($expanded[$property])) $declarations[$property] = $expanded[$property];
         }
         $leading = self::clean($declarations['line-height'] ?? '');
         if ('' !== $leading && !in_array($leading, array('inherit', 'unset'), true)) {
@@ -647,7 +655,7 @@ final class DesignUsageCollector
             }
         }
         if (null !== $shorthand) {
-            $font = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($shorthand, $element));
+            $font = CssFontShorthand::expand($this->resolver->customProperties->resolveCascaded($shorthand, $element), true);
             $context['family'] = isset($font['font-family']) && !str_contains($font['font-family'], 'var(') ? self::clean($font['font-family']) : null;
         } elseif (null !== $family && !in_array($family, array('inherit', 'unset'), true)) {
             $context['family'] = 'initial' === $family || str_contains($family, 'var(') ? null : self::clean($declarations['font-family']);

@@ -653,7 +653,9 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             fn (DOMElement $label): string => $this->richTextMaterializer->content($label, array( 'input', 'select', 'textarea' )),
             $this->richTextStylingHooks->inlineContent(...),
             $this->wrapperCoalescer,
-            $this->styleResolver->classRecipeTextColor(...)
+            $this->styleResolver->classRecipeTextColor(...),
+            fn (DOMElement $control): ?DOMElement => $this->sourceTagProjectedClone($control, $this->svgMaterializer->materializeControlSpriteImages(...)),
+            $this->svgMaterializer->controlSpriteImageBlock(...)
         );
         $this->projectedNavigation = new ProjectedNavigationConverter(
             $this->navigationToggleSuppressor,
@@ -2211,6 +2213,17 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             if ( '' !== $positionClass ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $positionClass);
             }
+            // A hero stating no colour of its own inherits its text colour,
+            // which core's default white cover text would otherwise replace.
+            if ( ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text']) && array() === $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($sourceElement, array( 'color' )) ) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), CoverPattern::INHERIT_COLOR_CLASS);
+            }
+            // The cover's positioned media follows the authored ::before in
+            // tree order; keep it beneath the generated content, as a source
+            // background paints.
+            if ( $this->styleResolver->generatesPseudoElementBox($sourceElement) ) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), CoverPattern::UNDER_GENERATED_CONTENT_CLASS);
+            }
         }
         if ( 'core/cover' === $name && $sourceElement instanceof DOMElement && in_array(CoverPattern::CONSUMED_BACKGROUND_CLASS, preg_split('/\s+/', (string) ($attrs['className'] ?? '')) ?: array(), true) ) {
             $this->session->authorSelectorProjectionState()->markConsumedCoverBackground($sourceElement->getNodePath() ?? '');
@@ -2356,13 +2369,10 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         // is built from these attributes and so carries them too.
         $attrs = $this->session->authorSelectorProjectionState()->withRichTextCarrierAttrs($attrs);
 
-        return $this->sourceInterItemSpaces->apply($this->blockMaterializer->materialize(
-            $name,
-            $attrs,
-            $innerBlocks,
-            $sourceMaterializationFacts,
-            $this->session->transformationProvenanceState()
-        ), $sourceElement);
+        $provenance = $this->session->transformationProvenanceState();
+        $block = $this->blockMaterializer->materialize($name, $attrs, $innerBlocks, $sourceMaterializationFacts, $provenance);
+
+        return $this->sourceInterItemSpaces->apply($block, $sourceElement, $provenance);
     }
 
     /**

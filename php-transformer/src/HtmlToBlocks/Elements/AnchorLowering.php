@@ -400,9 +400,13 @@ final class AnchorLowering implements ButtonLinkLeftovers
             || str_contains(strtolower(SourceDom::attr($anchor, 'style')), 'text-decoration') ) {
             return false;
         }
+        // Microdata cards keep their source anchor for commerce and listing
+        // recognition, but a heading-only link is just the item's title link
+        // (a Blogger post title), which a native heading link preserves.
+        $headingOnly = null !== SourceDom::onlyChildHeading($anchor);
         for ( $parent = $anchor; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
             if ( in_array(strtolower($parent->tagName), array('header', 'nav', 'footer'), true)
-                || $parent->hasAttribute('itemscope') || $parent->hasAttribute('itemtype') ) {
+                || ( ! $headingOnly && ( $parent->hasAttribute('itemscope') || $parent->hasAttribute('itemtype') ) ) ) {
                 return false;
             }
         }

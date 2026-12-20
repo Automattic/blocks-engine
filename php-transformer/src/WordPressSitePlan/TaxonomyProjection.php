@@ -413,9 +413,7 @@ final class TaxonomyProjection
                     continue 2;
                 }
                 if (!str_contains((string) ($page['canonical_block_markup'] ?? ''), '<!-- wp:query ')) {
-                    $message = 'date' === $taxonomyEntity['kind']
-                        ? 'The captured presentation could not be converted to an inherited native query loop, so it cannot supply the shared date template.'
-                        : 'The archive renders its captured presentation and static cards rather than a live query because the listing could not be converted to an inherited native query loop.';
+                    $message = 'The archive renders its captured presentation and static cards rather than a live query because the listing could not be converted to an inherited native query loop.';
                     $projection['diagnostics'][] = array('code' => 'wordpress_site_plan_' . self::archiveDiagnosticKind($taxonomyEntity) . '_archive_presentation_static', 'severity' => 'warning', 'message' => $message, 'source_path' => $taxonomyEntity['archive']['source_path'], 'source_route' => $taxonomyEntity['archive']['source_route']);
                 }
                 if (strlen((string) $page['canonical_block_markup']) > ArchiveEntities::PRESENTATION_MAX_BYTES) {
@@ -459,6 +457,20 @@ final class TaxonomyProjection
             continue 2;
         }
         unset($taxonomyEntity);
+        return $projection;
+    }
+
+    /** Shared captures reference the template instead of repeating its markup. */
+    public static function withSharedTagPresentation(array $projection, array $templates): array
+    {
+        $shared = array_column($templates, null, 'slug')['tag']['shared_tag_archives'] ?? array();
+        $members = array_fill_keys(array_column($shared, 'source_path'), true);
+        foreach ($projection['entities'] as &$entity) {
+            if (!isset($members[$entity['archive']['source_path'] ?? ''])) continue;
+            unset($entity['archive']['presentation_markup']);
+            $entity['archive']['shared_template'] = 'tag';
+        }
+        unset($entity);
         return $projection;
     }
 

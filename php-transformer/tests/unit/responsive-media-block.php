@@ -129,6 +129,24 @@ $assert(str_contains($selectionRuntime, 'render_block_core\\/image') && str_cont
 $assert(str_contains(Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap::IMAGE_SELECTION_RENDERER, "get_attribute( 'src' ) !== \$selection['src']"), 'the renderer applies the selection only while the image still shows its source');
 $assert(array( 0, 2 ) === $deviceDocuments('.photo{width:100%}', ':where(.data-blocks-engine-capture-mobile-document) .photo{width:100%}'), 'a width-descriptor family sized in each captured device branch lowers both copies to core/image');
 $assert(array( 1, 1 ) === $deviceDocuments('.photo{height:auto}', ':where(.data-blocks-engine-capture-mobile-document) .photo{width:100%}'), 'a device copy whose branch leaves its width intrinsic keeps the responsive media carrier');
+// #8729: a definite author height with an auto width renders at that height
+// times the image's aspect ratio, not at the width a `w` descriptor derives
+// from `sizes`, so the rendered width is known without a capture observation.
+$heightSized = static function (string $css): array {
+    $html = '<!doctype html><style>' . $css . '</style><a href="/"><img class="logo" alt="" src="logo.png" sizes="(max-width: 767px) 99vw, 1985px" srcset="logo-500.png 500w, logo.png 1985w"></a>';
+
+    return ( new ArtifactCompiler() )->compile(array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ))->toArray()['blocks'][0] ?? array();
+};
+$heightLogo = $heightSized('.logo { height: 50px; }');
+$assert('core/image' === ($heightLogo['blockName'] ?? null) && '/' === ($heightLogo['attrs']['href'] ?? null) && '50px' === ($heightLogo['attrs']['height'] ?? null), 'a linked width-descriptor family sized by a definite author height lowers to a linked core/image');
+$assert(array( 'src' => 'logo.png', 'srcset' => 'logo-500.png 500w, logo.png 1985w', 'sizes' => '(max-width: 767px) 99vw, 1985px' ) === ($heightLogo['attrs']['metadata']['blocksEngineImageSelection'] ?? null), 'the height-sized family keeps its authored candidates for render');
+foreach (array(
+    'a percentage height' => '.logo { height: 50%; }',
+    'a height set only at narrow viewports' => '@media (max-width: 767px) { .logo { height: 50px; } }',
+    'a height beside an intrinsic-keyword width' => '.logo { height: 50px; width: max-content; }',
+) as $label => $css) {
+    $assert('custom/responsive-media' === ($heightSized($css)['blockName'] ?? null), 'a width-descriptor family with ' . $label . ' keeps the responsive media carrier');
+}
 $unsafePlain = ( new HtmlTransformer() )->transform('<img src="safe.jpg" srcset="javascript:alert(1) 2x" alt="Unsafe">')->toArray();
 $assert(!str_contains((string) ($unsafePlain['serialized_blocks'] ?? ''), 'javascript:'), 'plain-img admission retains the existing unsafe-source policy');
 $responsivePair = ( new HtmlTransformer() )->transform('<div style="display:flex"><img src="small.jpg" srcset="small.jpg 480w, large.jpg 1920w" sizes="50vw"><div><p>Editable description</p></div></div>')->toArray();

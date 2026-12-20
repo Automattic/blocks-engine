@@ -61,4 +61,24 @@ if (2 !== substr_count($semantic['serialized_blocks'], '<!-- wp:custom/accessibl
     || !str_contains($semantic['serialized_blocks'], '<button class="control">')) {
     throw new RuntimeException('Named graphical links and nested controls must retain their semantic surface.');
 }
+// A named logo whose text uses an author web font cannot become a RichText
+// image (the image document cannot load the font). The link keeps the source
+// SVG, its name included, instead of saving an empty link.
+$logo = (new HtmlTransformer())->transform('<style>@font-face{font-family:"Brand Sans";src:url(data:font/woff2;base64,AAAA) format("woff2")}.logo{display:inline-flex;align-items:center;padding:8px;border-radius:16px}</style>'
+    . '<header><a class="logo" href="#top" aria-label="Brand"><svg viewBox="0 0 330 148" role="img" aria-label="Brand logo"><circle cx="249" cy="49" r="4.5" fill="#540c0d"></circle><text x="157" y="138" fill="#6d90c2" font-family="Brand Sans, sans-serif">Mark</text></svg></a></header><main id="top"><p>Body</p></main>')->toArray();
+$logoLink = '';
+$findLink = static function (array $blocks) use (&$findLink, &$logoLink): void {
+    foreach ($blocks as $block) {
+        if ('custom/accessible-link' === ($block['blockName'] ?? '')) $logoLink = $block;
+        $findLink($block['innerBlocks'] ?? array());
+    }
+};
+$findLink($logo['blocks']);
+$logoContent = (string) ($logoLink['attrs']['content'] ?? '');
+if ('raw-source' !== ($logoLink['attrs']['contentMode'] ?? '')
+    || !str_contains($logoContent, 'aria-label="Brand logo"') || !str_contains($logoContent, '<circle') || !str_contains($logoContent, '>Mark</text>')
+    || !str_contains($logo['serialized_blocks'], '<a href="#top" aria-label="Brand" class="logo">' . $logoContent . '</a>')
+    || 'pass' !== ($logo['source_reports']['wp_block_validity']['status'] ?? '')) {
+    throw new RuntimeException('A labelled link around a named web-font logo must keep its SVG artwork: ' . $logo['serialized_blocks']);
+}
 echo "Core icon button accessible name contract passed.\n";
