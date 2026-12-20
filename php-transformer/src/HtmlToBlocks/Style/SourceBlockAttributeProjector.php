@@ -40,6 +40,16 @@ final class SourceBlockAttributeProjector
     /** RichText content wrapped in a link propagated from an enclosing card anchor. */
     public const PROPAGATED_LINK_CLASS = 'blocks-engine-propagated-link';
     public const PROPAGATED_LINK_COLOR_CLASS = 'blocks-engine-propagated-link-color';
+    public const PROPAGATED_LINK_FONT_WEIGHT_CLASS = 'blocks-engine-propagated-link-font-weight';
+    /**
+     * The inherited text properties a link pushed into a RichText block must
+     * take from its host instead of from generic link rules, and the class that
+     * marks the host block for each.
+     */
+    public const PROPAGATED_LINK_INHERITED_PROPERTY_CLASSES = array(
+        'color'       => self::PROPAGATED_LINK_COLOR_CLASS,
+        'font-weight' => self::PROPAGATED_LINK_FONT_WEIGHT_CLASS,
+    );
     /**
      * Boxes a block writes onto the inner element its source control becomes
      * (core/button pads its link: `spacing.__experimentalSkipSerialization`),
@@ -127,12 +137,14 @@ final class SourceBlockAttributeProjector
             self::SYNTHETIC_BLOCKIFIED_ITEM_CLASS,
             self::PROPAGATED_LINK_CLASS,
             self::PROPAGATED_LINK_COLOR_CLASS,
+            self::PROPAGATED_LINK_FONT_WEIGHT_CLASS,
         ),
         'core/heading'   => array(
             'blocks-engine-stretched-link-carrier',
             self::SYNTHETIC_ANCHOR_UNDECORATED_CLASS,
             self::PROPAGATED_LINK_CLASS,
             self::PROPAGATED_LINK_COLOR_CLASS,
+            self::PROPAGATED_LINK_FONT_WEIGHT_CLASS,
         ),
         'core/accordion-heading' => array(self::SYNTHETIC_HEADING_CLASS),
         'core/video'     => array(self::SYNTHETIC_FILL_VIDEO_FIGURE_CLASS, self::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS),
