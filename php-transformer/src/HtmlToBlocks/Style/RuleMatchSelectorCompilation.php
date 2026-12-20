@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
@@ -91,6 +92,7 @@ final class RuleMatchSelectorCompilation
 
     /** @var list<DOMElement> `<body>` descendants without a usable id. */
     private array $unidentified = array();
+    private ?CssElementCandidateIndex $unidentifiedCandidates = null;
 
     /** @var array<string, array<string, true>> Viewports at which each node was observed. */
     private array $observed = array();
@@ -327,7 +329,10 @@ final class RuleMatchSelectorCompilation
         if (! self::pseudoElementTrails($key, $entry['pseudo'])) return null;
         $parsed = CssSelectorMatcher::parse($entry['matched']);
         if (! ($parsed['supported'] ?? false)) return null;
-        if (array() !== $this->unidentified && array() !== CssSelectorMatcher::filterMatching($this->unidentified, $parsed)) return null;
+        if (array() !== $this->unidentified) {
+            $candidates = $this->unidentifiedCandidates ??= new CssElementCandidateIndex($this->unidentified);
+            if (array() !== $candidates->matching($parsed)) return null;
+        }
         foreach ($entry['state'] as $state) {
             if (1 !== preg_match('/^[a-z-]+$/D', $state)) return null;
         }

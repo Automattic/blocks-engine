@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
@@ -76,9 +77,12 @@ final class OutOfFlowSiblings
         $beforeElements = self::elements($before);
         $afterElements = self::elements($after);
         // Selectors that read siblings or descendants select the same elements.
-        foreach ($rules as $order => $rule) {
+        $beforeCandidates = $afterCandidates = null;
+        foreach ($rules as $rule) {
             if (CssSelectorMatcher::dependsOnlyOnAncestors($rule['parsed_selector'])) continue;
-            if (self::matching($beforeElements, $rule) !== self::matching($afterElements, $rule)) return false;
+            $beforeCandidates ??= new CssElementCandidateIndex($beforeElements);
+            $afterCandidates ??= new CssElementCandidateIndex($afterElements);
+            if (self::matching($beforeCandidates, $rule) !== self::matching($afterCandidates, $rule)) return false;
         }
         foreach ($moved as $marker) {
             $fixed = self::outOfFlow($marker, $beforeElements, $afterElements, $index);
@@ -279,11 +283,11 @@ final class OutOfFlowSiblings
         return 'media' === ($condition['kind'] ?? null) && 1 === preg_match('/^\s*(?:only\s+)?print\s*$/i', (string) ($condition['query'] ?? ''));
     }
 
-    /** @param array<string,DOMElement> $elements @param array<string,mixed> $rule @return list<string> */
-    private static function matching(array $elements, array $rule): array
+    /** @param array<string,mixed> $rule @return list<string> */
+    private static function matching(CssElementCandidateIndex $candidates, array $rule): array
     {
         $found = array();
-        foreach (CssSelectorMatcher::filterMatching($elements, $rule['parsed_selector'], true) as $element) $found[] = '' !== $element->getAttribute(self::MARKER) ? $element->getAttribute(self::MARKER) : $element->tagName;
+        foreach ($candidates->matching($rule['parsed_selector'], true) as $element) $found[] = '' !== $element->getAttribute(self::MARKER) ? $element->getAttribute(self::MARKER) : $element->tagName;
         sort($found);
         return $found;
     }

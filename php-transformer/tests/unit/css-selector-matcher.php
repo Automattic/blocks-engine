@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 
@@ -40,6 +41,15 @@ foreach ( array( '[data-value]', '[DATA-VALUE="alpha beta"]', '[DaTa-VaLuE~=beta
 }
 $result = $match('[\\44 ATA-VALUE="alpha beta"]', $byId('one'));
 $assert($result['supported'] && $result['matches'], 'decodes and normalizes escaped HTML attribute names');
+
+$byId('target')->setAttribute('class', 'final final blocks-engine-editor-anchor-one');
+$indexedElements = iterator_to_array($dom->getElementsByTagName('*'));
+$candidateIndex = new CssElementCandidateIndex($indexedElements);
+foreach (array('P', '#one', '.outer > .item.a', '.outer > :is(.final,.a)', ':is(.final,*)', ':not(.item)', '[data-value]', '.item:hover', '.absent') as $selector) {
+    $parsed = CssSelectorMatcher::parse($selector);
+    $assert(CssSelectorMatcher::filterMatching($indexedElements, $parsed, true) === $candidateIndex->matching($parsed, true), "indexed matching preserves elements and order for {$selector}");
+}
+$byId('target')->setAttribute('class', 'final');
 
 $result = $match('div section > p + p', $byId('two'));
 $assert($result['supported'] && $result['matches'], 'matches adjacent sibling through a comment');
