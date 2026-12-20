@@ -570,8 +570,11 @@ final class ThemeTemplates
                 if (str_starts_with($box, '<!-- wp:template-part') || array() !== array_diff($references[1], array_keys($shells)) || substr_count($box, 'wp:template-part') !== count($references[1])) continue;
                 // Header, footer and navigation landmarks belong to shell
                 // extraction, and an inert holder (no content, no paint) is
-                // owned by its page; neither is chrome to share here.
-                if (1 === preg_match('~"tagName":"(?:header|footer|nav)"|<(?:header|footer|nav)[\s>]|<!-- wp:navigation[\s/]~', $box)) continue;
+                // owned by its page; neither is chrome to share here. A
+                // landmark around a shell part reference is the wrapper shell
+                // extraction left in the frame (its classes are route-owned):
+                // frames that repeat it byte for byte share it like any layer.
+                if (array() === $references[1] && 1 === preg_match('~"tagName":"(?:header|footer|nav)"|<(?:header|footer|nav)[\s>]|<!-- wp:navigation[\s/]~', $box)) continue;
                 if (array() === $references[1] && ShellCandidateDiscovery::hasEmptyContent($box) && !str_contains($box, 'blocks-engine-empty-visual-group')) continue;
                 if (!str_contains($frameMarkup, $box)) continue;
                 $occurrences[$box][$index][] = array($node['offset'], $node['end']);
