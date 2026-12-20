@@ -26,7 +26,7 @@ $cases = array(
     'explicit source item minimum' => array(str_replace('.layout>div:first-child{', '.layout>div:first-child{min-width:0;', $issue), '.layout', false),
     'source item overflow' => array(str_replace('.layout>div:first-child{', '.layout>div:first-child{overflow:hidden;', $issue), '.layout', true),
 );
-$browser = trim((string) shell_exec('command -v chromium 2>/dev/null'));
+$browser = HeadlessChrome::find();
 $scratch = sys_get_temp_dir() . '/grid-minimum-' . bin2hex(random_bytes(6));
 mkdir($scratch);
 $temp = $scratch . '/page.html';
@@ -57,7 +57,7 @@ $measure = static function (array $documents) use ($browser, $temp): array {
 });</script>
 HTML;
     file_put_contents($temp, $html);
-    $dom = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($browser) . ' --headless --no-sandbox --disable-gpu --allow-file-access-from-files --dump-dom ' . escapeshellarg('file://' . $temp) . ' 2>/dev/null');
+    $dom = shell_exec(HeadlessChrome::command($browser) . ' --allow-file-access-from-files --dump-dom ' . escapeshellarg('file://' . $temp) . ' 2>/dev/null');
     if (! preg_match('/data-measurements="([^"]+)"/', (string) $dom, $match)) {
         throw new RuntimeException('Browser did not return grid measurements');
     }

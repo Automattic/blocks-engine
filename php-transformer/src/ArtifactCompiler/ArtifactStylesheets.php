@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Css\UnreachableSelectorPruner;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\CssUrlRewriter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
@@ -49,13 +50,13 @@ final class ArtifactStylesheets
     /** Number of distinct source paths projected by the latest compose. */
     private int $authorStylesheetProjectionCount = 0;
 
-    /** @var list<string>|null Whole-site evidence supplied to a partition worker. */
-    public ?array $siteSelectorEvidence = null;
-
     /** @var array|null The subject and stylesheet evidence the pruner indexes. */
     private ?array $siteSelectorPrunerEvidence = null;
 
     private ?UnreachableSelectorPruner $siteSelectorPruner = null;
+
+    /** @var null|\Closure(): UnreachableSelectorPruner */
+    private ?\Closure $preparedSelectorPruner = null;
 
     public function __construct(
         private readonly ArtifactFileIndex $fileIndex,
@@ -69,6 +70,7 @@ final class ArtifactStylesheets
         $this->stylesheetOccurrenceCache = array();
         $this->layeredNavigationImports = array();
         $this->limitedImports = array();
+        $this->resetSiteSelectorPruner();
         $this->wordpressCompat = new WordPressCompatCss();
     }
 
@@ -736,6 +738,14 @@ final class ArtifactStylesheets
         return $candidate;
     }
 
+    /** @param null|\Closure(): UnreachableSelectorPruner $prepared */
+    public function resetSiteSelectorPruner(?\Closure $prepared = null): void
+    {
+        $this->preparedSelectorPruner = $prepared;
+        $this->siteSelectorPruner = null;
+        $this->siteSelectorPrunerEvidence = null;
+    }
+
     /**
      * One pruner per site evidence. Building it tokenizes every site file, so
      * documents share it rather than rebuilding it for each stylesheet.
@@ -744,7 +754,22 @@ final class ArtifactStylesheets
      */
     public function siteSelectorPruner(array $files): UnreachableSelectorPruner
     {
-        $evidence = $this->siteSelectorEvidence ?? $this->selectorEvidence($files);
+        if (null !== $this->preparedSelectorPruner) {
+            return $this->siteSelectorPruner ??= ($this->preparedSelectorPruner)();
+        }
+        $evidence = $this->selectorEvidence($files);
+        $stylesheets = self::selectorStylesheets($files);
+        $cacheEvidence = array($evidence, $stylesheets);
+        if (null === $this->siteSelectorPruner || $cacheEvidence !== $this->siteSelectorPrunerEvidence) {
+            $this->siteSelectorPrunerEvidence = $cacheEvidence;
+            $this->siteSelectorPruner = new UnreachableSelectorPruner($evidence, true, $stylesheets);
+        }
+        return $this->siteSelectorPruner;
+    }
+
+    /** @param array<int,array<string,mixed>> $files @return list<string> */
+    public static function selectorStylesheets(array $files): array
+    {
         $stylesheets = array();
         foreach ($files as $file) {
             $content = $file['content'] ?? null;
@@ -758,12 +783,7 @@ final class ArtifactStylesheets
                 foreach ($document->getElementsByTagName('style') as $style) $stylesheets[] = $style->textContent;
             }
         }
-        $cacheEvidence = array($evidence, $stylesheets);
-        if (null === $this->siteSelectorPruner || $cacheEvidence !== $this->siteSelectorPrunerEvidence) {
-            $this->siteSelectorPrunerEvidence = $cacheEvidence;
-            $this->siteSelectorPruner = new UnreachableSelectorPruner($evidence, true, $stylesheets);
-        }
-        return $this->siteSelectorPruner;
+        return $stylesheets;
     }
 
     /**
@@ -837,6 +857,21 @@ final class ArtifactStylesheets
             // the source declared) would otherwise keep each unused token alive.
             // BEM-style names such as `card--active` stay intact.
             if (ArtifactNormalizer::CAPTURE_REPORT_ROLE === ($file['role'] ?? null) && is_string($text)) $text = (string) preg_replace('/(?<![\w-])--[\w-]+/', '', $text);
+            // A box tree's rule-match table lists every author rule, matched
+            // or not: its selector text is the sheets' own inventory. Only
+            // selectors that matched a captured element are subject evidence.
+            if (BoxTree::isSidecarPath((string) ($file['path'] ?? '')) && is_string($text) && is_array($tree = json_decode($text, true)) && null !== ($rules = BoxTree::ruleMatches($tree))) {
+                $matched = array();
+                foreach ($rules as $rule) {
+                    foreach ($rule['selectors'] as $index => $selector) {
+                        foreach ($rule['matches'] as $ids) {
+                            if (array() !== ($ids[$index] ?? array())) { $matched[] = $selector['text']; break; }
+                        }
+                    }
+                }
+                $tree['rule_matches'] = $matched;
+                $text = (string) json_encode($tree, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+            }
             // A complete document supplies subject evidence, not its style
             // inventory. Otherwise an inline framework sheet keeps every one
             // of its own unused selectors alive. Fragments remain conservative:

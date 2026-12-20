@@ -1,10 +1,11 @@
+import { launchHeadlessChrome } from '../Support/headless-chrome.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ?? 'playwright');
 const fixtures = JSON.parse(execFileSync('php', [fileURLToPath(new URL('./navigation-opener-inherited-font.php', import.meta.url)), '--browser-fixtures'], { encoding: 'utf8' }));
-const browser = await chromium.launch({ headless: true, ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}) });
+const browser = await launchHeadlessChrome(chromium);
 try {
   const page = await browser.newPage();
   for (const [name, fixture] of Object.entries(fixtures)) {

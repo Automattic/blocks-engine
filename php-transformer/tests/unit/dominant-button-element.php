@@ -70,7 +70,9 @@ foreach ($compile($reversed)['writes'] as $write) {
     if ('theme.json' === $write['target_path']) $assert($theme === json_decode($write['payload']['data'], true, 512, JSON_THROW_ON_ERROR), 'route insertion order does not change the design system');
 }
 $input = $fixture;
-foreach ($input['files'] as &$html) $html = str_replace('</body>', '<button class="close" aria-label="Close" style="font-size:1.2rem;border-radius:50%">✕</button></body>', $html);
+// The close button owns its padding only on narrow screens, so the element
+// padding would reach it everywhere else.
+foreach ($input['files'] as &$html) $html = str_replace(array('</body>', '</style>'), array('<button class="close" aria-label="Close" style="font-size:1.2rem;border-radius:50%">✕</button></body>', '@media(max-width:600px){.close{padding:2px}}</style>'), $html);
 unset($html);
 $variationPlan = $compile($input);
 $variationMarkup = $publishedMarkup($variationPlan);
@@ -105,17 +107,18 @@ foreach (array('tie', 'responsive', 'unstyled') as $case) {
         if ('unstyled' === $case) $html = str_replace('</body>', '<button>Plain</button></body>', $html);
     }
     unset($html);
-    foreach ($compile($input)['writes'] as $write) {
+    $casePlan = $compile($input);
+    // An unstyled <button> keeps its user-agent padding as its own, so the
+    // element padding never reaches it and the shared padding still votes.
+    if ('unstyled' === $case) $assert(1 === preg_match('/<button[^>]*style="padding-top:1px;padding-right:6px;padding-bottom:1px;padding-left:6px;[^"]*">Plain</', $publishedMarkup($casePlan)), 'unstyled: the plain button owns its user-agent padding');
+    foreach ($casePlan['writes'] as $write) {
         if ('theme.json' !== $write['target_path']) continue;
         $negative = json_decode($write['payload']['data'], true, 512, JSON_THROW_ON_ERROR);
-        if ('unstyled' === $case) $assert(!isset($negative['styles']['elements']['button']['spacing']['padding']), 'unstyled: no unproven dominant look');
-        else {
-            $scale = array_column($negative['settings']['spacing']['spacingSizes'], 'size', 'slug');
-            $actual = $negative['styles']['elements']['button']['spacing']['padding'] ?? array();
-            foreach (array('top' => '13px', 'right' => '22px', 'bottom' => '13px', 'left' => '22px') as $side => $value) {
-                $reference = $actual[$side] ?? '';
-                $assert($value === ($scale[substr($reference, strlen('var:preset|spacing|'))] ?? $reference), $case . ': shared padding survives');
-            }
+        $scale = array_column($negative['settings']['spacing']['spacingSizes'], 'size', 'slug');
+        $actual = $negative['styles']['elements']['button']['spacing']['padding'] ?? array();
+        foreach (array('top' => '13px', 'right' => '22px', 'bottom' => '13px', 'left' => '22px') as $side => $value) {
+            $reference = $actual[$side] ?? '';
+            $assert($value === ($scale[substr($reference, strlen('var:preset|spacing|'))] ?? $reference), $case . ': shared padding survives');
         }
         if ('responsive' === $case) $assert(!isset($negative['styles']['elements']['button']['typography']['fontSize']), 'responsive size stays local');
         $assert(!isset($negative['styles']['blocks']['core/button']['variations']), $case . ': no variation');

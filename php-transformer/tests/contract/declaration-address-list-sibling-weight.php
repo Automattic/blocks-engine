@@ -35,4 +35,9 @@ $unlisted = $address('blocks-engine-semantic-dddddddddddd-0', '.sample-list .sam
 $assert($first === $second, 'Sibling selectors of the same weight do not enter the marker address: ' . $first . ' / ' . $second);
 $assert($first !== $heavier, 'A sibling that raises the list weight changes the marker address.');
 $assert($first !== $unlisted, 'Without its heavier siblings the list weighs less, so the address changes.');
+$fullscreen = $address('blocks-engine-semantic-eeeeeeeeeeee-0', '.sample-player:fullscreen .sample-icon');
+$threeClasses = $address('blocks-engine-semantic-ffffffffffff-0', '.sample-player.is-fullscreen .sample-icon');
+$assert($fullscreen === $threeClasses && $fullscreen !== $unlisted, 'An unsupported bare pseudo-class contributes the same weight as a class.');
+$twoStates = $address('blocks-engine-semantic-999999999999-0', '.sample-player:hover:focus');
+$assert($twoStates === $threeClasses, 'Each consecutive pseudo-class contributes its own weight.');
 fwrite(STDOUT, "declaration-address-list-sibling-weight contract passed\n");

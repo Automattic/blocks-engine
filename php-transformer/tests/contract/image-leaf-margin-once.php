@@ -16,15 +16,14 @@ $result = (new HtmlTransformer())->transform($source)->toArray();
 $css = implode("\n", array_column(array_filter($result['assets'], static fn (array $a): bool => 'css' === ($a['kind'] ?? '')), 'content'));
 $dir = sys_get_temp_dir() . '/image-leaf-margin-' . bin2hex(random_bytes(6));
 mkdir($dir);
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v google-chrome || command -v chromium'));
-if ('' === $chrome) throw new RuntimeException('Browser required for image leaf margin contract.');
+$chrome = HeadlessChrome::find(true);
 try {
     file_put_contents($dir . '/test.html', '<!doctype html><style>' . $css . '</style>'
         . '<style>:where(figure){margin:0 0 1em}</style>' . $result['serialized_blocks']
         . '<script>document.body.dataset.margins=["h2","figure","img"].map(s=>getComputedStyle(document.querySelector(s)).marginBottom).join(",")</script>');
     foreach (array(390 => '16px,16px,0px', 1200 => '0px,0px,0px') as $width => $expected) {
-        $output = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome)
-            . ' --headless --no-sandbox --disable-gpu --user-data-dir=' . escapeshellarg($dir . '/profile')
+        $output = shell_exec(HeadlessChrome::command($chrome)
+            . ' --user-data-dir=' . escapeshellarg($dir . '/profile')
             . ' --window-size=' . $width . ',800 --dump-dom --virtual-time-budget=1000 '
             . escapeshellarg('file://' . $dir . '/test.html') . ' 2>/dev/null');
         if (!str_contains((string) $output, 'data-margins="' . $expected . '"')) {

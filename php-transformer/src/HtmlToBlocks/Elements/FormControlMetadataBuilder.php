@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlLabel;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
@@ -267,6 +268,7 @@ final class FormControlMetadataBuilder
         // carried by the control manifest, so it must not also surface here.
         // A honeypot's label and field-container copy are decoys, not context.
         $claimedLabels = FormControlClassifier::honeypotCopyElements($form);
+        $inferredLabels = array();
         $claimedTexts = array();
         foreach ( $form->getElementsByTagName('*') as $node ) {
             if ( ! $node instanceof DOMElement || ! FormControlClassifier::isControlElement($node) ) {
@@ -286,6 +288,7 @@ final class FormControlMetadataBuilder
             if ( ! $labelElement instanceof DOMElement || '' === $this->labelText($labelElement) ) {
                 array_push($claimedLabels, ...$this->labelledByElements($node));
             }
+            array_push($inferredLabels, ...($this->precedingLabel($node)['nodes'] ?? array()));
             $description = $this->describeControl($node, $labelElement);
             // Only a resolved description is carried by the control manifest.
             // Ambiguous candidates stay unattributed, so they may still
@@ -307,6 +310,8 @@ final class FormControlMetadataBuilder
         // Every node asks whether claimed copy contains it, so index the
         // claims once instead of scanning all of them per node.
         $claimedLabels = self::elementSet($claimedLabels);
+        $inferredLabels = self::elementSet($inferredLabels);
+        $allClaims = $claimedLabels + $inferredLabels;
         $claimedTexts = array_fill_keys($claimedTexts, true);
         foreach ( $form->getElementsByTagName('*') as $node ) {
             if ( ! $node instanceof DOMElement ) {
@@ -325,11 +330,21 @@ final class FormControlMetadataBuilder
                 continue;
             }
             // Copy a control owns is withheld, so its presentation is not resolved.
-            if ( $this->isControlOwnedCopy($node, $item['text'], $claimedLabels, $claimedTexts)
+            if ( $this->isControlOwnedCopy($node, $item['text'], $allClaims, $claimedTexts)
                 || $this->isRecordedCopy($node, $recorded) ) {
                 continue;
             }
+            // A paragraph can contain both an inferred caption and unrelated
+            // copy. Keep only the latter; its original RichText would repeat the caption.
+            $remaining = array() === $inferredLabels ? null : $this->unclaimedText($node, $allClaims);
+            $filtered = null !== $remaining && $remaining !== $this->unclaimedText($node, $claimedLabels);
+            if ( $filtered ) {
+                $item['text'] = $remaining;
+            }
             $item = $this->inFormContextItem($node, $form, $item);
+            if ( $filtered ) {
+                unset($item['rich_text']);
+            }
             $recorded[] = $node;
             if ( 0 === $seenControls ) {
                 $before[] = $item;
@@ -484,7 +499,7 @@ final class FormControlMetadataBuilder
      * the element that labels the control, or it is the text the builder
      * resolved as the control's own field description.
      *
-     * @param array<int, DOMElement> $claimedLabels {@see self::elementSet()}
+     * @param array<int, DOMNode> $claimedLabels {@see self::elementSet()}
      * @param array<string, true>    $claimedTexts  Claimed texts as keys.
      */
     private function isControlOwnedCopy(DOMElement $node, string $text, array $claimedLabels, array $claimedTexts): bool
@@ -502,11 +517,10 @@ final class FormControlMetadataBuilder
     }
 
     /**
-     * Elements keyed by object id for O(1) membership. The set holds each
-     * element, so no other live wrapper can share its id.
+     * Nodes keyed by object id for O(1) membership. The set keeps wrappers alive.
      *
-     * @param array<int, DOMElement> $elements
-     * @return array<int, DOMElement>
+     * @param array<int, DOMNode> $elements
+     * @return array<int, DOMNode>
      */
     private static function elementSet(array $elements): array
     {
@@ -518,8 +532,8 @@ final class FormControlMetadataBuilder
         return $set;
     }
 
-    /** @param array<int, DOMElement> $set {@see self::elementSet()} */
-    private static function inElementSet(array $set, DOMElement $element): bool
+    /** @param array<int, DOMNode> $set {@see self::elementSet()} */
+    private static function inElementSet(array $set, DOMNode $element): bool
     {
         return isset($set[spl_object_id($element)]) && $set[spl_object_id($element)]->isSameNode($element);
     }
@@ -527,20 +541,20 @@ final class FormControlMetadataBuilder
     /**
      * Text of an element outside the claimed labels and the controls it contains.
      *
-     * @param array<int, DOMElement> $claimedLabels {@see self::elementSet()}
+     * @param array<int, DOMNode> $claimedLabels {@see self::elementSet()}
      */
     private function unclaimedText(DOMElement $element, array $claimedLabels): string
     {
         $text = '';
         foreach ( $element->childNodes as $child ) {
+            if ( self::inElementSet($claimedLabels, $child) ) {
+                continue;
+            }
             if ( $child instanceof DOMText ) {
                 $text .= $child->textContent;
                 continue;
             }
             if ( ! $child instanceof DOMElement || FormControlClassifier::isControlElement($child) ) {
-                continue;
-            }
-            if ( self::inElementSet($claimedLabels, $child) ) {
                 continue;
             }
             $text .= $this->unclaimedText($child, $claimedLabels);
@@ -611,7 +625,7 @@ final class FormControlMetadataBuilder
         // An accessible name from aria-label or aria-labelledby is not a rendered
         // label box beside the control. A provider that always renders its own
         // label element must keep that name for assistive technology only.
-        if ( isset($metadata['label']) && ! $labelElement instanceof DOMElement && ! in_array($type, array( 'button', 'reset', 'submit', 'hidden' ), true) ) {
+        if ( isset($metadata['label']) && ! $labelElement instanceof DOMElement && null === $this->precedingLabel($control) && ! in_array($type, array( 'button', 'reset', 'submit', 'hidden' ), true) ) {
             $metadata['label_visible'] = false;
         }
 
@@ -886,7 +900,71 @@ final class FormControlMetadataBuilder
             }
         }
 
-        return $this->labelledByText($control);
+        $text = $this->labelledByText($control);
+        return '' !== $text ? $text : ($this->precedingLabel($control)['text'] ?? '');
+    }
+
+    /** @var \SplObjectStorage<DOMElement, array{text: string, nodes: list<DOMNode>, marker: DOMElement|null}|null>|null */
+    private ?\SplObjectStorage $precedingLabels = null;
+
+    /**
+     * Fallback caption for a field without an authored name, plus its source copy.
+     *
+     * @return array{text: string, nodes: list<DOMNode>, marker: DOMElement|null}|null
+     */
+    public function precedingLabel(DOMElement $control): ?array
+    {
+        $labels = $this->precedingLabels ??= new \SplObjectStorage();
+        if ( $labels->offsetExists($control) ) {
+            return $labels[$control];
+        }
+        return $labels[$control] = $this->readPrecedingLabel($control);
+    }
+
+    /** @return array{text: string, nodes: list<DOMNode>, marker: DOMElement|null}|null */
+    private function readPrecedingLabel(DOMElement $control): ?array
+    {
+        if ( ! in_array(strtolower($control->tagName), array('input', 'select', 'textarea'), true)
+            || in_array(FormControlClassifier::controlType($control), array('button', 'submit', 'reset', 'image', 'hidden'), true)
+            || ! FormControlClassifier::hasFormAncestor($control)
+            || '' !== trim(SourceDom::attr($control, 'aria-label')) || $this->labelElement($control) instanceof DOMElement
+            || array() !== $this->labelledByElements($control) ) {
+            return null;
+        }
+
+        $parts = array();
+        $nodes = array();
+        $marker = null;
+        $hasText = false;
+        // Stay in the control's sibling run, bounded by a previous control
+        // or block. Keep the actual caption nodes so other copy is not claimed.
+        for ( $node = $control->previousSibling; null !== $node; $node = $node->previousSibling ) {
+            if ( $node instanceof \DOMComment ) {
+                continue;
+            }
+            if ( ! $node instanceof DOMText && (! $node instanceof DOMElement
+                || ! RichTextInlineTags::isAllowed($node->tagName) || 'img' === strtolower($node->tagName)
+                || $this->subtreeHasControl($node) || $this->isValidationFeedbackCopy($node)) ) {
+                break;
+            }
+            $part = $node instanceof DOMElement && 'br' === strtolower($node->tagName)
+                ? ' ' : $this->labelTextWithoutControls($node, true);
+            if ( '' === $part ) {
+                continue;
+            }
+            if ( ! $hasText && $node instanceof DOMElement && 1 === preg_match('/^\*{1,4}$/D', trim($part)) ) {
+                $marker = $node;
+            }
+            $hasText = $hasText || '' !== trim($part);
+            $parts[] = $part;
+            $nodes[] = $node;
+        }
+        $text = trim((string) preg_replace('/\s+/', ' ', implode('', array_reverse($parts))));
+        if ( '' === $text || 1 === preg_match('/^\*+$/D', $text) ) {
+            return null;
+        }
+
+        return array('text' => $this->collapseRepeatedLabel($text), 'nodes' => $nodes, 'marker' => $marker);
     }
 
     private function labelledByText(DOMElement $control): string
@@ -981,7 +1059,7 @@ final class FormControlMetadataBuilder
     {
         $label = $this->labelElement($control);
         if ( ! $label instanceof DOMElement ) {
-            return null;
+            return $this->precedingLabel($control)['marker'] ?? null;
         }
         // A visible asterisk element marks a field only when the control is
         // required; a decorative (aria-hidden) one marks it either way.
@@ -1148,7 +1226,10 @@ final class FormControlMetadataBuilder
         $labels = SourceDom::associatedLabels($control);
         // Preserve the single wrapping label's leading-name/trailing-helper
         // convention, but never read another associated label as helper copy.
-        $excludedLabels = self::elementSet(array_filter($labels, static fn (DOMElement $label): bool => 1 < count($labels) || ! $labelElement instanceof DOMElement || ! $label->isSameNode($labelElement)));
+        $excludedLabels = self::elementSet(array_merge(
+            array_filter($labels, static fn (DOMElement $label): bool => 1 < count($labels) || ! $labelElement instanceof DOMElement || ! $label->isSameNode($labelElement)),
+            $this->precedingLabel($control)['nodes'] ?? array()
+        ));
         foreach ( $wrapper->getElementsByTagName('*') as $node ) {
             if ( ! $node instanceof DOMElement ) {
                 continue;
@@ -1560,10 +1641,8 @@ final class FormControlMetadataBuilder
             if ( $node->hasAttribute('hidden') ) {
                 return '';
             }
-            $declarations = $this->styleResolver?->authorViewport->collapsed($node, array( 'display', 'visibility' )) ?? array();
-            $display = strtolower(trim(CssValueInspector::withoutImportant($declarations['display'] ?? '')));
-            $visibility = strtolower(trim(CssValueInspector::withoutImportant($declarations['visibility'] ?? '')));
-            if ( 'none' === $display || 'hidden' === $visibility ) {
+            $declarations = $this->styleResolver?->authorViewport->collapsed($node, array( 'display', 'visibility' )) ?? SourceDeclarations::inline($node);
+            if ( CssValueInspector::hidesBox($declarations) ) {
                 return '';
             }
         }

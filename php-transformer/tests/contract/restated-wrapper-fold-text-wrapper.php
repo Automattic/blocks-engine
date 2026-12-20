@@ -28,6 +28,9 @@ declare(strict_types=1);
  *   one every unfolded peer wrapper's child matches.
  * - A `font` shorthand the child declares differently restates when the
  *   captured font longhands agree between wrapper and child.
+ * - A colour a context rule gives the folded wrapper (`.faq .answer`) lands
+ *   on the paragraph that takes its place as native text colour, though the
+ *   wrapper is no typography-recipe group: the paragraph is the text leaf.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -180,5 +183,26 @@ foreach (array('w2', 'p') as $id) $fontNodes[$id]['styles'] += array('font-famil
 rwftw_assert($paragraphFolded($compile($fontCss, $fontNodes)['markup']), 'a font shorthand whose captured longhands agree should fold');
 $fontNodes['p']['styles']['font-weight'] = '700';
 rwftw_assert(! $paragraphFolded($compile($fontCss, $fontNodes)['markup']), 'a font shorthand whose captured longhands differ should keep the wrapper');
+
+// 13. A context rule colours the padded wrapper (`.faq .answer`), not the
+// paragraph: once the wrapper folds, the paragraph inherits from nothing and
+// must own that colour natively, or a colour set on the block around it never
+// reaches the answer. A colour the wrapper varies by state stays in the rule.
+$answerHtml = '<html><head><link rel="stylesheet" href="s.css"></head><body><main>'
+    . '<details class="faq" data-blocks-engine-node-id="d"><summary>Question?</summary><div class="answer" data-blocks-engine-node-id="w"><p data-blocks-engine-node-id="p"><a href="/form" data-blocks-engine-node-id="a">Open the form</a> and tell us what you need.</p></div></details>'
+    . '</main></body></html>';
+$answerNodes = $linkNodes;
+foreach ($answerNodes as $id => $node) $answerNodes[$id]['styles'] = ($node['styles'] ?? array()) + array('color' => 'rgb(72, 86, 74)');
+$answerCss = ':root{--muted:#48564a}.faq .answer{color:var(--muted);padding:.15rem .25rem .95rem}';
+$answerMarkup = static fn (string $css): string => (string) (new ArtifactCompiler())->compile(array('files' => array(
+    array('path' => 'index.html', 'kind' => 'html', 'content' => $answerHtml),
+    array('path' => 's.css', 'kind' => 'css', 'content' => $css),
+    box_tree_fixture_sidecar('index.html', $answerHtml, $answerNodes),
+)))->toArray()['serialized_blocks'];
+$answer = $answerMarkup($answerCss);
+rwftw_assert(! str_contains($answer, 'wp-block-group answer'), 'the coloured answer wrapper should fold onto its paragraph: ' . $answer);
+rwftw_assert(1 === preg_match('/<!-- wp:paragraph \{[^}]*"className":"answer"[^}]*"style":\{"color":\{"text":"#48564a"\}/', $answer) && str_contains($answer, 'has-text-color'), 'the folded paragraph should own the colour its wrapper\'s context rule painted: ' . $answer);
+$hoverAnswer = $answerMarkup($answerCss . '.faq .answer:hover{color:#654321}');
+rwftw_assert(! str_contains($hoverAnswer, 'wp-block-group answer') && ! str_contains($hoverAnswer, '"text":"#48564a"'), 'a colour the wrapper varies by state should fold but stay in the stylesheet: ' . $hoverAnswer);
 
 echo "restated-wrapper-fold-text-wrapper: ok\n";

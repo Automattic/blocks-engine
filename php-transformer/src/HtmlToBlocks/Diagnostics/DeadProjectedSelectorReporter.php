@@ -31,13 +31,8 @@ final class DeadProjectedSelectorReporter
 
     public const CODE = 'dead_projected_author_selector';
 
-    /**
-     * Authored class and id tokens present in each markup haystack, built once
-     * per haystack for one evaluation instead of a regex scan per token.
-     *
-     * @var array<string, array<string, true>>
-     */
-    private array $haystackTokens = array();
+    private const ENGINE_PREFIX = 'blocks-engine-';
+    private const ENGINE_CLASS_PATTERN = '(?:inline-layout-carrier|css-owned-layout|css-owned-grid|css-owned-flow|synthetic-paragraph|synthetic-anchor-undecorated|synthetic-anchor-block-display|synthetic-blockified-item|empty-flex-item|empty-flex-column-item)';
 
     /**
      * @param list<array{authored: string, projected: string, stylesheet?: string, scope?: string}> $bindings
@@ -47,20 +42,8 @@ final class DeadProjectedSelectorReporter
      */
     public function evaluate(array $bindings, array $haystacksByScope, array $sourceHaystacksByScope): DeadProjectedSelectorEvaluation
     {
-        try {
-            return $this->evaluateBindings($bindings, $haystacksByScope, $sourceHaystacksByScope);
-        } finally {
-            $this->haystackTokens = array();
-        }
-    }
-
-    /**
-     * @param list<array{authored: string, projected: string, stylesheet?: string, scope?: string}> $bindings
-     * @param array<string, string> $haystacksByScope
-     * @param array<string, string> $sourceHaystacksByScope
-     */
-    private function evaluateBindings(array $bindings, array $haystacksByScope, array $sourceHaystacksByScope): DeadProjectedSelectorEvaluation
-    {
+        $sourceTokens = array();
+        $emittedTokens = array();
         $groups = array();
         foreach ( $bindings as $binding ) {
             $authored = trim((string) ($binding['authored'] ?? ''));
@@ -80,25 +63,22 @@ final class DeadProjectedSelectorReporter
             $groups[$key]['projected'][$projected] = true;
         }
 
-        // Stylesheet text is not evidence of an element binding in the source.
-        foreach ( $sourceHaystacksByScope as &$sourceMarkup ) {
-            $sourceMarkup = preg_replace('/<!--.*?-->|<(style|script)\b[^>]*>.*?<\/\1\s*>/is', '', $sourceMarkup) ?? '';
-        }
-        unset($sourceMarkup);
-
         $findings = array();
         foreach ( $groups as $group ) {
             $scope = $group['scope'];
-            $sourceMarkup = $sourceHaystacksByScope[$scope] ?? '';
-            if ( true !== $this->preludeIsBound($group['authored'], $sourceMarkup, false) ) {
+            // Stylesheet text is not evidence of an element binding in the source.
+            $source = $sourceTokens[$scope] ??= self::markupTokens(
+                preg_replace('/<!--.*?-->|<(style|script)\b[^>]*>.*?<\/\1\s*>/is', '', $sourceHaystacksByScope[$scope] ?? '') ?? ''
+            );
+            if ( true !== $this->preludeIsBound($group['authored'], $source, false) ) {
                 continue;
             }
-            $haystack = $haystacksByScope[$scope] ?? '';
+            $tokens = $emittedTokens[$scope] ??= self::markupTokens($haystacksByScope[$scope] ?? '');
             $projectedSelectors = array_keys($group['projected']);
             $live = false;
             $checkable = false;
             foreach ( $projectedSelectors as $projected ) {
-                $bound = $this->preludeIsBound($projected, $haystack);
+                $bound = $this->preludeIsBound($projected, $tokens);
                 if ( null === $bound ) {
                     continue;
                 }
@@ -153,10 +133,12 @@ final class DeadProjectedSelectorReporter
     }
 
     /**
-     * Whether any selector in a projected prelude still binds in $haystack.
+     * Whether any selector in a projected prelude still binds.
      * Null when the prelude has no checkable binding identity.
+     *
+     * @param array{tokens: array<string, true>, engine: array<string, true>} $tokens
      */
-    private function preludeIsBound(string $prelude, string $haystack, bool $requireProjection = true): ?bool
+    private function preludeIsBound(string $prelude, array $tokens, bool $requireProjection = true): ?bool
     {
         if ( $requireProjection && array() === $this->hashedEngineMarkers($prelude) ) {
             return null;
@@ -169,7 +151,7 @@ final class DeadProjectedSelectorReporter
 
         $checkable = false;
         foreach ( $selectors as $selector ) {
-            $bound = $this->selectorIsBound($selector, $haystack);
+            $bound = $this->selectorIsBound($selector, $tokens);
             if ( null === $bound ) {
                 continue;
             }
@@ -184,14 +166,16 @@ final class DeadProjectedSelectorReporter
 
     /**
      * Null when the selector has no identity we can look up in markup.
+     *
+     * @param array{tokens: array<string, true>, engine: array<string, true>} $tokens
      */
-    private function selectorIsBound(string $selector, string $haystack): ?bool
+    private function selectorIsBound(string $selector, array $tokens): ?bool
     {
         $positive = CssSelectorCompoundInspector::positiveSelector($selector);
         $markers = $this->hashedEngineMarkers($positive);
         if ( array() !== $markers ) {
             foreach ( $markers as $marker ) {
-                if ( str_contains($haystack, $marker) ) {
+                if ( isset($tokens['engine'][$marker]) ) {
                     return true;
                 }
             }
@@ -202,7 +186,7 @@ final class DeadProjectedSelectorReporter
         $authored = $this->authoredClassesAndIds($positive);
         if ( array() !== $authored ) {
             foreach ( $authored as $token ) {
-                if ( $this->tokenInHaystack($haystack, $token) ) {
+                if ( isset($tokens['tokens'][$token]) ) {
                     return true;
                 }
             }
@@ -213,7 +197,7 @@ final class DeadProjectedSelectorReporter
         $engineClasses = $this->wellKnownEngineClasses($positive);
         if ( array() !== $engineClasses ) {
             foreach ( $engineClasses as $class ) {
-                if ( str_contains($haystack, $class) ) {
+                if ( isset($tokens['engine'][$class]) ) {
                     return true;
                 }
             }
@@ -255,7 +239,7 @@ final class DeadProjectedSelectorReporter
     /** @return list<string> */
     private function wellKnownEngineClasses(string $selector): array
     {
-        if ( ! preg_match_all('/\.(blocks-engine-(?:inline-layout-carrier|css-owned-layout|css-owned-grid|css-owned-flow|synthetic-paragraph|synthetic-anchor-undecorated|synthetic-anchor-block-display|synthetic-blockified-item|empty-flex-item|empty-flex-column-item))/', $selector, $matches) ) {
+        if ( ! preg_match_all('/\.(' . self::ENGINE_PREFIX . self::ENGINE_CLASS_PATTERN . ')/', $selector, $matches) ) {
             return array();
         }
 
@@ -263,17 +247,43 @@ final class DeadProjectedSelectorReporter
     }
 
     /**
-     * Whether $token appears bounded by characters outside [A-Za-z0-9_-] or by
-     * the haystack's ends. Tokens come from `[A-Za-z_][\w-]*`, so they are
-     * exactly the maximal runs of those characters in the haystack.
+     * Preserve the report's textual binding evidence, including block comments
+     * and serialized attributes. Authored names use whole tokens; engine names
+     * historically use substring matches (including a shorter numeric suffix).
+     *
+     * @return array{tokens: array<string, true>, engine: array<string, true>}
      */
-    private function tokenInHaystack(string $haystack, string $token): bool
+    private static function markupTokens(string $markup): array
     {
-        $tokens = $this->haystackTokens[$haystack] ??= array_fill_keys(
-            preg_split('/[^A-Za-z0-9_-]+/', $haystack, -1, PREG_SPLIT_NO_EMPTY) ?: array(),
-            true
-        );
+        $engine = array();
+        preg_match_all('/' . self::ENGINE_PREFIX . '(' . self::ENGINE_CLASS_PATTERN . ')/', $markup, $classes);
+        foreach ($classes[0] ?? array() as $class) $engine[$class] = true;
 
-        return isset($tokens[$token]);
+        // Consume only the literal prefix so even a marker embedded inside
+        // a source tag's spelling can be found at its own starting offset.
+        $markerBody = substr(EngineMarker::patternBody(), strlen(self::ENGINE_PREFIX));
+        preg_match_all('/' . self::ENGINE_PREFIX . '(?=(' . $markerBody . '))/', $markup, $markers);
+        foreach ($markers[1] ?? array() as $body) {
+            $marker = self::ENGINE_PREFIX . $body;
+            $end = strrpos($marker, '-') + 1;
+            for ($length = strlen($marker); $length > $end; --$length) {
+                $engine[substr($marker, 0, $length)] = true;
+            }
+            if (!str_starts_with($marker, 'blocks-engine-source-')) continue;
+            // The source tag is variable length: a greedy match can include
+            // an earlier valid marker ending inside the tag's spelling.
+            preg_match_all('/(?=-[a-f0-9]{12}-(\d+))/', $marker, $endings, PREG_OFFSET_CAPTURE);
+            foreach ($endings[1] ?? array() as [$digits, $offset]) {
+                if ($offset < strlen('blocks-engine-source-a-') + 13 || $offset === $end) continue;
+                for ($length = $offset + strlen($digits); $length > $offset; --$length) {
+                    $engine[substr($marker, 0, $length)] = true;
+                }
+            }
+        }
+
+        return array(
+            'tokens' => array_fill_keys(preg_split('/[^A-Za-z0-9_-]+/', $markup, -1, PREG_SPLIT_NO_EMPTY) ?: array(), true),
+            'engine' => $engine,
+        );
     }
 }

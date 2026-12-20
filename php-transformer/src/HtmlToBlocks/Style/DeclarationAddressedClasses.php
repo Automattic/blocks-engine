@@ -77,8 +77,9 @@ final class DeclarationAddressedClasses
 
     /**
      * The surface with every `:is()`/`:where()` list on the control's path
-     * reduced to the control's own alternatives plus the set of its sibling
-     * alternatives, sibling carriers named by kind only.
+     * reduced to the control's own alternatives and any added specificity.
+     * If the weight cannot be read, keep the sibling text, with provisional
+     * sibling carriers named by kind only.
      *
      * A carrier inside a nested list the compactor cannot expand (an outer
      * list mixes specificities) otherwise takes every sibling alternative's
@@ -95,7 +96,7 @@ final class DeclarationAddressedClasses
      */
     private static function peerNeutral(string $surface): string
     {
-        if (!preg_match('/:(?:is|where|matches|-webkit-any|-moz-any)\(/i', $surface)) return $surface;
+        if (!str_contains($surface, ',') || !preg_match('/:(?:is|where|matches|-webkit-any|-moz-any)\(/i', $surface)) return $surface;
         return self::reduceAlternatives($surface) ?? $surface;
     }
 
@@ -109,6 +110,7 @@ final class DeclarationAddressedClasses
             $content = substr($selector, $group['start'] + 1, $group['end'] - $group['start'] - 1);
             if (!$group['list'] || !str_contains($content, '__control__')) continue;
             $own = array();
+            $originalOwn = array();
             $siblings = array();
             $from = 0;
             foreach (array_merge($group['commas'], array($group['end'])) as $comma) {
@@ -118,16 +120,25 @@ final class DeclarationAddressedClasses
                     $reduced = self::reduceAlternatives($alternative);
                     if (null === $reduced) return null;
                     $own[] = $reduced;
+                    $originalOwn[] = trim($alternative);
                     continue;
                 }
-                $siblings[] = preg_replace_callback(
+                $siblings[] = trim($alternative);
+            }
+            // Weigh original alternatives, not identity strings that may
+            // already contain an inner list's synthetic specificity token.
+            $weight = self::siblingWeight(substr($selector, max(0, $group['start'] - 6), min(6, $group['start'])), $originalOwn, $siblings);
+            if (null !== $weight) {
+                $siblings = $weight;
+            } else {
+                $siblings = array_map(static fn (string $alternative): string => preg_replace_callback(
                     self::PATTERN,
                     static fn (array $match): string => preg_replace('/-[a-f0-9]{12}-[0-9]+$/', '-__peer__', $match[0]) ?? $match[0],
-                    trim($alternative)
-                ) ?? $alternative;
+                    $alternative
+                ) ?? $alternative, $siblings);
+                $siblings = array_values(array_unique($siblings));
+                sort($siblings, SORT_STRING);
             }
-            $siblings = self::siblingWeight(substr($selector, 0, $group['start']), $own, $siblings) ?? array_values(array_unique($siblings));
-            sort($siblings, SORT_STRING);
             $selector = substr_replace($selector, implode(',', array_merge($own, $siblings)), $group['start'] + 1, $group['end'] - $group['start'] - 1);
         }
         return $selector;
@@ -142,23 +153,39 @@ final class DeclarationAddressedClasses
      * leaves the control's address alone unless it changes that weight.
      * Null keeps the siblings' text when an alternative cannot be weighed.
      *
-     * @param list<string> $own @param list<string> $siblings
+     * @param list<string> $own
+     * @param list<string> $siblings
      * @return list<string>|null
      */
     private static function siblingWeight(string $before, array $own, array $siblings): ?array
     {
-        if (array() === $siblings) return array();
-        if (preg_match('/:where$/i', $before)) return array();
+        if (array() === $siblings || ':where' === strtolower($before)) return array();
+        $ownWeight = self::listWeight($own);
+        $siblingWeight = self::listWeight($siblings);
+        if (null === $ownWeight || null === $siblingWeight) return null;
+        return $siblingWeight > $ownWeight ? array('__specificity(' . implode(',', $siblingWeight) . ')__') : array();
+    }
+
+    /** @param list<string> $alternatives @return array{int, int, int}|null */
+    private static function listWeight(array $alternatives): ?array
+    {
         $weight = array(0, 0, 0);
-        foreach (array_merge($own, $siblings) as $alternative) {
-            $parsed = CssSelectorMatcher::parse(trim($alternative));
-            // A pseudo-class without arguments weighs as a class, whether
-            // or not the matcher can evaluate it (`:fullscreen`).
-            if (!($parsed['supported'] ?? false)) $parsed = CssSelectorMatcher::parse((string) preg_replace('/(?<![:\\\\]):[a-zA-Z-]+(?![\w(-])/', '.blocks-engine-pseudo-class', trim($alternative)));
-            if (!($parsed['supported'] ?? false)) return null;
+        foreach ($alternatives as $alternative) {
+            // A bare pseudo-class weighs as a class even if the matcher cannot
+            // evaluate it. Count consecutive states separately rather than as
+            // one matcher suffix, and leave quoted attributes and comments alone.
+            if (str_contains($alternative, '\\')) return null;
+            $normalized = preg_replace(
+                '~(?:"[^"]*"|\'[^\']*\'|/\*.*?\*/)(*SKIP)(*F)|(?<!:):(?!before\b|after\b|first-line\b|first-letter\b)[a-z-][a-z0-9_-]*+(?![\w(\x80-\xff-])~is',
+                '.blocks-engine-pseudo-class',
+                $alternative
+            );
+            if (null === $normalized) return null;
+            $parsed = CssSelectorMatcher::parse($normalized);
+            if (!$parsed['supported']) return null;
             $weight = max($weight, array_values(CssSelectorMatcher::specificityCounts($parsed)));
         }
-        return array('__specificity(' . implode(',', $weight) . ')__');
+        return $weight;
     }
 
     /**

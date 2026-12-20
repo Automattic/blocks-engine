@@ -1,3 +1,4 @@
+import { launchHeadlessChrome } from '../Support/headless-chrome.mjs';
 // End-to-end check for blocks-engine#8159: a real captured page whose box-tree
 // sidecar carries a `rule_matches` table compiles its author selectors to
 // per-element engine classes, and the compiled page renders with identical
@@ -29,7 +30,7 @@ assert.ok(compiled.css.includes('.card:hover .card-title'), 'ancestor-state sele
 const shape = markup => [...markup.matchAll(/<!-- (\/?wp:[a-z/-]+)|<(\/?[a-z0-9]+)/g)].map(match => match[1] || match[2]);
 assert.deepEqual(shape(compiled.blocks), shape(baseline.blocks), 'block and element structure is unchanged');
 
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || process.env.CHROME_PATH, headless: true });
+const browser = await launchHeadlessChrome(chromium);
 try {
     const page = await browser.newPage();
     const snapshot = () => page.evaluate(() => {

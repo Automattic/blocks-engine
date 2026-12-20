@@ -66,16 +66,15 @@ $core = '.is-layout-flex{display:flex;flex-wrap:wrap;align-items:center}'
 
 $dir = sys_get_temp_dir() . '/navigation-grid-host-' . bin2hex(random_bytes(6));
 mkdir($dir);
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v google-chrome || command -v chromium'));
-if ('' === $chrome) throw new RuntimeException('Browser required for the navigation grid host contract.');
+$chrome = HeadlessChrome::find(true);
 $measure = static function (string $html, string $listSelector) use ($dir, $chrome): string {
     $file = $dir . '/' . bin2hex(random_bytes(4)) . '.html';
     file_put_contents($file, $html . '<script>const r=e=>Math.round(e.getBoundingClientRect().width*2)/2;const list=document.querySelector(' . json_encode($listSelector) . ');'
         . 'const nav=list.closest("nav");const x=list.getBoundingClientRect().left;'
         . 'const label=a=>{const g=document.createRange();g.selectNodeContents(a);return Math.round(g.getBoundingClientRect().left-x)};'
         . 'document.body.dataset.geometry=[r(nav),r(list),getComputedStyle(list).gridTemplateColumns,...[...list.children].map(r),...[...list.querySelectorAll("a")].map(label)].join("|")</script>');
-    $output = (string) shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome)
-        . ' --headless --no-sandbox --disable-gpu --user-data-dir=' . escapeshellarg($dir . '/profile')
+    $output = (string) shell_exec(HeadlessChrome::command($chrome)
+        . ' --user-data-dir=' . escapeshellarg($dir . '/profile')
         . ' --window-size=390,800 --dump-dom --virtual-time-budget=1000 '
         . escapeshellarg('file://' . $file) . ' 2>/dev/null');
     if (!preg_match('/data-geometry="([^"]*)"/', $output, $match)) {
