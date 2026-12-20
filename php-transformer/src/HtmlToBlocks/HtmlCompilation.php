@@ -372,7 +372,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->session,
             $this->analysisCache->cssFontAnalysis,
             $this->navigationToggleRecognizer,
-            $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport(...)
+            fn (DOMElement $element): bool => $this->styleResolver->conditionalStyle()->isDisplayNoneAtEveryViewport($element)
+                || $this->styleResolver->hiddenState()->isVisuallyClippedBox($element)
         );
         $this->sourceInterItemSpaces = new SourceInterItemSpaces($this->styleResolver, $this->sourceElementClassifier);
         $this->imageUrls = new ImageUrlResolver($this->session);

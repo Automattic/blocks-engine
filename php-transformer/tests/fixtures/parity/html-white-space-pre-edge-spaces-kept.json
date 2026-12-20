@@ -1,7 +1,7 @@
 {
   "schema": "blocks-engine/php-transformer/parity-fixture/v1",
   "name": "html-white-space-pre-edge-spaces-kept",
-  "description": "An element lowered to its own RichText value keeps edge spaces that its cascade paints. A `white-space: pre` separator (`<span>  |  </span>` between a date and a location) was serialized as `|`, gluing the date, the bar and the location together; a `white-space: pre` paragraph lost its leading and trailing spaces the same way. Edge whitespace in a collapsing cascade is still dropped.",
+  "description": "An element lowered to its own RichText value keeps edge spaces that its cascade paints. A `white-space: pre` separator (`<span>  |  </span>` between a date and a location) was serialized as `|`, gluing the date, the bar and the location together; a `white-space: pre` paragraph lost its leading and trailing spaces the same way. Edge whitespace in a collapsing cascade is still dropped. A painted run of spaces alternates no-break spaces in, with one at the text edges, because RichText collapses a run of spaces and drops an edge space in the editor.",
   "source_reference": {
     "repo": "php-transformer",
     "path": "tests/fixtures/parity/html-white-space-pre-edge-spaces-kept.json",
@@ -25,7 +25,7 @@
     {
       "path": "blocks.0.innerBlocks.1.attrs.content",
       "assert": "contains",
-      "value": ">  |  </mark>"
+      "value": ">\u00a0 |\u00a0\u00a0</mark>"
     },
     {
       "path": "blocks.0.innerBlocks.0.attrs.content",
@@ -35,7 +35,7 @@
     {
       "path": "blocks.1.attrs.content",
       "assert": "equals",
-      "value": "  ~  "
+      "value": "\u00a0 ~\u00a0\u00a0"
     }
   ]
 }

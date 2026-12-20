@@ -1081,8 +1081,10 @@ final class SourceBlockAttributeProjector
         $participation = in_array($name, array( 'core/button', 'core/buttons' ), true)
             ? LayoutParticipation::resolve($logicalControl, $this->styleResolver)
             : null;
+        $neutralButtonsWrapper = false;
         if ( $participation instanceof LayoutParticipation && 'core/buttons' === $name ) {
             if ( $participation->neutralizeButtonsWrapper() ) {
+                $neutralButtonsWrapper = true;
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::LAYOUT_NEUTRAL_BUTTONS_CLASS);
             } elseif ( $sourceElement === $logicalControl && $participation->needsAlignedButtonLineBox() ) {
                 $alignment = $attrs['layout']['justifyContent'] ?? '';
@@ -1136,10 +1138,16 @@ final class SourceBlockAttributeProjector
         if ( $facts->hasAuthorControlProjection ) {
             $controlMarker = '' !== $logicalControlPath ? $context->selectorProjections->ensureControlMarker($logicalControlPath) : '';
             if ( '' !== $controlMarker ) {
-                $attrs['className'] = SourceDom::mergeClassNames(
-                    (string) ($attrs['className'] ?? ''),
-                    ...$context->selectorProjections->controlCarrierClasses($logicalControlPath)
-                );
+                $carrierClasses = $context->selectorProjections->controlCarrierClasses($logicalControlPath);
+                // A display:contents core/buttons is no box: subject arms reach
+                // the control through its core/button. The wrapper keeps the
+                // marker and role class (authored universal and type arms stay
+                // off it, and every role carrier still names one marker), but
+                // repeating the subject classes on it doubled them per control.
+                if ( $neutralButtonsWrapper ) {
+                    $carrierClasses = array_values(array_intersect($carrierClasses, array( $controlMarker, EngineMarker::roleClass($controlMarker) )));
+                }
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), ...$carrierClasses);
                 if ( 'core/button' === $name ) {
                     $this->generatedStyleProjector->registerNativeButtonStyleRule($controlMarker, $attrs, $context->generatedStyles, $nativeButtonTextAlignment, $logicalControl);
                     $blockColor = is_array($attrs['style']['color'] ?? null) ? $attrs['style']['color'] : array();
