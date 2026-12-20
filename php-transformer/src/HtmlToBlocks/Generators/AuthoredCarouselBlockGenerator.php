@@ -498,7 +498,10 @@ JS;
         // a width the source runtime set inline and the rebuilt track does not
         // carry. A source track rule (`display:block` on its class) must not
         // replace the engine row with a block that wraps the floats into rows.
-        $style .= '.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track{display:grid}';
+        // The grid needs no float clearing: the source's generated clearfix
+        // boxes would otherwise take grid slots ahead of the first slide.
+        $style .= '.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track{display:grid}'
+            . '.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track::before,.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track::after{content:none}';
         $style .= '.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track{display:flex!important}.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track>*{display:none!important}.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track>.blocks-engine-authored-carousel__slide--active{display:block!important;position:relative!important;flex:0 0 calc(100% / var(--blocks-engine-carousel-visible));width:calc(100% / var(--blocks-engine-carousel-visible))}';
         $style .= '[data-carousel-arrows="false"]>.blocks-engine-authored-carousel__controls{display:none!important}';
         $style .= '.blocks-engine-authored-carousel--show-status>.blocks-engine-authored-carousel__status{position:static;width:auto;height:auto;margin:0;clip:auto;overflow:visible;white-space:normal}';

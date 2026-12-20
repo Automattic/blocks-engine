@@ -12,7 +12,9 @@ const transform = `require 'vendor/autoload.php'; $r = (new Automattic\\BlocksEn
 // the last two before the originals and all six after them, each copy
 // marked by one shared class. The track is translated past the two leading
 // copies, so the window shows the first three originals. The copies are not
-// slides: the carousel keeps six, starting at the first original.
+// slides: the carousel keeps six, starting at the first original. The track
+// clears its floats with generated boxes, which must not take grid slots
+// ahead of the first slide once the track is a grid.
 const slide = (n, copy, exposed) => `<div role="listitem" class="story${copy ? ' story-copy' : ''}" aria-hidden="${exposed ? 'false' : 'true'}"><a href="/story-${n}/" class="story-link"><img src="https://example.test/${n}.jpg" alt="Story ${n}"><div class="story-title">Story ${n} headline</div></a></div>`;
 const slides = [
     ...[5, 6].map(n => slide(n, true, false)),
@@ -24,6 +26,8 @@ body{margin:0}
 .reel{position:relative;display:block;width:900px}
 .reel-window{position:relative;display:block;overflow:hidden}
 .reel-track{position:relative;display:block}
+.reel-track:before,.reel-track:after{display:table;content:''}
+.reel-track:after{clear:both}
 .story{float:left;width:300px}
 .story img{display:block;width:100%;height:200px}
 </style></head><body><div role="list" class="reel slider"><button class="reel-prev" aria-label="Previous" type="button">Previous</button><div class="reel-window"><div class="reel-track" style="width:4200px;transform:translate3d(-600px,0px,0px)">${slides.join('')}</div></div><button class="reel-next" aria-label="Next" type="button">Next</button></div></body></html>`;
