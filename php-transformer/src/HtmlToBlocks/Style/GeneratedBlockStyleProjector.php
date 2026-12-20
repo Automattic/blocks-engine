@@ -673,25 +673,22 @@ final class GeneratedBlockStyleProjector
             $generatedStyles->appendNativeButton($marker, $background . '{background-color:revert!important}');
             $markerRule = true;
         }
-        $shared = array();
-        if ( in_array('border', $families, true) ) {
-            $shared['border'] = array(
-                ':not([style*="border-style"]):not([style*="border-top-style"]){border-style:revert!important}',
-                ':not([style*="border-width"]):not([style*="border-top-width"]){border-width:revert!important}',
-                ':not([style*="border-color"]):not([style*="border-top-color"]):not(.has-border-color){border-color:revert!important}',
-            );
-        }
-        if ( in_array('radius', $families, true) ) {
-            $shared['radius'] = array( ':not([style*="radius"]){border-radius:revert!important}' );
-        }
-        if ( $fill && ! NativeButtonChrome::ownsColor($sourceControl, $this->styleResolver) ) {
-            $shared['color'] = array( ':not(.has-text-color){color:revert!important}' );
-        }
+        $exclusions = array(
+            'border-style' => ':not([style*="border-style"]):not([style*="border-top-style"])',
+            'border-width' => ':not([style*="border-width"]):not([style*="border-top-width"])',
+            'border-color' => ':not([style*="border-color"]):not([style*="border-top-color"]):not(.has-border-color)',
+            'border-radius' => ':not([style*="radius"])',
+            'color' => ':not(.has-text-color)',
+        );
         $classes = array();
-        foreach ( $shared as $family => $guards ) {
+        foreach ( NativeButtonChrome::sharedRevertProperties($sourceControl, $this->styleResolver, $families) as $family => $properties ) {
             $class = self::USER_AGENT_CHROME_CLASS . $family;
             $link = '.' . $class . '.' . $class . '>.wp-block-button__link';
-            $generatedStyles->registerNativeButton($class, implode('', array_map(static fn (string $guard): string => $link . $guard, $guards)));
+            $rule = '';
+            foreach ( $properties as $property ) {
+                $rule .= $link . $exclusions[$property] . '{' . $property . ':revert!important}';
+            }
+            $generatedStyles->registerNativeButton($class, $rule);
             $classes[] = $class;
         }
         return array($markerRule, $classes);

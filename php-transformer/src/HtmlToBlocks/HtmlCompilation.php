@@ -694,7 +694,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->sourceElementDescription,
             $blockBindings->binding(...),
             fn (DOMElement $element, string $value): string => $this->styleResolver->customProperties->resolve($value, $element),
-            $this->svgMaterializer->inlineSvgMarkup(...)
+            $this->svgMaterializer->inlineSvgMarkup(...),
+            $this->styleResolver
         );
         $this->commerceReporter = new CommerceFallbackReporter(
             $commercePattern,

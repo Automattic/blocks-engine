@@ -1,6 +1,10 @@
 <?php
 declare(strict_types=1);
 
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+
 $fixture = json_decode((string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/native-button-default-background-fixture.php')), true, 512, JSON_THROW_ON_ERROR);
 $assert = static function (bool $condition, string $message) use ($fixture): void {
 	if ( ! $condition ) {
@@ -54,4 +58,26 @@ foreach (array(
 // user-agent border share one copy of it rather than one per button.
 $assert(1 === substr_count($fixture['css'], 'border-style:revert!important') && 1 === substr_count($fixture['css'], 'border-color:revert!important'), 'buttons keeping the user-agent border share one border revert');
 $assert(! str_contains((string) ($nativeButtons['Get started']['className'] ?? ''), 'is-style-outline'), 'button showing the user-agent fill is not an outline button');
+// Providers materialize the form's graph rather than the standalone core/button.
+$form = (new HtmlTransformer())->transform(
+	'<form method="post" action="/contact"><input name="email" type="email">'
+	. '<input type="button" class="contact-form-button contact-form-button-submit" value="Send">'
+	. '<button type="submit">Submit</button><button class="filled">Filled</button>'
+	. '<button class="responsive-fill">Responsive fill</button><button class="custom">Custom</button>'
+	. '<button class="interactive">Interactive</button></form>',
+	array('static_css' => '.contact-form-button { color:#9a988b; border:2px outset #000 }'
+		. '.filled { background:transparent } @media (max-width:600px) { .responsive-fill { background-color:red } }'
+		. '.custom { appearance:none } .interactive:hover { background-color:red }')
+)->toArray()['fallbacks'][0];
+$rows = array_column($form['presentation_graph']['controls'], 'control', 'index');
+$styles = static fn (int $index): array => $rows[$index]['styles'] ?? array();
+$assert('buttonface' === ($styles(1)['background_color'] ?? null), 'form input button carries the UA ButtonFace fill');
+$assert('buttonface' === ($styles(2)['background_color'] ?? null), 'form button submit carries the UA ButtonFace fill');
+$assert(array('background_color' => 'buttonface', 'border' => '2px outset #000', 'border_radius' => 'revert', 'color' => '#9a988b') === $styles(1), 'form input button keeps its authored border and text color, adding only its unauthored chrome');
+$assert(array('background_color', 'border_color', 'border_radius', 'border_style', 'border_width', 'color') === array_keys($styles(2)), 'plain form submit carries only the standalone guard properties');
+$assert(! isset($styles(0)['background_color']), 'data-entry input does not get button chrome');
+$assert(array('background' => 'transparent') === $styles(3), 'authored transparent shorthand suppresses UA chrome');
+$assert(array() === $styles(4), 'responsive author fill suppresses base UA chrome');
+$assert(array('appearance' => 'none') === $styles(5), 'appearance reset suppresses UA chrome');
+$assert(array() === $styles(6), 'authored hover fill stays with the interaction stylesheet');
 fwrite(STDOUT, "native button default background tests: passed\n");

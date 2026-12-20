@@ -68,9 +68,46 @@ final class NativeButtonChrome
         return array_keys($families);
     }
 
-    /** Whether the author states the button's foreground; otherwise it is the user-agent `buttontext`. */
-    public static function ownsColor(DOMElement $element, StyleResolver $resolver): bool
+    /**
+     * The standalone guard's UA paint families as base form presentation.
+     * Use the system color for the fill: the provider needs a paint value,
+     * rather than a revert tied to the saved element's UA rule.
+     *
+     * @return array<string, string>
+     */
+    public static function formControlStyles(DOMElement $element, StyleResolver $resolver): array
     {
-        return array() !== $resolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'color' ));
+        $families = self::userAgentFamilies($element, $resolver);
+        if ( ! in_array('background', $families, true) || array() !== $resolver->sourceBackgroundInteractionStates($element) ) {
+            return array();
+        }
+        $styles = array( 'background_color' => 'buttonface' );
+        foreach ( self::sharedRevertProperties($element, $resolver, $families) as $properties ) {
+            foreach ( $properties as $property ) {
+                $styles[str_replace('-', '_', $property)] = 'revert';
+            }
+        }
+        return $styles;
+    }
+
+    /**
+     * UA chrome reverts shared by controls, unlike the per-control fill guard.
+     *
+     * @param list<string> $families
+     * @return array<string, list<string>>
+     */
+    public static function sharedRevertProperties(DOMElement $element, StyleResolver $resolver, array $families): array
+    {
+        $properties = array();
+        if ( in_array('border', $families, true) ) {
+            $properties['border'] = array( 'border-style', 'border-width', 'border-color' );
+        }
+        if ( in_array('radius', $families, true) ) {
+            $properties['radius'] = array( 'border-radius' );
+        }
+        if ( in_array('background', $families, true) && array() === $resolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($element, array( 'color' )) ) {
+            $properties['color'] = array( 'color' );
+        }
+        return $properties;
     }
 }
