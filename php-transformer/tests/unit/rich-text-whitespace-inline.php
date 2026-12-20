@@ -48,4 +48,26 @@ foreach (array('normal', 'nowrap', 'pre-line') as $whiteSpace) {
         exit(1);
     }
 }
+// A painted run of spaces between words (a `pre-wrap` gap) must survive
+// RichText, which collapses every run of two or more spaces to one in the
+// editor. No-break spaces alternate into the run: the editor and the front end
+// then paint the same gap and read the same text.
+foreach (array(
+    'author pre-wrap gap' => array('.gap{white-space:pre-wrap}', 'class="gap"', 2),
+    'inline break-spaces gap' => array('', 'style="white-space:break-spaces"', 3),
+    'inherited pre gap' => array('p{white-space:pre}', '', 2),
+) as $label => [$css, $attributes, $width]) {
+    $gap = str_repeat(' ', $width);
+    $markup = (string) (new HtmlTransformer())->transform('<!doctype html><html><head><style>' . $css . '</style></head><body><main><p>Management of<span ' . $attributes . '>' . $gap . '</span><span>two platforms</span></p></main></body></html>')->toArray()['serialized_blocks'];
+    $paragraph = preg_match('#<p\b[^>]*>(.*?)</p>#s', $markup, $m) ? html_entity_decode(strip_tags($m[1]), ENT_QUOTES | ENT_HTML5, 'UTF-8') : '';
+    if (str_contains($paragraph, '  ') || !preg_match('/^Management of([ \x{00A0}]+)two platforms$/u', $paragraph, $run) || $width !== mb_strlen($run[1])) {
+        fwrite(STDERR, "FAIL: {$label}: a painted {$width}-space gap must keep its width without a run RichText collapses, got " . json_encode($paragraph) . "\n{$markup}\n");
+        exit(1);
+    }
+}
+$markup = (string) (new HtmlTransformer())->transform('<p>Two  spaces</p>')->toArray()['serialized_blocks'];
+if (str_contains($markup, "\u{00A0}") || str_contains($markup, '&nbsp;')) {
+    fwrite(STDERR, "FAIL: a collapsible run must not gain no-break spaces\n{$markup}\n");
+    exit(1);
+}
 echo "rich-text-whitespace-inline: passed\n";
