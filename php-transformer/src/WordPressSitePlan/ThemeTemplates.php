@@ -399,13 +399,20 @@ final class ThemeTemplates
                     $offset = $start - $slope * $first['viewport'];
                     return 'clamp(' . min($start, $end) . 'px,calc(' . round(100 * $slope, 6) . 'vw + ' . round($offset, 6) . 'px),' . max($start, $end) . 'px)';
                 };
-                $left = $margin($first['left'], $last['left']);
+                // Columns are measured from the viewport. A frame that is the
+                // page's main landmark already insets its content by the
+                // main's padding, so the margins count from its content box.
+                $inMain = isset($frames[$templateSlug]) && array() !== $frames[$templateSlug]['shells'] && str_contains($frames[$templateSlug]['opening'], '"tagName":"main"')
+                    && isset($first['main'], $last['main']);
+                $start = static fn(array $column): float => $inMain ? $column['left'] - $column['main']['left'] : $column['left'];
+                $end = static fn(array $column): float => $inMain ? $column['main']['left'] + $column['main']['width'] - $column['left'] - $column['width'] : $column['viewport'] - $column['left'] - $column['width'];
+                $left = $margin($start($first), $start($last));
                 // A column resolved at one viewport keeps its left edge and
                 // width there; elsewhere its right margin yields to what the
                 // containing block leaves, so a narrower viewport narrows it.
                 $right = $first['viewport'] === $last['viewport']
-                    ? 'max(0px,calc(100% - ' . round($last['left'] + $last['width'], 3) . 'px))'
-                    : $margin($first['viewport'] - $first['left'] - $first['width'], $last['viewport'] - $last['left'] - $last['width']);
+                    ? 'max(0px,calc(100% - ' . round($start($last) + $last['width'], 3) . 'px))'
+                    : $margin($end($first), $end($last));
                 $attrs = json_encode(array('layout' => array('type' => 'default'), 'style' => array('spacing' => array('margin' => array('left' => $left, 'right' => $right)))), JSON_UNESCAPED_SLASHES);
                 $content = '<!-- wp:group ' . $attrs . ' --><div class="wp-block-group" style="margin-right:' . $right . ';margin-left:' . $left . '">' . $title . '<!-- wp:post-content {"layout":{"type":"default"}} /--></div><!-- /wp:group -->';
             }
