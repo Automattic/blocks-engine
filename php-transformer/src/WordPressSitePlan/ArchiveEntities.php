@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Path\RouteSlug;
 use InvalidArgumentException;
 
@@ -75,12 +76,12 @@ final class ArchiveEntities
             $archive = $entity['archive'] ?? null;
             if (array_key_exists('archive', $entity)) {
             if (!is_array($archive) || !WordPressSitePlan::safePath($archive['source_path'] ?? null) || !is_string($archive['source_route'] ?? null) || !self::isTaxonomyArchiveRoute($archive['source_route']) || !self::validPresentation($archive) || ($archive['query'] ?? null) !== array('post_type' => 'post', 'taxonomy' => $entity['taxonomy'], 'term' => $entity['slug'])) throw new InvalidArgumentException('WordPress site plan taxonomy archive is structurally invalid.');
-            if (basename($archive['source_route']) !== $entity['slug']) throw new InvalidArgumentException('WordPress site plan taxonomy slug does not match its archive route.');
+            if (PageRoute::slug($archive['source_route']) !== $entity['slug']) throw new InvalidArgumentException('WordPress site plan taxonomy slug does not match its archive route.');
             if (array_key_exists('parent', $entity)) {
                 $parent = $entity['parent'];
                 if ('category' !== $entity['taxonomy'] || !is_string($parent) || !RouteSlug::isPublicTermSlug($parent) || $parent === $entity['slug']) throw new InvalidArgumentException('WordPress site plan taxonomy parent is structurally invalid.');
                 $parentEntity = $byTerm[$entity['taxonomy'] . ':' . $parent] ?? null;
-                if (!is_array($parentEntity) || ($parentEntity['archive']['source_route'] ?? null) !== dirname($archive['source_route'])) throw new InvalidArgumentException('WordPress site plan taxonomy parent is not a proven immediate ancestor.');
+                if (!is_array($parentEntity) || ($parentEntity['archive']['source_route'] ?? null) !== ArtifactPath::directory($archive['source_route'])) throw new InvalidArgumentException('WordPress site plan taxonomy parent is not a proven immediate ancestor.');
             } elseif ('category' === $entity['taxonomy'] && preg_match('~(?:^|/)category/[^/]+/[^/]+~', $archive['source_route'])) {
                 throw new InvalidArgumentException('WordPress site plan hierarchical category lacks its parent.');
             }

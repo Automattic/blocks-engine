@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSpecificityShimCompactor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
 
@@ -1046,7 +1047,7 @@ final class RouteStylesheetDeliveries
     /** @param array<string,mixed> $asset @param array<int,string> $stylesheets */
     private static function imported(array $asset, array $stylesheets, int $index): bool
     {
-        $name = basename((string) ($asset['target_path'] ?? $asset['source_path'] ?? ''));
+        $name = ArtifactPath::filename((string) ($asset['target_path'] ?? $asset['source_path'] ?? ''));
         if ('' === $name) return true;
         foreach ($stylesheets as $other => $css) {
             if ($other !== $index && str_contains($css, $name)) return true;

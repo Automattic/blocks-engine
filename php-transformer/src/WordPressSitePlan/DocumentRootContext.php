@@ -209,7 +209,8 @@ add_filter( 'render_block', static function ( string $content ) use ( $blocks_en
                 if ( $author ) $url = get_author_posts_url( $author->ID );
             } else {
                 $taxonomy = str_starts_with( $path, 'tag/' ) ? 'post_tag' : 'category';
-                $term = get_term_by( 'slug', basename( $path ), $taxonomy );
+                // The captured taxonomy path is already trimmed and contains a slash.
+                $term = get_term_by( 'slug', substr( $path, strrpos( $path, '/' ) + 1 ), $taxonomy );
                 if ( $term ) $url = get_term_link( $term );
             }
             if ( is_string( $url ) ) $tag->set_attribute( $attribute, $url . $parts[2] );
