@@ -1315,6 +1315,10 @@ final class WrapperDecision
             array(self::STAGE_IDENTITY, 'source_comment', fn (): bool => XML_COMMENT_NODE === $node->nodeType),
             array(self::STAGE_GEOMETRY, 'inert_hidden_empty_element', fn (): bool => $node instanceof DOMElement && $signals->isInertHiddenEmptyElement($node)),
             array(self::STAGE_GEOMETRY, 'display_none_empty_element', fn (): bool => $node instanceof DOMElement && $signals->isExplicitlyDisplayNoneEmptyElement($node)),
+            // An empty flow box the empty-visual policy drops emits no block
+            // (an app's unused toast live region beside its root, #8742): the
+            // wrapper already holds only its other child in WordPress.
+            array(self::STAGE_GEOMETRY, 'dropped_empty_flow_element', fn (): bool => $node instanceof DOMElement && $signals->isDroppedEmptyFlowElement($node)),
         ), WrapperDisposition::drop(...))?->reason;
     }
 
@@ -1471,6 +1475,7 @@ final class WrapperDecision
                 'source_comment' => self::STAGE_IDENTITY,
                 'inert_hidden_empty_element' => self::STAGE_GEOMETRY,
                 'display_none_empty_element' => self::STAGE_GEOMETRY,
+                'dropped_empty_flow_element' => self::STAGE_GEOMETRY,
             ),
         );
     }
