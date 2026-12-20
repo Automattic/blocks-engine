@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex;
@@ -72,9 +73,12 @@ final class OutOfFlowSiblings
         $beforeElements = MarkedRender::elements($before);
         $afterElements = MarkedRender::elements($after);
         // Selectors that read siblings or descendants select the same elements.
-        foreach ($rules as $order => $rule) {
+        $beforeCandidates = $afterCandidates = null;
+        foreach ($rules as $rule) {
             if (CssSelectorMatcher::dependsOnlyOnAncestors($rule['parsed_selector'])) continue;
-            if (MarkedRender::matching($beforeElements, $rule) !== MarkedRender::matching($afterElements, $rule)) return false;
+            $beforeCandidates ??= new CssElementCandidateIndex($beforeElements);
+            $afterCandidates ??= new CssElementCandidateIndex($afterElements);
+            if (MarkedRender::matching($beforeCandidates, $rule) !== MarkedRender::matching($afterCandidates, $rule)) return false;
         }
         foreach ($moved as $marker) {
             $fixed = self::outOfFlow($marker, $beforeElements, $afterElements, $index);

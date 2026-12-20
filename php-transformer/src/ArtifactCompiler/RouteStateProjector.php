@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
@@ -1033,15 +1034,15 @@ final class RouteStateProjector
         // routes is read again from the rules its document can apply.
         $classReadings = array();
         foreach ($meanings as $classes) foreach ($classes as $class => $meaning) $classReadings[$class][$meaning] = true;
-        $elements = array();
+        $candidateIndexes = array();
         foreach ($classRules as $index => $classes) {
             foreach ($classes as $class => $rules) {
                 if (count($classReadings[$class]) < 2) continue;
-                $elements[$index] ??= iterator_to_array($documents[$index]->getElementsByTagName('*'));
-                $live = array_values(array_filter($rules, static function (array $rule) use ($elements, $index): bool {
+                $candidates = $candidateIndexes[$index] ??= new CssElementCandidateIndex($documents[$index]->getElementsByTagName('*'));
+                $live = array_values(array_filter($rules, static function (array $rule) use ($candidates): bool {
                     $selector = CssSelectorMatcher::parse($rule[3]);
                     // A selector the matcher cannot read may still apply.
-                    return !($selector['supported'] ?? false) || array() !== CssSelectorMatcher::filterMatching($elements[$index], $selector, true);
+                    return !($selector['supported'] ?? false) || array() !== $candidates->matching($selector, true);
                 }));
                 if (array() !== $live) $meanings[$index][$class] = self::classMeaning(self::ruleReadings($live));
             }
