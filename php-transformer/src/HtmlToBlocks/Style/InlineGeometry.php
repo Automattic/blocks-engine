@@ -334,7 +334,7 @@ final class InlineGeometry
      * save native background colour support can opt out of carrying fully
      * mapped solid colours, avoiding an important rule that defeats editing.
      */
-    public function emptyElementBackgroundCarrierClassName(DOMElement $element, bool $nativeBackgroundColor = false): string
+    public function emptyElementBackgroundCarrierClassName(DOMElement $element, bool $nativeBackgroundColor = false, bool $preserveCascade = false): string
     {
         $declarations = ($this->cssDeclarations)(SourceDom::attr($element, 'style'));
         $inlineBackground = (string) ($declarations['background'] ?? $declarations['background-image'] ?? $declarations['background-color'] ?? '');
@@ -367,7 +367,7 @@ final class InlineGeometry
             $forced[] = 'opacity';
         }
 
-        return $this->className($element, $excludedProperties, $forced);
+        return $this->className($element, $excludedProperties, $forced, preserveForcedPriority: $preserveCascade);
     }
 
     /**
@@ -410,7 +410,8 @@ final class InlineGeometry
         bool $carrierOwnsInlineGeometry = false,
         bool $imageLeaf = false,
         bool $buttonLinkShadow = false,
-        array $declarationOverrides = array()
+        array $declarationOverrides = array(),
+        bool $preserveForcedPriority = false
     ): string {
         $declarations = $carrierOwnsInlineGeometry
             ? $this->mediaTextInlineCascadeDeclarations(SourceDom::attr($element, 'style'))
@@ -631,6 +632,14 @@ final class InlineGeometry
             // the background that would cover a wrapper-owned inset shadow.
             if ( $buttonLinkShadow && 'box-shadow' === $property ) {
                 $linkShadowDeclarations[] = $property . ':' . $value . ' !important';
+                continue;
+            }
+            // A conditional stylesheet can override normal inline paint with
+            // !important. Do not promote the inline background above it.
+            if ( $preserveForcedPriority && isset($forcedPropertyLookup[$property])
+                && ! CssValueInspector::isImportant((string) ($declarations[$property] ?? '')) ) {
+                $normalPriorityDeclarations[] = $property . ':' . $value;
+                array_push($normalPriorityOverrides, ...('background' === $property ? $forcedProperties : array($property)));
                 continue;
             }
             if ( ('iframe' === strtolower($element->tagName) && ! CssValueInspector::isImportant((string) ($declarations[$property] ?? '')))

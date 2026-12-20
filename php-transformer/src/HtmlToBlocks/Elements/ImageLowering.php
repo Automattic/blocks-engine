@@ -129,12 +129,31 @@ final class ImageLowering
     /** @return array<string, mixed>|null */
     public function backgroundImageBlock(DOMElement $element): ?array
     {
+        $style = $this->styleResolver->mergedPresentationStyle($element);
+        $url = $this->backgroundImageExtractor->urlFromStyle($style);
+        if ( '' === $url ) {
+            return null;
+        }
+
+        $conditional = $this->styleResolver->conditionalStyle();
+        if ( array() !== $conditional->declaredPresentation($element, 'background-image')->conditional()
+            || array() !== $conditional->declaredPresentation($element, 'background')->conditional() ) {
+            // Leave the paint on the host so projected author CSS keeps the
+            // original cascade, including shorthand resets and no-image ranges.
+            $attrs = $this->styleResolver->presentationAttributes($element);
+            $attrs['className'] = SourceDom::mergeClassNames(
+                (string) ($attrs['className'] ?? ''),
+                $this->styleResolver->inlineStyle()->emptyElementBackgroundCarrierClassName($element, preserveCascade: true)
+            );
+            return $this->blocks->createBlock('core/group', $attrs, array(), $element);
+        }
+
         $declarations = $this->styleResolver->presentationDeclarations($element);
         // The inline URL can be sized and positioned by author stylesheets,
         // including link/import media conditions active at the reference viewport.
         $author = $this->styleResolver->authorViewport->reference($element, array('background-size', 'background-position'));
         foreach (array('background-size', 'background-position') as $property) {
-            $value = $this->styleResolver->conditionalStyle()->declaredPresentation($element, $property)->resolvedValue();
+            $value = $conditional->declaredPresentation($element, $property)->resolvedValue();
             if ('' !== $value) {
                 $declarations[$property] = $value;
             } elseif (isset($author[$property])) {
@@ -142,12 +161,7 @@ final class ImageLowering
             }
         }
         $declarations = array_replace($declarations, array_intersect_key(SourceDeclarations::inline($element), array_flip(array('background-size', 'background-position'))));
-        $url = $this->backgroundImageExtractor->urlFromStyle($this->styleResolver->mergedPresentationStyle($element));
-        if ( '' === $url ) {
-            return null;
-        }
-
-        if ( (new CoverStyleResolver())->hasRepeatingBackground($this->styleResolver->mergedPresentationStyle($element)) ) {
+        if ( (new CoverStyleResolver())->hasRepeatingBackground($style) ) {
             $attrs = $this->styleResolver->presentationAttributes($element);
             $attrs['style']['background'] = array_filter(array(
                 'backgroundImage'    => array( 'url' => $this->imageUrls->resolvedAssetUrl($url) ),
