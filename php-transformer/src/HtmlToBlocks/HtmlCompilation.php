@@ -2213,6 +2213,11 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             if ( '' !== $positionClass ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $positionClass);
             }
+            // A hero stating no colour of its own inherits its text colour,
+            // which core's default white cover text would otherwise replace.
+            if ( ! isset($attrs['textColor']) && ! isset($attrs['style']['color']['text']) && array() === $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($sourceElement, array( 'color' )) ) {
+                $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), CoverPattern::INHERIT_COLOR_CLASS);
+            }
         }
         if ( 'core/cover' === $name && $sourceElement instanceof DOMElement && in_array(CoverPattern::CONSUMED_BACKGROUND_CLASS, preg_split('/\s+/', (string) ($attrs['className'] ?? '')) ?: array(), true) ) {
             $this->session->authorSelectorProjectionState()->markConsumedCoverBackground($sourceElement->getNodePath() ?? '');

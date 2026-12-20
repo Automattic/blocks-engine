@@ -50,6 +50,11 @@ final class CoverPattern implements PatternRecognizerInterface
      * its own: core's default cover min-height must not floor it.
      */
     public const SOURCE_SIZED_CLASS = 'blocks-engine-cover-source-sized';
+    /**
+     * A hero that declares no colour of its own at any viewport inherits its
+     * text colour: core's default white cover text must not replace it.
+     */
+    public const INHERIT_COLOR_CLASS = 'blocks-engine-cover-inherit-color';
 
     private CoverStyleResolver $styleResolver;
     private BackgroundImageExtractor $backgroundImageExtractor;

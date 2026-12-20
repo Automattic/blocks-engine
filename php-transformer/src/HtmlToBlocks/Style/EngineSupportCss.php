@@ -774,6 +774,12 @@ final class EngineSupportCss
     public function coreOverrideCss(string $serializedBlocks): array
     {
         $parts = array();
+        if ( str_contains($serializedBlocks, CoverPattern::INHERIT_COLOR_CLASS) ) {
+            // The source hero states no colour, so no author rule competes:
+            // its text keeps the inherited colour over core's white (and
+            // is-light black) cover text until an editor colour is chosen.
+            $parts[] = ':root .wp-block-cover.' . CoverPattern::INHERIT_COLOR_CLASS . ':not(.has-text-color){color:inherit}';
+        }
         if ( str_contains($serializedBlocks, ElementConversionPrelude::SCRIPT_NAVIGATION_CLASS) ) {
             // Core copies the menu's classes onto its list, so a script-set
             // state class on the menu would never reach the copy. A source
