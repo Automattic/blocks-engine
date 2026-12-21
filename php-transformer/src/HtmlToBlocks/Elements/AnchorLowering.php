@@ -421,10 +421,13 @@ final class AnchorLowering implements ButtonLinkLeftovers
             }
         }
         if ( $hasImage && $hasHeading ) {
-            // A separate visual region distinguishes an editorial card from
-            // direct-image listing/featured-image links. Those must retain
-            // their source anchor for site-wide post and query recognition.
+            // Media must sit in its own visual region, apart from the text
+            // that carries the destination. A direct-child image is its own
+            // region; a wrapper that also holds text is not.
             foreach ( $anchor->getElementsByTagName('img') as $image ) {
+                if ( $image->parentNode === $anchor ) {
+                    continue;
+                }
                 $visual = $image->parentNode;
                 if ( $visual instanceof DOMElement && 'picture' === strtolower($visual->tagName) ) {
                     $visual = $visual->parentNode;
@@ -468,6 +471,11 @@ final class AnchorLowering implements ButtonLinkLeftovers
             }
             if ( 'p' === strtolower($descendant->tagName)
                 && ! str_contains(SourceDom::attr($descendant, 'class'), 'blocks-engine-synthetic-paragraph') ) {
+                $hasSummary = true;
+            }
+            // Beside a heading, a text-only div is the card's summary line.
+            if ( $hasHeading && 'div' === strtolower($descendant->tagName)
+                && 0 === $descendant->childElementCount && '' !== trim($descendant->textContent) ) {
                 $hasSummary = true;
             }
         }
