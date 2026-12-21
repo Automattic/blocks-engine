@@ -40,6 +40,18 @@ foreach (array('#First_Section' => 'First section', '#Nested_Detail' => 'Nested 
     $assert(str_contains($markup, 'href="' . $href . '"') && str_contains($markup, '>' . $label . '</a>'), 'the TOC keeps the ' . $href . ' anchor link');
 }
 
+// WordPress TOC plugins write non-Latin heading ids percent-encoded, so the
+// id and the href carry the same encoded string; a browser matches the
+// fragment as written before decoding it.
+$encodedId = '%D9%84%D9%8A%D8%B4_%D8%AA%D8%B1%D8%AC%D9%85%D8%A9';
+$encodedOther = '%D8%A7%D9%84%D8%A3%D8%B3%D8%A6%D9%84%D8%A9';
+$encoded = (new HtmlTransformer())->transform('<main><article><div class="entry-content"><p>Intro.</p><div class="toc-box"><p class="toc-title">جدول المحتويات</p><nav><ul>'
+    . '<li><a class="toc-link" href="#' . $encodedId . '">ليش ترجمة</a></li><li><a class="toc-link" href="#' . $encodedOther . '">الأسئلة</a></li></ul></nav></div>'
+    . '<h2><span class="toc-section" id="' . $encodedId . '"></span>ليش ترجمة</h2><p>' . str_repeat('نص القسم الأول. ', 20) . '</p>'
+    . '<h2><span class="toc-section" id="' . $encodedOther . '"></span>الأسئلة</h2><p>' . str_repeat('نص القسم الثاني. ', 20) . '</p></div></article></main>')->toArray()['serialized_blocks'];
+$assert(!str_contains($encoded, '<!-- wp:navigation'), 'a TOC whose heading ids are authored percent-encoded is not lowered to core/navigation: ' . $encoded);
+$assert(str_contains($encoded, 'href="#' . $encodedId . '"'), 'the percent-encoded TOC keeps its anchor link');
+
 // A header menu still becomes core/navigation, even with fragment links.
 $chrome = (new HtmlTransformer())->transform('<header class="site-header"><nav><ul><li><a href="#about">About</a></li><li><a href="#contact">Contact</a></li></ul></nav></header><main><section id="about"><p>About us.</p></section><section id="contact"><p>Contact us.</p></section></main>')->toArray()['serialized_blocks'];
 $assert(str_contains($chrome, '<!-- wp:navigation'), 'a header menu of fragment links stays core/navigation');
