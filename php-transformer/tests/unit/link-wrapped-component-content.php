@@ -2,10 +2,9 @@
 declare(strict_types=1);
 
 /**
- * A block-level link around content that is frozen into generated component
- * content (a repeated card body with an interactive role) must stay
- * navigable: the link is restored around that content, layout-transparent,
- * and is not reported as dropped.
+ * A block-level link around a card body with a role-only label must stay
+ * navigable: the card keeps one destination on its heading, stretched over
+ * the card, and the link is not reported as dropped.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -23,7 +22,10 @@ $result = (new HtmlTransformer())->transform($nest('<a class="card" href="/posts
 $markup = (string) ($result['serialized_blocks'] ?? '');
 $json = json_encode($result);
 
-$assert(str_contains($markup, '<a class="card" href="/posts/one/" rel="noopener" target="_blank">'), 'container-keeps-enclosing-link', $markup);
+// The card is a native stretched-link group: its heading owns the
+// destination and a non-focusable role label does not need its own hitbox.
+$assert(str_contains($markup, 'class="wp-block-group w card blocks-engine-stretched-link"')
+    && str_contains($markup, '<a href="/posts/one/" target="_blank" rel="noopener">First post</a></h4>'), 'container-keeps-enclosing-link', $markup);
 $assert(1 === substr_count($markup, '<a '), 'one-saved-link', $markup);
 $assert(str_contains($markup, 'First post'), 'inner-content-is-retained');
 $assert(!str_contains($json, 'no longer navigable'), 'restored-link-not-reported-dropped');

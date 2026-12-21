@@ -124,6 +124,8 @@ final class CapturedDialogProjector
                             // source's presentation (classes, author custom properties), but
                             // not the capture's translated/hidden geometry or source media URLs.
                             $snapshot = HtmlSerialization::parseDocument('<html><body>' . SourceDom::safeFallbackHtmlString(substr((string) ($frame['html'] ?? ''), 0, 524288)) . '</body></html>');
+                            $slot = is_string($show['slots'][$index] ?? null) ? $this->selectorMatches($scope, array('selector' => $show['slots'][$index])) : array();
+                            if (1 === count($slot)) $this->takeSettledClasses($snapshot, $slot[0]);
                             $used = 0;
                             foreach (iterator_to_array($snapshot->getElementsByTagName('*')) as $node) {
                                 $this->keepFramePresentation($node);
@@ -239,6 +241,26 @@ final class CapturedDialogProjector
                 continue;
             }
             if (!in_array($name, array('alt', 'title', 'href', 'class', 'role', 'aria-label', 'width', 'height'), true)) $node->removeAttribute($attribute->name);
+        }
+    }
+
+    /**
+     * A frame can be recorded before the page's own scripts settle, such as a
+     * caption still carrying a load-time class that hides it until a reveal
+     * script swaps it for another. When the frame's slot in the resting page
+     * has the same element structure, the content inside the frame takes the
+     * classes the settled page gave it. The frame root keeps its own classes:
+     * they carry the slider's per-frame state.
+     */
+    private function takeSettledClasses(DOMDocument $snapshot, DOMElement $slot): void
+    {
+        $frame = iterator_to_array($snapshot->getElementsByTagName('body')->item(0)?->getElementsByTagName('*') ?? array());
+        $settled = array_merge(array($slot), iterator_to_array($slot->getElementsByTagName('*')));
+        if (count($frame) !== count($settled)) return;
+        foreach ($frame as $index => $node) if (strtolower($node->tagName) !== strtolower($settled[$index]->tagName)) return;
+        foreach (array_slice($frame, 1, null, true) as $index => $node) {
+            if ($settled[$index]->hasAttribute('class')) $node->setAttribute('class', $settled[$index]->getAttribute('class'));
+            else $node->removeAttribute('class');
         }
     }
 

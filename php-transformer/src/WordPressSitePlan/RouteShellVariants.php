@@ -283,15 +283,24 @@ final class RouteShellVariants
         }
         // A bound part applies to every route override it does not exclude.
         $otherOverrides = array();
-        foreach ($pages as $other) {
+        // The route's generic template (page.html for the front page) also
+        // renders this shell when it serves no other captured route and no
+        // part binds that area there: otherwise the pages authored later,
+        // which it renders, get no site header or footer at all.
+        $generic = TemplateSlugs::genericForPage($page, array());
+        $templateSlugs = array($templateSlug);
+        foreach ($pages as $otherIndex => $other) {
             if (!empty($other['synthetic'])) continue;
             $otherSlug = TemplateSlugs::forPage($other);
             if ($otherSlug !== $templateSlug && 1 === preg_match('/^(?:page|single)-[a-z0-9_-]+$/', $otherSlug)) $otherOverrides[$otherSlug] = true;
+            if ($otherIndex !== $index && $generic === TemplateSlugs::genericForPage($other, array())) $generic = null;
         }
+        foreach ($parts as $part) if (null !== $generic && $area === $part['area'] && TemplateSlugs::partBindsTemplate($part, $generic)) $generic = null;
+        if (null !== $generic && $generic !== $templateSlug) $templateSlugs[] = $generic;
         $slug = $area . '-' . substr(hash('sha256', $page['source_path']), 0, 12);
         $sourcePath = 'wordpress-site-plan/shared/' . $slug;
         $title = self::routeVariantTitle($area, $page, count($parts) + 1);
-        $parts[] = array('source_path' => $sourcePath . '#' . $area, 'slug' => $slug, 'title' => $title, 'post_type' => 'wp_template_part', 'parent_source_path' => '', 'entrypoint' => false, 'area' => $area, 'tag_name' => 'div', 'placement' => array('kind' => 'shared_shell', 'source_path' => $sourcePath, 'template_slugs' => array($templateSlug), 'excluded_template_slugs' => array_keys($otherOverrides)), 'canonical_block_markup' => $markup, 'metadata' => array(), 'document_metadata' => array('source_context' => array('source_path' => $sourcePath . '#' . $area, 'kind' => 'template_part'), 'title' => $title, 'title_declaration' => array('order' => 0, 'placement' => 'head'), 'meta' => array(), 'links' => array(), 'scripts' => array()), 'provenance' => ShellExtraction::shellProvenance($area, 'extracted', 'route_device_bundle', array(array($candidate)), hash('sha256', (string) $candidate['identity_markup'])), 'reconciliation_identity' => WordPressSitePlan::identity('template-part', $sourcePath . '#' . $area, 'parts/' . $slug . '.html'), 'content_hash' => WordPressSitePlan::contentHash($markup)) + (is_array($candidate['ancestor_context'] ?? null) ? array('ancestor_context' => self::bundleAncestorContext($pages, $area, $candidate['ancestor_context'])) : array());
+        $parts[] = array('source_path' => $sourcePath . '#' . $area, 'slug' => $slug, 'title' => $title, 'post_type' => 'wp_template_part', 'parent_source_path' => '', 'entrypoint' => false, 'area' => $area, 'tag_name' => 'div', 'placement' => array('kind' => 'shared_shell', 'source_path' => $sourcePath, 'template_slugs' => $templateSlugs, 'excluded_template_slugs' => array_keys($otherOverrides)), 'canonical_block_markup' => $markup, 'metadata' => array(), 'document_metadata' => array('source_context' => array('source_path' => $sourcePath . '#' . $area, 'kind' => 'template_part'), 'title' => $title, 'title_declaration' => array('order' => 0, 'placement' => 'head'), 'meta' => array(), 'links' => array(), 'scripts' => array()), 'provenance' => ShellExtraction::shellProvenance($area, 'extracted', 'route_device_bundle', array(array($candidate)), hash('sha256', (string) $candidate['identity_markup'])), 'reconciliation_identity' => WordPressSitePlan::identity('template-part', $sourcePath . '#' . $area, 'parts/' . $slug . '.html'), 'content_hash' => WordPressSitePlan::contentHash($markup)) + (is_array($candidate['ancestor_context'] ?? null) ? array('ancestor_context' => self::bundleAncestorContext($pages, $area, $candidate['ancestor_context'])) : array());
         $runtimeDeclarations = null === $hoist ? $runtimeDeclarations : ShellRuntimeBindings::applySharedShellBindingHoist($runtimeDeclarations, $hoist, $sourcePath . '#' . $area);
         return array($pages, $parts, array('code' => 'wordpress_site_plan_shell_route_variant_extracted', 'severity' => 'info', 'message' => "Extracted a route's device {$area} copies as an editable template part.", 'area' => $area, 'slug' => $slug, 'page_count' => 1, 'source_paths' => array($page['source_path'])), $runtimeDeclarations);
     }
