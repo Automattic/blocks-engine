@@ -60,6 +60,33 @@ $cases = array(
         'core_image' => true,
         'no_shell' => true,
     ),
+    // The common reduced-motion reset gives the mat a transition duration.
+    // With no state rule on the mat nothing transitions, so it paints nothing
+    // and the mat still folds into the framed image.
+    'image mat under a reduced-motion transition reset' => array(
+        'html' => '<!doctype html><html><head><style>.hero-art{display:block;max-width:15.7rem;background:#fffbf2;border:1px solid #c5a6a3;padding:.5rem;transform:rotate(8deg)}.hero-mat,.hero-mat img{width:100%}.hero-mat{display:grid;place-items:center;aspect-ratio:1/1.12;overflow:hidden;background:#e7d5b8}.hero-art--type .hero-mat img{width:100%;aspect-ratio:1/1.12;object-fit:cover}div{transition:none}@media (prefers-reduced-motion: reduce){*,*::before,*::after{transition-duration:.01ms!important}}</style></head>'
+            . '<body><main><a class="hero-art hero-art--type" href="/p/" aria-label="Project"><div class="hero-mat"><img src="a.png"></div></a></main></body></html>',
+        'present' => array(
+            '//body/div/figure[' . $hasClass('wp-block-image') . ' and ' . $hasClass('hero-art') . ']/a[@href="/p/" and ' . $hasClass('hero-mat') . ']/img[@src="a.png"]' => 'A transition-timing reset does not stop the mat folding into the framed image.',
+        ),
+        'absent' => array( '//*[' . $hasClass('wp-block-group') . ']' => 'No group wraps the framed image.' ),
+        'blocks' => 1,
+        'core_image' => true,
+        'no_shell' => true,
+    ),
+    // A flex body makes <main> a flex item, which keeps its own group box;
+    // the link inside it is still the one framed core/image.
+    'image mat inside a flex body' => array(
+        'html' => '<!doctype html><html><head><style>body{display:flex;flex-direction:column}.hero-art{display:block;max-width:15.7rem;background:#fffbf2;border:1px solid #c5a6a3;padding:.5rem;transform:rotate(8deg)}.hero-mat,.hero-mat img{width:100%}.hero-mat{display:grid;place-items:center;aspect-ratio:1/1.12;overflow:hidden;background:#e7d5b8}.hero-art--type .hero-mat img{width:100%;aspect-ratio:1/1.12;object-fit:cover}</style></head>'
+            . '<body><main><a class="hero-art hero-art--type" href="/p/" aria-label="Project"><div class="hero-mat"><img src="a.png"></div></a></main></body></html>',
+        'present' => array(
+            '//main[' . $hasClass('wp-block-group') . ']/figure[' . $hasClass('wp-block-image') . ' and ' . $hasClass('hero-art') . ']/a[@href="/p/" and ' . $hasClass('hero-mat') . ']/img[@src="a.png"]' => 'The flex item <main> holds the framed image directly.',
+        ),
+        'absent' => array( '//*[' . $hasClass('wp-block-group') . ' and not(self::main)]' => 'Only the flex item <main> is a group; the link is not.' ),
+        'blocks' => 2,
+        'core_image' => true,
+        'no_shell' => true,
+    ),
     // The box crops an image of its own ratio: its paint and crop belong to a
     // box around the image, so the frame stays a group outside that box.
     'link framing a cropping box' => array(

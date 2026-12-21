@@ -454,7 +454,8 @@ final class AnchorLowering implements ButtonLinkLeftovers
      * image's (no ratio of its own, or the same ratio the image keeps). Its
      * declarations are limited to that fit, its alignment and overflow (with
      * nothing outside the image to align or clip) and paint behind the
-     * image. The image's box is then the mat's box, so core/image can be the
+     * image, plus transition timing (nothing ever changes on the mat for it to
+     * animate). The image's box is then the mat's box, so core/image can be the
      * link's frame around the image alone, with the mat's paint on the image.
      */
     private function imageMatPaint(DOMElement $image, DOMElement $box): ?string
@@ -515,7 +516,10 @@ final class AnchorLowering implements ButtonLinkLeftovers
         }
         $paint = array();
         foreach ( $boxDeclared as $property => $declared ) {
-            if ( str_starts_with($property, '--') || in_array($property, self::IMAGE_MAT_FIT_PROPERTIES, true) ) {
+            // Transition timing paints nothing by itself, and the mat has no
+            // state rule (checked above) whose change it could animate.
+            if ( str_starts_with($property, '--') || str_starts_with($property, 'transition')
+                || in_array($property, self::IMAGE_MAT_FIT_PROPERTIES, true) ) {
                 continue;
             }
             if ( ! str_starts_with($property, 'background') ) {
