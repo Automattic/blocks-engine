@@ -21,7 +21,9 @@ $rows = array(
     'mixed clips retain whole carrier' => array('<circle cx=".5" cy=".5" r=".5"/></clipPath><clipPath id="unsupported" clipPathUnits="objectBoundingBox"><path d="M0 0 A.5 .5 30 0 1 1 1 Z"/>', 'url("#m1")'),
     'bbox circle' => array('<circle cx=".5" cy=".5" r=".5"/>', 'ellipse(50% 50% at 50% 50%)'),
     'adjacent semicircular arcs' => array('<path d="M0 .5 A.5 .5 0 0 1 1 .5 A.5 .5 0 0 1 0 .5Z"/>', 'ellipse(50% 50% at 50% 50%)'),
-    'user-space path' => array('<path d="M0 0 L100 0 L0 100 Z"/>', 'url("#m1")', 'userSpaceOnUse'),
+    'user-space path' => array('<path d="M0 0 L100 0
+ L0 100 Z"/>', 'path("M0 0 L100 0 L0 100 Z")', 'userSpaceOnUse'),
+    'user-space path with unknown token' => array('<path d="M0 0 L100 0 X0 100 Z"/>', 'url("#m1")', 'userSpaceOnUse'),
     'bbox curve lowers to percentage shape' => array('<path d="M0 0 C0 1 1 0 1 1 Z"/>', 'shape(from 0% 0%, curve to 100% 100% with 0% 100% / 100% 0%, close)'),
     'squarespace arch image mask' => array('<path d="M0.495,0 A0.505,0.336,0,0,0,0,0.329 V1 H1 V0.329 A0.505,0.336,0,0,0,0.495,0"/>', 'shape(from 49.5% 0%, arc to 0% 32.9% of 50.5% 33.6% ccw small, vline to 100%, hline to 100%, vline to 32.9%, arc to 49.5% 0% of 50.5% 33.6% ccw small)'),
     'rotated bbox arc would shear' => array('<path d="M0 0 A.5 .5 30 0 1 1 1 Z"/>', 'url("#m1")'),
@@ -102,5 +104,22 @@ foreach (array('svg', 'defs', 'clipPath', 'path') as $parent) {
             throw new RuntimeException($parent . ': only whitespace and comments may be ignored');
         }
     }
+}
+// Reduced import: a repeated frame whose layers are clipped by user-space
+// <path> clips in zero-size carriers. With exact path() clips the carriers
+// drop, so the host lowers natively instead of freezing into a raw-HTML
+// generated collection that holds svg-artwork companions.
+$html = (string) file_get_contents(dirname(__DIR__) . '/fixtures/repeated-user-space-clip-collection.html');
+$result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
+$markup = $result['serialized_blocks'];
+if (preg_match('/<!-- wp:(?:custom\/|html)/', $markup) || !str_contains($markup, '<!-- wp:image')) {
+    throw new RuntimeException('repeated user-space clip frame: expected native groups and image, no generated or HTML companion');
+}
+$css = $markup;
+foreach ($result['source_reports']['wordpress_site_plan']['assets'] ?? array() as $asset) {
+    $css .= 'css' === ($asset['kind'] ?? '') ? $asset['content'] : '';
+}
+if (!preg_match('/clip-path:\s*path\("M0,270V80/', $css) || !preg_match('/clip-path:\s*path\("M498\.5,270c/', $css) || preg_match('/clip-path\s*:\s*url\(/i', $css)) {
+    throw new RuntimeException('repeated user-space clip frame: each layer needs its exact path() clip and no dead url() reference');
 }
 echo "Definitions-only SVG compiler contracts passed\n";

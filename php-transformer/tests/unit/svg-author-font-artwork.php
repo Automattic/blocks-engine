@@ -4,8 +4,9 @@ declare(strict_types=1);
 /**
  * An inline SVG whose `<text>` uses a family that only exists through an author
  * `@font-face` cannot become an image (the image document cannot load the
- * font). When that is the only reason, it keeps the page document through the
- * SVG artwork block instead of falling back to core/html.
+ * font). When that is the only reason, core/image holds it and the front end
+ * renders the source SVG inline (InlineSvgImageRuntime); markup that runtime
+ * does not render keeps the SVG artwork block instead of core/html.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -45,14 +46,28 @@ $transform = static function (string $svg): array {
     return array( 'blocks' => $found, 'serialized' => (string) ( $out['serialized_blocks'] ?? '' ) );
 };
 
-// 1. Reduced footer logo: author web font is the only blocker.
+// 1. Reduced footer logo: author web font is the only blocker. Core's image
+// holds it; the front end renders the source SVG inline, in the page document
+// that loads the font (InlineSvgImageRuntime).
 $logo = $transform('<svg viewBox="0 0 50 50" xmlns="http://www.w3.org/2000/svg" role="presentation" aria-hidden="true"><text x="5" y="30" font-size="18" fill="#fff" font-family="Brand Serif">VE</text></svg>');
 $block = $logo['blocks'][0] ?? array();
-$svg = (string) ( $block['attrs']['svg'] ?? '' );
-$assert(1 === count($logo['blocks']) && str_ends_with((string) ( $block['blockName'] ?? '' ), '/svg-artwork'), '1: the web-font SVG becomes the SVG artwork block', $logo['serialized']);
-$assert(! str_contains($logo['serialized'], '<!-- wp:html'), '2: no core/html block is emitted', $logo['serialized']);
-$assert(! str_contains($logo['serialized'], 'materialized-svg'), '3: the SVG is not externalized as an image', $logo['serialized']);
+$inline = $block['attrs']['metadata']['blocksEngineInlineSvg'] ?? array();
+$svg = (string) ( $inline['svg'] ?? '' );
+$assert(1 === count($logo['blocks']) && 'core/image' === ( $block['blockName'] ?? '' ), '1: the web-font SVG becomes core/image', $logo['serialized']);
+$assert(! str_contains($logo['serialized'], '<!-- wp:html') && ! str_contains($logo['serialized'], '/svg-artwork'), '2: no core/html or SVG artwork companion is emitted', $logo['serialized']);
+$assert(( $inline['src'] ?? null ) === ( $block['attrs']['url'] ?? '' ) && str_contains((string) ( $inline['src'] ?? '' ), 'materialized-svg'), '3: the image keeps the source SVG for in-page rendering', $logo['serialized']);
 $assert(str_contains($svg, 'font-family="Brand Serif"') && str_contains($svg, '>VE</text>'), '4: the text keeps the author font and its content', $svg);
+
+// 1b. Reduced named logo (role="img") with shapes and web-font text, from a
+// newsletter band: core/image, alt from the accessible name.
+$named = $transform('<svg class="mark" viewBox="0 0 330 148" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Brand logo"><ellipse cx="127" cy="72" rx="21" ry="23" stroke="#ffffff" stroke-width="13"></ellipse><line x1="268" y1="84" x2="268" y2="104" stroke="#ffffff" stroke-width="3.2"></line><text x="157" y="138" text-anchor="middle" fill="#ffffff" font-family="Brand Serif, sans-serif" font-weight="700" font-size="43">VE</text></svg>');
+$namedBlock = $named['blocks'][0] ?? array();
+$assert(1 === count($named['blocks']) && 'core/image' === ( $namedBlock['blockName'] ?? '' ) && 'Brand logo' === ( $namedBlock['attrs']['alt'] ?? '' ), '4b: a named web-font logo becomes core/image with its accessible name', $named['serialized']);
+$assert(str_contains((string) ( $namedBlock['attrs']['metadata']['blocksEngineInlineSvg']['svg'] ?? '' ), '<ellipse'), '4c: the in-page SVG keeps its shapes', $named['serialized']);
+
+// 1c. An element the in-page runtime does not render keeps the SVG artwork.
+$pattern = $transform('<svg viewBox="0 0 50 50" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g"><stop offset="0" stop-color="#fff"/></linearGradient></defs><rect width="50" height="50" fill="url(#g)"/><text x="5" y="30" font-family="Brand Serif">VE</text></svg>');
+$assert(str_ends_with((string) ( $pattern['blocks'][0]['blockName'] ?? '' ), '/svg-artwork'), '4d: a gradient web-font SVG keeps the SVG artwork block', $pattern['serialized']);
 
 // 2. A second blocker (an external reference) still keeps the honest floor.
 $external = $transform('<svg viewBox="0 0 50 50" xmlns="http://www.w3.org/2000/svg"><use href="external.svg#mark"/><text x="5" y="30" font-family="Brand Serif">VE</text></svg>');

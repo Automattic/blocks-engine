@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssElementCandidateIndex;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
@@ -29,7 +30,9 @@ use DOMElement;
  * A selector keeps its authored text unless all of these hold: the table
  * lists it as a top-level rule (nesting resolved against a parent is not
  * keyed by its own text) under `@media`, `@supports`, `@layer` or
- * `@container` only; it has no `unmatched_reason`; every rule listing it
+ * `@container` only; it is not a bare type selector Global Styles states as
+ * an element default (`h1`, `a`, `main`; see ELEMENT_DEFAULT_SELECTORS); it
+ * has no `unmatched_reason`; every rule listing it
  * agrees on its matches; it matched at least one element and only uniquely
  * identified `<body>` descendants; no element it matched at one viewport is
  * observed unmatched at another; its matched selector depends on no class or
@@ -49,16 +52,27 @@ use DOMElement;
  */
 final class RuleMatchSelectorCompilation
 {
-    public const CLASS_PREFIX = 'be-m-';
+    public const CLASS_PREFIX = BoxTree::RULE_MATCH_CLASS_PREFIX;
 
     /** At-rules whose content keeps a selector's meaning. `@scope` does not. */
     private const TRANSPARENT_AT_RULES = array('media', 'supports', 'layer', 'container');
 
     /**
      * Elements whose lowered block carries their class on a wrapper: an image
-     * block on its figure, a button block on its `wp-block-button` wrapper.
+     * or table block on its figure, a button block on its `wp-block-button`
+     * wrapper.
      */
-    private const RELOCATED_CLASS_TAGS = array('img', 'svg', 'picture', 'button');
+    private const RELOCATED_CLASS_TAGS = array('img', 'svg', 'picture', 'button', 'table');
+
+    /**
+     * Bare type selectors Global Styles states as element defaults
+     * (ThemeJsonProjection::target(): `main` as the layout, links and
+     * heading levels). Theme.json projection reads them from author CSS, and
+     * the editor canvas renders the projected default. Compiled to a class,
+     * the rule styles the front end only: theme.json falls back to
+     * `inherit`, which the editor canvas then shows.
+     */
+    private const ELEMENT_DEFAULT_SELECTORS = array('main', 'a', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6');
 
     /** Pseudo-classes whose truth is fixed by the captured document's structure. */
     private const STRUCTURAL_PSEUDO_CLASSES = array(
@@ -70,7 +84,7 @@ final class RuleMatchSelectorCompilation
     /** @var array<string, array{matched: string, state: list<string>, pseudo: string|null, ids: array<string, true>, viewports: array<string, array<string, true>>, refused: bool}> */
     private array $index = array();
 
-    /** @var array<string, array{class: string, selector: string, authored: bool}|null> Compiled selector per canonical source selector, or null to keep it. */
+    /** @var array<string, array{class: string, selector: string, authored: bool, class_only: bool}|null> Compiled selector per canonical source selector, or null to keep it. */
     private array $compiled = array();
 
     /** @var array<string, list<string>> */
@@ -90,6 +104,7 @@ final class RuleMatchSelectorCompilation
 
     /** @var list<DOMElement> `<body>` descendants without a usable id. */
     private array $unidentified = array();
+    private ?CssElementCandidateIndex $unidentifiedCandidates = null;
 
     /** @var array<string, array<string, true>> Viewports at which each node was observed. */
     private array $observed = array();
@@ -287,15 +302,24 @@ final class RuleMatchSelectorCompilation
         if (array() === $this->index[$key]['state'] && null === $this->index[$key]['pseudo']) {
             $this->restingSelectorSources[$compiled['selector']] = $this->index[$key]['matched'];
         }
-        // A relocated-class element it matched keeps the authored text.
-        return $compiled['authored'] ? trim($selector) . ',' . $compiled['selector'] : $compiled['selector'];
+        if (! $compiled['authored']) return $compiled['selector'];
+        // A relocated-class element it matched keeps the authored text. When
+        // that text is one class-only compound (`.mx-auto`, `.btn.primary`),
+        // it already names every element the compiled class went to, at the
+        // same weight and in the same place in the cascade: the engine class
+        // only lands beside the classes the compound tests. The compiled arm
+        // would repeat every guarded projection of the authored arm, so the
+        // rule keeps its text alone. The class still lands on the elements,
+        // so shared chrome carries the same classes on every route.
+        if ($compiled['class_only']) return trim($selector);
+        return trim($selector) . ',' . $compiled['selector'];
     }
 
-    /** @return array{class: string, selector: string, authored: bool}|null */
+    /** @return array{class: string, selector: string, authored: bool, class_only: bool}|null */
     private function compile(string $key): ?array
     {
         $entry = $this->index[$key] ?? null;
-        if (null === $entry || $entry['refused']) return null;
+        if (null === $entry || $entry['refused'] || in_array(strtolower($entry['matched']), self::ELEMENT_DEFAULT_SELECTORS, true)) return null;
         $ids = array();
         foreach ($entry['viewports'] as $matched) $ids += $matched;
         if (array() === $ids) return null;
@@ -317,7 +341,10 @@ final class RuleMatchSelectorCompilation
         if (! self::pseudoElementTrails($key, $entry['pseudo'])) return null;
         $parsed = CssSelectorMatcher::parse($entry['matched']);
         if (! ($parsed['supported'] ?? false)) return null;
-        if (array() !== $this->unidentified && array() !== CssSelectorMatcher::filterMatching($this->unidentified, $parsed)) return null;
+        if (array() !== $this->unidentified) {
+            $candidates = $this->unidentifiedCandidates ??= new CssElementCandidateIndex($this->unidentified);
+            if (array() !== $candidates->matching($parsed)) return null;
+        }
         foreach ($entry['state'] as $state) {
             if (1 !== preg_match('/^[a-z-]+$/D', $state)) return null;
         }
@@ -328,7 +355,7 @@ final class RuleMatchSelectorCompilation
         foreach ($entry['state'] as $state) $selector .= ':' . $state;
         if (null !== $entry['pseudo']) $selector .= '::' . $entry['pseudo'];
         $this->index[$key]['ids'] = $ids;
-        return array('class' => $class, 'selector' => $selector, 'authored' => $relocated);
+        return array('class' => $class, 'selector' => $selector, 'authored' => $relocated, 'class_only' => self::isClassOnlyCompound($parsed));
     }
 
     /**
@@ -361,16 +388,42 @@ final class RuleMatchSelectorCompilation
     /**
      * Whether block lowering puts the element's class on a different box, so
      * a class rule would style that box instead: an image's class goes to
-     * its `core/image` figure, a button's to its `core/button` wrapper, and
+     * its `core/image` figure, a table's to its `core/table` figure (where
+     * table-box properties such as padding, which a collapsed-border table
+     * ignores, would apply), a button's to its `core/button` wrapper, and
      * RichText strips a format tag's class onto a carrier nested inside the
      * kept tag, where relative values such as `bolder` or `0.875em` compound.
+     * core/post-terms also replaces the captured footer label wrapper and
+     * its term links, so neither can carry a compiled class.
      * Such an element gets no class; the selector keeps its authored text
      * beside the compiled one, which still matches the element itself.
      */
     private static function relocatesClass(DOMElement $element): bool
     {
         $tag = strtolower($element->tagName);
-        return in_array($tag, self::RELOCATED_CLASS_TAGS, true) || isset(RichTextMaterializer::FORMAT_TAG_DEFAULTS[$tag]);
+        return in_array($tag, self::RELOCATED_CLASS_TAGS, true)
+            || isset(RichTextMaterializer::FORMAT_TAG_DEFAULTS[$tag])
+            || ('a' === $tag && in_array('tag', preg_split('/\s+/', strtolower($element->getAttribute('rel'))) ?: array(), true))
+            || in_array('post-labels', preg_split('/\s+/', $element->getAttribute('class')) ?: array(), true);
+    }
+
+    /**
+     * Whether a parsed selector is one compound that tests nothing but class
+     * tokens (`.a`, `.a.b`): no type, universal, id, attribute, negation or
+     * structural pseudo-class, and no combinator.
+     *
+     * @param array<string, mixed> $parsed
+     */
+    private static function isClassOnlyCompound(array $parsed): bool
+    {
+        if (1 !== count($parsed['compounds'] ?? array())) return false;
+        $compound = $parsed['compounds'][0];
+        if (array() === ($compound['classes'] ?? array())) return false;
+        foreach ($compound as $key => $value) {
+            if ('classes' === $key || 'zero_specificity' === $key) continue;
+            if (null !== $value && false !== $value && array() !== $value && 0 !== $value) return false;
+        }
+        return true;
     }
 
     /** Whether the selector ends in its stripped pseudo-element, so re-appending it restores the selector. */

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
@@ -638,6 +639,22 @@ final class ImageBoxResolver
         }
 
         return false;
+    }
+
+    /** Whether a responsive image relies on its candidate's density-corrected size. */
+    public function responsiveImageUsesSourceSize(DOMElement $image): bool
+    {
+        if ('img' !== strtolower($image->tagName) || $image->hasAttribute('width') || $image->hasAttribute('height')) {
+            return false;
+        }
+        $candidates = SrcsetParser::parse(SourceDom::attr($image, 'srcset'));
+        foreach ($candidates as $candidate) {
+            if (! preg_match('/^[1-9][0-9]*w$/', $candidate['descriptor'])) {
+                return false;
+            }
+        }
+
+        return array() !== $candidates;
     }
 
     /** Preserve source overflow on responsive media emitted without a figure. */

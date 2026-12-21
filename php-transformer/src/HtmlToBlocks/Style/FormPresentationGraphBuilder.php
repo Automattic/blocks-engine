@@ -170,6 +170,16 @@ final class FormPresentationGraphBuilder
     /** The vocabulary a control role (and its variants) may report. */
     private const CONTROL_PROPERTIES = array(...self::PROPERTIES, ...self::CHOICE_CONTROL_PAINT_PROPERTIES);
     /**
+     * Paint-visibility facts of a field's own label or required marker. A
+     * source can keep a label in the layout for its control but hide it
+     * (`height:0;visibility:hidden`), and the marker inside it inherits that
+     * unless it declares its own. Visibility hides the text from assistive
+     * technology too, as in the source, without changing the box.
+     */
+    private const LABEL_PAINT_PROPERTIES = array('visibility');
+    /** The vocabulary a label or required-marker role (and its variants) may report. */
+    private const LABEL_PROPERTIES = array(...self::PROPERTIES, ...self::LABEL_PAINT_PROPERTIES);
+    /**
      * The box a hidden radio or checkbox's visual proxy draws in its place:
      * the text-free next sibling a custom-drawn choice paints instead of the
      * native input. Reported as the control's `control_proxy` role.
@@ -678,7 +688,7 @@ final class FormPresentationGraphBuilder
                 if ( ! $element instanceof DOMElement ) {
                     continue;
                 }
-                $matched = $this->matched($element, $analysis['rules'], choicePaint: 'control' === $role && self::isChoiceControl($element));
+                $matched = $this->matched($element, $analysis['rules'], paint: self::rolePaintProperties($role, $element));
                 if ( 'control' === $role && self::isWrappedFieldControl($element) ) {
                     $matched = self::withoutParentSlotMargins($matched);
                     if ( $roles['label'] instanceof DOMElement && self::previousElementSibling($element)?->isSameNode($roles['label']) ) {
@@ -918,7 +928,7 @@ final class FormPresentationGraphBuilder
             }
             $seen[$row['index']] = true;
             foreach ( $v2 ? array( 'control', 'label', 'required_marker' ) : array( 'control', 'label' ) as $role ) {
-                if ( isset($row[$role]) ) self::assertRole($row[$role], null, 'required_marker' === $role, 'control' === $role ? self::CONTROL_PROPERTIES : self::PROPERTIES);
+                if ( isset($row[$role]) ) self::assertRole($row[$role], null, 'required_marker' === $role, self::roleProperties($role));
             }
             if ( isset($row['control_proxy']) ) {
                 if ( ! isset($row['control']) ) throw new InvalidArgumentException('Form presentation control proxy has no hidden control.');
@@ -961,7 +971,7 @@ final class FormPresentationGraphBuilder
             if ( ! is_array($variant) || array_diff(array_keys($variant), $keys) || (! $isVisualGroup && (! is_int($variant['index'] ?? null) || $variant['index'] < 0 || $variant['index'] >= self::MAX_CONTROLS)) || ! in_array($variant['role'] ?? null, $v2 ? array( 'control', 'label', 'required_marker', 'caption', 'control_container', 'visual_part', 'visual_group', 'control_proxy' ) : array( 'control', 'label' ), true) || ($isVisualPart ? (! is_string($variant['part_id'] ?? null) || ! isset($partIds[$variant['part_id']]) || $variant['index'] !== $partIds[$variant['part_id']]) : ($isVisualGroup ? (! is_string($variant['group_id'] ?? null) || ! isset($groupIds[$variant['group_id']])) : (isset($variant['part_id']) || isset($variant['group_id'])))) || ! is_array($variant['condition'] ?? null) || ('control_proxy' === $variant['role'] ? (self::CHECKED_STATE !== $variant['condition'] || ! isset($proxyIndexes[$variant['index']])) : ! self::validCondition($variant['condition'])) || ! is_array($variant['style_patch'] ?? null) || array() === $variant['style_patch'] || ! is_array($variant['precedence'] ?? null) || ! is_array($variant['provenance'] ?? null) ) {
                 throw new InvalidArgumentException('Form presentation variant is invalid.');
             }
-            $variantProperties = 'control' === $variant['role'] ? self::CONTROL_PROPERTIES : ('control_proxy' === $variant['role'] ? self::CHOICE_PROXY_PROPERTIES : self::PROPERTIES);
+            $variantProperties = 'control_proxy' === $variant['role'] ? self::CHOICE_PROXY_PROPERTIES : self::roleProperties($variant['role']);
             self::assertStyles($variant['style_patch'], 'caption' === $variant['role'] ? self::CAPTION_LAYER_PROPERTIES : $variantProperties);
             if ( 'caption' === $variant['role'] && ! isset($captionLayers[$variant['index']]) ) throw new InvalidArgumentException('Form presentation caption variant has no caption layer.');
             if ( 'control_container' === $variant['role'] ) $containerVariants[$variant['index']] = true;
@@ -980,6 +990,26 @@ final class FormPresentationGraphBuilder
         if ( ! is_array($role) || count($role) !== 2 || array_diff(array_keys($role), array( 'styles', 'provenance' )) || ! is_array($role['styles'] ?? null) || (! $allowEmpty && array() === $role['styles']) || ! is_array($role['provenance'] ?? null) ) throw new InvalidArgumentException('Form presentation role is invalid.');
         self::assertStyles($role['styles'], $properties);
         self::assertProvenance($role['provenance'], $role['styles'], $condition, $properties);
+    }
+
+    /** @return list<string> The vocabulary a control row role (and its variants) may report. */
+    private static function roleProperties(string $role): array
+    {
+        return match ($role) {
+            'control' => self::CONTROL_PROPERTIES,
+            'label', 'required_marker' => self::LABEL_PROPERTIES,
+            default => self::PROPERTIES,
+        };
+    }
+
+    /** @return list<string> The paint-visibility properties a role's own element reports beyond the shared vocabulary. */
+    private static function rolePaintProperties(string $role, DOMElement $element): array
+    {
+        return match ($role) {
+            'control' => self::isChoiceControl($element) ? self::CHOICE_CONTROL_PAINT_PROPERTIES : array(),
+            'label', 'required_marker' => self::LABEL_PAINT_PROPERTIES,
+            default => array(),
+        };
     }
 
     /** A radio or checkbox input, whose own paint can be hidden behind its label. */
@@ -1219,7 +1249,7 @@ final class FormPresentationGraphBuilder
         if ( 1 !== preg_match('/^<svg[^>]*\sxmlns="/', $markup) ) $markup = preg_replace('/^<svg/', '<svg xmlns="http://www.w3.org/2000/svg"', $markup, 1) ?? '';
         if ( '' === $markup || strlen($markup) > self::MAX_GLYPH_BYTES || ! self::validGlyphMarkup($markup) ) return null;
         $paint = array( 'display', 'height', 'width', ...self::CHOICE_CONTROL_PAINT_PROPERTIES );
-        $base = array_intersect_key($this->matched($svg, $rules, false, true)['base'], array_flip($paint));
+        $base = array_intersect_key($this->matched($svg, $rules, false, self::CHOICE_CONTROL_PAINT_PROPERTIES)['base'], array_flip($paint));
         $rest = $this->styles($base, $svg, null, $customRules);
         $checked = array_merge($rest, ($facts = $this->checkedFacts($control, $proxy, $svg, $base, $rules, $paint)) ? $this->styles($facts, $svg, self::CHECKED_STATE, $customRules) : array());
         $size = array();
@@ -1975,12 +2005,15 @@ final class FormPresentationGraphBuilder
         return $this->matchCache->styleRuleCandidates($element, $entry['collection'], $entry['index']);
     }
 
-    /** @param list<array<string, mixed>> $rules */
-    private function matched(DOMElement $element, array $rules, bool $expandFlex = false, bool $choicePaint = false): array
+    /**
+     * @param list<array<string, mixed>> $rules
+     * @param list<string> $paint Paint-visibility properties this element may also report.
+     */
+    private function matched(DOMElement $element, array $rules, bool $expandFlex = false, array $paint = array()): array
     {
         // One build asks for the same element's facts from several roles;
         // matching against one rule list is answered once per builder.
-        $memoKey = spl_object_id($element) . ':' . (int) $expandFlex . ':' . (int) $choicePaint;
+        $memoKey = spl_object_id($element) . ':' . (int) $expandFlex . ':' . implode(',', $paint);
         foreach ( $this->matchedMemo[$memoKey] ?? array() as $entry ) {
             if ( $entry['element'] === $element && $entry['rules'] === $rules ) {
                 ++$this->matchedMemoHits;
@@ -1991,7 +2024,7 @@ final class FormPresentationGraphBuilder
             }
         }
         $diagnosticsBefore = count($this->diagnostics);
-        $result = $this->matchedUncached($element, $rules, $expandFlex, $choicePaint);
+        $result = $this->matchedUncached($element, $rules, $expandFlex, $paint);
         $diagnostics = array_slice($this->diagnostics, $diagnosticsBefore);
         // The entry holds its element, so the object id stays unique. Only
         // the rule limit truncates, and it always records its diagnostic.
@@ -2291,10 +2324,11 @@ final class FormPresentationGraphBuilder
     }
 
     /** @param list<array<string, mixed>> $rules */
-    private function matchedUncached(DOMElement $element, array $rules, bool $expandFlex, bool $choicePaint = false): array
+    /** @param list<string> $paint */
+    private function matchedUncached(DOMElement $element, array $rules, bool $expandFlex, array $paint = array()): array
     {
         $allowed = $expandFlex ? array_merge(self::PROPERTIES, self::ROW_ONLY_PROPERTIES) : self::PROPERTIES;
-        if ( $choicePaint ) $allowed = array_merge($allowed, self::CHOICE_CONTROL_PAINT_PROPERTIES);
+        $allowed = array_merge($allowed, $paint);
         $rules = $this->candidateRules($element, $rules);
         if ( $element->hasAttribute('style') ) {
             $inline = $element->getAttribute('style');

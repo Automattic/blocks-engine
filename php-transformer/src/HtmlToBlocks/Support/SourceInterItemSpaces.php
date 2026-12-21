@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\TransformationProvenanceState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use DOMElement;
 
@@ -28,13 +29,13 @@ final class SourceInterItemSpaces
      * @param array<string, mixed> $block
      * @return array<string, mixed>
      */
-    public function apply(array $block, ?DOMElement $sourceElement): array
+    public function apply(array $block, ?DOMElement $sourceElement, TransformationProvenanceState $provenance): array
     {
         $innerContent = $block['innerContent'] ?? null;
         if ( ! $sourceElement instanceof DOMElement || ! is_array($innerContent) ) {
             return $block;
         }
-        $gaps = $this->spacedSourceGaps($sourceElement, count($block['innerBlocks'] ?? array()));
+        $gaps = $this->spacedSourceGaps($sourceElement, $block['innerBlocks'] ?? array(), $provenance);
         if ( array() === $gaps ) {
             return $block;
         }
@@ -58,20 +59,19 @@ final class SourceInterItemSpaces
     }
 
     /**
-     * Indexes `i` of source items whose gap to item `i + 1` holds a space the
-     * source drew: both items inline-level and in flow, collapsible
-     * whitespace between them.
+     * Indexes `i` of emitted blocks whose gap to block `i + 1` holds a space
+     * the source drew between their adjacent, in-flow inline source elements.
      *
+     * @param array<int, array<string, mixed>> $innerBlocks
      * @return array<int, true>
      */
-    private function spacedSourceGaps(DOMElement $parent, int $innerBlockCount): array
+    private function spacedSourceGaps(DOMElement $parent, array $innerBlocks, TransformationProvenanceState $provenance): array
     {
-        if ( $innerBlockCount < 2 ) {
+        if ( count($innerBlocks) < 2 ) {
             return array();
         }
-        // The source markup first: one element per inner block, with only
-        // collapsible whitespace (and comments) around and between them.
-        // `</li><li>` has no space to give back.
+        // The source markup first: only collapsible whitespace (and comments)
+        // around and between elements. `</a><a>` has no space to give back.
         $items = array();
         $whitespace = array();
         $pending = null;
@@ -91,16 +91,31 @@ final class SourceInterItemSpaces
                 return array();
             }
         }
-        if ( count($items) !== $innerBlockCount
-            || 1 === preg_match('/flex|grid|box|contents|none|table/', $this->styleResolver->resolvedDeclaration($parent, 'display'))
+        if ( 1 === preg_match('/flex|grid|box|contents|none|table/', $this->styleResolver->resolvedDeclaration($parent, 'display'))
             || ! in_array($this->styleResolver->resolvedDeclaration($parent, 'white-space'), array( '', 'normal', 'nowrap' ), true) ) {
             return array();
         }
-        // Then each pair shares the parent's line box: inline-level and in flow.
-        $inline = array_map(fn (DOMElement $item): bool => $this->isInFlowInline($item), $items);
+        // An omitted source child (e.g. an empty prefix) must not shift every
+        // subsequent gap. Use provenance when a positional pairing won't work;
+        // only transfer gaps between verified adjacent source siblings.
+        $indexes = array_keys($items);
+        if ( count($items) !== count($innerBlocks) ) {
+            $sourceIndexes = array();
+            foreach ( $items as $index => $item ) {
+                $sourceIndexes[spl_object_id($item)] = $index;
+            }
+            $indexes = array();
+            foreach ( $innerBlocks as $block ) {
+                $source = $provenance->sourceElement((int) ($block['_source_provenance_id'] ?? 0));
+                $indexes[] = $source instanceof DOMElement ? ($sourceIndexes[spl_object_id($source)] ?? null) : null;
+            }
+        }
+
         $gaps = array();
-        foreach ( $whitespace as $index => $spaced ) {
-            if ( $spaced && $inline[$index] && $inline[$index + 1] ) {
+        foreach ( $indexes as $index => $sourceIndex ) {
+            if ( null !== $sourceIndex && ($whitespace[$sourceIndex] ?? false)
+                && $sourceIndex + 1 === ($indexes[$index + 1] ?? null)
+                && $this->isInFlowInline($items[$sourceIndex]) && $this->isInFlowInline($items[$sourceIndex + 1]) ) {
                 $gaps[$index] = true;
             }
         }

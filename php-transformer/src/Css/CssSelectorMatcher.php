@@ -101,9 +101,10 @@ final class CssSelectorMatcher
     );
 
     /**
+     * @param bool $cache Whether to insert a new parse into the shared cache.
      * @return array{supported: bool, reason: string|null, compounds: list<array<string, mixed>>, combinators: list<string>, type_spans: list<array{start: int, end: int, name: string, compound: int}>, rightmost_compound_span: array{start: int, end: int}|null, pseudo_state_suffix_span: array{start: int, end: int}|null, rightmost_rewrite_end: int|null}
      */
-    public static function parse(string $selector): array
+    public static function parse(string $selector, bool $cache = true): array
 	{
 		if ( strlen($selector) > self::MAX_SELECTOR_BYTES ) {
 			return self::unsupported('selector-limit');
@@ -112,6 +113,11 @@ final class CssSelectorMatcher
 			return self::$parsed[$selector];
 		}
 		$parsed = self::withinNestingLimit($selector) ? self::parseUncached($selector) : self::unsupported('selector-limit');
+		// Callers that retain their own match data need not also populate
+		// the shared cache with a second representation of it.
+		if ( ! $cache ) {
+			return $parsed;
+		}
 		$bytes = strlen(serialize($parsed));
 		if ( $bytes > self::PARSE_CACHE_BYTE_BUDGET ) {
 			return $parsed;
@@ -659,25 +665,14 @@ final class CssSelectorMatcher
     }
 
     /**
-     * A selector that is nothing but `:where(...)` is its argument, scored zero.
+     * The argument `parse()` reads for a selector that is nothing but one
+     * `:where(...)`, with its byte offset in the original text; null for any
+     * other selector. Compound spans measured on the original text do not
+     * line up with such a parse, so callers measure them on this argument.
      *
-     * `parseCompound()` reads an `:is()`/`:where()` argument as a single
-     * compound, so a complex one — anything carrying a combinator — makes the
-     * whole selector unsupported and invisible to the resolver. Tailwind v4
-     * writes every sibling-spacing utility in exactly that shape
-     * (`:where(.space-y-8>:not(:last-child))`), and losing it did not merely
-     * drop the spacing: the resolver fell back to the preflight `margin:0` and
-     * baked that zero inline, where the author's rule could no longer win it.
-     *
-     * Handling the wholly-wrapped case needs no nested matching. `:where(X)`
-     * selects exactly what `X` selects and contributes no specificity, so the
-     * argument is parsed on its own and every compound is scored zero. Spans
-     * stay measured against the original selector by shifting them past the
-     * prefix, so selector rewriting still edits the real text.
-     *
-     * @return array<string, mixed>|null
+     * @return array{selector: string, offset: int}|null
      */
-    private static function parseWhollyZeroedSelector(string $selector): ?array
+    public static function whollyZeroedArgument(string $selector): ?array
     {
         $trimmed = trim($selector);
         if ( 0 !== stripos($trimmed, ':where(') || ! str_ends_with($trimmed, ')') ) {
@@ -712,19 +707,45 @@ final class CssSelectorMatcher
         }
 
         $inner = substr($trimmed, $prefix, -1);
-        if ( '' === trim($inner) ) {
+        if ( '' === trim($inner) || 1 !== count(CssStylesheetTransformer::splitSelectorList($inner) ?? array()) ) {
             return null;
         }
 
-        if ( 1 !== count(CssStylesheetTransformer::splitSelectorList($inner) ?? array()) ) {
+        return array( 'selector' => $inner, 'offset' => strlen($selector) - strlen(ltrim($selector)) + $prefix );
+    }
+
+    /**
+     * A selector that is nothing but `:where(...)` is its argument, scored zero.
+     *
+     * `parseCompound()` reads an `:is()`/`:where()` argument as a single
+     * compound, so a complex one — anything carrying a combinator — makes the
+     * whole selector unsupported and invisible to the resolver. Tailwind v4
+     * writes every sibling-spacing utility in exactly that shape
+     * (`:where(.space-y-8>:not(:last-child))`), and losing it did not merely
+     * drop the spacing: the resolver fell back to the preflight `margin:0` and
+     * baked that zero inline, where the author's rule could no longer win it.
+     *
+     * Handling the wholly-wrapped case needs no nested matching. `:where(X)`
+     * selects exactly what `X` selects and contributes no specificity, so the
+     * argument is parsed on its own and every compound is scored zero. Spans
+     * stay measured against the original selector by shifting them past the
+     * prefix, so selector rewriting still edits the real text.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function parseWhollyZeroedSelector(string $selector): ?array
+    {
+        $argument = self::whollyZeroedArgument($selector);
+        if ( null === $argument ) {
             return null;
         }
+        $inner = $argument['selector'];
         $parsed = self::parseUncached($inner);
         if ( ! $parsed['supported'] ) {
             return $parsed;
         }
 
-        $shift = strlen($selector) - strlen(ltrim($selector)) + $prefix;
+        $shift = $argument['offset'];
         foreach ( $parsed['compounds'] as $index => $compound ) {
             $compound['forced_zero_specificity'] = true;
             $parsed['compounds'][ $index ] = $compound;

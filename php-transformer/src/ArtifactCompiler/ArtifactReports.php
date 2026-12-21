@@ -740,6 +740,9 @@ final class ArtifactReports
         foreach (HtmlTagScanner::scan($html, 'script') as $script) {
             $open = $script['tag']; $src = HtmlTagScanner::attribute($open, 'src');
             $selector = 'script:nth-of-type(' . (++$scriptIndex) . ')';
+            // Template content is inert: a captured document never clones it, so
+            // its scripts are not references the plan loads or must prove.
+            if ($script['inert']) continue;
             // A static-site interpreter of the inert motion markers is replaced by
             // the view scripts of the blocks those markers lower to.
             if ($this->hasHtmlAttribute($open, 'data-blocks-engine-marker-runtime')) continue;

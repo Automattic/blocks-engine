@@ -23,6 +23,30 @@ final class BlockCommentClasses
         return $values;
     }
 
+    /**
+     * Class lists of elements held as HTML inside block attribute strings,
+     * such as a navigation link's rich `label`. JSON escapes their quotes,
+     * so a scan of the serialized markup does not see these elements.
+     *
+     * @return list<string>
+     */
+    public static function attributeHtmlValues(string $markup): array
+    {
+        if (!preg_match_all(self::COMMENT, $markup, $comments)) return array();
+        $values = array();
+        foreach ($comments[0] as $comment) {
+            if (!str_contains($comment, 'class=')) continue;
+            $attributes = json_decode((string) preg_replace('/^<!--\s+wp:[a-z0-9\/-]+\s+|\s+\/?-->$/', '', $comment), true);
+            if (!is_array($attributes)) continue;
+            array_walk_recursive($attributes, static function (mixed $value) use (&$values): void {
+                if (is_string($value) && preg_match_all('/<[a-zA-Z][^>]*?\sclass="([^"]*)"/', $value, $matches)) {
+                    foreach ($matches[1] as $list) $values[] = html_entity_decode($list, ENT_QUOTES | ENT_HTML5);
+                }
+            });
+        }
+        return $values;
+    }
+
     /** @param callable(string):string $rewrite */
     public static function rewrite(string $markup, callable $rewrite): string
     {
