@@ -400,11 +400,15 @@ final class ArtifactPageCompiler
     }
 
     /**
+     * Scripts are located with the raw-text aware tag scanner the normalizer
+     * indexed them with, never by pattern: `<script>` text inside a `<style>`
+     * (or a comment) is not an element, and a pattern match opened there runs
+     * to the next real `</script>`, deleting every element in between.
+     *
      * @param array<int, array<string, mixed>> $files
      */
     private function withoutMaterializedScriptTags(string $html, string $entryPath, array $files): string
     {
-        $scriptIndex = 0;
         $hasDeclaredScriptFiles = false;
         foreach ( $files as $file ) {
             if ( is_array($file) && 'inline-script' !== ($file['source'] ?? '') && ArtifactFileIndex::isMaterializedScriptAsset($file) ) {
@@ -413,25 +417,41 @@ final class ArtifactPageCompiler
             }
         }
 
-        return preg_replace_callback('/<script\b([^>]*)>(.*?)<\/script>/is', function (array $matches) use ($entryPath, $files, $hasDeclaredScriptFiles, &$scriptIndex): string {
-            ++$scriptIndex;
-            $src = HtmlTagScanner::attribute((string) $matches[1], 'src');
+        return self::withoutScannedTags($html, 'script', function (array $script, int $scriptIndex) use ($entryPath, $files, $hasDeclaredScriptFiles): bool {
+            $src = HtmlTagScanner::attribute($script['attributes'], 'src');
             if ( '' !== $src ) {
                 $asset = $this->fileIndex->findAssetByHtmlReference($src, $entryPath, $files);
-                if ( ! is_array($asset) || ! ArtifactFileIndex::isMaterializedScriptAsset($asset) ) {
-                    return $hasDeclaredScriptFiles ? (string) $matches[0] : '';
-                }
-
-                return '';
+                return ! $hasDeclaredScriptFiles || ( is_array($asset) && ArtifactFileIndex::isMaterializedScriptAsset($asset) );
             }
 
-            $asset = $this->assets->findInlineScriptAsset($entryPath, $scriptIndex, $files);
-            if ( ! is_array($asset) ) {
-                return $hasDeclaredScriptFiles ? (string) $matches[0] : '';
-            }
+            return ! $hasDeclaredScriptFiles || is_array($this->assets->findInlineScriptAsset($entryPath, $scriptIndex, $files));
+        });
+    }
 
-            return '';
-        }, $html) ?? $html;
+    /**
+     * Remove the scanned elements a predicate selects. The predicate receives
+     * each element and its 1-based position among elements of that name.
+     *
+     * @param callable(array{tag:string,attributes:string,content:string,offset:int,end_offset:int}, int): bool $remove
+     */
+    private static function withoutScannedTags(string $html, string $name, callable $remove): string
+    {
+        $parts = array();
+        $offset = 0;
+        $index = 0;
+        foreach ( HtmlTagScanner::scan($html, $name) as $element ) {
+            ++$index;
+            if ( ! $remove($element, $index) ) {
+                continue;
+            }
+            $parts[] = substr($html, $offset, $element['offset'] - $offset);
+            $offset = $element['end_offset'];
+        }
+        if ( 0 === $offset ) {
+            return $html;
+        }
+        $parts[] = substr($html, $offset);
+        return implode('', $parts);
     }
 
     /**
@@ -445,21 +465,20 @@ final class ArtifactPageCompiler
     {
         $files = ArtifactNormalizer::inlineOccurrences($files);
         $styleIndex = 0;
-        return preg_replace_callback('/<style\b([^>]*)>(.*?)<\/style>/is', function (array $matches) use ($entryPath, $files, &$styleIndex): string {
-            $attributes = (string) $matches[1];
-            if ( ! StyleTagScanner::isCssType(HtmlTagScanner::attribute($attributes, 'type')) || '' === trim((string) $matches[2]) ) {
-                return (string) $matches[0];
+        return self::withoutScannedTags($html, 'style', static function (array $style) use ($entryPath, $files, &$styleIndex): bool {
+            if ( ! StyleTagScanner::isCssType(HtmlTagScanner::attribute($style['attributes'], 'type')) || '' === trim($style['content']) ) {
+                return false;
             }
 
             ++$styleIndex;
             foreach ( $files as $file ) {
                 if ( 'inline-style' === ($file['source'] ?? '') && $entryPath === ($file['source_path'] ?? '') && $styleIndex === (int) ($file['stylesheet_index'] ?? 0) && 'css' === ($file['kind'] ?? '') ) {
-                    return '';
+                    return true;
                 }
             }
 
-            return (string) $matches[0];
-        }, $html) ?? $html;
+            return false;
+        });
     }
 
     /**
