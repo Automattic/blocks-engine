@@ -952,9 +952,15 @@ final class ShellExtraction
             // repetition: the entry page establishes the shared shell, and the
             // other route keeps its own, as a route variant part when it proves
             // to be route chrome {@see RouteShellVariants::withRouteLocalShellVariants()}.
+            // Routes without any candidate for the area (a bare sign-in card)
+            // cast no vote, so they do not keep the two shelled routes tied.
             $entryTie = false;
-            if (2 === count($applicable) && 2 === count($clusters) && array() === array_filter($candidates, static fn(array $rows): bool => !self::isPageLandmark($rows[0], $area))) {
+            if (2 === count($candidates) && 2 === count($clusters) && array() === array_filter($candidates, static fn(array $rows): bool => !self::isPageLandmark($rows[0], $area))) {
                 foreach ($clusters as $tied) if (!empty($pages[$tied['indexes'][0]]['entrypoint'])) { $cluster = $tied; $entryTie = true; }
+                // One design whose entry copy links its own sections in place
+                // (`#about`) cannot render elsewhere: the other route, whose
+                // links already leave the page, supplies the site shell.
+                if ($entryTie) foreach ($clusters as $tied) if ($tied !== $cluster && self::linksInPlace((string) ($clusterIdentities[$cluster['indexes'][0]] ?? ''), (string) ($clusterIdentities[$tied['indexes'][0]] ?? ''))) { $cluster = $tied; break; }
             }
             if (!is_array($cluster) || (!$entryOnly && !$entryTie && count($cluster['indexes']) < count($applicable) && (count($cluster['indexes']) < 2 || (is_array($runnerUp) && count($cluster['indexes']) === count($runnerUp['indexes']))))) {
                 $partitioned = $this->viewportPartitionWithoutCandidate($pages, array_keys($applicable), $area, $runtimeDeclarations, $partSlug);
@@ -1736,13 +1742,24 @@ final class ShellExtraction
         return array('source_path' => 'wordpress-site-plan/shared/' . $partSlug . '#' . $area, 'slug' => $partSlug, 'title' => ucfirst($area), 'post_type' => 'wp_template_part', 'parent_source_path' => '', 'entrypoint' => false, 'area' => $area, 'tag_name' => 'div', 'placement' => array('kind' => 'shared_shell', 'source_path' => $sourcePath, 'template_slugs' => $templateSlugs), 'canonical_block_markup' => $markup, 'metadata' => array(), 'document_metadata' => array('source_context' => array('source_path' => 'wordpress-site-plan/shared/' . $partSlug . '#' . $area, 'kind' => 'template_part'), 'title' => ucfirst($area), 'title_declaration' => array('order' => 0, 'placement' => 'head'), 'meta' => array(), 'links' => array(), 'scripts' => array()), 'provenance' => self::shellProvenance($area, 'extracted', 'native_template_fallback', array_intersect_key($candidates, array_flip($donor['indexes'])), $donor['identity']), 'reconciliation_identity' => WordPressSitePlan::identity('template-part', 'wordpress-site-plan/shared/' . $partSlug . '#' . $area, 'parts/' . $partSlug . '.html'), 'content_hash' => WordPressSitePlan::contentHash($markup)) + (is_array($candidate['ancestor_context'] ?? null) ? array('ancestor_context' => $candidate['ancestor_context']) : array());
     }
 
-    /** Whether a shell candidate is a header or footer landmark at the top level of its page. @param array<string,mixed> $candidate */
+    /** Whether a shell candidate is its page's header or footer landmark: at the top level, or nested outside any content region. @param array<string,mixed> $candidate */
     private static function isPageLandmark(array $candidate, string $area): bool
     {
-        if (!empty($candidate['nested_shell'])) return false;
+        if (!empty($candidate['nested_shell']) && empty($candidate['page_landmark'])) return false;
         $tokens = (new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex((string) ($candidate['markup'] ?? '')))->tokens();
         $attrs = json_decode($tokens[0]['attributes'] ?? '', true);
         return $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? ''));
+    }
+
+    /**
+     * Whether a tied entry shell is the other route's design (equal apart from
+     * internal link targets) but links in-page fragments (`#about`) the other
+     * route's copy does not, so it cannot render on other routes.
+     */
+    private static function linksInPlace(string $entry, string $other): bool
+    {
+        $fragments = static fn(string $markup): int => (int) preg_match_all('~(?:\bhref="|"url":")#[^"]+"~', str_replace('\\/', '/', $markup));
+        return self::withoutInternalLinkTargets($entry) === self::withoutInternalLinkTargets($other) && 0 < $fragments($entry) && 0 === $fragments($other);
     }
 
     /** Shell identity markup without the route state of its internal links. */
@@ -1853,10 +1870,14 @@ final class ShellExtraction
         // template already binds as a shared part is that route's alone.
         $boundAreas = array();
         foreach ($parts as $part) if ('shared_shell' === ($part['placement']['kind'] ?? null) && in_array('page', $part['placement']['template_slugs'] ?? array(), true)) $boundAreas[(string) ($part['area'] ?? '')] = true;
+        // So is a frame around a part only that route renders as its own
+        // variant of the area: other pages render the site part instead.
+        $routeVariants = array();
+        foreach ($parts as $part) if (isset($areas[(string) $part['slug']]) && 'route_variant' === ($part['provenance']['reason'] ?? null) && 1 === count($part['placement']['source_paths'] ?? array())) $routeVariants[(string) $part['slug']] = true;
         $groups = array();
         foreach (array_intersect_key($split, $inner) as $index => $frame) {
             preg_match_all('/<!--\s*wp:template-part\s+\{[^}]*"slug":"([^"]+)"/', $frame['opening'] . $frame['closing'], $slugs);
-            foreach ($slugs[1] as $slug) if (isset($areas[$slug], $boundAreas[$areas[$slug]])) continue 2;
+            foreach ($slugs[1] as $slug) if (isset($areas[$slug]) && (isset($boundAreas[$areas[$slug]]) || isset($routeVariants[$slug]))) continue 2;
             $groups[RouteShellVariants::frameIdentity($frame)][] = $index;
         }
         $generic = null;
@@ -1946,7 +1967,10 @@ final class ShellExtraction
                 if ('single' === $slug && $hasCapturedPosts) continue;
                 $frames[$slug] = $fallback;
             }
-            if (!isset($frames['page']) && 1 === count(array_filter($pages, static fn(array $page): bool => empty($page['synthetic'])))) {
+            // With no inner route framed by the site parts (a single page, or
+            // inner routes that render their own variants or no shell), the
+            // generic page template still renders the site frame.
+            if (!isset($frames['page']) && null === $generic) {
                 $frames['page'] = $fallback;
                 $genericSource = (string) $pages[array_key_first($split) ?? $entry]['source_path'];
             }
