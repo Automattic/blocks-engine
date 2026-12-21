@@ -676,19 +676,8 @@ final class StyleResolver implements ElementPresentationResolver
         $authorStyles = $this->session->authorStyleAnalysis();
         $selectorCache = $authorStyles->selectorMatchCache();
         $families = array();
-        foreach ( $authorStyles->styleRules() as $rule ) {
-            $set = array();
-            foreach ( array_keys(ArrayField::array($rule, 'declarations')) as $property ) {
-                $property = strtolower((string) $property);
-                foreach ( $propertyFamilies as $family => $pattern ) {
-                    if ( 1 === preg_match($pattern, $property) ) {
-                        $set[ $family ] = true;
-                    }
-                }
-            }
-            if ( array() === $set ) {
-                continue;
-            }
+        foreach ( $authorStyles->propertyFamilyRules($propertyFamilies) as $entry ) {
+            $rule = $entry['rule'];
             $matched = false;
             foreach ( ArrayField::array($rule, 'selectors') as $record ) {
                 $selector = (string) ( $record['selector'] ?? '' );
@@ -715,7 +704,7 @@ final class StyleResolver implements ElementPresentationResolver
                     $layered = true;
                 }
             }
-            foreach ( array_keys($set) as $family ) {
+            foreach ( $entry['families'] as $family ) {
                 $families[ $family ] = ( $families[ $family ] ?? true ) && $layered;
             }
         }
