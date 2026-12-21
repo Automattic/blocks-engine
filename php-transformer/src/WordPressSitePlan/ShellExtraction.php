@@ -1086,7 +1086,7 @@ final class ShellExtraction
             $placement = $inlineShell ? 'inline_shared_shell' : ($singlePage ? 'entry_shell' : 'shared_shell');
             if ($inlineShell) { $templateSlugs = array(); $excludedTemplateSlugs = array(); }
             elseif ($singlePage) $templateSlugs = WordPressSitePlan::NATIVE_TEMPLATE_SLUGS;
-            $partMarkup = is_array($absorbed) ? ShellCandidateDiscovery::landmarkPartMarkup($absorbed['markup'], $area) : ($inlineShell ? $first['template_part_markup'] : self::detachedPartMarkup($first, array_map(static fn(int $index): mixed => $candidates[$index][0] ?? null, array_keys($withoutShells))));
+            $partMarkup = is_array($absorbed) ? ShellCandidateDiscovery::landmarkPartMarkup($absorbed['markup'], $area) : ($inlineShell ? ($first['inline_template_part_markup'] ?? $first['template_part_markup']) : self::detachedPartMarkup($first, array_map(static fn(int $index): mixed => $candidates[$index][0] ?? null, array_keys($withoutShells))));
             // An entry shell renders on every route, but its in-page sections exist only on the entry page.
             if ($singlePage && !$inlineShell) $partMarkup = $this->links->qualifyShellFragments($partMarkup, $pages[array_key_first($applicable)]['source_path']);
             $ancestorContext = is_array($absorbed) ? ($absorbed['ancestor_context'] ?? null) : self::populationAncestorContext($first['ancestor_context'] ?? null, RouteShellVariants::routeAncestorContexts($pages, array_keys($withoutShells), static fn(int $index): mixed => $candidates[$index][0]['ancestor_context'] ?? null));
@@ -2846,6 +2846,25 @@ final class ShellExtraction
             $ranges = $this->nestedShellRanges($markup, $candidate, $area);
             if (array() === $ranges) return null;
             $matches = $ranges;
+            $rows = array_merge(array($candidate), $candidate['additional_ranges'] ?? array());
+        } else {
+            $rows = $matches;
+        }
+        // A part that leaves the page takes the spacers above its chrome; one
+        // referenced in place leaves them where they are. Each spacer keeps
+        // its distance to its own chrome, which may have moved since discovery.
+        if ('' === $replacement) {
+            foreach ($rows as $row) {
+                if (!is_array($row) || array() === ($row['leading_spacers'] ?? array())) continue;
+                $range = $this->nestedShellRange($markup, (string) ($row['markup'] ?? ''), isset($row['offset']) && is_int($row['offset']) ? $row['offset'] : null);
+                // Chrome that cannot be located stays, and so do its spacers.
+                if (null === $range) continue;
+                foreach ($row['leading_spacers'] as $spacer) {
+                    $offset = $range['offset'] - ($row['offset'] - $spacer['offset']);
+                    if ($offset < 0 || $spacer['markup'] !== substr($markup, $offset, $spacer['length'])) return null;
+                    $matches[] = array('offset' => $offset, 'length' => $spacer['length']);
+                }
+            }
         }
         usort($matches, static fn(array $left, array $right): int => $right['offset'] <=> $left['offset']);
         foreach ($matches as $row) $markup = substr($markup, 0, $row['offset']) . $replacement . substr($markup, $row['offset'] + $row['length']);
