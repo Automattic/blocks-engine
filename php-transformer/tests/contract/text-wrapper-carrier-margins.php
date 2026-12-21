@@ -40,7 +40,7 @@ if ('' !== $chrome) {
                 preg_match('/data-runs="([^"]+)"/', (string) $output, $match);
                 $runs[$page] = json_decode(html_entity_decode($match[1] ?? '', ENT_QUOTES), true);
             }
-            if (!is_array($runs['source']) || 9 !== count($runs['source']) || $runs['source'] !== $runs['output']) {
+            if (!is_array($runs['source']) || 10 !== count($runs['source']) || $runs['source'] !== $runs['output']) {
                 throw new RuntimeException('Text must keep its source position at ' . $width . "px:\n" . json_encode($runs['source']) . "\n" . json_encode($runs['output']));
             }
         }
