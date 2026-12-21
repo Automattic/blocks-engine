@@ -812,7 +812,10 @@ final class DesignUsageCollector
      */
     private function recordClassStyles(DOMElement $element, array $declarations, ?float $parentPx, float $fontPx, bool $parentSizeConditional = false): void
     {
-        $classes = array_values(array_unique(array_filter(SourceDom::tokens($element->getAttribute('class')), static fn(string $class): bool => '' !== $class)));
+        // Key the observation by the classes the block keeps: an unstyled
+        // behavior hook (`js-block-header-descr`) is dropped from the
+        // emitted className, so a raw-attribute key would never match it.
+        $classes = array_values(array_unique(array_filter(SourceDom::tokens($this->resolver->presentationClassName($element->getAttribute('class'))), static fn(string $class): bool => '' !== $class)));
         if (array() === $classes) return;
         sort($classes, SORT_STRING);
         $key = implode(' ', $classes);
