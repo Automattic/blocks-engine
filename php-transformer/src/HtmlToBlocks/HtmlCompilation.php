@@ -535,7 +535,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         $this->documentEnvelope = new Support\SourceDocumentEnvelope($this->styleResolver);
         $customVideoHosts = new Elements\CustomVideoHostLowering($this->session, $this->styleResolver, $this->imageUrls, $this->runtimeIslands, $mediaLowering, $this->imageLowering, $this->layoutShells, $this);
         $listItemLowering = new Elements\ListItemLowering($this, $this, $this->runtime, $this->session, $this->styleResolver, $listStructure, $this->richTextMaterializer, $this->wrapperCoalescer, $this->authorLayoutOwnership);
-        $structuredInlineItemLowering = new Elements\StructuredInlineItemLowering($this, $this->runtime, $this->sourceElementClassifier, $this->styleResolver, $inlineSvgTextGroups, $this->richTextMaterializer);
+        $structuredInlineItemLowering = new Elements\StructuredInlineItemLowering($this, $this->session, $this->runtime, $this->sourceElementClassifier, $this->styleResolver, $inlineSvgTextGroups, $this->richTextMaterializer);
         $inlineTextWrappers = new Elements\InlineTextWrapperLowering(
             $this,
             $this,
@@ -749,7 +749,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->runtimeIslands,
             $this->runtimeAuthoredButton(...),
             $this->convertButtonWrapperGroup(...),
-            $this->imageDimensions->minimumPixelSize(...)
+            $this->imageDimensions->minimumPixelSize(...),
+            $this->styleResolver
         ));
         $detailsConverter = new DetailsElementConverter(new DetailsElementContext(
             $capturedDisclosureDialogs->fromDetails(...),
@@ -930,7 +931,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this,
                 $this->styleResolver,
                 $this,
-                $this->session
+                $this->session,
+                $this->tabTriggerPresentation()
             ),
             new ScrollStateConverter(
                 $this,
@@ -1124,11 +1126,13 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             function (DOMElement $element, array &$fallbacks): ?array {
                 return $this->textlessMedia->mediaBlockFromTextlessElement($element, $fallbacks);
             },
-            $this->emptyVisualRetention->shouldPreserveEmptyVisualElement(...)
+            $this->emptyVisualRetention->shouldPreserveEmptyVisualElement(...),
+            $this->paragraphImages->boxedImageMark(...)
         );
     }
 
     private ?\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CodePresentation $codePresentation = null;
+    private ?\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation $tabTriggerPresentation = null;
 
     /**
      * Collaborator surface for {@see TextLeafElementConverter}. Enumerating the
@@ -1900,8 +1904,14 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             ),
             $this->styleResolver,
             $this->session,
-            $this->richTextStylingHooks->inlineContent(...)
+            $this->richTextStylingHooks->inlineContent(...),
+            $this->tabTriggerPresentation()
         );
+    }
+
+    private function tabTriggerPresentation(): \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation
+    {
+        return $this->tabTriggerPresentation ??= new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation($this->styleResolver, $this->session);
     }
 
     /**

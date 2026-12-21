@@ -164,6 +164,51 @@ final class ContentDecisions
         return $dates;
     }
 
+    /**
+     * Entries a document lists as schema.org article microdata items: each
+     * outermost item whose headings link exactly one other route, with the
+     * item's datePublished, else the nearest day heading above it outside any
+     * item. Null when an item links no other route from its headings: the
+     * document then carries an article of its own, and items beside it are
+     * related entries, not a listing.
+     *
+     * @param array<string,mixed> $document
+     * @return array<string,list<string|null>>|null linked route => dates
+     */
+    private static function microdataEntries(array $document, string $route): ?array
+    {
+        $html = is_string($document['html'] ?? null) ? $document['html'] : (string) ($document['block_markup'] ?? '');
+        if (!str_contains($html, 'itemscope')) return array();
+        $xpath = new \DOMXPath(HtmlSerialization::parseDocument($html));
+        $isArticle = static fn(\DOMElement $node): bool => $node->hasAttribute('itemscope') && 1 === preg_match('~\b(?:Article|BlogPosting|NewsArticle)\b~', $node->getAttribute('itemtype'));
+        $inArticle = static function (\DOMNode $node) use ($isArticle): bool {
+            for ($node = $node->parentNode; $node instanceof \DOMElement; $node = $node->parentNode) if ($isArticle($node)) return true;
+            return false;
+        };
+        $headings = 'self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6';
+        $entries = array();
+        foreach ($xpath->query('//*[@itemscope][@itemtype]') ?: array() as $item) {
+            if (!$item instanceof \DOMElement || !$isArticle($item) || $inArticle($item)) continue;
+            $targets = array();
+            foreach ($xpath->query(".//*[{$headings}]//a[@href]", $item) ?: array() as $link) {
+                $linked = self::hrefRoute((string) $link->getAttribute('href'), $route);
+                if (null !== $linked && $route !== $linked) $targets[$linked] = true;
+            }
+            if (1 !== count($targets)) return null;
+            $date = null;
+            foreach ($xpath->query('.//*[@itemprop="datePublished"]', $item) ?: array() as $published) {
+                foreach (array('datetime', 'content') as $attribute) if (null === $date && $published instanceof \DOMElement && $published->hasAttribute($attribute)) $date = PublicationDate::normalize(html_entity_decode($published->getAttribute($attribute), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            }
+            if (null === $date) {
+                $above = null;
+                foreach ($xpath->query("preceding::*[{$headings}]", $item) ?: array() as $heading) if (!$inArticle($heading)) $above = $heading;
+                if (null !== $above) $date = PublicationDate::fromVisibleText((string) $above->textContent);
+            }
+            $entries[(string) array_key_first($targets)][] = $date;
+        }
+        return $entries;
+    }
+
     /** Whether a node sits inside a link to a route other than $route. */
     private static function linksElsewhere(\DOMNode $node, \DOMXPath $xpath, string $route): bool
     {
@@ -189,6 +234,19 @@ final class ContentDecisions
             if (null !== $linked && (null === $targetRoutes || isset($targetRoutes[$linked]))) $targets[$linked] = true;
         }
         return 1 === count($targets) ? array_key_first($targets) : null;
+    }
+
+    /**
+     * Whether head metadata or JSON-LD dates the document itself. Visible
+     * dates, day headings and item datePublished values on a listing date the
+     * listed entries, so they do not count.
+     *
+     * @param array<int,array<string,string>> $evidence
+     */
+    private static function hasOwnPublicationDate(array $evidence): bool
+    {
+        foreach ($evidence as $row) if (isset($row['publication_timestamp']) && preg_match('/^(?:meta|json-ld):/', $row['source'] ?? '')) return true;
+        return false;
     }
 
     /** @param array<int,array<string,string>> $evidence */
@@ -232,6 +290,12 @@ final class ContentDecisions
                 // These dates describe listed entries, not this document.
                 $evidenceByIndex[$index] = array();
                 $pageEvidenceByIndex[$index] = array(array('source' => 'json-ld:CollectionPage'));
+            } elseif (!array_intersect(array('Article', 'BlogPosting', 'NewsArticle'), $structuredTypes[$index]) && !self::hasOwnPublicationDate($evidenceByIndex[$index]) && count(self::microdataEntries($document, $routes[$index]) ?? array()) >= 2) {
+                // Article items that each link a different entry list those
+                // entries. A document dated or typed as an article of its own
+                // keeps that decision: its items are related entries.
+                $evidenceByIndex[$index] = array();
+                $pageEvidenceByIndex[$index] = array(array('source' => 'microdata:listed-entries'));
             } elseif (!array_intersect(array('Article', 'BlogPosting', 'NewsArticle'), $structuredTypes[$index]) && $pageTypes) {
                 $evidenceByIndex[$index] = array();
                 $pageEvidenceByIndex[$index] = array_values(array_map(static fn(string $type): array => array('source' => 'json-ld:' . $type), $pageTypes));
@@ -528,7 +592,10 @@ final class ContentDecisions
         // entries elsewhere. A dated permalink or a lone article is content.
         if (!is_string($route) || !preg_match('~/[0-9]{4}/(?:0[1-9]|1[0-2])(?:/(?:0[1-9]|[12][0-9]|3[01]))?/?$~', $route)) return false;
         $targets = array_fill_keys(array_diff(self::documentLinkedRoutes($document, $route), array(rtrim($route, '/'))), true);
-        return count(array_filter(self::listingCardDates($document, $route, $targets), static fn(?string $date): bool => null !== $date)) >= 1;
+        if (count(array_filter(self::listingCardDates($document, $route, $targets), static fn(?string $date): bool => null !== $date)) >= 1) return true;
+        // Article microdata items, dated by datePublished or a day heading.
+        foreach (self::microdataEntries($document, '/' . trim($route, '/')) ?? array() as $dates) if (array() !== array_filter($dates)) return true;
+        return false;
     }
 
     /** @param array<string,mixed> $document */

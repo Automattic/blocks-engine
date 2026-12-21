@@ -673,6 +673,9 @@ final class FormControlMetadataBuilder
                 } elseif ( array() !== ($parts = $this->buttonLabelParts($control, $caption)) ) {
                     $metadata['label_parts'] = $parts;
                 }
+                if ( array() !== ($glyphs = $this->buttonIconGlyphs($control)) ) {
+                    $metadata['icon_glyphs'] = $glyphs;
+                }
             }
             if ( null !== $this->presentation ) {
                 $presentation = $this->presentation->presentationAttributes($control);
@@ -1796,6 +1799,37 @@ final class FormControlMetadataBuilder
             return array();
         }
         return $parts;
+    }
+
+    /**
+     * Empty icon-font elements beside a button's caption (`<i class="fa-solid
+     * fa-paper-plane"></i>`). Their class rules paint the glyph, so a consumer
+     * that rebuilds the button from its caption alone drops the icon and the
+     * caption moves. Report each one's classes and its side of the caption.
+     *
+     * @return list<array{side: 'before'|'after', tag: string, classes: string}>
+     */
+    private function buttonIconGlyphs(DOMElement $control): array
+    {
+        $glyphs = array();
+        $side = 'before';
+        foreach ( $control->childNodes as $child ) {
+            if ( $child instanceof DOMText ) {
+                if ( '' !== trim($child->textContent) ) $side = 'after';
+                continue;
+            }
+            if ( ! $child instanceof DOMElement ) continue;
+            if ( '' !== trim($child->textContent) ) {
+                $side = 'after';
+                continue;
+            }
+            $classes = $this->classNames($child);
+            if ( ! in_array(strtolower($child->tagName), array( 'i', 'span' ), true) || '' === $classes || $child->getElementsByTagName('*')->length > 0
+                || $child->hasAttribute('hidden') || ($this->styleResolver?->hiddenState()->isVisuallyHiddenAtRest($child) ?? false) ) continue;
+            if ( count($glyphs) >= 4 ) return array();
+            $glyphs[] = array( 'side' => $side, 'tag' => strtolower($child->tagName), 'classes' => $classes );
+        }
+        return $glyphs;
     }
 
     /**

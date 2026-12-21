@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use DOMElement;
 
 /**
@@ -17,6 +18,8 @@ use DOMElement;
  */
 final class LoweredLinkHost
 {
+    private const PADDING_SIDES = array( 'top', 'right', 'bottom', 'left' );
+
     /**
      * Removes the link's source classes, and the inherited presentation they
      * resolve to, from the host paragraph's attributes.
@@ -47,8 +50,11 @@ final class LoweredLinkHost
      * grid container laid out as a box inside the host. That container stays
      * a block with its source hooks, and the projector routes its
      * `parent > a` rules through the host, so the link brings its padding and
-     * a second copy on the host would grow the item. Margins stay: on an item
-     * they also place it, which the link inside the host cannot do.
+     * a second copy on the host would grow the item. Padding the link
+     * declares in its own style attribute arrives with it as well: RichText
+     * keeps a link's box values on the saved link through a generated class
+     * rule, so the host drops the sides that style declares. Margins stay: on
+     * an item they also place it, which the link inside the host cannot do.
      *
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
@@ -57,8 +63,14 @@ final class LoweredLinkHost
     {
         $sourceClasses = self::sourceClasses($link);
         if ( array() === $sourceClasses ) {
-            if ( $linkCarriesPadding && is_array($attrs['style']['spacing'] ?? null) ) {
-                unset($attrs['style']['spacing']['padding']);
+            $carriedSides = $linkCarriesPadding ? self::PADDING_SIDES : self::inlinePaddingSides($link);
+            if ( array() !== $carriedSides && is_array($attrs['style']['spacing']['padding'] ?? null) ) {
+                foreach ( $carriedSides as $side ) {
+                    unset($attrs['style']['spacing']['padding'][$side]);
+                }
+                if ( array() === $attrs['style']['spacing']['padding'] ) {
+                    unset($attrs['style']['spacing']['padding']);
+                }
                 $attrs['style'] = array_filter($attrs['style'], static fn (mixed $value): bool => array() !== $value);
                 if ( array() === $attrs['style'] ) {
                     unset($attrs['style']);
@@ -100,6 +112,27 @@ final class LoweredLinkHost
     public static function classAttribute(DOMElement $link): string
     {
         return implode(' ', self::sourceClasses($link));
+    }
+
+    /**
+     * The padding sides the link's style attribute declares.
+     *
+     * @return list<string>
+     */
+    private static function inlinePaddingSides(DOMElement $link): array
+    {
+        $sides = array();
+        foreach ( array_keys(SourceDeclarations::inline($link)) as $property ) {
+            $property = strtolower((string) $property);
+            if ( 'padding' === $property ) {
+                return self::PADDING_SIDES;
+            }
+            $side = substr($property, strlen('padding-'));
+            if ( str_starts_with($property, 'padding-') && in_array($side, self::PADDING_SIDES, true) ) {
+                $sides[] = $side;
+            }
+        }
+        return $sides;
     }
 
     /** @return list<string> */

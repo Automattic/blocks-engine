@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\WordPress\CapturedDialogBlockContract;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
@@ -17,6 +18,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\EngineSupportCss;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\RuleMatchSelectorCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LandmarkNavigationIdentity;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressor;
@@ -1174,7 +1176,9 @@ final class NavigationPatternContext
             $tag = strtolower($node->tagName);
             if (in_array($tag, array('html', 'body'), true)) break;
             $classes = SourceDom::tokens($node->getAttribute('class'));
-            $classes = array_values(array_filter($classes, static fn(string $class): bool => '' !== $class && !str_starts_with($class, 'blocks-engine-') && !$projections->isCurrentNavigationClass($class, $node) && !$projections->selectsCurrentNavigationState('.' . $class, $node)));
+            // Rule-match classes depend on the route's own capture evidence,
+            // not on the menu ({@see LandmarkNavigationIdentity::forSource()}).
+            $classes = array_values(array_filter($classes, static fn(string $class): bool => '' !== $class && !str_starts_with($class, 'blocks-engine-') && !str_starts_with($class, RuleMatchSelectorCompilation::CLASS_PREFIX) && !$projections->isCurrentNavigationClass($class, $node) && !$projections->selectsCurrentNavigationState('.' . $class, $node)));
             sort($classes);
             $role = SourceDom::role($node);
             $identity[] = array($tag, $node->getAttribute('id'), $classes, $role);
@@ -2652,6 +2656,21 @@ final class NavigationPatternContext
         }
         if ( array() === $resets ) {
             return;
+        }
+
+        // A menu panel adopted as a captured dialog swaps its resting classes
+        // when it opens (`hidden` at rest). Key the reset on the classes it
+        // keeps in both states, or the list stops shedding the panel's frame
+        // exactly when the menu shows.
+        $restingState = CapturedDialogBlockContract::restingState(json_decode(SourceDom::attr($navigation, 'data-blocks-engine-resting-state'), true));
+        if ( array() !== $restingState ) {
+            $closed = SourceDom::tokens((string) ($restingState['closed']['class'] ?? ''));
+            $opened = SourceDom::tokens((string) ($restingState['opened']['class'] ?? ''));
+            $swapped = array_merge(array_diff($closed, $opened), array_diff($opened, $closed));
+            $classes = array_values(array_diff($classes, $swapped));
+            if ( array() === $classes ) {
+                return;
+            }
         }
 
         // Descendant, not child: core nests the container inside its responsive

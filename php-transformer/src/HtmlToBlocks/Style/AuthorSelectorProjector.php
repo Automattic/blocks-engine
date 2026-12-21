@@ -48,6 +48,11 @@ final class AuthorSelectorProjector
 
     private bool $loweredAnchorCarrier = false;
 
+    private ?string $navigationRootsMarkup = null;
+
+    /** @var list<list<string>> Navigation root class lists of $navigationRootsMarkup. */
+    private array $navigationRoots = array();
+
     /**
      * Arms already projected per projection context, keyed by selector and
      * arm flags. Rule, margin and image-placement passes project the same
@@ -256,7 +261,10 @@ final class AuthorSelectorProjector
                 return null;
             }
         }
-        $span = CssSelectorTokenizer::tokenize($selector)['compound_spans'][$index] ?? null;
+        // Spans line up with the parsed compounds only when measured on the
+        // text parse() read; a wholly `:where()`-wrapped selector shifts them.
+        $argument = CssSelectorMatcher::whollyZeroedArgument($selector) ?? array( 'selector' => $selector, 'offset' => 0 );
+        $span = CssSelectorTokenizer::tokenize($argument['selector'])['compound_spans'][$index] ?? null;
         if ( ! is_array($span) ) {
             return null;
         }
@@ -270,7 +278,7 @@ final class AuthorSelectorProjector
         if ( ! CssSelectorMatcher::matches($parent, $prefix)['matches'] ) {
             return null;
         }
-        return array( 'start' => (int) $span['start'], 'end' => (int) $span['end'] );
+        return array( 'start' => $argument['offset'] + (int) $span['start'], 'end' => $argument['offset'] + (int) $span['end'] );
     }
 
     /** Keep ancestor states intact when only the image link's identity moved. */
@@ -926,13 +934,21 @@ final class AuthorSelectorProjector
         if ( array() === $children || '>' !== ($parsed['combinators'][$last - 1] ?? null) ) {
             return array();
         }
+        $shims = $this->selectorSpecificityShims($parsed, $context);
+        // parse() reads a wholly `:where()`-wrapped selector as its argument.
+        // Measure the edge on that same text; the prefix stays inside
+        // `:where()` below and $shims already score the source zero.
+        $argument = CssSelectorMatcher::whollyZeroedArgument($selector);
+        if ( null !== $argument ) {
+            $selector = $argument['selector'];
+            $parsed = $context->sourceStyles->parsedSelector($selector);
+        }
         $spans = CssSelectorTokenizer::tokenize($selector)['compound_spans'];
         $host = $spans[$last - 1];
         $local = $context->sourceStyles->parsedSelector(substr($selector, $host['start']));
         $prefix = substr($selector, 0, $host['end']);
         $prefix = $this->rewriteSourceTagTypes($prefix, $context->sourceStyles->parsedSelector($prefix), $context);
         $suffix = isset($parsed['pseudo_state_suffix_span']) ? substr($selector, $parsed['pseudo_state_suffix_span']['start']) : '';
-        $shims = $this->selectorSpecificityShims($parsed, $context);
         $arms = array();
         foreach ( $children as $path => $child ) {
             if ( CssSelectorMatcher::matches($child['element'], $local, true)['matches'] ) {
@@ -1179,7 +1195,58 @@ final class AuthorSelectorProjector
         if ( $this->matchesOnlyNavigationSubmenuLists($matches, $parsed, $context) ) {
             return $this->rewriteSourceTagTypes($selector, $parsed, $context, ':where(:not(.wp-block-navigation__container))');
         }
+        // Every match is a wrapper around the menu list (a collapse panel
+        // a toggle targets) whose classes the same core/navigation carries.
+        // The wrapper is the `<nav>` root; core copies the classes onto the
+        // list's container too, so `.navbar-collapse{display:block!important}`
+        // would beat the list's own `display:inline-block`. Keep it on the root.
+        if ( $this->matchesOnlyMergedNavigationListWrappers($matches, $context) ) {
+            return $this->rewriteSourceTagTypes($selector, $parsed, $context, ':where(:not(.wp-block-navigation__container))');
+        }
         return null;
+    }
+
+    /**
+     * Whether every match is a non-list element around a source list that a
+     * core/navigation stands in for, and that navigation's root carries all of
+     * the element's classes (the wrapper was folded into the navigation).
+     *
+     * @param list<DOMElement> $matches
+     */
+    private function matchesOnlyMergedNavigationListWrappers(array $matches, AuthorStylesheetProjectionContext $context): bool
+    {
+        if ( array() === $matches || ! str_contains($context->emittedMarkup, 'wp:navigation ') ) {
+            return false;
+        }
+        foreach ( $matches as $element ) {
+            $classes = SourceDom::tokens(SourceDom::attr($element, 'class'));
+            if ( array() === $classes || in_array(strtolower($element->tagName), array( 'ul', 'ol', 'menu', 'li', 'a' ), true) ) {
+                return false;
+            }
+            $wrapsList = false;
+            foreach ( $element->getElementsByTagName('*') as $descendant ) {
+                if ( $context->selectorProjections->isNavigationSourcePath($descendant->getNodePath() ?? '', AuthorSelectorProjectionState::NAVIGATION_LIST_HOST) ) {
+                    $wrapsList = true;
+                    break;
+                }
+            }
+            if ( ! $wrapsList ) {
+                return false;
+            }
+            if ( $this->navigationRootsMarkup !== $context->emittedMarkup ) {
+                $this->navigationRootsMarkup = $context->emittedMarkup;
+                $this->navigationRoots = ( new NavigationContainerHostScope() )->navigationRootClassLists($context->emittedMarkup);
+            }
+            $merged = false;
+            foreach ( $this->navigationRoots as $tokens ) {
+                $merged = $merged || array() === array_diff($classes, $tokens);
+            }
+            if ( ! $merged ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -2771,6 +2838,30 @@ final class AuthorSelectorProjector
             $projected[] = $arm;
         }
         return implode(',', $projected);
+    }
+
+    /**
+     * An `svg` subject whose SVG became an image in a synthetic paragraph.
+     * The paragraph takes the SVG's place in the tree and the image keeps its
+     * classes, so the type is the only part of the selector that changes.
+     * `:where()` keeps the source specificity.
+     *
+     * @param array<string, mixed> $parsed
+     */
+    public function projectSyntheticSvgParagraphImageSelector(string $selector, array $parsed): string
+    {
+        $typeSpan = end($parsed['type_spans']);
+        if ( ! is_array($typeSpan) || 'svg' !== strtolower($typeSpan['name']) || count($parsed['compounds']) - 1 !== $typeSpan['compound'] ) {
+            return '';
+        }
+        $paragraph = ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_SVG_PARAGRAPH_CLASS . ')';
+
+        return implode(',', array_map(
+            fn (string $leaf): string => $this->replaceSelectorSpans($selector, array(
+                (int) $typeSpan['start'] => array( 'end' => (int) $typeSpan['end'], 'value' => $paragraph . $leaf ),
+            )),
+            array( '>img', '>:where(a)>img' )
+        ));
     }
 
     /** Exclude materialized SVGs from source img subjects without adding specificity. */

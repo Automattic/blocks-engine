@@ -523,7 +523,11 @@ final class InlineGeometry
             if ('grid-template-columns' === $property) {
                 $value = $this->containerSafeGridTemplateColumns($value);
             }
-            if ('' !== $value && ! preg_match('~[{}<>;]|/\*~', $value)) {
+            // A `;` inside a url() or string (`url("data:image/png;base64,…")`)
+            // does not end the declaration; only a top-level one does.
+            if ('' !== $value && ! preg_match('~[{}<>]|/\*~', $value)
+                && array( trim($value) ) === CssValueSplitter::splitTopLevel($value, array( ';' ))
+            ) {
                 $geometry[$property] = $value;
             }
         }

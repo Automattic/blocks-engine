@@ -264,6 +264,10 @@ final class GeneratedBlockStyleProjector
         if ( $sourceControl instanceof DOMElement ) {
             $participation = LayoutParticipation::resolve($sourceControl, $this->styleResolver);
             $sourceDeclarations = SourceDeclarations::parse($this->styleResolver->specificityResolvedPresentationStyle($sourceControl));
+            // The presentation allow-list omits `float`, but a floated control
+            // is block-level and shrink-to-fit, which decides how its wrapper
+            // is sized below.
+            $sourceDeclarations += $this->styleResolver->authorViewport->reference($sourceControl, array( 'float' ));
             // Core makes native buttons inherit page typography. Revert only
             // unauthored font longhands to the button's UA values; inline
             // editor typography and authored font resets remain in control.

@@ -11,8 +11,18 @@ Repeated asset references are retained. Explicit loop clones are discarded.
 Media references must resolve to an included asset-evidence record whose path
 exists in the package. Missing media slots are omitted with a
 `captured_slideshow_partial` warning naming the source slots (or frame IDs).
-Sanitized frame text/captions remain editable; source media URLs and inline
-geometry are not copied.
+Sanitized frame text/captions remain editable and keep the source frame's
+presentation: element classes, accessible names and inline declarations such as
+author custom properties, so author CSS keyed on them still styles each slide.
+Source media URLs, ids, data attributes and the slider runtime's inline paging
+geometry (transforms, offsets, sizes, margins, display, visibility, opacity and
+transitions) are not copied.
+A frame can be recorded before the page's own scripts settle (for example, a
+caption still carrying a load-time class that hides it until a reveal script
+swaps it). When the frame's `slots` entry resolves to one element in the resting
+page with the same element structure, the elements inside the frame take the
+resting page's classes. The frame root keeps its own classes, which carry the
+slider's per-frame state.
 
 Initial selection is read from `slideshow.initial`, never exploration `active`.
 Recorded navigation enables arrows, dots, keyboard, swipe and timed autoplay.

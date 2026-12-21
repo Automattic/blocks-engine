@@ -380,7 +380,7 @@ final class ListingQueryLoops
         $end = $cards[count($cards) - 1]['offset'] + $cards[count($cards) - 1]['length'];
         $pager = $this->sourcePagination($documentIndex, $foldedRoutes, $start, $end);
         foreach ($pager['replacements'] as $replacement) $consumedMenus += NavigationEntityProjection::renderedMenus(substr($markup, $replacement['offset'], $replacement['length']));
-        $query = PostBlocks::query(count($cards), $template, $inheritQuery, $sectionSlug, $pager['markup']);
+        $query = PostBlocks::query(count($cards), $template, $inheritQuery, $sectionSlug, $pager['markup'], order: $inheritQuery ? 'desc' : self::sourceDateOrder($cards));
         $parent = $documentIndex->parent($cards[0]);
         if (is_array($parent) && 'columns' === PostBlocks::sourceBlockName(substr($markup, $parent['offset'], $parent['length']))) {
             $query = '<!-- wp:column --><div class="wp-block-column">' . $query . '</div><!-- /wp:column -->';
@@ -391,6 +391,23 @@ final class ListingQueryLoops
         $replaced = $markup;
         foreach ($replacements as $replacement) $replaced = substr_replace($replaced, $replacement['markup'], $replacement['offset'], $replacement['length']);
         return $this->replaceArchives($replaced, $posts);
+    }
+
+    /**
+     * The date order the source listed its cards in: ascending when every card
+     * is dated and the dates never fall, oldest strictly before newest; else
+     * the newest-first default. An inherited query follows the main query.
+     *
+     * @param array<int,array{post:array<string,mixed>}> $cards
+     * @return 'asc'|'desc'
+     */
+    private static function sourceDateOrder(array $cards): string
+    {
+        $dates = array_map(static fn(array $card): mixed => $card['post']['publication_timestamp'] ?? null, $cards);
+        if (array() !== array_filter($dates, static fn(mixed $date): bool => !is_string($date))) return 'desc';
+        $sorted = $dates;
+        sort($sorted, SORT_STRING);
+        return $sorted === $dates && $dates[0] < $dates[count($dates) - 1] ? 'asc' : 'desc';
     }
 
     /**
@@ -1212,6 +1229,13 @@ final class ListingQueryLoops
                     }
                     if (isset($linkedWrappers[$index])) $wrapper['attributes']['class'] = trim((string) ($wrapper['attributes']['class'] ?? '') . ' blocks-engine-listing-card');
                     if (isset($linkedWrappers[$index])) $inner .= '<!-- wp:read-more {"className":"blocks-engine-listing-overlay","content":"<span aria-hidden=\\"true\\"></span>"} /-->';
+                    // The card kept a shell only because a Group cannot save
+                    // its <a>. Unlinked, a class-only <div> is a core Group.
+                    if (isset($linkedWrappers[$index]) && array() === array_diff_key($wrapper['attributes'] ?? array(), array('class' => true))) {
+                        $class = (string) ($wrapper['attributes']['class'] ?? '');
+                        $inner = '<!-- wp:group ' . BlockAttributes::encode(array('className' => $class)) . ' --><div class="wp-block-group ' . htmlspecialchars($class, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '">' . $inner . '</div><!-- /wp:group -->';
+                        continue;
+                    }
                     $tag = $wrapper['tagName'];
                     $inner = '<!-- wp:' . $name[1] . ' ' . BlockAttributes::encode(array('wrappers' => array($wrapper))) . ' --><' . $tag . self::wrapperAttributes(array('wrappers' => array($wrapper))) . '>' . $inner . '</' . $tag . '><!-- /wp:' . $name[1] . ' -->';
                 }
