@@ -1041,6 +1041,17 @@ final class ShellCandidateDiscovery
             // identity normalization (route-numbered and document-stamped ids)
             // reads it like any other shell.
             $identity = $bundle ? implode("\n", array_map(static fn(string $scope, string $markup): string => '<!-- device-scope ' . $scope . " -->\n" . $markup, array_keys($scopeIdentities), $scopeIdentities)) : $row['identity_markup'];
+            // A device copy with nothing to render (a bare or frame-only
+            // landmark) does not distinguish the shell: one capture keeps
+            // the empty desktop frame, another drops it. When one device copy
+            // holds all the content, it alone is the shell's identity, read
+            // the same as a route whose only copy it is.
+            if ($bundle) {
+                $shown = array_filter($scoped, static fn(array $variants): bool => !self::isContentFreeLandmark((string) $variants[0]['markup']));
+                if (1 === count($shown)) $identity = self::withoutDeviceCopyIdentity($scopeIdentities[array_key_first($shown)]);
+            } elseif (1 === count($scoped)) {
+                $identity = self::withoutDeviceCopyIdentity($identity);
+            }
             if ('' === $identity) continue;
             $partMarkup = $bundle ? implode("\n", $pieces) : self::landmarkPartMarkup(RestingNavigation::markup($row['markup']), $area);
             $additional = array();
@@ -1051,6 +1062,38 @@ final class ShellCandidateDiscovery
             $candidates[] = array('document_edge' => $row['document_edge'] ?? false, 'area' => $area, 'markup' => $row['markup'], 'template_part_markup' => $partMarkup, 'identity_markup' => $identity, 'source_path' => $sourcePath, 'source_hash' => $row['source_hash'], 'nested_shell' => true, 'device_document_bundle' => $bundle, 'shared_only' => !empty($row['document_level']), 'wrapper_contract_shell' => !empty($row['wrapper_contract_shell']), 'offset' => $row['offset'], 'length' => $row['length'], 'additional_ranges' => $additional, 'ancestor_context' => $row['ancestor_context'] ?? null) + (isset($row['shared_leading']) ? array('shared_leading' => $row['shared_leading']) : array()) + (null !== $documentShell ? array('document_shell' => $documentShell) : array());
         }
         return $candidates;
+    }
+
+    /**
+     * Landmark markup that renders nothing a visitor reads or uses: no text,
+     * media, link, control, or inline style. Its wrappers are frame only,
+     * including empty columns lowered from a float or layout-table frame. A
+     * column whose only inline style is its width (`flex-basis`) stays frame.
+     */
+    private static function isContentFreeLandmark(string $markup): bool
+    {
+        if (array() !== RouteShellVariants::textRuns($markup)) return false;
+        $markup = (string) preg_replace('/(<div\b[^>]*?\bclass="wp-block-column\b[^"]*") style="flex-basis:[^";]+;?"/', '$1', $markup);
+        if (preg_match('/<(?:a|img|svg|picture|video|audio|iframe|canvas|object|embed|input|button|select|textarea|form)\b|\sstyle="|"style":|<!--\s*wp:(?!group\b|html\b|columns?\b)[a-z]/i', $markup)) return false;
+        return true;
+    }
+
+    /**
+     * Shell identity without the marks a capture adds to a device copy: the
+     * variant id suffix (`footer-1--data-blocks-engine-capture-mobile`) and
+     * the responsive fragment attribute that pairs it with its counterpart.
+     * A route captured without the counterpart carries neither.
+     */
+    private static function withoutDeviceCopyIdentity(string $identity): string
+    {
+        // Block attributes JSON-escape the suffix's hyphens (`\u002d\u002d`).
+        $suffix = '(?:--|\\\\u002d\\\\u002d)' . preg_quote(substr(CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX, 2), '/');
+        $identity = preg_replace('/' . $suffix . '[a-z0-9]+(?![\w-])/', '', $identity) ?? $identity;
+        $identity = preg_replace('/\s' . preg_quote(CaptureEvidence::RESPONSIVE_FRAGMENT, '/') . '="[^"]*"/', '', $identity) ?? $identity;
+        $identity = preg_replace('/"' . preg_quote(CaptureEvidence::RESPONSIVE_FRAGMENT, '/') . '":"[^"]*",?/', '', $identity) ?? $identity;
+        $identity = str_replace(array(',}', '"blocksEngineRuntimeAttributes":{}'), array('}', ''), $identity);
+        $identity = preg_replace('/,?"metadata":\{,?\}/', '', $identity) ?? $identity;
+        return str_replace(array('{,', ',}'), array('{', '}'), $identity);
     }
 
     /**
