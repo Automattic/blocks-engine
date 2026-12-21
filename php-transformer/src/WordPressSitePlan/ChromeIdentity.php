@@ -263,12 +263,15 @@ final class ChromeIdentity
 
     public static function markup(string $markup): string
     {
-        $markup = self::runtimeStateIdentity($markup);
         $markup = self::dialogPanelStateIdentity($markup);
         $markup = self::nativeWrapperEncoding($markup);
         // Emission-only landmark transport must not prevent producer/capture matching.
         $markup = str_replace(array(',"className":"blocks-engine-shell-landmark"', ' blocks-engine-shell-landmark'), '', $markup);
         $markup = RestingNavigation::markup($markup, true);
+        // After the resting rewrite: a current item takes its peers' classes
+        // but keeps the runtime-state evidence it carries. Read before, the
+        // evidence is gone and the peers' classes it names come back.
+        $markup = self::runtimeStateIdentity($markup);
         $markup = self::capturedPanelStructureIdentity($markup);
         $markup = self::normalizeRenderIds($markup);
         $markup = self::withoutScrollStateCarrierIdentity($markup);

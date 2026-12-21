@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationPattern;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
@@ -18,6 +19,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStylePro
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\RuntimeSelectorVocabulary;
 use Closure;
 use DOMElement;
@@ -220,7 +222,7 @@ final class ProjectedNavigationConverter implements ElementConverter
                 break;
             }
         }
-        $anchor = $navigation->getElementsByTagName('a')->item(0);
+        $anchor = $this->restingAnchor($navigation);
         $color = $anchor instanceof DOMElement
             ? $this->portableCollapsedPaint($anchor, (string) ($this->styleResolver->cascade->collapsedViewportDeclarations($anchor, array('color'))['color'] ?? ''))
             : '';
@@ -237,6 +239,26 @@ final class ProjectedNavigationConverter implements ElementConverter
         );
 
         return $marker;
+    }
+
+    /**
+     * The first link that does not name the served page. The current link's
+     * color is route state: reading it would give the overlay, and the shared
+     * header around it, a different marker on that route.
+     */
+    private function restingAnchor(DOMElement $navigation): ?DOMElement
+    {
+        $first = null;
+        foreach ( $navigation->getElementsByTagName('a') as $anchor ) {
+            $first ??= $anchor;
+            if ( ! ArtifactPath::targetsDocument($anchor->getAttribute('href'), $this->session->sourcePath())
+                && ! $anchor->hasAttribute('aria-current')
+                && ! MenuVocabulary::containsCurrentStateToken($anchor->getAttribute('class')) ) {
+                return $anchor;
+            }
+        }
+
+        return $first;
     }
 
     /**
