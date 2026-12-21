@@ -32,7 +32,6 @@ $find = static function (array $blocks, string $name) use (&$find): array {
     return $found;
 };
 $result = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray();
-$css = implode("\n", array_column(array_filter($result['assets'] ?? array(), static fn (array $asset): bool => 'css' === ($asset['kind'] ?? '')), 'content'));
 $failures = array();
 $assert = static function (bool $condition, string $message) use (&$failures): void {
     if (!$condition) $failures[] = $message;
@@ -51,11 +50,8 @@ if (1 === count($carousels)) {
         $slide = $carousel['innerBlocks'][$index] ?? array();
         $json = json_encode($slide, JSON_UNESCAPED_SLASHES);
         $assert(str_contains($json, '/media/' . $image . '.avif'), 'retains background ' . $image);
-        $folded = 'core/image' === ($slide['blockName'] ?? '') && str_contains($json, 'blocks-engine-background-image-figure-host');
-        $assert($folded || 'core/cover' === ($slide['blockName'] ?? '') || ('core/group' === ($slide['blockName'] ?? '') && (str_contains($json, 'backgroundImage') || 1 === count($find(array($slide), 'core/image')))), 'background is owner-editable native media');
-        // A slide folded into its image figure keeps the source class, so the
-        // projected author rule still supplies its height.
-        $assert(str_contains($json, '900') || ($folded && str_contains((string) ($slide['attrs']['className'] ?? ''), 'slide') && str_contains($css, '.slide{width:1440px;height:900px}')), 'slide retains its painted height');
+        $assert('core/cover' === ($slide['blockName'] ?? '') || ('core/group' === ($slide['blockName'] ?? '') && (str_contains($json, 'backgroundImage') || 1 === count($find(array($slide), 'core/image')))), 'background is owner-editable native media');
+        $assert(str_contains($json, '900'), 'slide retains its painted height');
     }
 }
 $assert(!str_contains($result['serialized_blocks'] ?? '', 'Slide 1 of 2.'), 'source status is not visible content');

@@ -38,6 +38,12 @@ final class ImageLowering
     public const BACKGROUND_IMAGE_SCALE_CLASS_PREFIX = 'blocks-engine-background-image-';
     /** A core/image figure that is its source background host's own box. */
     public const BACKGROUND_IMAGE_FIGURE_HOST_CLASS = 'blocks-engine-background-image-figure-host';
+    /**
+     * Set on a host while a generated component converts it as one of its own
+     * boxes (a carousel slide): the component styles that box as a group, so
+     * the host keeps its group around the image instead of folding into it.
+     */
+    public const KEEP_BACKGROUND_HOST_BOX_ATTRIBUTE = 'data-blocks-engine-keep-background-host-box';
 
     public function __construct(
         private readonly SourceBlockCreator $blocks,
@@ -229,7 +235,10 @@ final class ImageLowering
         // places it as it did the host, and its image fills it as the
         // background did.
         $hostAttrs = $sized ? $this->styleResolver->presentationAttributes($element) : array();
-        if ( $sized && self::hostFoldsIntoFigure($hostAttrs) && ! $this->styleResolver->generatesPseudoElementBox($element) ) {
+        if ( $sized
+            && ! $element->hasAttribute(self::KEEP_BACKGROUND_HOST_BOX_ATTRIBUTE)
+            && self::hostFoldsIntoFigure($hostAttrs)
+            && ! $this->styleResolver->generatesPseudoElementBox($element) ) {
             if ( null !== $urlLayer ) {
                 $layers[$urlLayer] = 'none';
             }
