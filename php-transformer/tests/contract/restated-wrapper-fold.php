@@ -428,4 +428,19 @@ $statelessReads = $proofReads($stateless, true) - $proofReads($stateless, false)
 $statefulReads = $proofReads($stateful, true) - $proofReads($stateful, false);
 rwf_assert($statelessReads > 0 && 2 * $statelessReads <= $statefulReads, "a fold naming no dynamic state should be proven once ({$statelessReads} reads, {$statefulReads} with a state rule)");
 
+// 16. An empty sibling that converts to no block and has no observed area
+//     (an app's unused live region beside its root) does not keep the
+//     wrapper from folding into its other child (#8742). The same sibling
+//     with an observed box, or with paint, keeps it.
+$siblingPage = static fn (string $siblingAttrs = ''): string => str_replace('<div class="inner"', '<section aria-label="Notifications" tabindex="-1" aria-live="polite" data-blocks-engine-node-id="s"' . $siblingAttrs . '></section><div class="inner"', $page('', ''));
+$zeroBox = array(8, 120, 1424, 0);
+foreach (array(
+    'zero-area sibling' => array(array('s' => array('box' => $zeroBox)), true),
+    'sibling with an observed box' => array(array('s' => array('box' => array(8, 120, 1424, 40))), false),
+    'painted zero-area sibling' => array(array('s' => array('box' => $zeroBox, 'styles' => array('box-shadow' => 'rgb(0, 0, 0) 0px 4px 8px 0px'))), false),
+) as $case => [$siblingNodes, $expectFold]) {
+    $markup = $compile($siblingPage(), $css, array_replace($neutral, $siblingNodes))['markup'];
+    rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "empty sibling ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
+}
+
 echo "restated-wrapper-fold: ok\n";

@@ -175,7 +175,7 @@ final class BoxTreeWrapperEvidence
         $child = null;
         foreach ($wrapper->childNodes as $childNode) {
             if ($childNode instanceof DOMText && '' !== trim($childNode->data)) return self::answer(self::LOAD_BEARING, 'text_content');
-            if (! $childNode instanceof DOMElement) continue;
+            if (! $childNode instanceof DOMElement || $this->isEmptyZeroBox($childNode)) continue;
             if (null !== $child) return self::answer(self::LOAD_BEARING, 'not_single_child');
             $child = $childNode;
         }
@@ -222,6 +222,27 @@ final class BoxTreeWrapperEvidence
             }
         }
         return self::answer(self::NEUTRAL, 'neutral');
+    }
+
+    /**
+     * An empty element whose observed box has no area and paints nothing at
+     * every viewport: it takes no room beside its sibling and draws nothing,
+     * so the wrapper's geometry is its other child's.
+     */
+    private function isEmptyZeroBox(DOMElement $element): bool
+    {
+        if (0 !== SourceDom::childElementCount($element) || '' !== trim($element->textContent ?? '')) return false;
+        $node = $this->node($element);
+        if (null === $node) return false;
+        foreach ($this->viewports as $viewport) {
+            $observation = self::observation($node, $viewport);
+            if (null === $observation) return false;
+            $box = $observation['border_box'];
+            $styles = $observation['used_styles'];
+            if ('none' === self::style($styles, 'display')) continue;
+            if (($box['width'] > 0.0 && $box['height'] > 0.0) || ! in_array(self::style($styles, 'position'), array('static', 'relative'), true) || null !== self::paintReason($styles)) return false;
+        }
+        return true;
     }
 
     /** Classify the observed geometry, not selector or site names. */
