@@ -105,6 +105,8 @@ final class LayoutTableLowering
         $table = SourceDom::ancestorElement($cell, 'table');
         if ($table instanceof DOMElement && $this->layoutTableUsesAutoTracks($table)) {
             $attrs = $this->layoutTablePresentationCarrier($cell, $attrs, 'cell');
+        } elseif ($table instanceof DOMElement) {
+            $attrs = $this->layoutTableCellPaddingHint($table, $attrs);
         }
 
         return $this->layoutTablePaintHints($cell, $attrs);
@@ -195,6 +197,27 @@ final class LayoutTableLowering
             $this->session->layoutGeometryState()->registerRule($carrier, '.' . $carrier . $rule);
             $attrs['className'] .= ' ' . $carrier;
         }
+        return $attrs;
+    }
+
+    /**
+     * A flex column gets the UA 1px cell padding from support CSS. A table
+     * `cellpadding` replaces that default, the same as on the auto-track
+     * carrier; author CSS on the cell still outranks this single class.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    private function layoutTableCellPaddingHint(DOMElement $table, array $attrs): array
+    {
+        $padding = trim(SourceDom::attr($table, 'cellpadding'));
+        if ('' === $padding || ! is_numeric($padding) || 1.0 === (float) $padding) {
+            return $attrs;
+        }
+        $rule = '{padding:' . max(0, (float) $padding) . 'px}';
+        $carrier = $this->session->layoutGeometryState()->allocateCarrier('layout-table-cell-padding' . "\n" . $rule);
+        $this->session->layoutGeometryState()->registerRule($carrier, '.' . $carrier . $rule);
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $carrier);
         return $attrs;
     }
 
