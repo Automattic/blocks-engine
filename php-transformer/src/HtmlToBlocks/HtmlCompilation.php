@@ -1090,12 +1090,28 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->layoutTables->mediaLayoutTableColumnsBlock(...),
             $this->tableAttributesBuilder->tableAttributes(...),
             function (DOMElement $table): bool {
-                // A probe: the cells' SVG images materialize for real when the table is built.
-                $assets = $this->session->assetMaterializationState();
-                $checkpoint = $assets->checkpoint();
-                $keeps = $this->tableClassificationPolicy->cellsRoundTripRichText($table, $this->richTextMaterializer->contentWithMaterializedSvgImages(...));
-                $assets->restore($checkpoint);
-                return $keeps;
+                $roundTrips = function (DOMElement $table, ?\Closure $prepareCell = null): bool {
+                    // A probe: the cells' SVG images materialize for real when the table is built.
+                    $assets = $this->session->assetMaterializationState();
+                    $checkpoint = $assets->checkpoint();
+                    try {
+                        return $this->tableClassificationPolicy->cellsRoundTripRichText($table, $this->richTextMaterializer->contentWithMaterializedSvgImages(...), $prepareCell);
+                    } finally {
+                        $assets->restore($checkpoint);
+                    }
+                };
+                return $roundTrips($table) || $this->tableAttributesBuilder->dropRenderlessCellElements(
+                    $table,
+                    // An empty element can still be a link target, script mount point or event owner.
+                    fn (DOMElement $element): bool => ! $this->emptyElementFootprint->rendersNothing($element)
+                        || array() !== array_filter(
+                            SourceDom::subtreeElements($element),
+                            fn (DOMElement $node): bool => '' !== SourceDom::attr($node, 'id') || '' !== SourceDom::attr($node, 'name')
+                                || $this->emptyVisualRetention->blockEmptyVisualIdentity($node)
+                                || $this->emptyVisualRetention->inlineEmptyVisualIdentity($node)
+                        ),
+                    $roundTrips
+                );
             }
         );
     }
