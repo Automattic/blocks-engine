@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\Contract;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\LinkWrapperPropagator;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 
 /** One pass over a block tree, accumulating the editability metrics and signals EditabilityReport assembles. */
@@ -59,7 +60,7 @@ final class EditabilityWalk
             }
             $this->blockTypes[$name] = ($this->blockTypes[$name] ?? 0) + 1;
             if (array() === $innerBlocks) $this->metrics['leaf_block_count']++;
-            if ($this->isWrapper($name)) {
+            if ($this->isWrapper($name) && !self::isStretchedLinkGroup($attrs)) {
                 $this->metrics['wrapper_block_count']++;
                 if (array() === $innerBlocks && '' === trim(strip_tags((string) ($block['innerHTML'] ?? '')))) {
                     $emptyKind = $this->emptyGroupKind($name, $attrs, isset($this->runtimeBlockPaths['blocks.' . implode('.', $blockPath)]), isset($this->visualBlockPaths['blocks.' . implode('.', $blockPath)]));
@@ -121,6 +122,19 @@ final class EditabilityWalk
     private function isWrapper(string $name): bool
     {
         return in_array($name, array('core/group', 'core/columns', 'core/column', 'core/buttons'), true);
+    }
+
+    /**
+     * A stretched-link group is one navigable unit: the box of a source link
+     * whose label carries the destination. It counts as content, as the
+     * layout-shell anchor it replaces does, so lowering a link natively does
+     * not spend the document's wrapper budget.
+     *
+     * @param array<string, mixed> $attrs
+     */
+    private static function isStretchedLinkGroup(array $attrs): bool
+    {
+        return in_array(LinkWrapperPropagator::STRETCHED_LINK_GROUP_CLASS, preg_split('/\s+/', ArrayField::string($attrs, 'className')) ?: array(), true);
     }
 
     /** Custom layout shells serialize exact source wrapper chains inside one bounded carrier block. */
