@@ -930,7 +930,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
                 $this,
                 $this->styleResolver,
                 $this,
-                $this->session
+                $this->session,
+                $this->tabTriggerPresentation()
             ),
             new ScrollStateConverter(
                 $this,
@@ -1129,6 +1130,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     }
 
     private ?\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CodePresentation $codePresentation = null;
+    private ?\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation $tabTriggerPresentation = null;
 
     /**
      * Collaborator surface for {@see TextLeafElementConverter}. Enumerating the
@@ -1900,8 +1902,14 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             ),
             $this->styleResolver,
             $this->session,
-            $this->richTextStylingHooks->inlineContent(...)
+            $this->richTextStylingHooks->inlineContent(...),
+            $this->tabTriggerPresentation()
         );
+    }
+
+    private function tabTriggerPresentation(): \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation
+    {
+        return $this->tabTriggerPresentation ??= new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\TabTriggerPresentation($this->styleResolver, $this->session);
     }
 
     /**
