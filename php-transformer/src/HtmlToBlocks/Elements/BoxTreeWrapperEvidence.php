@@ -600,6 +600,45 @@ final class BoxTreeWrapperEvidence
     }
 
     /**
+     * Captured viewport widths in CSS px, by viewport name, or null when any
+     * captured viewport lacks one.
+     *
+     * @return array<string, float>|null
+     */
+    public function viewportWidths(): ?array
+    {
+        if (array() === $this->viewports) return null;
+        foreach ($this->viewports as $viewport) {
+            if (! isset($this->viewportWidths[$viewport])) return null;
+        }
+        return $this->viewportWidths;
+    }
+
+    /**
+     * Whether every generated box of `$element` is empty at every captured
+     * viewport: its content is the empty string and its border box has no
+     * area. Such a box paints nothing and lays out no line, whatever text
+     * properties it inherits. A pseudo-element the capture did not record
+     * generated no box. Missing evidence for the element fails.
+     */
+    public function generatedBoxesAreEmpty(DOMElement $element): bool
+    {
+        $node = $this->node($element);
+        if (null === $node) return false;
+        foreach ($this->viewports as $viewport) {
+            if (null === self::observation($node, $viewport)) return false;
+            $pseudo = $node['viewports'][$viewport]['pseudo'] ?? array();
+            if (! is_array($pseudo)) return false;
+            foreach ($pseudo as $generated) {
+                if (! is_array($generated) || ! in_array(trim((string) ($generated['content'] ?? '')), array('""', "''"), true)) return false;
+                $box = $generated['border_box'] ?? null;
+                if (! is_array($box) || 0.0 !== (float) ($box['width'] ?? -1) || 0.0 !== (float) ($box['height'] ?? -1)) return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * The element's observed border-box width and height at every captured
      * viewport, ordered narrowest first, or null when any viewport lacks
      * a width, an observation, or a positive box width.

@@ -14,7 +14,8 @@ declare(strict_types=1);
  * - A declaration reading custom properties restates as the wrapper's used
  *   value unless the child declares one it reads.
  * - An inherited declaration the child declares with the same value, or
- *   whose used value already agrees between wrapper and child, restates.
+ *   whose used value already agrees between wrapper and child, restates;
+ *   one the child's own value shadowed stays off the child.
  * - A wrapper margin outranking the child's zero margin moves onto it.
  * - A line height agrees only where every descendant shares the child's
  *   font size.
@@ -103,9 +104,15 @@ rwftw_assert(! $paragraphFolded($compile($css . '.rt p{padding-top:4px}', $padde
 // 4. A custom property the child declares itself contests the resolved value.
 rwftw_assert(! $paragraphFolded($compile($css . '.rt p{--d:flex}', $nodes)['markup']), 'a custom property the child redeclares should keep the wrapper');
 
-// 5. An inherited longhand the wrapper sets differently from the child's own keeps it.
+// 5. An inherited longhand the wrapper sets differently from the child's
+// own, which the child used, stays off the child: the wrapper rule spares
+// it. One the child's own value did not decide keeps the wrapper.
 $lineHeight = $nodes;
 $lineHeight['p']['styles']['line-height'] = 'normal';
+$sparedRun = $compile($css, $lineHeight);
+rwftw_assert($paragraphFolded($sparedRun['markup']) && 1 === preg_match('/<p class="[^"]*\b(blocks-engine-attribute-[a-f0-9]+-\d+)\b[^"]*"[^>]*>Body/', $sparedRun['markup'], $spared)
+    && 1 === preg_match('/\.c2:where\(:not\([^)]*\.' . preg_quote($spared[1], '/') . '\b[^{]*\{[^}]*line-height:1\.5/', $sparedRun['styles']), 'an inherited value the child shadowed should stay off the folded child: ' . $sparedRun['markup'] . $sparedRun['styles']);
+$lineHeight['p']['styles']['line-height'] = '30px';
 rwftw_assert(! $paragraphFolded($compile($css, $lineHeight)['markup']), 'an inherited value that would change the child should keep the wrapper');
 
 // 6. A child margin that outranks the wrapper margin contests it.

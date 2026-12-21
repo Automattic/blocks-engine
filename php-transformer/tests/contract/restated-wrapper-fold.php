@@ -11,7 +11,11 @@ declare(strict_types=1);
  *   and anchor, and a selector that reached the child through the wrapper
  *   (`.col .inner`) gains the compound arm (`.col.inner`) in the same rule.
  * - An inherited text declaration the child already overrides folds; one
- *   that would beat the child's own declaration keeps the wrapper.
+ *   that would beat the child's own declaration keeps the wrapper, unless
+ *   the child's own value shadowed it at every viewport: then the wrapper
+ *   rule spares the folded child.
+ * - A child rule in a container query folds under a wrapper container when
+ *   it changes nothing whichever container the query reads.
  * - Painted evidence and a contested box declaration keep the wrapper, and
  *   each refusal names its condition.
  * - The node-id carrier never reaches an emitted artifact, and a route
@@ -352,6 +356,9 @@ foreach (array(
     'padded child' => array($containerCss . '.col .inner{padding:0 10px}', $containerNodes(array('padding-left' => '10px', 'padding-right' => '10px')), false),
     'no parent evidence' => array($containerCss, $neutral, false),
     'child rule in a container query' => array($containerCss . '@container (width < 480px){.inner{color:red}}', $containerNodes(), false),
+    'child rule in a container query restating its values' => array($containerCss . '@container (width < 480px){.inner{margin:0}}', $containerNodes(), true),
+    'child rule in a style query restating its values' => array($containerCss . '@container style(--x: 1){.inner{margin:0}}', $containerNodes(), false),
+    'child rule in a container query clearing a block' => array($containerCss . '@container (width < 480px){.inner{clear:both}}', $containerNodes(), false),
     'child container unit' => array($containerCss . '.col .inner{font-size:4cqw}', $containerNodes(), false),
     'child sized from its content' => array($containerCss . '.col .inner{width:fit-content}', $containerNodes(), false),
     'child writing mode' => array($containerCss . '.col .inner{writing-mode:vertical-rl}', $containerNodes(), false),
@@ -360,6 +367,51 @@ foreach (array(
     $markup = $compile($sizedHtml, $caseCss, $nodes)['markup'];
     rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "container-type ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
 }
+// A container-queried `clear` on a child the fold makes a grid item does
+// nothing whichever container the query reads.
+foreach (array(
+    'grid item' => array($gridCss . '.col{container-type:inline-size}@container (width < 480px){.inner{clear:both}}', $gridNodes, true),
+    'grid item, queried margin' => array($gridCss . '.col{container-type:inline-size}@container (width < 480px){.inner{clear:both;margin-top:4px}}', $gridNodes, false),
+) as $case => [$caseCss, $nodes, $expectFold]) {
+    $markup = $compile($gridHtml(), $caseCss, $nodes)['markup'];
+    rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "container-queried clear ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
+}
+
+// An inherited wrapper declaration that would beat the child's own value
+// on the folded child is kept off the child when that value shadowed it
+// everywhere: the child declares it at every viewport, in a value that
+// resolves to what the child used and does not read its parent. The rule
+// splits, the declaration sparing the marked child at the same specificity.
+$shadowNodes = static function (string $font = '28px', string $line = '36px') use ($neutral): array {
+    $nodes = $neutral;
+    $nodes['w']['styles'] = array('font-size' => '16px', 'line-height' => '24px');
+    $nodes['c']['styles'] = array('font-size' => $font, 'line-height' => $line);
+    foreach (array('p1', 'p2') as $id) $nodes[$id]['styles'] = $nodes['c']['styles'];
+    return $nodes;
+};
+$shadowCss = '.inner{font-size:28px;line-height:36px}.col{font-size:16px;line-height:1.5}.col .inner{margin:0}';
+$shadowed = $compile($html, $shadowCss, $shadowNodes());
+rwf_assert($folded($shadowed['markup']), 'a wrapper declaration the child shadowed should fold: ' . $shadowed['markup']);
+$shadowedStyles = implode("\n", $emitted($html, $shadowCss, $shadowNodes())['strings']);
+rwf_assert(1 === preg_match('/class="[^"]*\binner\b[^"]*\b(blocks-engine-attribute-[a-f0-9]+-\d+)\b/', $shadowed['markup'], $spared)
+    && 1 === preg_match('/\.col:where\(:not\(\.' . preg_quote($spared[1], '/') . '\)\)\{[^}]*font-size:16px;line-height:1\.5/', $shadowedStyles)
+    && 1 !== preg_match('/\.col\{[^}]*(?:font-size|line-height):/', $shadowedStyles), 'the wrapper rule should spare the folded child: ' . $shadowed['markup'] . $shadowedStyles);
+// The marker names what is spared, not where the child sits: a shared part
+// at another depth on another page carries the same marker its sheet names.
+$deeperHtml = str_replace('<p>Intro</p>', '<p>Intro</p><div><p>More</p></div>', $html);
+$deeper = $compile($deeperHtml, $shadowCss, $shadowNodes());
+rwf_assert(str_contains($deeper['markup'], $spared[1]), 'the spared child marker should not depend on its document position: ' . $deeper['markup']);
+foreach (array(
+    'relative child font size' => array('.inner{font-size:1.75em;line-height:36px}.col{font-size:16px;line-height:1.5}', $shadowNodes(), false),
+    'child value that is not the used value' => array('.inner{font-size:20px;line-height:36px}.col{font-size:16px;line-height:1.5}', $shadowNodes(), false),
+    'child value only at some widths' => array('@media (min-width: 800px){.inner{font-size:28px}}.inner{line-height:36px}.col{font-size:16px;line-height:1.5}', $shadowNodes(), false),
+    'child value in a container query' => array('@container (width > 0px){.inner{font-size:28px}}.inner{line-height:36px}.col{font-size:16px;line-height:1.5}', $shadowNodes(), false),
+    'unitless child line height' => array('.inner{font-size:28px;line-height:1.5}.col{font-size:16px;line-height:24px}', $shadowNodes('28px', '42px'), true),
+) as $case => [$caseCss, $nodes, $expectFold]) {
+    $markup = $compile($html, $caseCss . '.col .inner{margin:0}', $nodes)['markup'];
+    rwf_assert($expectFold ? $folded($markup) : $wrapperKept($markup), "shadowed inherited declaration ({$case}) should " . ($expectFold ? 'fold' : 'keep the wrapper') . ': ' . $markup);
+}
+
 // A vendor-prefixed alias of an inherited property (`-moz-tab-size`) is
 // inherited like the property it names. It competes with the child's own
 // declaration of that property: one the wrapper's alias would beat keeps
