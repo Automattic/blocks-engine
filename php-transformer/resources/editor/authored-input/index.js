@@ -24,7 +24,7 @@ __CONTROL_HELPERS__
             return output+'>'+escapeAttribute(attrs.fallbackText)+'</'+tag+'>';
         }
         var output='<input';
-        ['type','id','name','form','value','placeholder','ariaLabel','className','style','min','max','step','src','alt','width','height','title'].forEach(function(key){
+        ['type','id','name','form','value','placeholder','ariaLabel','className','style','min','max','step','size','src','alt','width','height','title'].forEach(function(key){
             if(key==='value'&&attrs.type==='file')return;
             if(attrs[key]||(key==='value'&&attrs.valueDeclared))output+=' '+({className:'class',ariaLabel:'aria-label'}[key]||key)+'="'+escapeAttribute(attrs[key])+'"';
         });
@@ -67,7 +67,7 @@ __CONTROL_HELPERS__
             createElement(tag,Object.assign(indicatorAttributes(attrs),{id:attrs.id||undefined,className:attrs.className||undefined,style:styleObject(attrs.style),value:attrs.value===''?undefined:attrs.value,min:attrs.min||undefined,max:attrs.max||undefined,low:attrs.low||undefined,high:attrs.high||undefined,optimum:attrs.optimum||undefined,'aria-label':attrs.ariaLabel||undefined}),attrs.fallbackText));
         var input=createElement('input',Object.assign({type:attrs.type||'text',id:attrs.id||undefined,name:attrs.name||undefined,form:attrs.form||undefined,
             value:attrs.type==='file'?undefined:initialValue(attrs),checked:initialChecked(attrs),placeholder:attrs.placeholder||undefined,'aria-label':attrs.ariaLabel||undefined,
-            className:attrs.className||undefined,style:styleObject(attrs.style),min:attrs.min||undefined,max:attrs.max||undefined,step:attrs.step||undefined,
+            className:attrs.className||undefined,style:styleObject(attrs.style),min:attrs.min||undefined,max:attrs.max||undefined,step:attrs.step||undefined,size:attrs.size||undefined,
             required:attrs.required,disabled:attrs.disabled,readOnly:attrs.readOnly,
             ref:function(node){if(node){if(attrs.type!=='file'){if(!attrs.valueDeclared&&!attrs.value)node.removeAttribute('value');else node.defaultValue=attrs.value||'';if(node.value!==initialValue(attrs))node.value=initialValue(attrs);}node.defaultChecked=!!attrs.checked;node.checked=initialChecked(attrs);node.indeterminate=!!attrs.indeterminate;}},
             onChange:function(event){if(['checkbox','radio'].includes(attrs.type))checkedEdit(event.target.checked);else if(attrs.type!=='file')valueEdit(event.target.value);}},safeData(attrs)));

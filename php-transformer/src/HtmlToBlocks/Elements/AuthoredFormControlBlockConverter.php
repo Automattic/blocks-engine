@@ -386,6 +386,8 @@ final class AuthoredFormControlBlockConverter
             'high' => $indicator ? SourceDom::attr($input, 'high') : '',
             'optimum' => $indicator ? SourceDom::attr($input, 'optimum') : '',
             'step' => SourceDom::attr($input, 'step'),
+            // The visible character count sizes an unstyled text field.
+            'size' => $indicator ? '' : SourceDom::attr($input, 'size'),
             // An image submit is painted by its picture; without it the control has no face.
             'src' => $isImage ? SourceDom::attr($input, 'src') : '',
             'alt' => $isImage ? SourceDom::attr($input, 'alt') : '',

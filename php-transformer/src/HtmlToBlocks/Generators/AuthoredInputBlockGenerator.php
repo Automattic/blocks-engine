@@ -18,7 +18,7 @@ final class AuthoredInputBlockGenerator
     public function blockJson(string $namespace): array
     {
         $attributes = array();
-        foreach (array('tagName', 'fallbackText', 'low', 'high', 'optimum', 'type', 'id', 'name', 'form', 'value', 'placeholder', 'ariaLabel', 'className', 'style', 'min', 'max', 'step', 'src', 'alt', 'width', 'height', 'title', 'label', 'labelMarkup', 'labelId', 'labelClassName', 'labelStyle') as $name) {
+        foreach (array('tagName', 'fallbackText', 'low', 'high', 'optimum', 'type', 'id', 'name', 'form', 'value', 'placeholder', 'ariaLabel', 'className', 'style', 'min', 'max', 'step', 'size', 'src', 'alt', 'width', 'height', 'title', 'label', 'labelMarkup', 'labelId', 'labelClassName', 'labelStyle') as $name) {
             $attributes[$name] = array('type' => 'string', 'default' => 'type' === $name ? 'text' : '');
         }
         foreach (array('required', 'disabled', 'readOnly', 'checked', 'valueDeclared', 'indeterminate', 'labelAfterControl') as $name) $attributes[$name] = array('type' => 'boolean', 'default' => false);
@@ -57,7 +57,7 @@ final class AuthoredInputBlockGenerator
             return $html . SourceDom::htmlAttributeString($source) . '>' . $escape($attrs['fallbackText'] ?? '') . '</' . $tag . '>';
         }
         $html = '<input';
-        foreach (array('type', 'id', 'name', 'form', 'value', 'placeholder', 'ariaLabel', 'className', 'style', 'min', 'max', 'step', 'src', 'alt', 'width', 'height', 'title') as $key) {
+        foreach (array('type', 'id', 'name', 'form', 'value', 'placeholder', 'ariaLabel', 'className', 'style', 'min', 'max', 'step', 'size', 'src', 'alt', 'width', 'height', 'title') as $key) {
             if ('value' === $key && 'file' === ($attrs['type'] ?? '')) continue;
             $value = (string) ($attrs[$key] ?? '');
             if ('' !== $value || ('value' === $key && !empty($attrs['valueDeclared']))) $html .= ' ' . (array('className' => 'class', 'ariaLabel' => 'aria-label')[$key] ?? $key) . '="' . $escape($value) . '"';
