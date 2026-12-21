@@ -518,6 +518,14 @@ final class AuthorStylesheetProjector
                 return '';
             }
         }
+        $spared = $this->restatedExclusionSplit($prelude, $body, $context);
+        if ( null !== $spared ) {
+            $css = '';
+            foreach ( $spared as [$sparedPrelude, $sparedBody] ) {
+                $css .= $this->projectStyleRule($sparedPrelude, $sparedBody, $context, $inConditional, $ancestors, $outerConditions);
+            }
+            return $css;
+        }
         // These subjects are not lowered source elements. Core renders them
         // afresh, without our source-tag, class or attribute markers. Keep the
         // authored rule (including its declaration body and conditional context)
@@ -551,6 +559,61 @@ final class AuthorStylesheetProjector
         }
 
         return $this->moveContentBoxRestatements($css, $context, array( ...$outerConditions, ...$ancestors ));
+    }
+
+    /**
+     * A restated wrapper fold keeps declarations its child's own values
+     * shadowed off the child ({@see AuthorSelectorProjectionState::restatedSelectorExclusions()}).
+     * The rule splits in place: the other declarations keep the authored
+     * prelude, and the excluded ones follow with each selector that excludes
+     * them spared the marked elements through `:where(:not(...))`, which
+     * keeps the selector's specificity. Null when nothing is excluded.
+     *
+     * @return list<array{0: string, 1: string}>|null
+     */
+    private function restatedExclusionSplit(string $prelude, string $body, AuthorStylesheetProjectionContext $context): ?array
+    {
+        $selectors = CssStylesheetTransformer::splitSelectorList($prelude);
+        if ( null === $selectors ) {
+            return null;
+        }
+        $exclusions = array();
+        foreach ( $selectors as $index => $selector ) {
+            $exclusions[$index] = $context->selectorProjections->restatedSelectorExclusions($selector);
+        }
+        if ( array() === array_filter($exclusions) ) {
+            return null;
+        }
+        $kept = array();
+        $byPrelude = array();
+        foreach ( CssValueSplitter::splitTopLevel($body, array( ';' )) as $declaration ) {
+            if ( '' === trim($declaration) ) {
+                continue;
+            }
+            $parsed = SourceDeclarations::parse($declaration);
+            $longhands = count($parsed) > 1 ? array_map(static fn (string $property, string $value): string => $property . ':' . $value, array_keys($parsed), array_values($parsed)) : array( $declaration );
+            foreach ( $longhands as $longhand ) {
+                $property = strtolower(trim((string) strstr($longhand, ':', true)));
+                $arms = array();
+                foreach ( $selectors as $index => $selector ) {
+                    $markers = $exclusions[$index][$property] ?? array();
+                    $arms[] = array() === $markers ? $selector : rtrim($selector) . ':where(:not(' . implode(',', array_map(static fn (string $marker): string => '.' . $marker, $markers)) . '))';
+                }
+                if ( $arms === $selectors ) {
+                    $kept[] = $longhand;
+                    continue;
+                }
+                $byPrelude[implode(',', $arms)][] = $longhand;
+            }
+        }
+        if ( array() === $byPrelude ) {
+            return null;
+        }
+        $split = array() === $kept ? array() : array( array( $prelude, implode(';', $kept) ) );
+        foreach ( $byPrelude as $sparedPrelude => $declarations ) {
+            $split[] = array( (string) $sparedPrelude, implode(';', $declarations) );
+        }
+        return $split;
     }
 
     /**
