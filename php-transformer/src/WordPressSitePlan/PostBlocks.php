@@ -52,7 +52,10 @@ final class PostBlocks
         if (null !== $format) {
             $attrs['format'] = $format;
         }
-        $carrier = $listingCard && !empty($attrs['isLink']) ? ListingReadMoreProjection::dateCarrier($slice) : array();
+        // A linked card date, or any unlinked date held in painted inline
+        // wrappers, renders inside its saved paragraph and wrappers.
+        $linked = !empty($attrs['isLink']);
+        $carrier = $listingCard || !$linked ? ListingReadMoreProjection::dateCarrier($slice, $linked) : array();
         if (array() !== $carrier) {
             $attrs['metadata'] = $carrier;
         } else {
