@@ -328,7 +328,7 @@ final class ImageLowering
      *
      * @param array<string, mixed> $attrs
      */
-    private static function hostFoldsIntoFigure(array $attrs): bool
+    public static function hostFoldsIntoFigure(array $attrs): bool
     {
         if ( array() !== array_diff(array_keys($attrs), array( 'className', 'anchor', 'metadata', 'style' )) ) {
             return false;

@@ -10,10 +10,12 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 // It lowers to one core/image whose figure keeps the source classes, rather
 // than a group wrapping a synthetic figure: the group adds a block level, and
 // its clipping radius never reached the absolutely positioned image.
+// The frame pads its portrait, so it is a box of its own and keeps its group
+// (an unpadded frame folds into the figure: background-figure-frame-fold.php).
 $source = '<!doctype html><html><head><style>'
     . '.people{display:flex;flex-wrap:wrap;margin:0;padding:0;list-style:none}'
     . '.person{width:33%;text-align:center}'
-    . '.frame{width:200px;max-width:100%;margin-bottom:20px}'
+    . '.frame{width:200px;max-width:100%;margin-bottom:20px;padding:4px}'
     . '.center{margin-left:auto;margin-right:auto}'
     . '.portrait{width:100%;max-width:100%;padding-bottom:100%;background-size:cover;background-position:center;border-radius:50%}'
     . '</style></head><body><ul class="people">'
