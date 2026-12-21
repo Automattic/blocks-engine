@@ -9,16 +9,19 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || '../../tools/
 
 const root = new URL('../..', import.meta.url).pathname;
 const pixel = color => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"><rect width="16" height="9" fill="${color}"/></svg>`)}`;
-const style = 'body{margin:0;font:16px/1.4 Arial,sans-serif}'
+// The author's link rule styles the source card box and every other link,
+// and the heading inside the card sets its own weight. The projected rule
+// reaches the carrier link too, which must not restyle the heading text.
+const style = 'body{margin:0;font:16px/1.4 Arial,sans-serif}a{font-weight:400;letter-spacing:.01em;text-transform:none}'
     + '.list{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;padding:24px}'
     + '@media (max-width:600px){.list{grid-template-columns:1fr}}'
     + '.card{display:flex;flex-direction:column;color:#1a3d7c;text-decoration:none;background:#f4f4f4}'
     + '.card img.media{width:100%;aspect-ratio:16/9;object-fit:cover;display:block}'
-    + '.card .body{padding:16px}.card h4{margin:0 0 8px;font-size:20px}'
+    + '.card .body{padding:16px}.card h4{margin:0 0 8px;font-size:20px;font-weight:600;letter-spacing:.03em;text-transform:uppercase}'
     + '.more{display:flex;align-items:center;gap:6px;margin-top:12px;font-weight:700}.more img{width:12px;height:12px}';
 const card = (slug, title, color) => `<div class="item"><a class="card" href="/news/${slug}/"><img class="media" src="${pixel(color)}" alt="">`
     + `<div class="body"><h4>${title}</h4><div>${title} summary line.</div><div class="more"><div>Read more</div><img src="${pixel('#000')}" alt=""></div></div></a></div>`;
-const markup = `<main><div class="list">${card('alpha', 'Alpha', '#c33')}${card('beta', 'Beta', '#3c3')}${card('gamma', 'Gamma', '#33c')}</div></main>`;
+const markup = `<main><div class="list">${card('alpha', 'Alpha', '#c33')}${card('beta', 'Beta', '#3c3')}${card('gamma', 'Gamma', '#33c')}</div><p><a href="/news/">All news</a></p></main>`;
 const code = 'require $argv[1]."/vendor/autoload.php"; echo json_encode((new Automattic\\BlocksEngine\\PhpTransformer\\HtmlToBlocks\\HtmlTransformer())->transform(stream_get_contents(STDIN))->toArray());';
 const result = JSON.parse(execFileSync('php', ['-r', code, root], { input: `<style>${style}</style>${markup}`, encoding: 'utf8' }));
 const frontEndCss = result.assets.filter(asset => asset.kind === 'css' && asset.stylesheet_target !== 'editor').map(asset => asset.content).join('\n');
