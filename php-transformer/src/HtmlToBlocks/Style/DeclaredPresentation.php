@@ -111,7 +111,10 @@ final class DeclaredPresentation
             if ( $index <= $lastUnconditional ) {
                 continue;
             }
-            $rules[ implode('{', $entry['queries']) ] = $entry['value'];
+            // A query stated again wins from its last position, not its first.
+            $queries = implode('{', $entry['queries']);
+            unset($rules[ $queries ]);
+            $rules[ $queries ] = $entry['value'];
         }
 
         return $rules;
