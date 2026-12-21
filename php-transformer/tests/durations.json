@@ -1822,6 +1822,8 @@
     "tests/unit/route-unneeded-stylesheet-copies.php": 3.07,
     "tests/unit/route-variant-selector-sharing.php": 2.2,
     "tests/unit/row-nav-trigger-keeps-own-panel-in-device-documents.php": 0.53,
+    "tests/unit/rule-match-partial-shell-cluster.php": 0.32,
+    "tests/unit/rule-match-shared-shell-current-item.php": 0.3,
     "tests/unit/runtime-app-shell-content-embed.php": 0.27,
     "tests/unit/runtime-data-target-layout-shell.php": 0.23,
     "tests/unit/runtime-declarations-streaming-hash.php": 0.43,

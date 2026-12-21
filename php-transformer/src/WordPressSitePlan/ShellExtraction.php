@@ -1490,6 +1490,10 @@ final class ShellExtraction
      * across the area's candidates collapse to that stem. Each candidate
      * keeps its own markup for removal and for the emitted part.
      *
+     * Rule-match classes are left out of the key
+     * ({@see ChromeIdentity::withoutRuleMatchClasses()}); the part is taken
+     * from a candidate with the cluster's most common set of them.
+     *
      * @param array<int,array<string,mixed>> $pages @param array<int,array<string,mixed>> $applicable @param array<int,true> $unremovable
      * @return array{0:array<int,array<int,array<string,mixed>>>,1:array<int,string>,2:array<string,array<string,mixed>>,3:array<int,string>}
      */
@@ -1501,18 +1505,23 @@ final class ShellExtraction
         foreach ($candidates as $index => $rows) {
             if (1 !== count($rows)) continue;
             $identityPages[] = $index;
-            $identityInputs[] = $this->links->withoutShellSelfReferences((string) ($rows[0]['identity_markup'] ?? $rows[0]['markup']), $pages[$index], $pages);
+            $identityInputs[] = ChromeIdentity::withoutRuleMatchClasses($this->links->withoutShellSelfReferences((string) ($rows[0]['identity_markup'] ?? $rows[0]['markup']), $pages[$index], $pages));
             $sourceMarkups[] = (string) ($rows[0]['markup'] ?? '');
         }
         $clusterIdentities = array_combine($identityPages, RouteShellVariants::canonicalizeRouteNumberedShellIds($identityInputs, $stylesheetIds, $sourceMarkups));
         foreach ($applicable as $index => $page) {
             $rows = $candidates[$index] ?? array();
             if (1 !== count($rows)) { $excluded[$index] = count($rows) > 1 ? 'multiple' : 'missing'; continue; }
-            $candidate = $rows[0];
-            $candidateIdentity = hash('sha256', $area . "\0" . $clusterIdentities[$index]);
-            if (!isset($clusters[$candidateIdentity]['candidate']) || (!empty($page['entrypoint']) && !empty($candidate['wordmark_route_state'])) || self::prefersScrollStateCarrier($candidate, $clusters[$candidateIdentity]['candidate'])) $clusters[$candidateIdentity]['candidate'] = $candidate;
-            $clusters[$candidateIdentity]['indexes'][] = $index;
+            $clusters[hash('sha256', $area . "\0" . $clusterIdentities[$index])]['indexes'][] = $index;
         }
+        foreach ($clusters as &$cluster) {
+            $common = ChromeIdentity::commonRuleMatchCopies(array_map(static fn(int $index): string => (string) ($candidates[$index][0]['markup'] ?? ''), array_combine($cluster['indexes'], $cluster['indexes'])));
+            foreach ($common as $index) {
+                $candidate = $candidates[$index][0];
+                if (!isset($cluster['candidate']) || (!empty($pages[$index]['entrypoint']) && !empty($candidate['wordmark_route_state'])) || self::prefersScrollStateCarrier($candidate, $cluster['candidate'])) $cluster['candidate'] = $candidate;
+            }
+        }
+        unset($cluster);
         uasort($clusters, static fn(array $left, array $right): int => count($right['indexes']) <=> count($left['indexes']) ?: strcmp($left['candidate']['source_path'], $right['candidate']['source_path']));
         return array($candidates, $clusterIdentities, $clusters, $excluded);
     }
