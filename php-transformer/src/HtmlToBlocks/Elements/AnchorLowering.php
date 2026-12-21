@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\SourceElementDescription;
@@ -27,6 +28,14 @@ use DOMElement;
  */
 final class AnchorLowering implements ButtonLinkLeftovers
 {
+    /** Properties with which a link draws a frame of its own around its content. */
+    private const LINK_FRAME_PROPERTIES = array(
+        'background', 'background-color', 'background-image',
+        'border', 'border-top', 'border-right', 'border-bottom', 'border-left',
+        'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+        'box-shadow', 'outline', 'transform', 'rotate', 'scale', 'translate', 'filter',
+    );
+
     public function __construct(
         private readonly SourceBlockCreator $blocks,
         private readonly PatternTreeConverter $tree,
@@ -158,6 +167,10 @@ final class AnchorLowering implements ButtonLinkLeftovers
                         if ( '' !== $href && $this->linkIdentityScopesImageBox($anchor, $carrier) ) {
                             return $this->linkedSizedImageBoxBlock($anchor, $image, $carrier, $href);
                         }
+                        if ( '' !== $href && $this->linkFramesImageBox($anchor) ) {
+                            return $this->framedLinkedImageBoxBlock($anchor, $image, $carrier)
+                                ?? $this->linkedSizedImageBoxBlock($anchor, $image, $carrier, $href);
+                        }
                         return $this->imageLowering->convertImage($image, $carrier, null, $anchor);
                     }
                 }
@@ -270,24 +283,57 @@ final class AnchorLowering implements ButtonLinkLeftovers
 
     /**
      * Whether a link with its own identity (class or id) wraps an image-only
-     * box that sets its own size. Authored rules can then size that box
-     * through the link (`.card .art{height}`), so it must keep sitting inside
-     * the link rather than becoming the figure around it.
+     * box that an authored rule sizes through its ancestry (`.card .art{height}`).
+     * The box must then keep sitting inside the link rather than becoming the
+     * figure around it, where that rule no longer matches. A rule that reads
+     * only the box (`.mat{width:100%}`) still matches the figure.
      */
     private function linkIdentityScopesImageBox(DOMElement $anchor, DOMElement $box): bool
     {
         if ( '' === trim(SourceDom::attr($anchor, 'class') . SourceDom::attr($anchor, 'id')) ) {
             return false;
         }
-        $declarations = $this->styleResolver->presentationDeclarations($box);
-        foreach ( array( 'width', 'height', 'max-width', 'max-height', 'min-width', 'min-height', 'aspect-ratio' ) as $property ) {
-            $value = CssValueInspector::declared($declarations, $property);
-            if ( '' !== $value && ! in_array($value, array( 'auto', 'none', 'initial', 'unset', 'inherit' ), true) ) {
-                return true;
+        $rules = $this->session->sourceStyleResolutionState();
+        foreach ( $rules->matchingRules($box, 'static-conditional') as $rule ) {
+            if ( CssSelectorMatcher::dependsOnlyOnSubject($rules->parsedSelector((string) ($rule['selector'] ?? ''))) ) {
+                continue;
+            }
+            foreach ( array( 'width', 'height', 'max-width', 'max-height', 'min-width', 'min-height', 'aspect-ratio' ) as $property ) {
+                $value = CssValueInspector::comparable((string) ($rule['declarations'][$property] ?? ''));
+                if ( '' !== $value && ! in_array($value, array( 'auto', 'none', 'initial', 'unset', 'inherit' ), true) ) {
+                    return true;
+                }
             }
         }
 
         return $this->linkSizesRatioBox($anchor, $box);
+    }
+
+    /**
+     * Whether the link draws a frame of its own around the image box: paint,
+     * a border, padding or a transform. Folding the link into core/image as
+     * `figure.box > a > img` would draw that frame inside the box it frames
+     * (and clip it there). The image-link swap only neutralizes the moved
+     * link's display, position and size.
+     */
+    private function linkFramesImageBox(DOMElement $anchor): bool
+    {
+        $declared = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($anchor, self::LINK_FRAME_PROPERTIES);
+        foreach ( $declared as $property => $values ) {
+            foreach ( $values as $value ) {
+                $frames = match ( true ) {
+                    str_starts_with($property, 'background') => CssValueInspector::backgroundPaints($value),
+                    str_starts_with($property, 'border') => $this->sourceElementClassifier->isVisibleEmptyVisualBorder($value),
+                    str_starts_with($property, 'padding') => CssValueInspector::isNonZero($value),
+                    default => $this->sourceElementClassifier->isNonNeutralVisualTopologyDeclaration($property, $value),
+                };
+                if ( $frames ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -343,6 +389,50 @@ final class AnchorLowering implements ButtonLinkLeftovers
         $anchor->setAttribute('href', $href);
 
         return $this->layoutShells->blockForElements(array( $anchor ), array( $imageBlock ), $anchor);
+    }
+
+    /**
+     * Lower `a.frame > box > img` with the link's frame kept outside the box:
+     * the link's box becomes a core/group around the core/image whose figure
+     * is the image box, and the link moves onto the image. The image is then
+     * the link's whole content, so an unnamed image takes the link's name.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function framedLinkedImageBoxBlock(DOMElement $anchor, DOMElement $image, DOMElement $box): ?array
+    {
+        $imageBlock = $this->imageLowering->convertImage($image, $box);
+        if ( null === $imageBlock ) {
+            return null;
+        }
+        $children = array( $imageBlock );
+        $linkAttrs = $this->linkWrapperPropagator->linkPropagationAttributes($anchor);
+        $linkAttrs['imageAlt'] = $this->imageLowering->imageLinkAccessibleName($anchor, $image);
+        if ( ! $this->linkWrapperPropagator->propagateLinkWrapper($children, $linkAttrs) ) {
+            return null;
+        }
+
+        return $this->blocks->createBlock('core/group', $this->linkBoxGroupAttributes($anchor), $children, $anchor);
+    }
+
+    /**
+     * Presentation for the core/group that keeps a link's box once the link
+     * itself lives on the group's children. An author rule that selects the
+     * anchor (a card link laid out as a flex column) follows it onto the group
+     * via a semantic marker.
+     *
+     * @return array<string, mixed>
+     */
+    private function linkBoxGroupAttributes(DOMElement $anchor): array
+    {
+        $attrs = $this->styleResolver->presentationAttributes($anchor);
+        $path = $anchor->getNodePath() ?? '';
+        $projections = $this->session->authorSelectorProjectionState();
+        if ( '' !== $path && $projections->isControlPath($path) ) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), ...$projections->semanticCarrierClasses($projections->ensureSemanticMarker($path), $path));
+        }
+
+        return $attrs;
     }
 
     /**
@@ -672,20 +762,13 @@ final class AnchorLowering implements ButtonLinkLeftovers
             $this->recordDroppedLinkWrapper($anchor);
         }
         // The link now lives on the children, so the group is the anchor's box.
-        // An author rule that selects the anchor (a card link laid out as a
-        // flex column) must follow it onto the group via a semantic marker.
-        $attrs = $this->styleResolver->presentationAttributes($anchor);
+        $attrs = $this->linkBoxGroupAttributes($anchor);
         if ( $stretched ) {
             $id = SourceDom::safeAnchor(SourceDom::attr($anchor, 'id'));
             if ( '' !== $id ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), EngineMarker::editorAnchorClass($id));
             }
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), LinkWrapperPropagator::STRETCHED_LINK_GROUP_CLASS);
-        }
-        $path = $anchor->getNodePath() ?? '';
-        $projections = $this->session->authorSelectorProjectionState();
-        if ( '' !== $path && $projections->isControlPath($path) ) {
-            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), ...$projections->semanticCarrierClasses($projections->ensureSemanticMarker($path), $path));
         }
 
         return $this->blocks->createBlock('core/group', $attrs, $children, $anchor);

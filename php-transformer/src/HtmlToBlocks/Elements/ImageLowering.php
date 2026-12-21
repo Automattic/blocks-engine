@@ -587,7 +587,7 @@ final class ImageLowering
         return $this->imageLinkAccessibleName($link, $image) ?: $alt;
     }
 
-    private function imageLinkAccessibleName(DOMElement $link, DOMElement $image): string
+    public function imageLinkAccessibleName(DOMElement $link, DOMElement $image): string
     {
         $text = '';
         foreach ( $this->textNodesOutside($link, $image) as $node ) {
