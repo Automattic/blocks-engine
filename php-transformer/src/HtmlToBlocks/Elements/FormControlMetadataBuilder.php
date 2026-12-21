@@ -657,9 +657,10 @@ final class FormControlMetadataBuilder
             if ( '' !== $text ) {
                 $metadata['text'] = $text;
                 $metadata += $this->buttonCaptionAndName($control, $text);
-                // The label element and parts describe the rendered caption.
+                // The label element and parts describe the rendered caption;
+                // a button that paints no text has neither.
                 $caption = $metadata['visible_text'] ?? $text;
-                $labelElement = $this->buttonLabelElement($control, $caption);
+                $labelElement = '' !== $caption ? $this->buttonLabelElement($control, $caption) : null;
                 if ( $labelElement instanceof DOMElement ) {
                     $metadata['label_classes'] = $this->classNames($labelElement);
                     // Author rules that addressed this element are projected onto its
@@ -670,7 +671,7 @@ final class FormControlMetadataBuilder
                     if ( '' !== $labelMarker ) {
                         $metadata['label_marker'] = $labelMarker;
                     }
-                } elseif ( array() !== ($parts = $this->buttonLabelParts($control, $caption)) ) {
+                } elseif ( '' !== $caption && array() !== ($parts = $this->buttonLabelParts($control, $caption)) ) {
                     $metadata['label_parts'] = $parts;
                 }
                 if ( array() !== ($glyphs = $this->buttonIconGlyphs($control)) ) {
@@ -1840,6 +1841,10 @@ final class FormControlMetadataBuilder
      * both are published so a consumer can render the caption and keep the
      * name for assistive technology.
      *
+     * A `<button>` that paints no text (`<button aria-label="Join
+     * newsletter"><svg aria-hidden="true">…</svg></button>`) publishes an
+     * empty `visible_text`.
+     *
      * @return array{visible_text?: string, accessible_name?: string}
      */
     private function buttonCaptionAndName(DOMElement $control, string $name): array
@@ -1849,7 +1854,14 @@ final class FormControlMetadataBuilder
             $caption .= $this->renderedText($child);
         }
         $caption = trim(preg_replace('/\s+/u', ' ', $caption) ?? '');
-        if ( '' === $caption || $caption === $name ) {
+        if ( $caption === $name ) {
+            return array();
+        }
+        // An `<input>` button has no child caption; it paints its value, which
+        // `text` already carries. A `<button>` (or button-role link) whose
+        // children paint no text (an SVG arrow, an icon element) has an empty
+        // caption: publishing it keeps a consumer from painting the name.
+        if ( '' === $caption && 'input' === strtolower($control->tagName) ) {
             return array();
         }
         return array( 'visible_text' => $caption, 'accessible_name' => $name );
