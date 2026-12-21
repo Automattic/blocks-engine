@@ -252,6 +252,11 @@ final class ClassPublisher
 
         $rewrite = static fn (string $markup): string => self::renamedMarkup(UnreferencedEngineClasses::without($markup, $drop), $map);
         $plan = self::withMarkup($plan, $markups, $rewrite);
+        // A form provider rebuilds a form from its fallback's readable blocks
+        // in place of the page's form, so they take the page's names too.
+        foreach ($plan['quality']['fallbacks'] ?? array() as $index => $fallback) {
+            if (is_array($fallback) && is_array($fallback['readable_blocks'] ?? null)) $plan['quality']['fallbacks'][$index] = EntityMarkup::map($fallback, $rewrite);
+        }
         foreach ($plan['assets'] as $index => $asset) {
             if (isset($published[$asset['source_path'] ?? ''])) continue;
             if (isset($stylesheets[$index])) $content = $publishCss($asset['content'], $map);
@@ -1107,6 +1112,7 @@ final class ClassPublisher
         $lists = array();
         if (preg_match_all(self::HTML_CLASS, $markup, $matches)) foreach ($matches[2] as $value) $lists[] = array('context' => 'html', 'value' => html_entity_decode($value, ENT_QUOTES | ENT_HTML5));
         foreach (BlockCommentClasses::values($markup) as $value) $lists[] = array('context' => 'comment', 'value' => $value);
+        foreach (BlockCommentClasses::attributeHtmlValues($markup) as $value) $lists[] = array('context' => 'attribute_html', 'value' => $value);
         return $lists;
     }
 

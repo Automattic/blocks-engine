@@ -19,8 +19,10 @@ final class SocialSourceStyleProjector
     /** Marks a native social link that paints its source SVG over core's glyph. */
     public const ARTWORK_CLASS = 'blocks-engine-social-source-artwork';
 
-    private const ARTWORK_SHAPES = array('svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'polygon', 'title', 'desc');
-    private const ARTWORK_ATTRIBUTES = array('viewbox', 'x', 'y', 'width', 'height', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'points', 'transform', 'fill-rule', 'clip-rule');
+    private const ARTWORK_SHAPES = array('svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'title', 'desc');
+    private const ARTWORK_ATTRIBUTES = array('viewbox', 'x', 'y', 'width', 'height', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x1', 'y1', 'x2', 'y2', 'points', 'transform', 'fill-rule', 'clip-rule');
+    /** Outline geometry the mask needs to draw a stroke at its source weight. */
+    private const STROKE_GEOMETRY = array('stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'stroke-dashoffset');
 
     public function __construct(
         private readonly StyleResolver $styles,
@@ -166,7 +168,7 @@ final class SocialSourceStyleProjector
         return $attrs;
     }
 
-    /** Filled shapes only, with one paint: the block's icon colour can then own it. */
+    /** Filled or stroked shapes with one paint: the block's icon colour can then own it. */
     public static function isSingleColourArtwork(DOMElement $svg): bool
     {
         $paints = array();
@@ -174,21 +176,21 @@ final class SocialSourceStyleProjector
         foreach ($svg->getElementsByTagName('*') as $child) $nodes[] = $child;
         foreach ($nodes as $node) {
             if (!in_array(strtolower($node->tagName), self::ARTWORK_SHAPES, true)) return false;
-            $stroke = strtolower(trim($node->getAttribute('stroke')));
-            if (('' !== $stroke && 'none' !== $stroke) || array() !== array_filter(CssRuleAnalyzer::declarations($node->getAttribute('style'), array('stroke')), static fn (array $declaration): bool => ! str_starts_with(CssValueInspector::comparable($declaration['value']), 'none'))) return false;
-            $fill = self::artworkFill($node);
-            if (str_starts_with($fill, 'url(')) return false;
-            if (!in_array($fill, array('', 'currentcolor', 'none', 'inherit'), true)) $paints[$fill] = true;
+            foreach (array('fill', 'stroke') as $property) {
+                $paint = self::artworkPaint($node, $property);
+                if (str_starts_with($paint, 'url(')) return false;
+                if (!in_array($paint, array('', 'currentcolor', 'none', 'inherit'), true)) $paints[$paint] = true;
+            }
         }
         return 1 >= count($paints);
     }
 
-    /** The element's own fill; a style declaration wins over the attribute. */
-    private static function artworkFill(DOMElement $node): string
+    /** The element's own fill or stroke; a style declaration wins over the attribute. */
+    private static function artworkPaint(DOMElement $node, string $property): string
     {
-        $declaration = CssRuleAnalyzer::declarations($node->getAttribute('style'), array('fill'))[0] ?? null;
+        $declaration = CssRuleAnalyzer::declarations($node->getAttribute('style'), array($property))[0] ?? null;
         if (null !== $declaration) return CssValueInspector::comparable($declaration['value']);
-        return strtolower(trim($node->getAttribute('fill')));
+        return strtolower(trim($node->getAttribute($property)));
     }
 
     private function projectArtwork(DOMElement $svg, string $marker, SourceTargetProjectionState $targets, bool $glyphOwnsColor): void
@@ -227,9 +229,17 @@ final class SocialSourceStyleProjector
             $attributes .= ' ' . ('viewbox' === $name ? 'viewBox' : $name) . '="' . htmlspecialchars($attribute->value, ENT_QUOTES | ENT_XML1, 'UTF-8') . '"';
         }
         // The mask reads only opacity, but "none" must stay none and a shape's
-        // own fill must survive a fill="none" root.
-        $fill = self::artworkFill($node);
-        if (!in_array($fill, array('', 'inherit'), true)) $attributes .= ' fill="' . ('none' === $fill ? 'none' : '#000') . '"';
+        // own fill or outline must survive a fill="none" (or stroked) root.
+        foreach (array('fill', 'stroke') as $property) {
+            $paint = self::artworkPaint($node, $property);
+            if (!in_array($paint, array('', 'inherit'), true)) $attributes .= ' ' . $property . '="' . ('none' === $paint ? 'none' : '#000') . '"';
+        }
+        // An outline's weight, caps and joins decide the area it paints.
+        foreach (self::STROKE_GEOMETRY as $property) {
+            $declaration = CssRuleAnalyzer::declarations($node->getAttribute('style'), array($property))[0] ?? null;
+            $value = trim(null !== $declaration ? (string) $declaration['value'] : $node->getAttribute($property));
+            if ('' !== $value && 1 === preg_match('/^[-+0-9.,%\s a-z]+$/i', $value)) $attributes .= ' ' . $property . '="' . htmlspecialchars($value, ENT_QUOTES | ENT_XML1, 'UTF-8') . '"';
+        }
         $inner = '';
         foreach ($node->childNodes as $child) {
             if ($child instanceof DOMElement && !in_array(strtolower($child->tagName), array('title', 'desc'), true)) $inner .= $this->artworkMarkup($child);

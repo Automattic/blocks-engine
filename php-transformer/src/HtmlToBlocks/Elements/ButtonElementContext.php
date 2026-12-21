@@ -4,12 +4,16 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConverter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\ResolvedPatternStyle;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Closure;
 use DOMElement;
 
 /** Explicit transformer collaborator surface for {@see ButtonElementConverter}. */
 final class ButtonElementContext
 {
+    use ResolvedPatternStyle;
+
     public function __construct(
         private readonly Closure $isReplacedSearchClusterControl,
         private readonly PatternTreeConverter $tree,
@@ -17,7 +21,8 @@ final class ButtonElementContext
         private readonly ?RuntimeDomTargets $runtimeDomTargets = null,
         private readonly ?Closure $runtimeButton = null,
         private readonly ?Closure $convertButtonWrapperGroup = null,
-        private readonly ?Closure $imageMinimumPixelSize = null
+        private readonly ?Closure $imageMinimumPixelSize = null,
+        private readonly ?StyleResolver $styleResolver = null
     ) {
     }
 

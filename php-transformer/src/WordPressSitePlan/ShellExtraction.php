@@ -112,6 +112,13 @@ final class ShellExtraction
                     if (null === $class || !empty($row['capture_scope_edge']) || count($variantIdentities[$area][$variant]) < 2) continue;
                     $artifact = self::sourceSharedShellArtifact($artifacts, $page, $area, $variant) ?? self::adoptedSourceSharedShellArtifact($artifacts, $adoptable['variant'] ?? array(), $page, $area, $variant, $row['identity_markup']);
                     if (null === $artifact) continue;
+                    // Source rows count every landmark, compiled rows only those
+                    // that kept content: an empty `<footer></footer>` leaves no
+                    // block, so the same position can name another copy. Either
+                    // copy may be the empty one, so the text must match both ways.
+                    $rowRuns = RouteShellVariants::textRuns($row['markup']);
+                    $artifactRuns = RouteShellVariants::textRuns((string) $artifact['canonical_block_markup']);
+                    if (array() !== array_diff($rowRuns, $artifactRuns) || array() !== array_diff($artifactRuns, $rowRuns)) continue;
                     $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array($row));
                     if ($bindings['blocked']) continue;
                     $identity = array('identity_markup' => ChromeIdentity::markup($artifact['canonical_block_markup']));
@@ -1079,7 +1086,7 @@ final class ShellExtraction
             $placement = $inlineShell ? 'inline_shared_shell' : ($singlePage ? 'entry_shell' : 'shared_shell');
             if ($inlineShell) { $templateSlugs = array(); $excludedTemplateSlugs = array(); }
             elseif ($singlePage) $templateSlugs = WordPressSitePlan::NATIVE_TEMPLATE_SLUGS;
-            $partMarkup = is_array($absorbed) ? ShellCandidateDiscovery::landmarkPartMarkup($absorbed['markup'], $area) : ($inlineShell ? $first['template_part_markup'] : self::detachedPartMarkup($first, array_map(static fn(int $index): mixed => $candidates[$index][0] ?? null, array_keys($withoutShells))));
+            $partMarkup = is_array($absorbed) ? ShellCandidateDiscovery::landmarkPartMarkup($absorbed['markup'], $area) : ($inlineShell ? ($first['inline_template_part_markup'] ?? $first['template_part_markup']) : self::detachedPartMarkup($first, array_map(static fn(int $index): mixed => $candidates[$index][0] ?? null, array_keys($withoutShells))));
             // An entry shell renders on every route, but its in-page sections exist only on the entry page.
             if ($singlePage && !$inlineShell) $partMarkup = $this->links->qualifyShellFragments($partMarkup, $pages[array_key_first($applicable)]['source_path']);
             $ancestorContext = is_array($absorbed) ? ($absorbed['ancestor_context'] ?? null) : self::populationAncestorContext($first['ancestor_context'] ?? null, RouteShellVariants::routeAncestorContexts($pages, array_keys($withoutShells), static fn(int $index): mixed => $candidates[$index][0]['ancestor_context'] ?? null));
@@ -1490,6 +1497,10 @@ final class ShellExtraction
      * across the area's candidates collapse to that stem. Each candidate
      * keeps its own markup for removal and for the emitted part.
      *
+     * Rule-match classes are left out of the key
+     * ({@see ChromeIdentity::withoutRuleMatchClasses()}); the part is taken
+     * from a candidate with the cluster's most common set of them.
+     *
      * @param array<int,array<string,mixed>> $pages @param array<int,array<string,mixed>> $applicable @param array<int,true> $unremovable
      * @return array{0:array<int,array<int,array<string,mixed>>>,1:array<int,string>,2:array<string,array<string,mixed>>,3:array<int,string>}
      */
@@ -1501,18 +1512,23 @@ final class ShellExtraction
         foreach ($candidates as $index => $rows) {
             if (1 !== count($rows)) continue;
             $identityPages[] = $index;
-            $identityInputs[] = $this->links->withoutShellSelfReferences((string) ($rows[0]['identity_markup'] ?? $rows[0]['markup']), $pages[$index], $pages);
+            $identityInputs[] = ChromeIdentity::withoutRuleMatchClasses($this->links->withoutShellSelfReferences((string) ($rows[0]['identity_markup'] ?? $rows[0]['markup']), $pages[$index], $pages));
             $sourceMarkups[] = (string) ($rows[0]['markup'] ?? '');
         }
         $clusterIdentities = array_combine($identityPages, RouteShellVariants::canonicalizeRouteNumberedShellIds($identityInputs, $stylesheetIds, $sourceMarkups));
         foreach ($applicable as $index => $page) {
             $rows = $candidates[$index] ?? array();
             if (1 !== count($rows)) { $excluded[$index] = count($rows) > 1 ? 'multiple' : 'missing'; continue; }
-            $candidate = $rows[0];
-            $candidateIdentity = hash('sha256', $area . "\0" . $clusterIdentities[$index]);
-            if (!isset($clusters[$candidateIdentity]['candidate']) || (!empty($page['entrypoint']) && !empty($candidate['wordmark_route_state'])) || self::prefersScrollStateCarrier($candidate, $clusters[$candidateIdentity]['candidate'])) $clusters[$candidateIdentity]['candidate'] = $candidate;
-            $clusters[$candidateIdentity]['indexes'][] = $index;
+            $clusters[hash('sha256', $area . "\0" . $clusterIdentities[$index])]['indexes'][] = $index;
         }
+        foreach ($clusters as &$cluster) {
+            $common = ChromeIdentity::commonRuleMatchCopies(array_map(static fn(int $index): string => (string) ($candidates[$index][0]['markup'] ?? ''), array_combine($cluster['indexes'], $cluster['indexes'])));
+            foreach ($common as $index) {
+                $candidate = $candidates[$index][0];
+                if (!isset($cluster['candidate']) || (!empty($pages[$index]['entrypoint']) && !empty($candidate['wordmark_route_state'])) || self::prefersScrollStateCarrier($candidate, $cluster['candidate'])) $cluster['candidate'] = $candidate;
+            }
+        }
+        unset($cluster);
         uasort($clusters, static fn(array $left, array $right): int => count($right['indexes']) <=> count($left['indexes']) ?: strcmp($left['candidate']['source_path'], $right['candidate']['source_path']));
         return array($candidates, $clusterIdentities, $clusters, $excluded);
     }
@@ -2393,10 +2409,18 @@ final class ShellExtraction
     {
         $markup = $index->markup;
         if (empty($candidate['nested_shell'])) return false;
-        $roots = array();
-        foreach ($index->topLevel() as $range) $roots[$range['offset'] . ':' . $range['length']] = true;
+        $roots = array(); $starts = array(); $ends = array();
+        foreach ($index->topLevel() as $range) {
+            $roots[$range['offset'] . ':' . $range['length']] = true;
+            $starts[$range['offset']] = true;
+            $ends[$range['offset'] + $range['length']] = true;
+        }
         if (isset($candidate['shared_leading'])) return !isset($roots[$candidate['offset'] . ':' . $candidate['length']]);
         foreach ($this->nestedShellRanges($markup, $candidate, $area) as $range) {
+            // Device copies of a masthead (a desktop bar and a mobile bar)
+            // that are whole top-level siblings sit at document level, as
+            // one top-level bar does.
+            if (!empty($candidate['device_copies']) && isset($starts[$range['offset']], $ends[$range['offset'] + $range['length']])) continue;
             if (!isset($roots[$range['offset'] . ':' . $range['length']])) return true;
         }
         return false;
@@ -2822,6 +2846,25 @@ final class ShellExtraction
             $ranges = $this->nestedShellRanges($markup, $candidate, $area);
             if (array() === $ranges) return null;
             $matches = $ranges;
+            $rows = array_merge(array($candidate), $candidate['additional_ranges'] ?? array());
+        } else {
+            $rows = $matches;
+        }
+        // A part that leaves the page takes the spacers above its chrome; one
+        // referenced in place leaves them where they are. Each spacer keeps
+        // its distance to its own chrome, which may have moved since discovery.
+        if ('' === $replacement) {
+            foreach ($rows as $row) {
+                if (!is_array($row) || array() === ($row['leading_spacers'] ?? array())) continue;
+                $range = $this->nestedShellRange($markup, (string) ($row['markup'] ?? ''), isset($row['offset']) && is_int($row['offset']) ? $row['offset'] : null);
+                // Chrome that cannot be located stays, and so do its spacers.
+                if (null === $range) continue;
+                foreach ($row['leading_spacers'] as $spacer) {
+                    $offset = $range['offset'] - ($row['offset'] - $spacer['offset']);
+                    if ($offset < 0 || $spacer['markup'] !== substr($markup, $offset, $spacer['length'])) return null;
+                    $matches[] = array('offset' => $offset, 'length' => $spacer['length']);
+                }
+            }
         }
         usort($matches, static fn(array $left, array $right): int => $right['offset'] <=> $left['offset']);
         foreach ($matches as $row) $markup = substr($markup, 0, $row['offset']) . $replacement . substr($markup, $row['offset'] + $row['length']);

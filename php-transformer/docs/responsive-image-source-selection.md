@@ -28,9 +28,9 @@ file but candidates have distinct queries, the native image replays the
 candidates instead of using observed widths. The queries stay on the resolved
 asset URL so the browser can distinguish candidates without additional files.
 
-Art direction in a raster `<picture>` now lowers natively too: ordered sources
+Art direction in a raster or SVG `<picture>` now lowers natively too: ordered sources
 replay the authored viewport switch, including crops, without needing pixel
-measurements. Explicit source types must match the fallback raster type;
+measurements. Explicit source types must match the fallback image type;
 format negotiation and custom-element hosts keep the companion boundary to
 avoid changing their existing fallback/host behavior.
 

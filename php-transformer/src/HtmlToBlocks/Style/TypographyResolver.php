@@ -23,6 +23,36 @@ use DOMElement;
 final class TypographyResolver implements TypographyPresentation
 {
     /**
+     * Typography a tag sets itself in the user-agent stylesheet: an element
+     * with one of these tags does not inherit that property from its parent.
+     */
+    private const TAG_TYPOGRAPHY_DEFAULTS = array(
+        'a' => array( 'color' ),
+        'b' => array( 'font-weight' ),
+        'strong' => array( 'font-weight' ),
+        'th' => array( 'font-weight' ),
+        'em' => array( 'font-style' ),
+        'i' => array( 'font-style' ),
+        'cite' => array( 'font-style' ),
+        'var' => array( 'font-style' ),
+        'dfn' => array( 'font-style' ),
+        'address' => array( 'font-style' ),
+        'h1' => array( 'font-size', 'font-weight' ),
+        'h2' => array( 'font-size', 'font-weight' ),
+        'h3' => array( 'font-size', 'font-weight' ),
+        'h4' => array( 'font-size', 'font-weight' ),
+        'h5' => array( 'font-size', 'font-weight' ),
+        'h6' => array( 'font-size', 'font-weight' ),
+        'small' => array( 'font-size' ),
+        'sub' => array( 'font-size' ),
+        'sup' => array( 'font-size' ),
+        'code' => array( 'font-family' ),
+        'kbd' => array( 'font-family' ),
+        'pre' => array( 'font-family' ),
+        'samp' => array( 'font-family' ),
+    );
+
+    /**
      * @param Closure(array<string, mixed>): array<string, mixed> $stylesheetCascadeFact
      * @param Closure(array<string, array<string, mixed>>, string, string, bool, array<int, int>, int, ?int): void $applyMediaTextCascadeDeclaration
      * @param Closure(DOMElement, string): DeclaredPresentation $declaredPresentation
@@ -534,32 +564,7 @@ final class TypographyResolver implements TypographyPresentation
     {
         // These tag defaults override inheritance even when the authored value
         // equals the parent's value, so removing it would change rendering.
-        $tagDefaults = array(
-            'a' => array( 'color' ),
-            'b' => array( 'font-weight' ),
-            'strong' => array( 'font-weight' ),
-            'th' => array( 'font-weight' ),
-            'em' => array( 'font-style' ),
-            'i' => array( 'font-style' ),
-            'cite' => array( 'font-style' ),
-            'var' => array( 'font-style' ),
-            'dfn' => array( 'font-style' ),
-            'address' => array( 'font-style' ),
-            'h1' => array( 'font-size', 'font-weight' ),
-            'h2' => array( 'font-size', 'font-weight' ),
-            'h3' => array( 'font-size', 'font-weight' ),
-            'h4' => array( 'font-size', 'font-weight' ),
-            'h5' => array( 'font-size', 'font-weight' ),
-            'h6' => array( 'font-size', 'font-weight' ),
-            'small' => array( 'font-size' ),
-            'sub' => array( 'font-size' ),
-            'sup' => array( 'font-size' ),
-            'code' => array( 'font-family' ),
-            'kbd' => array( 'font-family' ),
-            'pre' => array( 'font-family' ),
-            'samp' => array( 'font-family' ),
-        );
-        $ownDefaults = $tagDefaults[strtolower($element->tagName)] ?? array();
+        $ownDefaults = self::TAG_TYPOGRAPHY_DEFAULTS[strtolower($element->tagName)] ?? array();
         $parent = $element->parentNode;
         if ( $parent instanceof DOMElement ) {
             $own = null;
@@ -700,6 +705,11 @@ final class TypographyResolver implements TypographyPresentation
             $value = CssValueInspector::withoutImportant((string) ($declarations[$property] ?? ''));
             $value = $this->customProperties->resolve($value, $current);
             $keyword = strtolower(trim($value));
+            // A tag that sets the property itself (a heading's font size)
+            // does not take it from its parent, and its default is not read.
+            if ( '' === $keyword && in_array($property, self::TAG_TYPOGRAPHY_DEFAULTS[strtolower($current->tagName)] ?? array(), true) ) {
+                return '';
+            }
             if ( '' === $keyword || in_array($keyword, array( 'inherit', 'unset' ), true) ) {
                 continue;
             }

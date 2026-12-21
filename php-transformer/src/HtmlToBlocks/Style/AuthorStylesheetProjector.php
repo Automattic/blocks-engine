@@ -123,6 +123,7 @@ final class AuthorStylesheetProjector
         }
         // Engine class tokens must not satisfy an authored class substring.
         $projected = $context->authorStyles->classAttributeSelectors()->stylesheet($projected);
+        $projected = BlockOwnedImportantGuard::stylesheet($projected, $context->emittedMarkup);
         $ids = ScopedAnchorSelectorProjection::identities($context->authorStyles);
         $projected = EngineMarker::compactDeviceScope($projected);
         if ( array() !== $ids ) {
@@ -835,6 +836,7 @@ final class AuthorStylesheetProjector
             ? ''
             : $svgImagePrelude . '{' . $this->imageProjectionBridgeDeclarations($declarations, true, ! $this->everySubjectStaysOnImage($prelude, $context)) . ('' === $svgLeafDeclarations ? '' : ';' . $svgLeafDeclarations) . '}'
                 . $this->lineImageFigureRule($svgImagePrelude, $declarations, $context);
+        $svgImageRule .= $this->syntheticSvgParagraphImageRule($prelude, $declarations, $context);
         $svgImageRule .= $this->flexItemImageBoxRule(
             $prelude,
             $this->projectAuthorImageSelectorPrelude($prelude, $context, 'svg', $declarations, true),
@@ -2010,6 +2012,29 @@ final class AuthorStylesheetProjector
             : substr($arm, 0, $at) . '.' . SourceBlockAttributeProjector::LAYOUT_NEUTRAL_BUTTON_CLASS . substr($arm, $at);
     }
 
+    /**
+     * The flattened link arms of a wrapper rule. A universal subject behind a
+     * child combinator (`.row > *`) keeps its ancestry live, so its arm steps
+     * from the source parent straight onto the core/button save wrapper. That
+     * holds when the parent itself lowered to core/buttons. A control that got
+     * its own synthesized core/buttons sits one flattened step deeper, so the
+     * rule needs a second arm through that wrapper to reach the link.
+     *
+     * @param array<string, mixed> $parsed
+     */
+    private function flattenedWrapperLinkArms(string $selector, array $parsed, string $link, AuthorStylesheetProjectionContext $context): string
+    {
+        $arm = $this->flattenedWrapperLinkArm($link);
+        $universal = $this->selectors->universalControlSubject($selector, $parsed, $context);
+        $prefix = null === $universal ? '' : rtrim($universal['prefix']);
+        if ( '' === $prefix || ! str_ends_with($prefix, '>') || ! str_starts_with($arm, $universal['prefix']) ) {
+            return $arm;
+        }
+
+        return $arm . ',' . $prefix . ':where(.' . SourceBlockAttributeProjector::LAYOUT_NEUTRAL_BUTTONS_CLASS . ')>'
+            . substr($arm, strlen($universal['prefix']));
+    }
+
     private function nativeButtonControlSelector(string $selector, array $parsed, string $marker, AuthorStylesheetProjectionContext $context): string
     {
         $projected = $this->selectors->projectControlSelector($selector, $parsed, $marker, $context);
@@ -2312,7 +2337,7 @@ final class AuthorStylesheetProjector
                 }
                 if ( LayoutParticipation::BOX_LINK === $box ) {
                     $link = $this->selectors->projectControlSelector($selector, $parsed, $marker, $context, false);
-                    return $participation->neutralizeButtonWrapper() ? $this->flattenedWrapperLinkArm($link) : $link;
+                    return $participation->neutralizeButtonWrapper() ? $this->flattenedWrapperLinkArms($selector, $parsed, $link, $context) : $link;
                 }
 
                 return $this->selectors->projectControlSelector($selector, $parsed, $marker, $context, true);
@@ -2337,7 +2362,7 @@ final class AuthorStylesheetProjector
                     return $this->projectButtonBoxSelector($selector, $parsed, $marker, $context);
                 }
                 $link = $this->selectors->projectControlSelector($selector, $parsed, $marker, $context);
-                return $participation->neutralizeButtonWrapper() ? $this->flattenedWrapperLinkArm($link) : $link;
+                return $participation->neutralizeButtonWrapper() ? $this->flattenedWrapperLinkArms($selector, $parsed, $link, $context) : $link;
             }
         );
     }
@@ -3020,6 +3045,47 @@ final class AuthorStylesheetProjector
             $hasTextBranch = $hasTextBranch || ( ! $containsImage && '' !== trim($child->textContent ?? '') );
         }
         return $branchCount >= 2 && $hasImageBranch && $hasTextBranch;
+    }
+
+    /**
+     * An inline SVG alone between blocks becomes an image in a synthetic
+     * paragraph, where the figure arms of an `svg` rule never match. Its
+     * margins, padding and border still size the line box (an icon's
+     * margin-bottom above a heading), and its placement and paint still
+     * apply. Display and the media box stay with the inline-geometry carrier.
+     *
+     * @param array<string, string> $declarations
+     */
+    private function syntheticSvgParagraphImageRule(string $prelude, array $declarations, AuthorStylesheetProjectionContext $context): string
+    {
+        if ( ! str_contains($context->emittedMarkup, SourceBlockAttributeProjector::SYNTHETIC_SVG_PARAGRAPH_CLASS) ) {
+            return '';
+        }
+        $leaf = array_filter(
+            $this->imageApplicableSvgDeclarations($declarations),
+            static fn (string $property): bool => ! in_array($property, array(
+                'display', 'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height', 'aspect-ratio',
+                'object-fit', 'object-position', 'flex', 'flex-grow', 'flex-shrink', 'flex-basis',
+                'align-self', 'justify-self', 'place-self', 'order',
+            ), true),
+            ARRAY_FILTER_USE_KEY
+        );
+        if ( array() === $leaf ) {
+            return '';
+        }
+        $arms = array();
+        foreach ( CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector ) {
+            $parsed = $context->sourceStyles->parsedSelector($selector);
+            if ( ! $parsed['supported'] || array() === $this->selectors->matchingSourceElements($selector, $parsed, $context) ) {
+                continue;
+            }
+            $arm = $this->selectors->projectSyntheticSvgParagraphImageSelector($selector, $parsed);
+            if ( '' !== $arm ) {
+                $arms[] = $arm;
+            }
+        }
+
+        return array() === $arms ? '' : implode(',', $arms) . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($leaf) . '}';
     }
 
     /**
@@ -3710,14 +3776,18 @@ final class AuthorStylesheetProjector
     /**
      * The root's display for an authored list display. Hiding transfers; any
      * shown value becomes the list's native shown box (a flex row, or a block
-     * for a list laid out in columns), keeping the authored importance.
+     * for a list laid out in columns), keeping the authored importance. An
+     * inline-level list keeps that outer display (`inline-flex`).
      */
     private function navigationListBoxDisplay(?string $display, string $shownDisplay): string
     {
         if (!is_string($display)) return '';
         $importance = preg_match('/!\s*important\s*$/i', $display) ? ' !important' : '';
-        if ('none' === strtolower(trim(preg_replace('/!\s*important\s*$/i', '', $display) ?? ''))) return $display;
-        return $shownDisplay . $importance;
+        $authored = strtolower(trim(preg_replace('/!\s*important\s*$/i', '', $display) ?? ''));
+        if ('none' === $authored) return $display;
+        // An inline-level list is a shrink-to-fit box placed by its
+        // container's text-align (a centred menu).
+        return (in_array($authored, array('inline', 'inline-block'), true) ? 'inline-' . $shownDisplay : $shownDisplay) . $importance;
     }
 
     /**
