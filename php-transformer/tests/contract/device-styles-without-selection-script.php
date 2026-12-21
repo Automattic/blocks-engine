@@ -10,7 +10,9 @@ use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 // activates one device. An importer that strips untrusted scripts delivers the
 // document without that script, so nothing on the frontend activates them. The
 // default (desktop) device's sheets must load at their source media, and other
-// devices' sheets stay inert. A document that keeps its script is unchanged.
+// devices' sheets stay inert. With the script present, the desktop sheet
+// still starts active, but both links retain their device markers so the
+// capture selector and the theme's fallback guard can honor its choice.
 $styles = '';
 foreach (array('desktop' => '#5f5bcd', 'mobile' => '#123456') as $device => $color) {
     $styles .= '<style data-blocks-engine-capture-device-style="' . $device . '" data-blocks-engine-capture-source-media="all" media="not all">.cta a{background:' . $color . '}</style>';
@@ -39,7 +41,7 @@ $expected = array('desktop' => array('all', null), 'mobile' => array('not all', 
 if ($expected !== $withoutScript) throw new RuntimeException('Without a selection script the default device sheet loads at its source media: ' . json_encode($withoutScript));
 
 $withScript = $frontendMedia($script);
-$expected = array('desktop' => array('not all', 'desktop'), 'mobile' => array('not all', 'mobile'));
-if ($expected !== $withScript) throw new RuntimeException('A selection script keeps choosing the device: ' . json_encode($withScript));
+$expected = array('desktop' => array('all', 'desktop'), 'mobile' => array('not all', 'mobile'));
+if ($expected !== $withScript) throw new RuntimeException('When the selection script is present, the fallback keeps the device markers: ' . json_encode($withScript));
 
 echo "device-styles-without-selection-script contract passed\n";
