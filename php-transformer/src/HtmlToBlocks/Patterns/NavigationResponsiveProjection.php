@@ -364,10 +364,13 @@ final class NavigationResponsiveProjection
     {
         $top = 0;
         $bottom = 0;
+        // Wrappers that render again as boxes around Core's anchor keep their
+        // author classes, margins included; restating them would count twice.
+        $retained = $navigationContext->retainsAnchorBoxes($anchor, $item);
         for ( $node = $item; $node instanceof DOMElement && ! $node->isSameNode($anchor); ) {
             // Native list items survive as core/navigation-item hosts. Their
             // margins are projected there, not discarded with the wrappers.
-            $margins = 'li' === strtolower($node->tagName)
+            $margins = 'li' === strtolower($node->tagName) || ( $retained && ! $node->isSameNode($item) )
                 ? array('top' => 0, 'bottom' => 0)
                 : self::blockAxisMargins($navigationContext->resolvedStyle($node));
             if ( null === $margins ) {
@@ -518,6 +521,45 @@ final class NavigationResponsiveProjection
                 ? array( 'type' => 'flex', 'orientation' => 'vertical', 'flexWrap' => 'nowrap' )
                 : array( 'type' => 'default' );
         }
+
+        return $attrs;
+    }
+
+    /**
+     * A labeled section (a heading over its links) stacks its links under the
+     * label, so it renders as core's vertical flex column. A section whose
+     * items stack as block boxes in a block host keeps that stack instead
+     * ({@see self::withStackedBlockListLayout()}): in core's column the items
+     * shrink to their content. A `<nav>` holding its `<li>` items directly is
+     * its own list (the HTML parser keeps them there), and its box stays on
+     * the group the label sits in, so no authored display is projected onto
+     * core's root: it renders as core flow, where the items' margins collapse
+     * with their wrappers' and the label's as they do in the source.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    public function withLabeledNavigationLayout(array $attrs, DOMElement $element, ?DOMElement $list, NavigationPatternContext $navigationContext): array
+    {
+        unset($attrs['layout']);
+        if ( 'never' === ( $attrs['overlayMenu'] ?? '' ) ) {
+            if ( ! $list instanceof DOMElement ) {
+                foreach ( $element->childNodes as $child ) {
+                    if ( $child instanceof DOMElement && 'li' === strtolower($child->tagName) ) {
+                        $list = $element;
+                        break;
+                    }
+                }
+            }
+            $stacked = $this->withStackedBlockListLayout($attrs, $element, $list, $navigationContext);
+            if ( is_array($stacked['layout'] ?? null) ) {
+                if ( $list instanceof DOMElement && $list->isSameNode($element) ) {
+                    $stacked['layout'] = array( 'type' => 'default' );
+                }
+                return $this->withClassName($stacked, self::LIST_NAVIGATION_CLASS);
+            }
+        }
+        $attrs['layout'] = array( 'type' => 'flex', 'orientation' => 'vertical' );
 
         return $attrs;
     }

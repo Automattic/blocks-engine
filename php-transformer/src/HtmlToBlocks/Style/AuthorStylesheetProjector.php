@@ -59,6 +59,20 @@ final class AuthorStylesheetProjector
 
     private readonly NavigationContainerHostScope $navigationContainerScope;
 
+    /**
+     * Element facts remembered for one projection pass. Each layered rule
+     * re-asks them about every source element it reaches, yet the answer
+     * depends only on the element, so a stylesheet whose rules reach the
+     * same elements many times would otherwise recompute them per rule. The
+     * analyzed source is fixed while a pass runs; see project().
+     *
+     * @var \WeakMap<DOMElement, array<string, bool>>|null Family => wholly layered.
+     */
+    private ?\WeakMap $passLayering = null;
+
+    /** @var \WeakMap<DOMElement, LayoutParticipation>|null */
+    private ?\WeakMap $passParticipation = null;
+
     public function __construct(
         private readonly StyleResolver $styleResolver,
         private readonly AuthorSelectorSemanticPreparer $semanticPreparer,
@@ -77,6 +91,21 @@ final class AuthorStylesheetProjector
      *     analyzed source cascade, which already reads the stylesheet under them.
      */
     public function project(string $stylesheet, AuthorStylesheetProjectionContext $context, array $outerConditions = array()): string
+    {
+        $layering = $this->passLayering;
+        $participation = $this->passParticipation;
+        $this->passLayering = new \WeakMap();
+        $this->passParticipation = new \WeakMap();
+        try {
+            return $this->projectPass($stylesheet, $context, $outerConditions);
+        } finally {
+            $this->passLayering = $layering;
+            $this->passParticipation = $participation;
+        }
+    }
+
+    /** @param list<string> $outerConditions */
+    private function projectPass(string $stylesheet, AuthorStylesheetProjectionContext $context, array $outerConditions): string
     {
         $bridges = array();
         $layoutSubjects = $this->implicitLayoutSubjects($context->emittedMarkup);
@@ -98,7 +127,12 @@ final class AuthorStylesheetProjector
             }
         );
         $projected .= implode('', array_keys($bridges));
-        $projected .= $this->navigationContainerScope->neutralizingRules($projected, $navigationHosts, $this->sourceElementMatcher($context));
+        $projected .= $this->navigationContainerScope->neutralizingRules(
+            $projected,
+            $navigationHosts,
+            $this->sourceElementMatcher($context),
+            fn (\DOMElement $element): array => $context->sourceStyles->matchingRules($element, 'static-conditional')
+        );
         $projected = $this->buttonLinkWidthRules($projected, $context);
         if ( str_contains($context->emittedMarkup, ImageLowering::BACKGROUND_IMAGE_CLASS) ) {
             // A materialized background is paint, not another author subject.
@@ -401,8 +435,7 @@ final class AuthorStylesheetProjector
                 $pattern = '/^' . preg_quote($family, '/') . '(?:-.*)?$/';
                 $layered = true;
                 foreach ( $subjects as $element ) {
-                    $ownership = $this->styleResolver->authorPropertyFamilyLayering($element, array($property => $pattern), true);
-                    if ( ! ($ownership[$property] ?? false) ) $layered = false;
+                    if ( ! $this->familyIsLayered($element, $family, $pattern) ) $layered = false;
                 }
                 if ( $layered ) $properties[] = $property . ':revert-layer';
             }
@@ -414,6 +447,33 @@ final class AuthorStylesheetProjector
             if ( ! preg_match('/^@layer\\b/i', trim($condition)) && '' !== $rules ) $rules = $condition . '{' . $rules . '}';
         }
         return $rules;
+    }
+
+    /**
+     * Whether every author rule reaching the element that declares the family
+     * is layered. The pattern derives from the family alone, so the family
+     * names the answer for the whole pass.
+     */
+    private function familyIsLayered(DOMElement $element, string $family, string $pattern): bool
+    {
+        if ( null === $this->passLayering ) {
+            return $this->styleResolver->authorPropertyFamilyLayering($element, array($family => $pattern), true)[$family] ?? false;
+        }
+        $known = $this->passLayering[$element] ?? array();
+        if ( ! isset($known[$family]) ) {
+            $known[$family] = $this->styleResolver->authorPropertyFamilyLayering($element, array($family => $pattern), true)[$family] ?? false;
+            $this->passLayering[$element] = $known;
+        }
+        return $known[$family];
+    }
+
+    /** The source element's layout participation, resolved once per pass. */
+    private function layoutParticipation(DOMElement $element): LayoutParticipation
+    {
+        if ( null === $this->passParticipation ) {
+            return LayoutParticipation::resolve($element, $this->styleResolver);
+        }
+        return $this->passParticipation[$element] ??= LayoutParticipation::resolve($element, $this->styleResolver);
     }
 
     /**
@@ -518,6 +578,14 @@ final class AuthorStylesheetProjector
                 return '';
             }
         }
+        $spared = $this->restatedExclusionSplit($prelude, $body, $context);
+        if ( null !== $spared ) {
+            $css = '';
+            foreach ( $spared as [$sparedPrelude, $sparedBody] ) {
+                $css .= $this->projectStyleRule($sparedPrelude, $sparedBody, $context, $inConditional, $ancestors, $outerConditions);
+            }
+            return $css;
+        }
         // These subjects are not lowered source elements. Core renders them
         // afresh, without our source-tag, class or attribute markers. Keep the
         // authored rule (including its declaration body and conditional context)
@@ -551,6 +619,61 @@ final class AuthorStylesheetProjector
         }
 
         return $this->moveContentBoxRestatements($css, $context, array( ...$outerConditions, ...$ancestors ));
+    }
+
+    /**
+     * A restated wrapper fold keeps declarations its child's own values
+     * shadowed off the child ({@see AuthorSelectorProjectionState::restatedSelectorExclusions()}).
+     * The rule splits in place: the other declarations keep the authored
+     * prelude, and the excluded ones follow with each selector that excludes
+     * them spared the marked elements through `:where(:not(...))`, which
+     * keeps the selector's specificity. Null when nothing is excluded.
+     *
+     * @return list<array{0: string, 1: string}>|null
+     */
+    private function restatedExclusionSplit(string $prelude, string $body, AuthorStylesheetProjectionContext $context): ?array
+    {
+        $selectors = CssStylesheetTransformer::splitSelectorList($prelude);
+        if ( null === $selectors ) {
+            return null;
+        }
+        $exclusions = array();
+        foreach ( $selectors as $index => $selector ) {
+            $exclusions[$index] = $context->selectorProjections->restatedSelectorExclusions($selector);
+        }
+        if ( array() === array_filter($exclusions) ) {
+            return null;
+        }
+        $kept = array();
+        $byPrelude = array();
+        foreach ( CssValueSplitter::splitTopLevel($body, array( ';' )) as $declaration ) {
+            if ( '' === trim($declaration) ) {
+                continue;
+            }
+            $parsed = SourceDeclarations::parse($declaration);
+            $longhands = count($parsed) > 1 ? array_map(static fn (string $property, string $value): string => $property . ':' . $value, array_keys($parsed), array_values($parsed)) : array( $declaration );
+            foreach ( $longhands as $longhand ) {
+                $property = strtolower(trim((string) strstr($longhand, ':', true)));
+                $arms = array();
+                foreach ( $selectors as $index => $selector ) {
+                    $markers = $exclusions[$index][$property] ?? array();
+                    $arms[] = array() === $markers ? $selector : rtrim($selector) . ':where(:not(' . implode(',', array_map(static fn (string $marker): string => '.' . $marker, $markers)) . '))';
+                }
+                if ( $arms === $selectors ) {
+                    $kept[] = $longhand;
+                    continue;
+                }
+                $byPrelude[implode(',', $arms)][] = $longhand;
+            }
+        }
+        if ( array() === $byPrelude ) {
+            return null;
+        }
+        $split = array() === $kept ? array() : array( array( $prelude, implode(';', $kept) ) );
+        foreach ( $byPrelude as $sparedPrelude => $declarations ) {
+            $split[] = array( (string) $sparedPrelude, implode(';', $declarations) );
+        }
+        return $split;
     }
 
     /**
@@ -1003,8 +1126,7 @@ final class AuthorStylesheetProjector
             if (!$parsed['supported']) continue;
             foreach ($this->selectors->matchingSourceElements($selector, $parsed, $context) as $element) {
                 // A current-page link run lowers to core/navigation whatever its tag.
-                if (('nav' === strtolower($element->tagName) && 0 === $element->getElementsByTagName('ul')->length && 0 === $element->getElementsByTagName('ol')->length)
-                    || \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary::isCurrentPageLinkRun($element)) {
+                if (\Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary::isDirectNavigationHost($element)) {
                     $targets[] = $compound
                         ? ':root .wp-block-navigation' . $match[0]
                         : substr($selector, 0, (int) $subject) . '.wp-block-navigation.wp-block-navigation' . substr($selector, (int) $subject);
@@ -1137,8 +1259,13 @@ final class AuthorStylesheetProjector
                 $whiteSpace = strtolower(trim(preg_replace('/\s*!important\s*$/i', '', $declarations['white-space'] ?? '') ?? ''));
                 $nowrap = in_array($whiteSpace, array('nowrap', 'pre'), true);
                 $selectors = CssStylesheetTransformer::splitSelectorList($prelude);
-                if ( ( '' === $position && ! $nowrap ) || null === $selectors ) {
+                $pointerEvents = trim((string) ($declarations['pointer-events'] ?? ''));
+                if ( null === $selectors ) {
                     return '';
+                }
+                $pointerCss = '' === $pointerEvents ? '' : $this->editorPointerEventsRules($selectors, $pointerEvents, $ids);
+                if ( '' === $position && ! $nowrap ) {
+                    return $pointerCss;
                 }
                 $editorSelectors = array();
                 foreach ( $selectors as $selector ) {
@@ -1189,11 +1316,57 @@ final class AuthorStylesheetProjector
                     $overrides .= 'text-wrap-mode:nowrap!important';
                 }
 
-                return array() === $editorSelectors || '' === $overrides
+                return ( array() === $editorSelectors || '' === $overrides
                     ? ''
-                    : implode(',', $editorSelectors) . '{' . rtrim($overrides, ';') . '}';
+                    : implode(',', $editorSelectors) . '{' . rtrim($overrides, ';') . '}' ) . $pointerCss;
             }
         );
+    }
+
+    /**
+     * Core's canvas gives every block `pointer-events:auto` at (0,2,0)
+     * (`.block-editor-block-list__layout .block-editor-block-list__block`),
+     * which beats an authored `pointer-events:none` on a single class. A
+     * click-through source layer (a full-page decoration stacked over the
+     * text) then catches every click meant for the blocks beneath it, which
+     * the front end lets through. Each authored pointer-events value is
+     * mirrored under the canvas scope, so it outranks core's default and the
+     * source rules keep their relative order.
+     *
+     * Editable content stays editable, as core intends: an editable RichText
+     * block (`contenteditable`) keeps core's value, and RichText inside a
+     * click-through layer (a caption, a button label) takes pointer events
+     * again, as core's rule restores them on the layer's inner blocks.
+     * Images keep theirs through the theme's image interaction rule.
+     *
+     * @param list<string> $selectors
+     * @param array<string,true> $ids
+     */
+    private function editorPointerEventsRules(array $selectors, string $value, array $ids): string
+    {
+        $editorSelectors = array();
+        foreach ( $selectors as $selector ) {
+            $selector = trim($selector);
+            // Pseudo-elements are not blocks and core gives them no value.
+            if ( '' === $selector || str_starts_with($selector, ':host') || str_contains($selector, '.editor-styles-wrapper') || str_contains($selector, '::')
+                || 1 === preg_match('/:(?:before|after|first-line|first-letter)(?![\w-])/i', $selector) ) {
+                continue;
+            }
+            $selector = ScopedAnchorSelectorProjection::selector($selector, $ids);
+            if ( 1 === preg_match('/^(?:html|:root|body)(?![\w-])/i', $selector) ) {
+                continue;
+            }
+            $editorSelectors[] = ':root .editor-styles-wrapper ' . $selector . ':not([contenteditable])';
+        }
+        if ( array() === $editorSelectors ) {
+            return '';
+        }
+        $css = implode(',', $editorSelectors) . '{pointer-events:' . $value . '}';
+        if ( 'none' === CssValueInspector::comparable(CssValueInspector::withoutImportant($value)) ) {
+            $css .= implode(',', array_map(static fn (string $selector): string => $selector . ' [contenteditable="true"]', $editorSelectors)) . '{pointer-events:auto}';
+        }
+
+        return $css;
     }
 
     /** @param array<string, string> $declarations */
@@ -1497,8 +1670,10 @@ final class AuthorStylesheetProjector
         $motion = array_intersect_key(SourceDeclarations::parse($body), array_fill_keys(array('transform', 'translate', 'rotate', 'scale'), true));
         if (array() !== $motion && str_contains($context->emittedMarkup, 'blocks-engine-authored-carousel__track')) {
             $static = array_diff_key(SourceDeclarations::parse($body), $motion);
+            // Trim first: a prelude written as `.slide {` ends in whitespace, and
+            // a guard after it would be a descendant combinator, not the slide.
             $motionSelectors = array_map(
-                static fn (string $selector): string => $selector . ':not(.blocks-engine-authored-carousel__track)',
+                static fn (string $selector): string => rtrim($selector) . ':not(.blocks-engine-authored-carousel__track)',
                 CssStylesheetTransformer::splitSelectorList($projectedPrelude) ?? array()
             );
             return (array() === $static || '' === $projectedPrelude ? '' : $projectedPrelude . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($static) . '}')
@@ -1861,7 +2036,7 @@ final class AuthorStylesheetProjector
                 $carriers[$selector][] = array(
                     'marker' => $marker,
                     'element' => $element,
-                    'flattened' => LayoutParticipation::resolve($element, $this->styleResolver)->neutralizeButtonWrapper(),
+                    'flattened' => $this->layoutParticipation($element)->neutralizeButtonWrapper(),
                     'outranked' => array_filter(
                         $this->styleResolver->outrankedAuthorLonghands($element, $selector, $body),
                         fn (string $longhand): bool => ! $this->isBlockCarriedColourLonghand($longhand),
@@ -2330,7 +2505,7 @@ final class AuthorStylesheetProjector
             function (string $selector, array $parsed, string $marker, DOMElement $element) use ($context): string {
                 // Layout-participating declarations follow the box that still
                 // generates a box after synthesized wrappers are neutralized.
-                $participation = LayoutParticipation::resolve($element, $this->styleResolver);
+                $participation = $this->layoutParticipation($element);
                 $box = $participation->participatingBox();
                 if ( LayoutParticipation::BOX_BUTTON_WRAPPER === $box ) {
                     return $this->projectButtonBoxSelector($selector, $parsed, $marker, $context);
@@ -2357,7 +2532,7 @@ final class AuthorStylesheetProjector
                 // saves its own core/button around the same control marker
                 // keeps a wrapper box and applies the source shift itself, and
                 // a second application on the link would double it.
-                $participation = LayoutParticipation::resolve($element, $this->styleResolver);
+                $participation = $this->layoutParticipation($element);
                 if ( LayoutParticipation::BOX_LINK !== $participation->participatingBox() ) {
                     return $this->projectButtonBoxSelector($selector, $parsed, $marker, $context);
                 }

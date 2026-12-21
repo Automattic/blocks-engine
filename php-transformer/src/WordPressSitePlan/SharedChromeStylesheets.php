@@ -1867,11 +1867,13 @@ final class SharedChromeStylesheets
             // the slice into an unrelated shared asset. Otherwise consolidate
             // compatible slices where their cascade order allows it.
             $target = (string) $sharedAsset['target_path'];
-            $index = isset($targets[strtolower($target)]) ? null : self::consolidationIndex($projected, $emittedShared, $sharedAsset, $contract, $references);
-            if (null !== $index) {
+            $folded = isset($targets[strtolower($target)]) ? null : self::consolidationIndex($projected, $emittedShared, $sharedAsset, $contract, $references);
+            $index = $folded[0] ?? null;
+            if (null !== $folded) {
                 $existing = $projected[$index];
                 unset($targets[strtolower((string) $existing['target_path'])]);
-                $shared = (new CssStylesheetTransformer())->concatenateWithoutRedundantRules(array($existing['content'], $shared));
+                $slices = $folded[1] ? array($shared, $existing['content']) : array($existing['content'], $shared);
+                $shared = (new CssStylesheetTransformer())->concatenateWithoutRedundantRules($slices);
                 $existing['_stylesheet_projection_origins'][] = $sharedAsset['_stylesheet_projection_origins'][0];
                 $sharedAsset = CompiledAssets::withRewrittenTextContent($existing, $shared);
                 $target = 'assets/css/shared-chrome-' . substr(hash('sha256', $contract . "\0" . $shared), 0, 16) . '.css';
@@ -2557,40 +2559,54 @@ final class SharedChromeStylesheets
 
     /**
      * Finds an emitted shared-chrome asset that can absorb the new slice
-     * without changing its cascade order or reference origin.
+     * without changing its cascade order or reference origin, and whether the
+     * slice goes before that asset's rules rather than after them.
      *
      * @param array<int,array<string,mixed>> $projected
      * @param array<int,string> $emittedShared
      * @param array<string,mixed> $sharedAsset
+     * @return array{0:int,1:bool}|null
      */
-    private static function consolidationIndex(array $projected, array $emittedShared, array $sharedAsset, string $contract, ?AssetReferenceCanonicalizer $references): ?int
+    private static function consolidationIndex(array $projected, array $emittedShared, array $sharedAsset, string $contract, ?AssetReferenceCanonicalizer $references): ?array
     {
         $shared = (string) $sharedAsset['content'];
         foreach ($emittedShared as $index => $emittedContract) {
             $existing = $projected[$index];
             if ($emittedContract !== $contract
-                || !self::sharedChromeOriginsAgree($shared, (string) $existing['reference_origin'], (string) $sharedAsset['reference_origin'], $references)
-                || self::consolidationSpansRouteRules($projected, $existing, $shared, $sharedAsset['_stylesheet_projection_origins'][0])) continue;
-            return $index;
+                || !self::sharedChromeOriginsAgree($shared, (string) $existing['reference_origin'], (string) $sharedAsset['reference_origin'], $references)) continue;
+            $prepend = self::consolidationPlacement($projected, $existing, $shared, $sharedAsset['_stylesheet_projection_origins'][0]);
+            if (null !== $prepend) return array($index, $prepend);
         }
         return null;
     }
 
     /**
-     * Whether folding $shared, lifted from $origin, into the shared asset
-     * $existing would move a lifted rule past a route rule it competes with.
-     * A consolidated asset loads once per condition, after the last of its
-     * source stylesheets a document applies. On a document applying both
+     * Where folding $shared, lifted from $origin, into the shared asset
+     * $existing keeps every document's cascade order: true before the
+     * emitted slices, false after them, null when no position does.
+     *
+     * The folded slice must keep its order against the emitted slices it
+     * competes with. Appended, it follows them, as it does on a document that
+     * loads its source after theirs; a document that loads its source first,
+     * such as a page stylesheet ahead of a shared header stylesheet, needs it
+     * before them, or its rules override the ones they lost to. A slice that
+     * loads before the emitted slices on one document and after them on
+     * another fits neither.
+     *
+     * A consolidated asset also loads once per condition, after the last of
+     * its source stylesheets a document applies. On a document applying both
      * sources, a route rule loaded between them would then load before the
      * earlier slice instead of after it, and lose to it on equal specificity
-     * although it won by source order. A route rule competes when it declares
-     * a property the slices declare (a shorthand and its longhands overlap).
+     * although it won by source order, so that folding fits no position.
+     *
+     * Rules compete when they declare a common property (a shorthand and its
+     * longhands overlap).
      *
      * @param array<int,array<string,mixed>> $projected
      * @param array<string,mixed> $existing
      * @param array{source_path:string,scopes:array<int,array<string,mixed>>} $origin
      */
-    private static function consolidationSpansRouteRules(array $projected, array $existing, string $shared, array $origin): bool
+    private static function consolidationPlacement(array $projected, array $existing, string $shared, array $origin): ?bool
     {
         $sources = array_flip(array_column($existing['_stylesheet_projection_origins'] ?? array(), 'source_path'));
         $positions = array();
@@ -2609,8 +2625,11 @@ final class SharedChromeStylesheets
         }
         $lifted = null;
         $declared = array();
+        $before = $after = false;
         foreach ($positions as $document => $sides) {
             if (!isset($sides['new'], $sides['emitted'])) continue;
+            $before = $before || min($sides['new']) < max($sides['emitted']);
+            $after = $after || max($sides['new']) > min($sides['emitted']);
             $all = array_merge($sides['new'], $sides['emitted']);
             $first = min($all);
             $last = max($all);
@@ -2618,10 +2637,11 @@ final class SharedChromeStylesheets
                 if ($order <= $first || $order > $last) continue;
                 $lifted ??= self::declaredProperties((string) $existing['content'] . "\n" . $shared);
                 $declared[$index] ??= self::declaredProperties((string) $projected[$index]['content']);
-                if (self::propertiesOverlap($declared[$index], $lifted)) return true;
+                if (self::propertiesOverlap($declared[$index], $lifted)) return null;
             }
         }
-        return false;
+        if (!$before || !self::propertiesOverlap(self::declaredProperties($shared), self::declaredProperties((string) $existing['content']))) return false;
+        return $after ? null : true;
     }
 
     /** @return array<string,true> Property names the stylesheet's style rules declare. */

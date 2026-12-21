@@ -216,6 +216,24 @@ entity that could fail the whole plan. Link evidence counts only when it is
 root-relative or absolute on the declared source origin, so an unrelated
 external link can never corroborate local term membership.
 
+WordPress body classes are a second identity proof. A `/category/` or `/tag/`
+document whose body carries `archive`, the taxonomy, and `<taxonomy>-<class>`
+is that term's archive, where `<class>` is the slug through
+`sanitize_html_class()`, or the numeric term id when no class character of the
+slug survives (a slug written wholly in a non-Latin script). Identity alone
+proves the term, its name and its numbered captures, never members. Members of
+an identity-proven archive are its reciprocal members plus the posts its own
+listing enumerates across the archive and the numbered captures that carry
+the same identity, because WordPress single posts often print only their
+primary term. A listing link counts only in a structural slot (element path
+by tag and authored non-numeric id) that lists no posts on any single post, so
+menus, sidebars, recent and related posts never grant membership; across two
+or more views, a post its slot repeats on every view is a widget and does not
+count. When the proven members cannot fill a captured numbered page at the
+first page's entry count, the warning
+`wordpress_site_plan_taxonomy_archive_pagination_shortfall` names those pages,
+which WordPress will not serve.
+
 Hierarchical routes (`/category/parent/child`, at any depth) use the leaf as
 `slug` and carry an optional `parent` string naming the immediate parent's slug
 in the same taxonomy. Top-level entities omit `parent`. The parent must itself

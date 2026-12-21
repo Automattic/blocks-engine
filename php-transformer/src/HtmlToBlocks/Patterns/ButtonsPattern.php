@@ -145,7 +145,7 @@ final class ButtonsPattern
     }
 
     /**
-     * A native `<button>` the guards in {@see self::matchButton()} let through,
+     * A native button the guards in {@see self::matchButton()} let through,
      * as the core/button its synthesized core/buttons wrapper holds.
      *
      * @return array<string, mixed>
@@ -161,7 +161,9 @@ final class ButtonsPattern
         if ( 100 === (int) ($attrs['width'] ?? 0) && $resolvedButtonStyle !== trim($button->getAttribute('style')) ) {
             $this->removeSourceControlClasses($attrs, $button);
         }
-        $text = $this->buttonText($button, $buttons->richText($button), $buttons);
+        $text = 'input' === strtolower($button->tagName)
+            ? HtmlSerialization::text($button->getAttribute('value'))
+            : $this->buttonText($button, $buttons->richText($button), $buttons);
         $decorations = '' === trim($text) ? '' : $buttons->installEdgeDecorations($button, $text);
         if ( '' !== $decorations ) {
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), $decorations);
@@ -1107,7 +1109,7 @@ final class ButtonsPattern
             return array();
         }
 
-        return array( 'type' => $button->getAttribute('type') );
+        return array( 'type' => 'input' === strtolower($button->tagName) ? FormControlClassifier::controlType($button) : $button->getAttribute('type') );
     }
 
     private function hasRuntimeBehaviorSignal(DOMElement $element): bool

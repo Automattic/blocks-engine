@@ -37,6 +37,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\DesignUsageCollect
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\HostBlockGapEncoder;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextInlinePolicy;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextMaterializer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\DeviceLineBreaks;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextStylingHookNormalizer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\CapturedDialogConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\CapturedChoiceGroupConverter;
@@ -445,7 +446,7 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->styleResolver,
             $this->navigationToggleRecognizer
         );
-        $this->tableAttributesBuilder = new TableAttributesBuilder($this->styleResolver, $this->navigationToggleSuppressor, $this->session, $this->richTextMaterializer->markupWithOwnedTextColors(...));
+        $this->tableAttributesBuilder = new TableAttributesBuilder($this->styleResolver, $this->navigationToggleSuppressor, $this->session, $this->richTextMaterializer->markupWithOwnedTextColors(...), $this->richTextMaterializer->contentWithMaterializedSvgImages(...));
         $formControlMetadataBuilder = new FormControlMetadataBuilder(
             $this->styleResolver,
             $this->session,
@@ -656,7 +657,11 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->wrapperCoalescer,
             $this->styleResolver->classRecipeTextColor(...),
             fn (DOMElement $control): ?DOMElement => $this->sourceTagProjectedClone($control, $this->svgMaterializer->materializeControlSpriteImages(...)),
-            $this->svgMaterializer->controlSpriteImageBlock(...)
+            $this->svgMaterializer->controlSpriteImageBlock(...),
+            function (DOMElement $input): ?array {
+                $fallbacks = array();
+                return $this->patterns($input, $fallbacks, array( Patterns\ButtonPattern::class ));
+            }
         );
         $this->projectedNavigation = new ProjectedNavigationConverter(
             $this->navigationToggleSuppressor,
@@ -691,7 +696,8 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->sourceElementDescription,
             $blockBindings->binding(...),
             fn (DOMElement $element, string $value): string => $this->styleResolver->customProperties->resolve($value, $element),
-            $this->svgMaterializer->inlineSvgMarkup(...)
+            $this->svgMaterializer->inlineSvgMarkup(...),
+            $this->styleResolver
         );
         $this->commerceReporter = new CommerceFallbackReporter(
             $commercePattern,
@@ -1083,7 +1089,31 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $this->layoutTables->nestedLayoutTableColumnsBlock(...),
             $this->layoutTables->singleColumnLayoutTableGroupBlock(...),
             $this->layoutTables->mediaLayoutTableColumnsBlock(...),
-            $this->tableAttributesBuilder->tableAttributes(...)
+            $this->tableAttributesBuilder->tableAttributes(...),
+            function (DOMElement $table): bool {
+                $roundTrips = function (DOMElement $table, ?\Closure $prepareCell = null): bool {
+                    // A probe: the cells' SVG images materialize for real when the table is built.
+                    $assets = $this->session->assetMaterializationState();
+                    $checkpoint = $assets->checkpoint();
+                    try {
+                        return $this->tableClassificationPolicy->cellsRoundTripRichText($table, $this->richTextMaterializer->contentWithMaterializedSvgImages(...), $prepareCell);
+                    } finally {
+                        $assets->restore($checkpoint);
+                    }
+                };
+                return $roundTrips($table) || $this->tableAttributesBuilder->dropRenderlessCellElements(
+                    $table,
+                    // An empty element can still be a link target, script mount point or event owner.
+                    fn (DOMElement $element): bool => ! $this->emptyElementFootprint->rendersNothing($element)
+                        || array() !== array_filter(
+                            SourceDom::subtreeElements($element),
+                            fn (DOMElement $node): bool => '' !== SourceDom::attr($node, 'id') || '' !== SourceDom::attr($node, 'name')
+                                || $this->emptyVisualRetention->blockEmptyVisualIdentity($node)
+                                || $this->emptyVisualRetention->inlineEmptyVisualIdentity($node)
+                        ),
+                    $roundTrips
+                );
+            }
         );
     }
 
@@ -2164,11 +2194,11 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
     }
 
     /** @return array<string, mixed> */
-    private function runtimeAuthoredButton(DOMElement $element): array
+    private function runtimeAuthoredButton(DOMElement $element, bool $composedArtwork = false): array
     {
         $this->formRuntimeIslandRecorder->recordControl($element);
 
-        return $this->authoredFormControlBlockConverter->runtimeButton($element);
+        return $this->authoredFormControlBlockConverter->runtimeButton($element, $composedArtwork);
     }
 
     /** @return array<string, mixed>|null */
@@ -2275,6 +2305,12 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
         if ( ! $preserveInlineLayoutLeaf ) {
             $attrs = $this->richTextStylingHooks->hoistContentWrappingSpans($name, $attrs, $sourceElement);
         }
+        // RichText keeps no class on a line break; a device-only break
+        // carries its device class on a format element instead.
+        $richTextAttribute = 'core/list-item' === $name ? 'content' : $richTextAttribute;
+        if ( null !== $richTextAttribute && isset($attrs[$richTextAttribute]) ) {
+            $attrs[$richTextAttribute] = DeviceLineBreaks::carry((string) $attrs[$richTextAttribute]);
+        }
         // A RichText carrier whose only classes are its role and subject
         // classes carries no authored class.
         if ( 'core/paragraph' === $name && ! $preserveInlineLayoutLeaf && ! $sourceElement instanceof DOMElement
@@ -2311,14 +2347,17 @@ final class HtmlCompilation extends SourceBlockCreator implements RichTextInline
             $logicalControl = $logicalSourceElement ?? $sourceElement;
             $logicalControlPath = $logicalControl->getNodePath() ?? '';
             $sourceControlPath = $sourceElement->getNodePath() ?? '';
+            $logicalControlTag = strtolower($logicalControl->tagName);
             $hasAuthorControlProjection = in_array($name, array( 'core/button', 'core/buttons' ), true)
-                && in_array(strtolower($logicalControl->tagName), array( 'a', 'button' ), true)
-                && ($this->session->authorSelectorProjectionState()->isControlPath($logicalControlPath)
+                && ('a' === $logicalControlTag || Classification\FormControlClassifier::isNativeButton($logicalControl))
+                // Input selectors must follow the control when its tag changes.
+                && ('input' === $logicalControlTag
+                    || $this->session->authorSelectorProjectionState()->isControlPath($logicalControlPath)
                     || $this->session->authorSelectorProjectionState()->isControlPath($sourceControlPath)
                     || ('' !== $this->session->authorStyleAnalysis()->combinedCss()
-                        && (( 'a' === strtolower($logicalControl->tagName)
+                        && (( 'a' === $logicalControlTag
                                 && ('' !== trim(SourceDom::attr($logicalControl, 'class')) || '' !== trim(SourceDom::attr($logicalControl, 'id'))))
-                            || ( 'button' === $sourceTagName
+                            || ( Classification\FormControlClassifier::isNativeButton($sourceElement)
                                 && ('' !== trim(SourceDom::attr($sourceElement, 'class')) || '' !== trim(SourceDom::attr($sourceElement, 'id')))))));
             // Accordion headings project inherited control typography; keep the
             // standard fallback for properties core does not support (line-height).

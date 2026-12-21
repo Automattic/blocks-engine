@@ -38,20 +38,24 @@ require dirname(__DIR__) . '/Support/listing-link-renderer-fixture.php';
 $bootstrap = array_column($plan['writes'], 'payload', 'target_path')['functions.php']['data'];
 $anchor = '<a class="wp-block-read-more ' . esc_attr(implode(' ', $classes)) . '" href="/notes/wood">' . $attrs['content'] . '</a>';
 $render = listingLinkRenderer($bootstrap, 'read-more');
+$GLOBALS['listingLinkSupportCss'] = '';
 $rendered = str_replace($match[0], $render($anchor, array('attrs' => $attrs)), $template);
+$querySupportCss = $GLOBALS['listingLinkSupportCss'];
 if ($anchor !== $render($anchor, array('attrs' => array()))) throw new RuntimeException('Leave unrelated read-more blocks alone.');
 
 // Match emitted CSS against each lowered link, not just a color somewhere in
 // the output. Compare the same owned declarations on the static and query link.
-$paint = static function (string $markup, string $source) use ($plan): array {
+$paint = static function (string $markup, string $source, string $supportCss) use ($plan): array {
     $document = new DOMDocument();
     @$document->loadHTML($markup);
     $link = (new DOMXPath($document))->query('//a[contains(concat(" ", @class, " "), " continue-link ")]')->item(0);
     if (!$link instanceof DOMElement) throw new RuntimeException('Missing rendered link.');
     $paint = array();
+    $sheets = array($supportCss);
     foreach ($plan['assets'] as $asset) {
-        if ('css' !== ($asset['kind'] ?? '') || !in_array($source, array_column($asset['scopes'] ?? array(), 'source_path'), true)) continue;
-        $css = $asset['content'];
+        if ('css' === ($asset['kind'] ?? '') && in_array($source, array_column($asset['scopes'] ?? array(), 'source_path'), true)) $sheets[] = $asset['content'];
+    }
+    foreach ($sheets as $css) {
         foreach ((new CssRuleTree($css))->rules() as ['start' => $start, 'boundary' => $boundary, 'end' => $end]) {
             foreach (CssValueSplitter::splitTopLevel(substr($css, $start, $boundary - $start), array(',')) as $selector) {
                 $selector = trim($selector);
@@ -65,11 +69,35 @@ $paint = static function (string $markup, string $source) use ($plan): array {
     return $paint;
 };
 $staticMarkup = $templates['home'] ?? array_column($plan['pages'], 'canonical_block_markup', 'source_path')['index.html'] ?? '';
-$static = $paint($staticMarkup, 'index.html');
-if (!str_contains($static['color'][0] ?? '', '#946200') || !str_contains($static['font-size'][0] ?? '', '16px') || '700' !== ($static['font-weight'][0] ?? null)
+// Model core's elements support for the static paragraph, whose native
+// link colour is emitted at render time, not in the imported stylesheets.
+$staticSupportCss = '';
+if (preg_match('~<!-- wp:paragraph \{(?:(?!-->).)*\} -->\s*<p\b[^>]*>\s*<a class="continue-link\b~s', $staticMarkup, $staticBlock)) {
+    $color = PostBlocks::sourceAttributes($staticBlock[0])['style']['elements']['link']['color']['text'] ?? null;
+    if (is_string($color)) {
+        $GLOBALS['listingLinkSupportCss'] = '';
+        wp_style_engine_get_styles(array('color' => array('text' => $color)), array('selector' => '.wp-elements-static a:where(:not(.wp-element-button))', 'context' => 'block-supports'));
+        $staticSupportCss = $GLOBALS['listingLinkSupportCss'];
+        $staticMarkup = str_replace($staticBlock[0], (string) preg_replace('/<p class="/', '<p class="wp-elements-static ', $staticBlock[0], 1), $staticMarkup);
+    }
+}
+$static = $paint($staticMarkup, 'index.html', $staticSupportCss);
+$query = $paint($rendered, 'tag/field-notes/index.html', $querySupportCss);
+$themeJson = json_decode(array_column($plan['writes'], 'payload', 'target_path')['theme.json']['data'], true);
+$palette = array_column($themeJson['settings']['color']['palette'] ?? array(), 'color', 'slug');
+$resolvedColor = static function (array $paint) use ($palette): string {
+    $value = $paint['color'][0] ?? '';
+    if (preg_match('/^var\(--wp--preset--color--([\w-]+)(?:,\s*([^)]+))?\)$/', $value, $preset)) return $palette[$preset[1]] ?? $preset[2] ?? '';
+    return $value;
+};
+$staticColor = $resolvedColor($static);
+$queryColor = $resolvedColor($query);
+unset($static['color'], $query['color']);
+if ('#946200' !== $staticColor || $staticColor !== $queryColor || !str_contains($static['font-size'][0] ?? '', '16px') || '700' !== ($static['font-weight'][0] ?? null)
     || 'uppercase' !== ($static['text-transform'][0] ?? null) || '#ffe9bc' !== ($static['background-color'][0] ?? null)
     || !str_contains($static['box-shadow'][0] ?? '', 'inset 0 0 0 1px #b00') || !str_ends_with($static['background-color'][1], ':hover')
-    || $static !== $paint($rendered, 'tag/field-notes/index.html')) {
-    throw new RuntimeException('The rendered query link must retain the static link’s color, weight, transform and hover paint.');
+    || $static !== $query) {
+    throw new RuntimeException('The rendered query link must retain the static link’s color, weight, transform and hover paint.'
+        . ' Static color: ' . $staticColor . '; query color: ' . $queryColor);
 }
 echo "listing-card-read-more-paint: passed\n";

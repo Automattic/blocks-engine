@@ -77,6 +77,48 @@ try {
     assert.deepEqual(actual.visibleSlides, expected.visibleSlides, 'the window shows the slides the source showed');
     assert.ok(actual.widths.every(width => width === actual.widths[0] && width > 100), `every story keeps the slide width, not a share of the source track: ${actual.widths}`);
     await page.close();
+
+    // A centred looping window: the slider shows three stories with the
+    // current one in the middle, so at rest the window opens on the copy of
+    // the last story, then the first and second originals. The current
+    // story is enlarged and its neighbours shrunk by transforms. The
+    // carousel must rest on the same window: the last story, then the first
+    // two, at the source's positions and sizes.
+    const centred = (n, copy, exposed) => slide(n, copy, exposed).replace('class="story', `class="story${!copy && 1 === n ? ' story-current' : ''}`);
+    const centredSlides = [
+        ...[5, 6].map(n => centred(n, true, 6 === n)),
+        ...[1, 2, 3, 4, 5, 6].map(n => centred(n, false, n <= 2)),
+        ...[1, 2, 3, 4, 5, 6].map(n => centred(n, true, false)),
+    ];
+    const centredSource = source
+        .replace('.story img{', '.story{box-sizing:border-box;padding-left:10px;padding-right:10px;transform:scale(.75)}.story-current{transform:scale(1.2)}.story img{')
+        .replace('translate3d(-600px,0px,0px)', 'translate3d(-300px,0px,0px)')
+        .replace(slides.join(''), centredSlides.join(''));
+    // Image boxes relative to the slider window, for the images painted in it.
+    const geometry = page => page.evaluate(() => {
+        const frame = document.querySelector('.reel-window, .blocks-engine-authored-carousel__viewport').getBoundingClientRect();
+        return [...document.images].filter(image => /^Story /.test(image.alt)).map(image => {
+            const rect = image.getBoundingClientRect();
+            return {alt: image.alt, x: Math.round(rect.x - frame.x), width: Math.round(rect.width), right: rect.right - frame.x};
+        }).filter(image => image.right > 4 && image.x < frame.width - 4).map(({alt, x, width}) => ({alt, x, width}));
+    });
+    const centredResult = JSON.parse(execFileSync('php', ['-r', transform], {input: centredSource, encoding: 'utf8'}));
+    const centredPage = await browser.newPage({viewport: {width: 1440, height: 400}});
+    await centredPage.route('https://example.test/**', route => route.fulfill({contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800"/>'}));
+    await centredPage.setContent(centredSource);
+    const centredExpected = await measure(centredPage);
+    const sourceGeometry = await geometry(centredPage);
+    await centredPage.setContent(`<style>body{margin:0}${blockLibrary}</style><style>${centredResult.blockCss}</style><style>${centredResult.css}</style>${centredResult.blocks}`);
+    const centredActual = await measure(centredPage);
+    const copyGeometry = await geometry(centredPage);
+    const centredAttributes = JSON.parse(centredResult.blocks.match(/<!-- wp:[^ ]+\/authored-carousel (\{.*?\}) -->/)?.[1] ?? '{}');
+    console.log(JSON.stringify({centredExpected, centredActual, sourceGeometry, copyGeometry, slideCount: centredAttributes.slideCount, initialSlide: centredAttributes.initialSlide}));
+    assert.deepEqual(centredExpected.visibleSlides, ['Story 6', 'Story 1', 'Story 2'], 'the centred source window opens on the copy of the last story');
+    assert.equal(centredAttributes.slideCount, 6, 'the loop copies are not slides');
+    assert.deepEqual(centredActual.visibleSlides, centredExpected.visibleSlides, 'the carousel rests on the source window');
+    assert.equal(centredAttributes.initialSlide, 0, 'the carousel starts at the window it rests on');
+    assert.deepEqual(copyGeometry, sourceGeometry, 'the window slides keep their source positions and sizes');
+    await centredPage.close();
 } finally {
     await browser.close();
 }

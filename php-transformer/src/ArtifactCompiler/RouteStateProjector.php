@@ -384,13 +384,15 @@ final class RouteStateProjector
      * The capture document and chrome region (header, footer or body) a
      * navigation sits in. Menus are counted within it, so a header menu is
      * the same menu on every route wherever the page's own navigations fall
-     * in source order.
+     * in source order. An app that renders the whole route inside one
+     * `<main>` root still places its header and footer there, so only an
+     * article's own header or footer is content.
      */
     private static function navigationRegion(DOMXPath $xpath, DOMElement $navigation): string
     {
         $scope = $xpath->query('ancestor::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '][1]', $navigation)?->item(0);
         $scope = $scope instanceof DOMElement ? (int) $xpath->evaluate('count(preceding::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '])', $scope) : -1;
-        $chrome = $xpath->query('ancestor::*[self::header or self::footer or @role="banner" or @role="contentinfo"][not(ancestor::main or ancestor::article)][1]', $navigation)?->item(0);
+        $chrome = $xpath->query('ancestor::*[self::header or self::footer or @role="banner" or @role="contentinfo"][not(ancestor::article)][1]', $navigation)?->item(0);
         return $scope . ':' . (!$chrome instanceof DOMElement ? 'body' : ('footer' === strtolower($chrome->tagName) || 'contentinfo' === SourceDom::role($chrome) ? 'footer' : 'header'));
     }
 
@@ -960,8 +962,10 @@ final class RouteStateProjector
         $documents = array_filter($documents, static fn($unused, int $index): bool => isset($sheets[(string) ($files[$index]['path'] ?? '')]), ARRAY_FILTER_USE_BOTH);
         if (count($documents) < 2) return $files;
         $transformer = new CssStylesheetTransformer();
-        $classPattern = '/\.(-?[A-Za-z_][A-Za-z0-9_-]*)/';
-        $named = static fn(string $class): string => '/\.' . preg_quote($class, '/') . '(?![A-Za-z0-9_-])/';
+        // An escape continues a class name (`.gap-3\.5` names `gap-3.5`), so
+        // a name followed by one is not that shorter class.
+        $classPattern = '/\.(-?[A-Za-z_][A-Za-z0-9_-]*+)(?!\\\\)/';
+        $named = static fn(string $class): string => '/\.' . preg_quote($class, '/') . '(?![A-Za-z0-9_\\\\-])/';
         $scoped = array(); $meanings = array(); $worn = array();
         foreach (array_keys($documents) as $index) {
             $document = HtmlSerialization::parseFragment($files[$index]['content']);

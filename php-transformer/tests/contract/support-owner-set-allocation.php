@@ -96,6 +96,27 @@ foreach (ThemeBootstrap::documentStylesheets($cascadePlan, 'index.html') as $sty
 $reset = strpos($cascadeCss, ':where(.blocks-engine-layout-child-button)>.wp-block-button__link{display:inline!important');
 $modifier = strpos($cascadeCss, '-display-inline-flex)>.wp-block-button__link{display:inline-flex!important}');
 $assert(false !== $reset && false !== $modifier && $modifier > $reset, 'The delivered inline-flex modifier follows the generic inline reset.');
+// Each route keeps its own support rules between the shared rules they sat
+// between (#8864): a later route's restatement must not trail a shared
+// narrower override that wins over it in the authored cascade.
+$gridFiles = array('grid.css' => '.row{max-width:1200px;margin:0 auto}.col{float:left;margin-left:20px;margin-right:20px;width:100%}.col-6{max-width:560px}.col-8{max-width:760px}.prefix-2{padding-left:200px}.prefix-3{padding-left:300px}'
+    . '@media screen and (max-width:1200px){.col{margin-left:10px;margin-right:10px;width:100%}.col-6{max-width:460px}.col-8{max-width:620px}.prefix-2{padding-left:160px}.prefix-3{padding-left:240px}}'
+    . '@media screen and (max-width:960px){.col{float:none;padding-left:20px;padding-right:20px;margin:0;width:100%;max-width:100%;box-sizing:border-box}}');
+foreach (array('index.html' => 'col-8 prefix-2', 'contact.html' => 'col-6 prefix-3') as $path => $columns) {
+    $gridFiles[$path] = '<!doctype html><html><head><title>' . $path . '</title><link rel="stylesheet" href="grid.css"></head><body><main><div class="row"><div class="col ' . $columns . '"><p>Visit us at the corner of the main street and the old harbour road.</p></div></div></main></body></html>';
+}
+$gridPlan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $gridFiles))->toArray()['source_reports']['wordpress_site_plan'];
+$gridAssets = array_column($gridPlan['assets'], null, 'target_path');
+foreach (array('index.html' => 'prefix-2', 'contact.html' => 'prefix-3') as $path => $prefix) {
+    $css = '';
+    foreach (ThemeBootstrap::documentStylesheets($gridPlan, $path) as $stylesheet) {
+        $asset = $gridAssets[$stylesheet['target_path']];
+        if ('engine-support' === ($asset['source'] ?? '')) $css .= $asset['content'];
+    }
+    $restated = preg_match_all('/[{},]\.' . $prefix . '[,{][^}]*box-sizing:content-box/', $css, $restatements, PREG_OFFSET_CAPTURE);
+    $override = strpos($css, '@media screen and (max-width:960px){.col{box-sizing:border-box}}');
+    $assert($restated > 0 && false !== $override && $override > end($restatements[0])[1], 'The narrower border-box override follows every content-box restatement on ' . $path . ': ' . $css);
+}
 echo "Support cascade order: PASS\n";
 $realisticFiles = require __DIR__ . '/support-owner-set-realistic-fixture.php';
 $realistic = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => $realisticFiles))->toArray()['source_reports']['wordpress_site_plan'];

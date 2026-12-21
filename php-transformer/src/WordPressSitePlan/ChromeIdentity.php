@@ -516,7 +516,18 @@ final class ChromeIdentity
 
     private static function normalizeRenderIds(string $markup): string
     {
-        $html = static fn(string $value): string => preg_replace_callback('/\\b(id|for|aria-controls|aria-labelledby|aria-describedby|data-element-id)=("|\')([^"\']*)\\2/i', static fn(array $m): string => $m[1] . '=' . $m[2] . self::normalizePerRenderIdTokens($m[3]) . $m[2], $value) ?? $value;
+        // A per-render id is noise wherever it is named: on the element, and
+        // where markup points back at it (an SVG paint server's `url(#id)`,
+        // a `<use href="#id">`), or the pair no longer matches across routes.
+        $html = static fn(string $value): string => preg_replace_callback(
+            '/\\b(id|for|aria-controls|aria-labelledby|aria-describedby|data-element-id)=("|\')([^"\']*)\\2|\\b((?:xlink:)?href=("|\')#)([^"\']*)\\5|(url\\(\\s*(?:["\']|&quot;)?#)([^)"\'&\\s]+)/i',
+            static fn(array $m): string => match (true) {
+                '' !== ($m[7] ?? '') => $m[7] . self::normalizePerRenderIdTokens($m[8]),
+                '' !== ($m[4] ?? '') => $m[4] . self::normalizePerRenderIdTokens($m[6]) . $m[5],
+                default => $m[1] . '=' . $m[2] . self::normalizePerRenderIdTokens($m[3]) . $m[2],
+            },
+            $value
+        ) ?? $value;
         $normalize = static function (array $attrs) use (&$normalize, $html): array {
             foreach ($attrs as $key => $value) {
                 if (is_array($value)) $attrs[$key] = $normalize($value);

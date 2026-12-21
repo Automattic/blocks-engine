@@ -11,8 +11,10 @@ $html = <<<'HTML'
 @layer utilities{.flex{display:flex}.flex-wrap{flex-wrap:wrap}.gap-6{gap:1.5rem}.max-w-xl{max-width:36rem}.mx-auto{margin-left:auto;margin-right:auto}.px-6{padding-left:1.5rem;padding-right:1.5rem}}
 </style>
 <header><nav class="flex gap-6" aria-label="Primary"><a href="/one">One</a><a href="/two">Two</a></nav></header>
-<main><nav class="max-w-xl mx-auto px-6" aria-label="On this page"><ul class="flex flex-wrap gap-6"><li><a href="#first">First</a></li><li><a href="#second">Second</a></li></ul></nav><h2 id="first">First</h2><h2 id="second">Second</h2></main>
+<main><nav class="max-w-xl mx-auto px-6" aria-label="On this page"><ul class="flex flex-wrap gap-6"><li><a href="#first">First</a></li><li><a href="#second">Second</a></li></ul></nav><section id="first"><h2>First</h2></section><section id="second"><h2>Second</h2></section></main>
 HTML;
+// The in-page list jumps to page sections, so it stays a menu; a list that
+// indexes the page's headings is a table of contents and stays content (#8841).
 $result = ( new HtmlTransformer() )->transform($html)->toArray();
 $assert = static function (bool $condition, string $message): void {
     if ( ! $condition ) {

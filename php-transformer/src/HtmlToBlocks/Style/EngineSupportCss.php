@@ -147,7 +147,9 @@ final class EngineSupportCss
                 // What the link owned as the item is restated on the box
                 // (SourceBlockAttributeProjector::withEditorCarrierBox()).
                 . "\n" . ':where(:root .editor-styles-wrapper p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . ':not(.' . SourceBlockAttributeProjector::SOURCE_BOX_PARAGRAPH_CLASS . ',.' . SourceBlockAttributeProjector::INLINE_ANCHOR_CARRIER_CLASS . '):has(>a))[contenteditable="true"]{display:block}'
-                . "\n" . ':root :where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.has-text-color)>a{color:inherit}'
+                // The link takes the paragraph's text colour, unless the
+                // paragraph's own link colour control paints it.
+                . "\n" . ':root :where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.has-text-color:not(.has-link-color))>a{color:inherit}'
                 . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . ')>a{text-decoration:underline}'
                 . "\n" . ':where(p.' . SourceBlockAttributeProjector::SYNTHETIC_PARAGRAPH_CLASS . '.' . SourceBlockAttributeProjector::SYNTHETIC_ANCHOR_UNDECORATED_CLASS . ')>a{text-decoration:none}'
                 // A source anchor blockified by a flex/grid parent resolved to
@@ -408,8 +410,11 @@ final class EngineSupportCss
             // above content that painted over the original background.
             // Paint is out of flow even when the host has only min-height.
             // Low specificity lets authored positioning keep its containing block.
+            // A host's corner radius clipped its own background but does not
+            // clip an absolute child, so the paint takes the radius and clips
+            // its image to it: a round host keeps a round photo.
             $parts[] = ':where(.' . ImageLowering::BACKGROUND_IMAGE_HOST_CLASS . '){position:relative}'
-                . "\n" . ':root .' . ImageLowering::BACKGROUND_IMAGE_HOST_CLASS . '>.' . ImageLowering::BACKGROUND_IMAGE_CLASS . '{position:absolute;inset:0;margin:0}'
+                . "\n" . ':root .' . ImageLowering::BACKGROUND_IMAGE_HOST_CLASS . '>.' . ImageLowering::BACKGROUND_IMAGE_CLASS . '{position:absolute;inset:0;margin:0;border-radius:inherit;overflow:hidden}'
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_CLASS . '){isolation:isolate!important}'
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_CLASS . ') img{max-width:100%}'
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'cover,.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'contain){width:100%;height:100%}'
@@ -917,7 +922,7 @@ final class EngineSupportCss
             $frontEnd = ':where(body:not(.editor-styles-wrapper):not(.wp-admin)) ';
             $link = '.' . LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS . '>a';
             $parts[] = ':where(.' . LinkWrapperPropagator::STRETCHED_LINK_GROUP_CLASS . '){position:relative}'
-                . $link . '{color:inherit;text-decoration:inherit}'
+                . $link . '{color:inherit;text-decoration:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit}'
                 . $frontEnd . $link . '::after{content:"";position:absolute;inset:0}';
         }
         if ( str_contains($serializedBlocks, LinkWrapperPropagator::PROPAGATED_LINK_CARRIER_CLASS) ) {
@@ -970,6 +975,15 @@ final class EngineSupportCss
     }
 
     /**
+     * Excludes content inside an editable rich text (the editor renders each
+     * RichText as a `contenteditable` element) from the editor device island
+     * rules. `:not()` with a complex argument adds the argument's specificity
+     * (0,1,0), and the block itself, the `contenteditable` element,
+     * still matches.
+     */
+    private const OUTSIDE_RICH_TEXT = ':not([contenteditable] *)';
+
+    /**
      * Mirrors the capture device visibility sheet for native blocks carrying
      * the class form of its markers. Without a selection the capture shows its
      * default document, which the capture contract defines as desktop.
@@ -981,12 +995,18 @@ final class EngineSupportCss
         $editorVariants = array();
         foreach (array(CaptureEvidence::DESKTOP_ONLY_CLASS, CaptureEvidence::MOBILE_ONLY_CLASS) as $class) {
             if (str_contains($serializedBlocks, $class)) {
-                $editorVariants[$class] = ':root .editor-styles-wrapper .' . $class;
+                $editorVariants[$class] = ':root .editor-styles-wrapper .' . $class . self::OUTSIDE_RICH_TEXT;
             }
         }
         // Captured device islands remain separate editable content. Their
         // viewport visibility sheet belongs to the front end: hiding an island
         // in the editor makes its native blocks impossible to select or replace.
+        // A device run inside a block's rich text (a `<mark>` carrying one
+        // device's wording, a device-only line break) is not an island: its
+        // block is selectable either way. Exposing it as a block would break
+        // the text into extra lines, grow the block past its source box, and
+        // lay it over neighbouring layers, so rich text keeps the front-end
+        // visibility in the editor too.
         $editorCss = '';
         if (array() !== $editorVariants) {
             // Device copies often share absolute source coordinates. Once both
@@ -1004,7 +1024,7 @@ final class EngineSupportCss
             // Both variants share one rule per target: this sheet ships on
             // every route, so a repeated declaration block is page weight.
             $list = static fn (string $suffix): string => implode(',', array_map(static fn (string $selector): string => $selector . $suffix, $editorVariants));
-            $ancestors = implode(',', array_map(static fn (string $class): string => ':root .editor-styles-wrapper .wp-block-group:has(.' . $class . ')', array_keys($editorVariants)));
+            $ancestors = implode(',', array_map(static fn (string $class): string => ':root .editor-styles-wrapper .wp-block-group:has(.' . $class . self::OUTSIDE_RICH_TEXT . ')', array_keys($editorVariants)));
             $editorCss = $list('') . '{display:block!important;position:relative!important;inset:auto!important;height:auto!important;min-height:0!important;transform:none!important;container-type:normal!important}'
                 . $list(' figure.wp-block-image') . '{display:block!important;position:relative!important;inset:auto!important;height:auto!important}'
                 . $list(' img') . '{position:static!important;width:auto!important;height:auto!important;max-width:100%!important}'

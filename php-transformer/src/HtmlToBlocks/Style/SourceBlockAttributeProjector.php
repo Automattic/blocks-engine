@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormDispatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextLanguageDirection;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use DOMElement;
 
 /** Projects source identities and structural carriers onto canonical block attributes. */
@@ -236,7 +237,7 @@ final class SourceBlockAttributeProjector
         $attrs = $this->withoutDuplicatedButtonLabelColor($name, $attrs, $sourceElement, $logicalSourceElement);
 
         $attrs = $this->withGroupSourceSemantics($name, $attrs, $sourceElement, $context);
-        $attrs = $this->withContainerOwnedLinkColor($name, $attrs, $sourceElement, $context);
+        $attrs = $this->withContainerOwnedLinkColor($name, $attrs, $sourceElement, $sourceTagName, $facts, $context);
         $attrs = $this->withSocialAnchorIdentity($name, $attrs, $sourceElement, $sourceTagName, $context);
         $attrs = $this->withGlobalZeroBoxes($name, $attrs, $sourceElement, $context);
         // An inline source element's own lang/dir already rides in the
@@ -667,18 +668,21 @@ final class SourceBlockAttributeProjector
     }
 
     /**
-     * A group whose links one rule paints through it owns that colour as its
-     * link colour control ({@see ContainerLinkColorOwnership}).
+     * A group whose links one rule paints through it, or a paragraph made
+     * from a link, owns that colour as its link colour control
+     * ({@see ContainerLinkColorOwnership}).
      *
      * @param array<string, mixed> $attrs
      * @return array<string, mixed>
      */
-    private function withContainerOwnedLinkColor(string $name, array $attrs, DOMElement $sourceElement, SourceBlockAttributeProjectionContext $context): array
+    private function withContainerOwnedLinkColor(string $name, array $attrs, DOMElement $sourceElement, string $sourceTagName, SourceBlockAttributeProjectionFacts $facts, SourceBlockAttributeProjectionContext $context): array
     {
-        if ( 'core/group' !== $name || isset($attrs['style']['elements']['link']['color']['text']) ) {
+        $carriedLink = 'core/paragraph' === $name && $facts->isInlineSourceElement && 'a' === $sourceTagName;
+        if ( ( 'core/group' !== $name && ! $carriedLink ) || isset($attrs['style']['elements']['link']['color']['text']) ) {
             return $attrs;
         }
-        $color = ( new ContainerLinkColorOwnership($this->styleResolver, $context->selectorProjections) )->claim($sourceElement);
+        $ownership = new ContainerLinkColorOwnership($this->styleResolver, $context->selectorProjections);
+        $color = $carriedLink ? $ownership->claimCarriedLink($sourceElement) : $ownership->claim($sourceElement);
         if ( '' !== $color ) {
             $attrs['style']['elements']['link']['color']['text'] = $color;
         }
@@ -1117,7 +1121,7 @@ final class SourceBlockAttributeProjector
         $nativeButtonTextAlignment = '';
         $hasNativeButtonColor = false;
         $hasNativeButtonStyle = false;
-        if ( 'core/button' === $name && in_array(strtolower($logicalControl->tagName), array( 'a', 'button' ), true) ) {
+        if ( 'core/button' === $name && ('a' === strtolower($logicalControl->tagName) || FormControlClassifier::isNativeButton($logicalControl)) ) {
             $nativeButtonProjection = $this->generatedStyleProjector->projectNativeButtonInheritedStyle(
                 $logicalControl,
                 $attrs,
@@ -1270,10 +1274,9 @@ final class SourceBlockAttributeProjector
         if ( 'core/button' === $name
             && (
                 1 === preg_match('/(?:^|\s)(blocks-engine-native-button-alignment-(?:start|end|left|center|right))(?:\s|$)/', (string) ($attrs['className'] ?? ''), $alignmentMarker)
-                // A user-agent painted <button> needs its chrome guard even
-                // when no other generated rule addresses it.
+                // A user-agent painted button needs its chrome guard even
+                // without an author selector projection.
                 || ( '' === $context->selectorProjections->controlMarker($logicalControlPath)
-                    && 0 === preg_match('/(?:^|\s)blocks-engine-native-button-/', (string) ($attrs['className'] ?? ''))
                     && $this->generatedStyleProjector->savesAnyUserAgentChrome($logicalControl, $attrs) )
             )
         ) {

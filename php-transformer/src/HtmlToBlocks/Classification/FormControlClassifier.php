@@ -204,6 +204,12 @@ final class FormControlClassifier
         return $tagName;
     }
 
+    public static function isNativeButton(DOMElement $control): bool
+    {
+        $tag = strtolower($control->tagName);
+        return 'button' === $tag || ('input' === $tag && in_array(self::controlType($control), array( 'button', 'reset', 'submit' ), true));
+    }
+
     public static function isDataEntryControl(DOMElement $control): bool
     {
         $tagName = strtolower($control->tagName);
@@ -215,11 +221,7 @@ final class FormControlClassifier
             return false;
         }
 
-        return ! in_array(
-            self::controlType($control),
-            array( 'submit', 'reset', 'button', 'image', 'hidden', 'file' ),
-            true
-        );
+        return ! self::isNativeButton($control) && ! in_array(self::controlType($control), array( 'image', 'hidden', 'file' ), true);
     }
 
     /**
@@ -636,11 +638,11 @@ final class FormControlClassifier
     public static function hasProseSummary(DOMElement $control): bool
     {
         $tagName = strtolower($control->tagName);
-        if ( in_array($tagName, array( 'select', 'textarea', 'button' ), true) ) {
+        if ( in_array($tagName, array( 'select', 'textarea' ), true) || self::isNativeButton($control) ) {
             return true;
         }
 
-        return 'input' === $tagName && in_array(self::controlType($control), array( 'checkbox', 'email', 'number', 'password', 'radio', 'range', 'search', 'submit', 'tel', 'text', 'url' ), true);
+        return 'input' === $tagName && in_array(self::controlType($control), array( 'checkbox', 'email', 'number', 'password', 'radio', 'range', 'search', 'tel', 'text', 'url' ), true);
     }
 
     /** Whether every control in the form has a prose summary. */
@@ -675,8 +677,7 @@ final class FormControlClassifier
             return true;
         }
 
-        return 'button' === $tagName || self::isDataEntryControl($control)
-            || ('input' === $tagName && 'submit' === self::controlType($control));
+        return self::isNativeButton($control) || self::isDataEntryControl($control);
     }
 
     /**

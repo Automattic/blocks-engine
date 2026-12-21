@@ -92,6 +92,13 @@ final class QuotePatternContext
         return '' === $style ? $content : '<span style="display:block;' . htmlspecialchars($style, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '">' . $content . '</span>';
     }
 
+    /** Whether the attribution's own flex or grid layout places its children. */
+    public function attributionOwnsLayout(DOMElement $attribution): bool
+    {
+        $display = strtolower(trim((string) ($this->styleResolver->structuralPresentationDeclarations($attribution)['display'] ?? '')));
+        return in_array($display, array('flex', 'inline-flex', 'grid', 'inline-grid'), true);
+    }
+
     public function citationFromElement(DOMElement $element): string
     {
         foreach ( $element->childNodes as $child ) {

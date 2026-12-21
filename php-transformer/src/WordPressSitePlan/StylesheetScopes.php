@@ -535,7 +535,7 @@ final class StylesheetScopes
      */
     private static function allocateSupport(array $assets, array $canonicalSources): array
     {
-        $rules = $eligible = array();
+        $rules = $eligible = $order = array();
         foreach ($assets as $index => $asset) {
             if ('engine-support' !== ($asset['source'] ?? '') || 'css' !== ($asset['kind'] ?? '') || in_array('global', array_column($asset['scopes'], 'kind'), true)) continue;
             $content = (string) ($asset['content'] ?? '');
@@ -561,15 +561,42 @@ final class StylesheetScopes
             if (array() === $parts) continue;
             $eligible[$index] = true;
             $delivery = serialize(array($asset['stylesheet_placement'] ?? '', $asset['stylesheet_target'] ?? 'both', $asset['media'] ?? '', $layerOrder));
-            foreach ($parts as $text) {
+            // Merge the sheet's rules into one sequence every consumer reads
+            // in its own order. A rule another sheet already placed is shared
+            // only when it follows this sheet's previous shared rule there;
+            // otherwise (or when the sheet repeats it) the sheet keeps its own
+            // copy. New rules go right before the sheet's next shared rule, or
+            // last, so a route's own rules stay between the shared rules they
+            // sat between instead of trailing all of them.
+            $position = array_flip($order);
+            $cursor = -1;
+            $pending = $before = $seen = array();
+            foreach ($parts as $n => $text) {
                 $key = $delivery . "\0" . $text;
-                if (!isset($rules[$key])) $rules[$key] = array('text' => $text, 'asset' => $asset, 'index' => $index, 'scopes' => array(), 'layer_order' => $layerOrder);
+                $own = isset($seen[$key]) || (isset($position[$key]) && $position[$key] <= $cursor);
+                $seen[$key] = true;
+                if ($own) $key .= "\0" . $index . "\0" . $n;
+                if (isset($position[$key])) {
+                    $cursor = $position[$key];
+                    $before[$cursor] = $pending;
+                    $pending = array();
+                } else {
+                    $rules[$key] = array('text' => $text, 'asset' => $asset, 'index' => $index, 'scopes' => array(), 'layer_order' => $layerOrder);
+                    $pending[] = $key;
+                }
                 foreach ($asset['scopes'] as $scope) $rules[$key]['scopes'][$scope['source_path']] = $scope;
             }
+            if (array() !== array_filter($before)) {
+                $merged = array();
+                foreach ($order as $at => $key) array_push($merged, ...($before[$at] ?? array()), ...array($key));
+                $order = $merged;
+            }
+            array_push($order, ...$pending);
         }
         $groups = array();
         $lastKey = null;
-        foreach ($rules as $rule) {
+        foreach ($order as $ruleKey) {
+            $rule = $rules[$ruleKey];
             ksort($rule['scopes']);
             $asset = $rule['asset'];
             $key = serialize(array($asset['stylesheet_placement'] ?? '', $asset['stylesheet_target'] ?? 'both', $asset['media'] ?? '', $rule['layer_order'], $rule['scopes']));
@@ -582,7 +609,9 @@ final class StylesheetScopes
             $groups[array_key_last($groups)]['rules'][] = $rule['text'];
         }
         // Each allocated sheet takes the slot of the first sheet it draws
-        // rules from, so the inventory keeps its cascade order.
+        // rules from, or an earlier slot a later sheet in the sequence takes,
+        // so the inventory keeps the sequence's cascade order.
+        for ($g = count($groups) - 2; $g >= 0; --$g) $groups[$g]['index'] = min($groups[$g]['index'], $groups[$g + 1]['index']);
         $allocated = array();
         foreach ($groups as $group) {
             $asset = CompiledAssets::withRewrittenTextContent($group['asset'], implode("\n", $group['rules']));

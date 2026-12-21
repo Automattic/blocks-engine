@@ -9,7 +9,22 @@ Unsupported selectors describe stylesheet limitations, not individual elements.
 provenance or variant limits), never unsupported-selector reports. Graph
 validators require unique diagnostic strings; the element validator rejects
 stylesheet diagnostics. Existing presentation graph diagnostic bounds still
-apply. Styles, provenance, variants and compiled blocks are unchanged.
+apply. Diagnostic deduplication does not change styles, provenance, variants
+or compiled blocks.
+
+## Native button chrome
+
+For a native `<button>` or `<input type="button|submit|reset">` with no author
+fill, the base `control.styles` can carry `background_color: buttonface` and
+the user-agent paint for the author-unstated border, radius and text
+properties also guarded on standalone buttons: `border_style: outset`,
+`border_width: 2px`, `border_color: buttonborder`, `border_radius: 0px` and
+`color: buttontext`. These are values, never `revert`: a provider can save the
+control as a `<button>` on the front end and as a RichText `<div>` in the
+editor, and `revert` resolves to the saved element's own user-agent rule (no
+border and an inherited color on a `<div>`). They are browser defaults, not
+author provenance or responsive variants. The graph does not add chrome when the author controls
+the fill, including at a breakpoint or in a projected interaction state.
 
 ## Companion layout graph: direct child counts
 
@@ -36,7 +51,7 @@ Submit control metadata optionally exports `control_carrier_classes`, an ordered
 
 Control metadata in `generic/forms/v1` also carries source presentation hooks outside this graph. `description` is the resolved field helper text. When exactly one description element resolves, `description_classes` is its ordered list of class tokens (bounded to 16), for example `["sub", "hidden-util"]`; a resolved element without classes yields `[]`. With no resolved description or ambiguous candidates, the key is absent. Consumers can use these tokens to preserve visually hidden helper copy instead of rendering it visibly. Existing label hooks (`label_class` and button `label_classes`) are unchanged; unlike those space-separated strings, `description_classes` is a token array. This additive metadata does not change block output.
 
-A button control's `text` is its accessible name: `aria-label`, then `title`, then its content. When an author names the button apart from what it paints (`<button aria-label="Request email updates">↗</button>`), the metadata also carries `visible_text`, the caption the source renders (text of `aria-hidden` glyphs included; hidden, visually hidden and nested-control subtrees excluded), and `accessible_name`, equal to `text`. Consumers render `visible_text` as the caption and keep `accessible_name` for assistive technology (`aria-label`). Both keys are absent when the caption is the name or the button paints no text, so consumers fall back to `text`. `label_classes` and `label_parts` describe the rendered caption.
+A button control's `text` is its accessible name: `aria-label`, then `title`, then its content. When an author names the button apart from what it paints (`<button aria-label="Request email updates">↗</button>`), the metadata also carries `visible_text`, the caption the source renders (text of `aria-hidden` glyphs included; hidden, visually hidden and nested-control subtrees excluded), and `accessible_name`, equal to `text`. Consumers render `visible_text` as the caption and keep `accessible_name` for assistive technology (`aria-label`). A `<button>` whose children paint no text (`<button aria-label="Join newsletter"><svg aria-hidden="true">…</svg></button>`) publishes `visible_text: ""`: consumers render the icon alone, not the name. Both keys are absent when the caption is the name, and on an `<input>` button, which paints its value; consumers then fall back to `text`. `label_classes` and `label_parts` describe the rendered caption.
 
 ```php
 array{

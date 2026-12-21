@@ -31,9 +31,13 @@ $assert(1 === count($headers), 'The route-specific expanded class does not split
 $assert(1 === count($plan['menus']), 'The routes share one wp_navigation entity.');
 $menu = $plan['menus'][0]['block_markup'];
 $assert(!str_contains($menu, 'expanded') && !str_contains($menu, 'blocks-engine-current-navigation-item'), 'The shared navigation does not freeze disclosure or current-item state.');
+// The header leads the wrapper every route repeats, so the wrapper and the
+// header reference move to the templates.
+$templates = array_column($plan['templates'], 'canonical_block_markup', 'slug');
+$assert(str_contains($templates['page'] ?? '', 'wp:template-part {"slug":"' . $headers[0]['slug'] . '"'), 'The page template binds the shared header part.');
 foreach ($plan['pages'] as $page) {
     $markup = $page['canonical_block_markup'];
-    $assert(str_contains($markup, 'wp:template-part {"slug":"' . $headers[0]['slug'] . '"'), $page['source_path'] . ' binds the shared header part.');
+    $assert(!str_contains($markup, 'wp:template-part'), $page['source_path'] . ' leaves the shared header to its template.');
     $assert(!str_contains($markup, '<!-- wp:navigation '), $page['source_path'] . ' does not keep an inline navigation copy.');
 }
 

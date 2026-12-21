@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockAttributes;
 use Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex;
 use Automattic\BlocksEngine\PhpTransformer\Support\DocumentVariantIds;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
@@ -79,6 +80,8 @@ final class PostChrome
     private bool $uniformTemplate = false;
     /** Whether post content is the inner children of a hoisted template frame. */
     private bool $framedContent = false;
+    /** Whether layouts compare without rule-match classes: some of the template's posts carry them and others none. */
+    private bool $ruleMatchBlind = false;
     /** The post type whose articles are being factored: posts, or pages that share an article layout. */
     private string $articleType = 'post';
 
@@ -302,6 +305,7 @@ final class PostChrome
         $this->relatedTermScopes = array();
         $this->uniformTemplate = null === $templates;
         $this->framedContent = false;
+        $this->ruleMatchBlind = false;
         $this->articleType = 'post';
         if (null === $templates) {
             $result = $this->factorArticleChrome($pages, $parts, $runtimeDeclarations, $runtimeEntityRecords);
@@ -314,15 +318,27 @@ final class PostChrome
         foreach ($this->taxonomyEntities as $entity) {
             if ('author' === ($entity['kind'] ?? null)) $bylined += array_fill_keys($entity['membership_source_paths'] ?? array(), true);
         }
+        // A document renders through its route template, else through the
+        // per-slug override ThemeTemplates::build gave it, else the generic
+        // hierarchy template.
+        $implicit = array();
+        $effective = static function (array $page) use ($bySlug, &$implicit): string {
+            if (isset($page['route_template'])) return $page['route_template'];
+            if (empty($page['entrypoint']) && isset($page['slug']) && isset($bySlug[$override = TemplateSlugs::forPage($page)])) {
+                $implicit[$override] = true;
+                return $override;
+            }
+            return 'post' === $page['post_type'] ? 'single' : 'page';
+        };
         $bound = array();
         $users = array();
         foreach ($pages as $index => $page) {
             if (in_array($page['post_type'] ?? null, array('post', 'page'), true)) {
-                $used = $page['route_template'] ?? ('post' === $page['post_type'] ? 'single' : 'page');
+                $used = $effective($page);
                 $users[$used] = ($users[$used] ?? 0) + 1;
             }
             if (!('post' === ($page['post_type'] ?? null) || ('page' === ($page['post_type'] ?? null) && isset($bylined[$page['source_path'] ?? '']))) || !empty($page['synthetic']) || !empty($page['entrypoint'])) continue;
-            $slug = $page['route_template'] ?? ('post' === $page['post_type'] ? 'single' : 'page');
+            $slug = $effective($page);
             if (!isset($bySlug[$slug]) || isset($bySlug[$slug]['source_path']) || str_contains($bySlug[$slug]['canonical_block_markup'], '<!-- wp:post-title')) continue;
             $bound[$slug][$index] = $page;
         }
@@ -391,6 +407,10 @@ final class PostChrome
             $this->articleType = (string) reset($posts)['post_type'];
             $baseTemplate = $bySlug[$slug];
             $this->framedContent = str_contains($baseTemplate['canonical_block_markup'], WordPressSitePlan::FRAME_CONTENT_CLASS);
+            // A post captured without box-tree rule matches keeps the authored
+            // selectors its peers compiled to classes, so the same chrome
+            // differs only by those classes. Compare it without them.
+            $this->ruleMatchBlind = 1 < count(array_unique(array_map(static fn(array $post): bool => str_contains($post['canonical_block_markup'], BoxTree::RULE_MATCH_CLASS_PREFIX), $posts)));
             // Peers establish article boundaries even when optional chrome
             // later divides this template's posts into singleton layouts.
             if (count($posts) < 2) continue;
@@ -426,7 +446,7 @@ final class PostChrome
                 // An absent title on an explicitly untitled post is not a
                 // different layout. The titled peer supplies the title slot.
                 if ($hasUntitled) $identityMarkup = preg_replace('/<!-- wp:post-title(?:\s+\{.*?\})?\s*\/-->/', '', $identityMarkup) ?? $identityMarkup;
-                $identity = ChromeIdentity::markup($identityMarkup);
+                $identity = ChromeIdentity::markup($this->ruleMatchNeutral($identityMarkup));
                 $groups[$identity][$index] = $post;
             }
             // Grouping is speculative; only the final factoring pass owns findings.
@@ -562,7 +582,7 @@ final class PostChrome
                 $original = $bySlug[$hierarchy];
                 $bySlug[$hierarchy] = $bySlug[$design];
                 unset($bySlug[$design]);
-                if (array_filter($pages, static fn(array $page): bool => $type === ($page['post_type'] ?? null) && $hierarchy === ($page['route_template'] ?? $hierarchy))) $bySlug[$fallback] = $original;
+                if (array_filter($pages, static fn(array $page): bool => $type === ($page['post_type'] ?? null) && $hierarchy === $effective($page))) $bySlug[$fallback] = $original;
                 foreach (array($hierarchy, $fallback) as $target) {
                     if (!isset($bySlug[$target])) continue;
                     $bySlug[$target]['slug'] = $target;
@@ -590,12 +610,29 @@ final class PostChrome
             }
             foreach ($pages as &$page) {
                 if ($type !== ($page['post_type'] ?? null)) continue;
-                $target = $remap[$page['route_template'] ?? $hierarchy] ?? ($page['route_template'] ?? $hierarchy);
+                // A document on its per-slug override keeps that override.
+                $current = $effective($page);
+                if (isset($implicit[$current]) && !isset($page['route_template'])) continue;
+                $target = $remap[$current] ?? $current;
                 $page['route_template'] = $target;
                 if ($hierarchy === $target) unset($page['metadata']['post_meta']['_wp_page_template']);
                 else $page['metadata']['post_meta']['_wp_page_template'] = $target;
             }
             unset($page);
+        }
+        // An article routed out of its per-slug override leaves that override
+        // to no document; its derived template already took its shell
+        // placement, so retire the override instead of binding it unrouted.
+        $live = array_fill_keys(array_map(TemplateSlugs::forPage(...), array_filter($pages, static fn(array $page): bool => isset($page['route_template']) || !empty($page['entrypoint']) || isset($page['slug']))), true);
+        foreach (array_keys(array_diff_key($implicit, $live)) as $retired) {
+            unset($bySlug[$retired]);
+            foreach ($parts as &$part) {
+                foreach (array('template_slugs', 'excluded_template_slugs') as $field) {
+                    if (isset($part['placement'][$field])) $part['placement'][$field] = array_values(array_diff($part['placement'][$field], array($retired)));
+                }
+                unset($part['placement']['template_wrappers'][$retired]);
+            }
+            unset($part);
         }
         foreach ($pages as $index => $page) {
             $source = $page['source_path'] ?? '';
@@ -820,6 +857,12 @@ final class PostChrome
             return $matches($postIndex->children($postRoots[0]), $layoutIndex->children($layoutRoots[0]), $post, $layout);
         }
         return $matches($postRoots, $layoutRoots, $post, $layout);
+    }
+
+    /** Markup without rule-match classes, when this template's layouts compare blind to them. */
+    private function ruleMatchNeutral(string $markup): string
+    {
+        return $this->ruleMatchBlind ? ChromeIdentity::withoutRuleMatchClasses($markup) : $markup;
     }
 
     /** Why a single-document post's article was not cut from its capture. */
@@ -1214,7 +1257,13 @@ final class PostChrome
         // Prefer the depth-bounded encoding regardless of source post order.
         // Equivalent native wrapper chains compare equal, but must not replace
         // a folded template required by a deeper member's content.
-        uasort($documents, static fn(array $a, array $b): int => preg_match_all('~<!-- wp:[a-z0-9-]+/layout-shell ~', $b['template']) <=> preg_match_all('~<!-- wp:[a-z0-9-]+/layout-shell ~', $a['template']));
+        // For mixed captures, break depth ties in favor of compiled classes.
+        // The classed template also keeps the authored classes for uncovered posts.
+        uasort($documents, function (array $a, array $b): int {
+            $depth = preg_match_all('~<!-- wp:[a-z0-9-]+/layout-shell ~', $b['template']) <=> preg_match_all('~<!-- wp:[a-z0-9-]+/layout-shell ~', $a['template']);
+            if (0 !== $depth || !$this->ruleMatchBlind) return $depth;
+            return substr_count($b['template'], BoxTree::RULE_MATCH_CLASS_PREFIX) <=> substr_count($a['template'], BoxTree::RULE_MATCH_CLASS_PREFIX);
+        });
         // A post's related term scope is part of its template: posts whose
         // queries differ cannot share one single template, whatever their
         // other markup. Name each scope's posts so each gets its own.
@@ -1292,12 +1341,12 @@ final class PostChrome
         // values (a hero image). Per-post evidence in block metadata and post
         // blocks (a title an untitled post lacks) render from the post itself,
         // so a post whose only differences are those renders the shared one.
-        $rendered = static fn(string $markup): string => preg_replace_callback('/<!-- wp:([a-z0-9\/-]+) (\{.*?\})(\s*\/?)-->/s', static function (array $match): string {
+        $rendered = fn(string $markup): string => $this->ruleMatchNeutral(preg_replace_callback('/<!-- wp:([a-z0-9\/-]+) (\{.*?\})(\s*\/?)-->/s', static function (array $match): string {
             $attrs = json_decode($match[2], true);
             if (!is_array($attrs)) return $match[0];
             unset($attrs['metadata']);
             return '<!-- wp:' . $match[1] . ' ' . BlockAttributes::encode($attrs) . $match[3] . '-->';
-        }, preg_replace('/<!-- wp:post-(?!content\b)[a-z-]+(?:\s+\{.*?\})?\s*\/-->/s', '', $markup) ?? $markup) ?? $markup;
+        }, preg_replace('/<!-- wp:post-(?!content\b)[a-z-]+(?:\s+\{.*?\})?\s*\/-->/s', '', $markup) ?? $markup) ?? $markup);
         foreach ($postTemplates as $index => $template) {
             if ($rendered($template) === $rendered((string) $single)) $postTemplates[$index] = $single;
         }
@@ -1972,9 +2021,12 @@ final class PostChrome
         foreach ($children as $child) {
             $transformed = $this->transformRange($index, $postIndex, $child, $post, $route, $shared, $childDateContext, $featuredOffset, $contentRange, $slots);
             // Content after the title cannot join a slot placed before it:
-            // the template would render the title after the whole body. It
-            // places a slot of its own, which the single template rejects.
-            if ($transformed['content'] && $emittedContent && !$titleAfterContent) {
+            // the template would render the title after the whole body. Nor
+            // can it join a slot that only links placed (a post's term
+            // links): that is not the article body, and the joined content
+            // would render inside the links' wrappers. It places a slot of
+            // its own, which the single template rejects.
+            if ($transformed['content'] && $emittedContent && !$titleAfterContent && !self::isLinksOnly($body)) {
                 // The subtree leaves the template, and with it any title or
                 // date it placed: neither is found. Shared blocks inside it
                 // leave too, so the body keeps the complete subtree.
@@ -2000,6 +2052,12 @@ final class PostChrome
             $slice = substr($slice, 0, $relative) . $replacement['markup'] . substr($slice, $relative + $replacement['length']);
         }
         return array('template' => $slice, 'body' => $body, 'title' => $foundTitle, 'date' => $foundDate, 'shared' => $foundShared, 'content' => $emittedContent, 'retained' => $retained);
+    }
+
+    /** Whether the markup has words, and every one is link text. */
+    private static function isLinksOnly(string $markup): bool
+    {
+        return '' !== ListingExcerptProjection::text($markup) && '' === ListingExcerptProjection::text(preg_replace('/<a\b[^>]*>.*?<\/a>/is', '', $markup) ?? $markup);
     }
 
     /** @param array{offset:int,length:int} $range @param array<int,string> $slots */
