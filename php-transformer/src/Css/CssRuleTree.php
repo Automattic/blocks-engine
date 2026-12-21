@@ -41,6 +41,31 @@ final class CssRuleTree
         return $this->ends[$opening] ?? null;
     }
 
+    /**
+     * The source read as a declaration list (a rule body or a `style`
+     * attribute) without the rules nested in it. `color:red;& > p{margin:0}`
+     * reads as `color:red;`: a nested rule's declarations apply to the
+     * elements it selects. A custom property whose value is a `{}` block is
+     * a declaration and stays.
+     */
+    public function declarationText(): string
+    {
+        $text = '';
+        $offset = 0;
+        foreach ($this->rules() as ['start' => $start, 'boundary' => $boundary, 'end' => $end]) {
+            if ('{' !== $this->source[$boundary] || self::isCustomPropertyPrelude(substr($this->source, $start, $boundary - $start))) continue;
+            $text .= substr($this->source, $offset, $start - $offset);
+            $offset = $end + 1;
+        }
+        return $text . substr($this->source, $offset);
+    }
+
+    /** Whether a `{` follows a custom property name (`--x: {...}`) rather than a nested rule's prelude. */
+    public static function isCustomPropertyPrelude(string $prelude): bool
+    {
+        return 1 === preg_match('/^(?:\s|\/\*.*?\*\/)*--[^\s:]+\s*:/s', $prelude);
+    }
+
     /** @var list<int> Packed start, boundary, end, next-index records. */
     private array $rules = array();
 

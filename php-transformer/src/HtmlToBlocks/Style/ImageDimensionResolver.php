@@ -587,7 +587,12 @@ final class ImageDimensionResolver
      *
      * A viewport-invariant dimension ({@see imageDisplayDimension()}) answers
      * this directly. Otherwise the width is read from the author cascade at
-     * the desktop and mobile reference viewports. A captured responsive
+     * the desktop and mobile reference viewports. A definite, non-percentage
+     * height with an `auto` width also sets it there: the used width is that
+     * height times the image's aspect ratio, whichever candidate is chosen,
+     * not the intrinsic width a `w` descriptor derives from `sizes`. A
+     * percentage height can resolve to `auto` against its container, so it
+     * does not count. A captured responsive
      * document variant is displayed only inside its own viewport branch, so a
      * reference viewport where that document is `display:none` places no
      * demand on the image: a width declared in that branch's
@@ -609,7 +614,13 @@ final class ImageDimensionResolver
                 continue;
             }
             $displayed = true;
-            if ( '' === $this->imageDimensionValue(CssValueInspector::withoutImportant($this->styles->authorViewport->$atViewport($image, array( 'width' ))['width'] ?? '')) ) {
+            $declarations = $this->styles->authorViewport->$atViewport($image, array( 'width', 'height' ));
+            $width = CssValueInspector::withoutImportant($declarations['width'] ?? '');
+            if ( '' !== $this->imageDimensionValue($width) ) {
+                continue;
+            }
+            $height = $this->imageDimensionValue(CssValueInspector::withoutImportant($declarations['height'] ?? ''));
+            if ( '' === $height || str_ends_with($height, '%') || ! in_array(CssValueInspector::comparable($width), array( '', 'auto' ), true) ) {
                 return false;
             }
         }

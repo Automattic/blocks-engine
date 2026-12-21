@@ -20,7 +20,7 @@
     }
   },
   "expected_blocks": [
-    { "path": "blocks.0", "name": "core/cover", "attrs": { "className": "hero-media blocks-engine-cover-consumed-background" } },
+    { "path": "blocks.0", "name": "core/cover", "attrs": { "className": "hero-media blocks-engine-cover-consumed-background blocks-engine-cover-inherit-color" } },
     { "path": "blocks.0.innerBlocks.0", "name": "core/heading", "attrs": { "content": "Retreats", "level": 1 } },
     { "path": "blocks.1", "name": "core/image", "attrs": { "url": "/assets/retreat.jpg", "alt": "Retreat house", "caption": "Explore the retreat", "href": "/retreats", "linkDestination": "custom", "className": "featured-card card-image be-inline-geometry-849d8678c1359595 blocks-engine-semantic-7d59bead30d3-0 blocks-engine-inline-image-leaf blocks-engine-baseline-image-leaf blocks-engine-inline-image-link" } },
     { "path": "blocks.2", "name": "core/gallery" },

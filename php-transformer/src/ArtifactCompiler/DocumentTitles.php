@@ -23,6 +23,9 @@ final class DocumentTitles
     /** Display values that put an inline element on a line of its own. */
     private const BLOCK_LINE_DISPLAY = '/^(?:block|flex|grid|list-item|table)\b/i';
 
+    /** Display values that lay an element out as a box of its own. */
+    private const BOX_DISPLAY = '/^(?:inline-)?(?:block|flex|grid|table)\b|^list-item\b/i';
+
     /**
      * The site-name run a multi-page site repeats in every document title
      * ("About | Example", "Contact | Example" share the trailing "Example";
@@ -273,6 +276,9 @@ final class DocumentTitles
             $titleHtml = str_replace("\u{00A0}", ' ', html_entity_decode(strip_tags($titleHtml), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
             // Zero-width spaces and other format characters render nothing.
             $titleHtml = preg_replace('/\p{Cf}+/u', '', $titleHtml) ?? $titleHtml;
+            // A stacked line holding only a full stop or comma ends the line
+            // before it; on one line it attaches to the previous word.
+            $titleHtml = preg_replace('/\s+([.,\x{2026}]+)(?=\s|$)/u', '$1', $titleHtml) ?? $titleHtml;
 
             return trim(preg_replace('/\s+/', ' ', $titleHtml) ?? '');
         };
@@ -456,36 +462,55 @@ final class DocumentTitles
      * element's cascaded value at the desktop reference viewport, so a later
      * or more specific inline rule keeps an intentional split joined.
      *
+     * A button, or a link the author boxed into a control of its own (an
+     * `inline-flex` call to action beside the heading text), is not part of
+     * the heading's name, so it is removed while the heading keeps other
+     * text. A link that runs inline with the text stays.
+     *
      * @param list<array<string, mixed>> $stylesheets
      */
     private static function withStylesheetHeadingLineBreaks(string $html, array $stylesheets): string
     {
-        if ( array() === $stylesheets || ! preg_match('/<h[1-6]\b/i', $html) ) {
+        if ( ! preg_match('/<h[1-6]\b/i', $html) ) {
             return $html;
         }
-        $rules = AuthorStyleRules::declaring($stylesheets, array('display'));
-        $stacks = array_filter($rules, static fn (array $rule): bool => 1 === preg_match(self::BLOCK_LINE_DISPLAY, trim($rule['declarations']['display'])));
-        if ( array() === $stacks ) {
+        $rules = array() !== $stylesheets ? AuthorStyleRules::declaring($stylesheets, array('display')) : array();
+        $boxes = array_filter($rules, static fn (array $rule): bool => 1 === preg_match(self::BOX_DISPLAY, trim($rule['declarations']['display'])));
+        if ( array() === $boxes && ! preg_match('/<button\b|<a\b[^>]*\sstyle\s*=\s*["\'][^"\']*display\s*:\s*(?:inline-)?(?:block|flex|grid)/i', $html) ) {
             return $html;
         }
         $resolve = AuthorStyleRules::resolver($rules);
+        $display = static fn (DOMElement $element): string => trim($resolve($element, array('display'), StyleResolver::DESKTOP_REFERENCE_WIDTH)['display'] ?? '');
         $dom = HtmlSerialization::parseDocument($html);
+        $xpath = new DOMXPath($dom);
+        $headings = '//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6]';
+        $changed = false;
+        $controls = array();
+        foreach ( $xpath->query($headings . '//*[self::a or self::button]') ?: array() as $control ) {
+            if ( $control instanceof DOMElement && ( 'button' === $control->nodeName || 1 === preg_match(self::BOX_DISPLAY, $display($control)) ) ) {
+                $controls[] = $control;
+            }
+        }
+        foreach ( $controls as $control ) {
+            $heading = $xpath->query('ancestor::*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6][1]', $control)?->item(0);
+            if ( null !== $heading && null !== $control->parentNode && '' !== trim(str_replace($control->textContent, '', $heading->textContent)) ) {
+                $control->parentNode->removeChild($control);
+                $changed = true;
+            }
+        }
         $inline = 'self::span or self::a or self::em or self::strong or self::b or self::i or self::small or self::mark or self::label';
-        $elements = (new DOMXPath($dom))->query('//*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6]//*[' . $inline . ']');
-        $padded = false;
-        foreach ( $elements ?: array() as $element ) {
+        foreach ( $xpath->query($headings . '//*[' . $inline . ']') ?: array() as $element ) {
             if ( ! $element instanceof DOMElement || null === $element->parentNode ) {
                 continue;
             }
-            $display = $resolve($element, array('display'), StyleResolver::DESKTOP_REFERENCE_WIDTH)['display'] ?? '';
-            if ( 1 === preg_match(self::BLOCK_LINE_DISPLAY, trim($display)) ) {
+            if ( 1 === preg_match(self::BLOCK_LINE_DISPLAY, $display($element)) ) {
                 $element->parentNode->insertBefore($dom->createTextNode(' '), $element);
                 $element->parentNode->insertBefore($dom->createTextNode(' '), $element->nextSibling);
-                $padded = true;
+                $changed = true;
             }
         }
         $root = $dom->documentElement;
-        return $padded && $root instanceof DOMElement ? ($dom->saveHTML($root) ?: $html) : $html;
+        return $changed && $root instanceof DOMElement ? ($dom->saveHTML($root) ?: $html) : $html;
     }
 
     /** Remove heading candidates in comments/complementary/page-footer regions, forms, or after the entry body. */

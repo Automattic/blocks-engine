@@ -26,12 +26,18 @@ final class RouteSelectorMatchIndex
     private array $elements = array();
     /** @var array<int, int> Element id to its interned ancestor-chain content. */
     private array $ancestry = array();
+    /** @var array<int, int> Element id to its shareable local signature. */
+    private array $sharedSubjects = array();
+    /** @var array<int, int> Element id to its shareable ancestor chain. */
+    private array $sharedAncestry = array();
     /** @var array<int, int> Element id to its document-order ordinal on its route. */
     private array $ordinals = array();
     /** @var array<int, int> Element id to its parent's id on the same route. */
     private array $parents = array();
     /** @var array<string, string> Route to the first route with the same document structure. */
     private array $representatives = array();
+    /** @var array<string, string> Stable structural identities for streamed documents. */
+    private array $structureKeys = array();
     private array $owners = array();
     private array $ownerElements = array();
     private array $keys = array();
@@ -44,16 +50,20 @@ final class RouteSelectorMatchIndex
     private array $dynamicClasses = array();
 
     /** @param array<string,DOMDocument> $documents */
-    public function __construct(array $documents, private readonly bool $indexRelativeSelectors = false)
+    public function __construct(array $documents, private readonly bool $indexRelativeSelectors = false, private readonly ?RouteSelectorMatchSharing $sharing = null)
     {
         $this->cache = new CssSelectorMatchCache();
+        if (null !== $sharing) $this->cache->shareRelativeResults($sharing->matches);
         // Transient: only the interned ids outlive construction.
         $chains = $structures = $locals = $subtrees = $first = $childLists = array();
+        $sharedLocals = $sharedChains = $sharedTrees = array();
         foreach ($documents as $owner => $document) {
             $this->owners[$owner] = true;
             $ids = new \WeakMap();
             $structure = '';
             $localIds = array();
+            $digest = null !== $sharing ? hash_init('sha256') : null;
+            $shareStructure = true;
             foreach ($document->getElementsByTagName('*') as $element) {
                 $id = count($this->elements);
                 $this->elements[$id] = $element;
@@ -70,8 +80,24 @@ final class RouteSelectorMatchIndex
                 $parentChain = null === $parentId ? null : $this->ancestry[$parentId];
                 $chain = ($parent instanceof DOMElement && null === $parentChain ? 'unknown:' . $id : (string) $parentChain) . ':' . $localIds[$id];
                 $this->ancestry[$id] = $chains[$chain] ??= count($chains);
+                if (null !== $sharing) {
+                    $subject = $sharedLocals[$localIds[$id]] ??= (str_starts_with($local, "\1") ? 0 : $sharing->intern('local', $local));
+                    $parentShared = null === $parentId ? null : ($this->sharedAncestry[$parentId] ?? null);
+                    if ($subject > 0) {
+                        $this->sharedSubjects[$id] = $subject;
+                        if (!$parent instanceof DOMElement || null !== $parentShared) {
+                            $shared = $sharedChains[$this->ancestry[$id]] ??= $sharing->intern('ancestor', $parentShared . ':' . $subject);
+                            if ($shared > 0) $this->sharedAncestry[$id] = $shared;
+                        }
+                    }
+                }
                 // The preorder sequence of ancestor chains fixes the tree.
-                $structure .= $this->ancestry[$id] . (self::hasText($element) ? 't' : '') . ',';
+                $hasText = self::hasText($element);
+                $structure .= $this->ancestry[$id] . ($hasText ? 't' : '') . ',';
+                if (null !== $digest) {
+                    if (str_starts_with($local, "\1")) $shareStructure = false;
+                    hash_update($digest, serialize(array(null === $parentId ? null : $this->ordinals[$parentId], $local, $hasText)));
+                }
                 $keys = array('t:' . strtolower($element->tagName));
                 if ($element->hasAttribute('id')) $keys[] = 'i:' . $element->getAttribute('id');
                 foreach ($this->cache->classTokens($element) as $class) $keys[] = 'c:' . $class;
@@ -85,10 +111,33 @@ final class RouteSelectorMatchIndex
                 $element = $this->elements[$id];
                 $key = $localId . ':';
                 $children = '';
+                $sharedTree = $this->sharedSubjects[$id] ?? null;
+                $sharedChildren = '';
+                $shareChildren = true;
+                $sharedTreeChildren = '';
                 for ($child = $element->firstElementChild; null !== $child; $child = $child->nextElementSibling) {
                     $childId = $ids[$child] ?? null;
-                    $key .= isset($treeIds[$childId]) ? $treeIds[$childId] . ',' : 'unknown:' . $id . ',';
-                    $children .= isset($localIds[$childId]) ? $localIds[$childId] . ',' : 'unknown:' . $id . ',';
+                    if (null === $sharing) {
+                        $key .= isset($treeIds[$childId]) ? $treeIds[$childId] . ',' : 'unknown:' . $id . ',';
+                        $children .= isset($localIds[$childId]) ? $localIds[$childId] . ',' : 'unknown:' . $id . ',';
+                    } else {
+                        if (!isset($this->sharedSubjects[$childId])) $shareChildren = false;
+                        else $sharedChildren .= $this->sharedSubjects[$childId] . ',';
+                        if (!isset($sharedTrees[$childId])) $sharedTree = null;
+                        else $sharedTreeChildren .= $sharedTrees[$childId] . ',';
+                    }
+                }
+                if (null !== $sharing) {
+                    $childList = $shareChildren ? $sharing->intern('children', $sharedChildren) : 0;
+                    if ($childList > 0) $this->cache->bindChildrenKey($element, $childList);
+                    if (null !== $sharedTree) {
+                        $tree = $sharing->intern('subtree', $sharedTree . ':' . $sharedTreeChildren);
+                        if ($tree > 0) {
+                            $sharedTrees[$id] = $tree;
+                            $this->cache->bindSubtreeKey($element, $tree);
+                        }
+                    }
+                    continue;
                 }
                 $this->cache->bindChildrenKey($element, $childLists[$children] ??= count($childLists));
                 $tree = $treeIds[$id] = $subtrees[$key] ??= count($subtrees);
@@ -113,6 +162,10 @@ final class RouteSelectorMatchIndex
             sort($classes, SORT_STRING);
             $structure .= "\0" . implode(' ', $classes);
             $this->representatives[$owner] = $structures[$structure] ??= (string) $owner;
+            if (null !== $digest && $shareStructure) {
+                hash_update($digest, serialize($classes));
+                $this->structureKeys[$owner] = hash_final($digest);
+            }
         }
     }
 
@@ -173,6 +226,12 @@ final class RouteSelectorMatchIndex
         return array('resolutions' => $this->resolutions, 'executions' => $this->cache->matchExecutions);
     }
 
+    /** Selector-visible identity, independent of ordinal offsets in other documents. */
+    public function structureKey(string $owner): ?string
+    {
+        return $this->structureKeys[$owner] ?? null;
+    }
+
     /** Relative candidates actually visited while matching, excluding cache hits. */
     public function relativeMatchChecks(): int
     {
@@ -210,7 +269,10 @@ final class RouteSelectorMatchIndex
         $candidates = $this->candidates($parsed, $owner, $this->indexRelativeSelectors);
         $matched = array();
         foreach ( null === $candidates ? ($this->ownerElements[$owner] ?? array()) : array_keys($candidates) as $id ) {
-            if ( $this->cache->matches($this->elements[$id], $arm, $parsed, true, $this->ancestry[$id])['matches'] ) {
+            $match = null === $this->sharing
+                ? $this->cache->matches($this->elements[$id], $arm, $parsed, true, $this->ancestry[$id])
+                : $this->sharing->matches->matches($this->elements[$id], $arm, $parsed, true, $this->sharedAncestry[$id] ?? null, $this->cache, $this->sharedSubjects[$id] ?? null);
+            if ( $match['matches'] ) {
                 $ordinal = $this->ordinals[$id];
                 $matched[ null === $pseudo ? $ordinal : $ordinal . $pseudo ] = true;
             }

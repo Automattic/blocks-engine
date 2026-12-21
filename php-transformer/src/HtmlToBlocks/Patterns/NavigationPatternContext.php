@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\WordPress\CapturedDialogBlockContract;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
@@ -17,6 +18,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\AuthorSelectorProjectionState;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\EngineSupportCss;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NavigationStyleProjector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\RuleMatchSelectorCompilation;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LandmarkNavigationIdentity;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressor;
@@ -246,7 +248,10 @@ final class NavigationPatternContext
 
         // Named like the menu's items: by the list and the rules that match
         // it, so the shared header's list carries one marker on every route.
-        return $this->session->authorSelectorProjectionState()->installNavigationListBoxSubject($list->getNodePath() ?? '', $columns ? 'block' : $this->tableRowDisplay($list) ?? 'flex', $this->navigationSubjectMarker($list, 'list-box'));
+        $projections = $this->session->authorSelectorProjectionState();
+        $path = $list->getNodePath() ?? '';
+        $display = $columns || $projections->isInlineFlowNavigationList($path) ? 'block' : $this->tableRowDisplay($list) ?? 'flex';
+        return $projections->installNavigationListBoxSubject($path, $display, $this->navigationSubjectMarker($list, 'list-box'));
     }
 
     /**
@@ -1171,7 +1176,9 @@ final class NavigationPatternContext
             $tag = strtolower($node->tagName);
             if (in_array($tag, array('html', 'body'), true)) break;
             $classes = SourceDom::tokens($node->getAttribute('class'));
-            $classes = array_values(array_filter($classes, static fn(string $class): bool => '' !== $class && !str_starts_with($class, 'blocks-engine-') && !$projections->isCurrentNavigationClass($class, $node) && !$projections->selectsCurrentNavigationState('.' . $class, $node)));
+            // Rule-match classes depend on the route's own capture evidence,
+            // not on the menu ({@see LandmarkNavigationIdentity::forSource()}).
+            $classes = array_values(array_filter($classes, static fn(string $class): bool => '' !== $class && !str_starts_with($class, 'blocks-engine-') && !str_starts_with($class, RuleMatchSelectorCompilation::CLASS_PREFIX) && !$projections->isCurrentNavigationClass($class, $node) && !$projections->selectsCurrentNavigationState('.' . $class, $node)));
             sort($classes);
             $role = SourceDom::role($node);
             $identity[] = array($tag, $node->getAttribute('id'), $classes, $role);
@@ -2163,7 +2170,7 @@ final class NavigationPatternContext
      *
      * @param array<string,mixed> $attrs
      */
-    public function inheritedListPackingAlignment(DOMElement $list, array &$attrs): string
+    public function inheritedListPackingAlignment(DOMElement $list, array &$attrs, bool $inlineFlow = false): string
     {
         $alignment = strtolower($this->styleResolver->typography()->authoredInheritedPropertyWinner($list, 'text-align'));
         $justify = static fn (string $value): string => match ( strtolower($value) ) {
@@ -2180,28 +2187,79 @@ final class NavigationPatternContext
         // Once any stack changes the packing, every stack that states one is
         // replayed, farthest declaration first, so where stacks overlap the
         // nearer box wins as it does in the source.
-        $base = $justify($this->styleResolver->typography()->authoredInheritedPropertyWinner($list, 'text-align', true));
+        $packingValue = $inlineFlow
+            ? static fn (string $value): string => match ( strtolower($value) ) {
+                'left', 'right', 'start', 'end', 'center', 'justify' => strtolower($value),
+                default => 'start',
+            }
+            : $justify;
+        $base = $packingValue($inlineFlow
+            ? $this->styleResolver->typography()->conditionedInheritedPropertyOrigin($list, 'text-align', array())['value']
+            : $this->styleResolver->typography()->authoredInheritedPropertyWinner($list, 'text-align', true));
         $packings = array();
         $changes = false;
         foreach ( $this->styleResolver->conditionalStyle()->inheritedBoxMediaConditions($list) as $stack ) {
             $origin = $this->styleResolver->typography()->conditionedInheritedPropertyOrigin($list, 'text-align', $stack);
             if ( '' === $origin['value'] ) continue;
-            $packing = $justify($origin['value']);
+            $packing = $packingValue($origin['value']);
             $changes = $changes || $packing !== $base;
             $packings[] = array($stack, $packing, $origin['depth']);
         }
-        if ( ! $changes ) return $alignment;
+        if ( ! $changes && ! $inlineFlow ) return $alignment;
         // usort is stable, so stacks at one distance keep their source order.
         usort($packings, static fn (array $left, array $right): int => $right[2] <=> $left[2]);
 
-        $marker = 'blocks-engine-navigation-packing-' . substr(hash('sha256', SourceDom::elementSelector($list)), 0, 12);
+        $source = SourceDom::elementSelector($list);
+        $marker = 'blocks-engine-navigation-packing-' . substr(hash('sha256', $source), 0, 12);
         $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . $marker);
         $target = '.wp-block-navigation.' . $marker . '>.wp-block-navigation__container';
+        $property = 'justify-content';
+        if ( $inlineFlow ) {
+            // The generated list has display:contents; text alignment still
+            // inherits through it, but the host establishes the line boxes.
+            $property = 'text-align';
+            $target = '.wp-block-navigation.' . $marker;
+            $this->sourceTargetProjection?->record($source, $target, 'text-align:' . $base);
+            $this->projectInlineListTypography($list, $source, $target);
+            $this->sourceTargetProjection?->record(
+                $source,
+                '.wp-block-navigation:where(.' . $marker . ')>:where(.wp-block-navigation__container)>.wp-block-navigation-item',
+                'display:inline-block'
+            );
+        }
         foreach ( $packings as [$stack, $packing] ) {
-            $this->sourceTargetProjection?->record(SourceDom::elementSelector($list), $target, 'justify-content:' . $packing . '!important', $stack);
+            $this->sourceTargetProjection?->record($source, $target, $property . ':' . $packing . '!important', $stack);
         }
 
         return $alignment;
+    }
+
+    /** The spaces live outside the items and take the source list's font. */
+    private function projectInlineListTypography(DOMElement $list, string $source, string $target): void
+    {
+        $typography = $this->styleResolver->typography();
+        $properties = array('font-family', 'font-size', 'font-style', 'font-weight', 'letter-spacing', 'line-height', 'white-space', 'word-spacing');
+        $stacks = $this->styleResolver->conditionalStyle()->inheritedBoxMediaConditions($list);
+        foreach ( $properties as $property ) {
+            $value = $typography->conditionedInheritedPropertyOrigin($list, $property, array())['value'];
+            if ( '' !== $value ) {
+                $this->sourceTargetProjection?->record($source, $target, $property . ':' . $this->navigationProjectionValue($value));
+            }
+            $variants = array();
+            foreach ( $stacks as $stack ) {
+                $origin = $typography->conditionedInheritedPropertyOrigin($list, $property, $stack);
+                if ( '' !== $origin['value'] ) {
+                    $variants[] = array($stack, $origin['value'], $origin['depth']);
+                }
+            }
+            if ( ! array_filter($variants, static fn (array $entry): bool => $value !== $entry[1]) ) {
+                continue;
+            }
+            usort($variants, static fn (array $left, array $right): int => $right[2] <=> $left[2]);
+            foreach ( $variants as [$stack, $variant] ) {
+                $this->sourceTargetProjection?->record($source, $target, $property . ':' . $this->navigationProjectionValue($variant), $stack);
+            }
+        }
     }
 
     /** Core's vertical layout must still follow authored breakpoint changes. */
@@ -2598,6 +2656,21 @@ final class NavigationPatternContext
         }
         if ( array() === $resets ) {
             return;
+        }
+
+        // A menu panel adopted as a captured dialog swaps its resting classes
+        // when it opens (`hidden` at rest). Key the reset on the classes it
+        // keeps in both states, or the list stops shedding the panel's frame
+        // exactly when the menu shows.
+        $restingState = CapturedDialogBlockContract::restingState(json_decode(SourceDom::attr($navigation, 'data-blocks-engine-resting-state'), true));
+        if ( array() !== $restingState ) {
+            $closed = SourceDom::tokens((string) ($restingState['closed']['class'] ?? ''));
+            $opened = SourceDom::tokens((string) ($restingState['opened']['class'] ?? ''));
+            $swapped = array_merge(array_diff($closed, $opened), array_diff($opened, $closed));
+            $classes = array_values(array_diff($classes, $swapped));
+            if ( array() === $classes ) {
+                return;
+            }
         }
 
         // Descendant, not child: core nests the container inside its responsive

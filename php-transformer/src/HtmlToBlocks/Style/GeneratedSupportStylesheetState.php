@@ -56,6 +56,9 @@ final class GeneratedSupportStylesheetState
     /** @var array<string, string> */
     private array $syntheticHeaderAnchorRules = array();
 
+    /** @var array<string, string> Editor-only declarations for boxed link carriers. */
+    private array $editorCarrierBoxRules = array();
+
     /** @var array<string, string> */
     private array $videoSizeHintRules = array();
 
@@ -256,6 +259,11 @@ final class GeneratedSupportStylesheetState
     public function registerSyntheticHeaderAnchor(string $className, string $rule): void
     {
         $this->syntheticHeaderAnchorRules[$className] = $rule;
+    }
+
+    public function registerEditorCarrierBox(string $className, string $rule): void
+    {
+        $this->editorCarrierBoxRules[$className] = $rule;
     }
 
     public function registerHeaderRichText(string $marker, string $rule): void
@@ -527,8 +535,7 @@ final class GeneratedSupportStylesheetState
                 if ( $this->disclosureSummaryMarkerSuppression[$className] ?? false ) {
                     $parts[] = $summary . '::-webkit-details-marker{display:none}';
                 }
-                $carrierCss = $this->disclosureSummaryContentCarrierPresentation[$className] ?? '';
-                if ( preg_match('/(?:^|;)display:/', $carrierCss) ) {
+                if ( $this->disclosureSummaryCarrierHoldsBox($className) ) {
                     $parts[] = $summary . ':has(' . $carrier . '){padding:0!important;border:0!important;background:none!important;box-shadow:none!important}';
                 } else {
                     // Native list-item labels are inline content, not a second
@@ -580,6 +587,12 @@ final class GeneratedSupportStylesheetState
             $selector = str_starts_with($className, 'blocks-engine-accordion-toggle-')
                 ? '.wp-block-accordion-heading.' . $className . '>.wp-block-accordion-heading__toggle'
                 : '.wp-block-details.' . $className . '>summary';
+            // A carrier that holds the toggle box (its summary's box is reset
+            // above) takes the conditioned box as well, or the source's
+            // per-viewport padding and border never paint.
+            if ( $this->disclosureSummaryCarrierHoldsBox($className) ) {
+                $selector .= ',' . $selector . '>span.' . DisclosureControlPresentation::SUMMARY_CONTENT_CARRIER_CLASS;
+            }
             foreach ($rules as $condition => $declarations) {
                 $parts[] = $condition . '{' . $selector . '{' . $declarations . '}' . str_repeat('}', substr_count($condition, '{') + 1);
             }
@@ -647,6 +660,11 @@ final class GeneratedSupportStylesheetState
                 $parts[] = $rule;
             }
         }
+        foreach ($this->editorCarrierBoxRules as $className => $rule) {
+            if (str_contains($serializedBlocks, $className)) {
+                $parts[] = $rule;
+            }
+        }
         foreach ($this->headerRichTextRules as $marker => $rule) {
             if (str_contains($serializedBlocks, $marker)) {
                 $parts[] = $rule;
@@ -656,11 +674,15 @@ final class GeneratedSupportStylesheetState
             if (!str_contains($serializedBlocks, $className)) {
                 continue;
             }
+            // A restated important size steps aside for the block's own size.
+            $selector = static fn (string $value): string => CssValueInspector::isImportant($value)
+                ? BlockOwnedImportantGuard::prelude(':root .' . $className, 'font-size')
+                : ':root .' . $className;
             if ('' !== $rules['base']) {
-                $parts[] = ':root .' . $className . '{font-size:' . $rules['base'] . '}';
+                $parts[] = $selector($rules['base']) . '{font-size:' . $rules['base'] . '}';
             }
             foreach ($rules['conditional'] as $condition => $value) {
-                $parts[] = $condition . '{:root .' . $className . '{font-size:' . $value . '}'
+                $parts[] = $condition . '{' . $selector($value) . '{font-size:' . $value . '}'
                     . str_repeat('}', substr_count($condition, '{') + 1);
             }
         }
@@ -730,4 +752,14 @@ final class GeneratedSupportStylesheetState
             $parts
         );
     }
+
+    /**
+     * A flex or button-like summary's content carrier holds the toggle box:
+     * the summary's own box is reset and the carrier restates the layout.
+     */
+    private function disclosureSummaryCarrierHoldsBox(string $className): bool
+    {
+        return '' !== CssValueInspector::declared(SourceDeclarations::parse($this->disclosureSummaryContentCarrierPresentation[$className] ?? ''), 'display');
+    }
+
 }

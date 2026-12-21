@@ -22,4 +22,21 @@ if (!$icon || 1 !== $xpath->query('./span[@class="drawing"]/img', $icon)->length
 if ('Read More' !== trim($document->getElementsByTagName('a')->item(0)->textContent)) {
     throw new RuntimeException('Button label must survive');
 }
+
+// A text-bearing label stack (a wordmark row over a tagline) keeps its
+// authored boxes too: their classes carry the label's typography and layout.
+$stack = (new ArtifactCompiler())->compile(array(
+    'entrypoint' => 'index.html',
+    'files' => array('index.html' => '<style>.row{display:flex;align-items:center;gap:12px;padding:4px;border-radius:8px}.stack{display:flex;flex-direction:column}.mark{display:flex;font-size:20px;font-weight:800}.tag{font-size:9px;text-transform:uppercase}</style><header><a href="#home" class="row"><div class="stack"><div class="mark"><span>Brand</span><span class="accent">X</span></div><span class="tag">by Example Studio</span></div></a></header>'),
+))->toArray()['serialized_blocks'];
+$document = new DOMDocument();
+@$document->loadHTML($stack);
+$xpath = new DOMXPath($document);
+if (!str_contains($stack, '<!-- wp:button ')) {
+    throw new RuntimeException('Expected the brand link to become a native button');
+}
+if (1 !== $xpath->query('//a/span[@class="stack"]/span[@class="mark"][span="Brand"]')->length
+    || 1 !== $xpath->query('//a/span[@class="stack"]/span[contains(concat(" ",@class," ")," tag ")]')->length) {
+    throw new RuntimeException('Text-bearing label wrappers must keep their classes as inline wrappers: ' . $stack);
+}
 echo "Button decoration wrapper passed\n";

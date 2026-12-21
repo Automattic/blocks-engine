@@ -50,6 +50,8 @@ foreach (array(
     'whole compound subject needs guard' => array($group('blocks-engine-role-richtext blocks-engine-subject blocks-engine-subject-class-1'), $compoundSystem, $compound, $guarded),
     'span style reader does not guard link' => array($button, $linkSystem, 'span.blocks-engine-subject[style*="color"]{color:red}', array('contains' => array('"textColor":'), 'omits' => array('color:#116dff'))),
     'anchor style reader guards link' => array($button, $linkSystem, 'a.blocks-engine-subject[style*="color"]{color:red}', array('contains' => array('color:#116dff'))),
+    // A reader of another `*-color` property does not read the text colour.
+    'border colour style reader does not guard link' => array($button, $linkSystem, 'a.blocks-engine-subject:not([style*="border-color"]):not([style*="border-top-color"]){border-color:revert!important}', array('contains' => array('"textColor":'), 'omits' => array('color:#116dff'))),
     // A projected span style reader names its subject through :is() and
     // :not(:where(...)) alternatives; classes it excludes or offers as an
     // alternative are not ones every subject carries.

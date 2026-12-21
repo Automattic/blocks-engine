@@ -579,11 +579,11 @@ final class BoxTreeWrapperEvidence
     }
 
     /**
-     * The element's border-box width at every captured viewport, beside that
-     * viewport's width and ordered narrowest first, or null when any viewport
-     * lacks a width, an observation, or a painted box.
+     * The element's observed border-box width and height at every captured
+     * viewport, ordered narrowest first, or null when any viewport lacks
+     * a width, an observation, or a positive box width.
      *
-     * @return list<array{viewport: float, width: float}>|null
+     * @return list<array{viewport: float, width: float, height: float}>|null
      */
     public function borderBoxWidths(DOMElement $element): ?array
     {
@@ -593,7 +593,7 @@ final class BoxTreeWrapperEvidence
         foreach ($this->viewports as $viewport) {
             $observation = self::observation($node, $viewport);
             if (! isset($this->viewportWidths[$viewport]) || null === $observation || $observation['border_box']['width'] <= 0.0) return null;
-            $widths[] = array('viewport' => $this->viewportWidths[$viewport], 'width' => $observation['border_box']['width']);
+            $widths[] = array('viewport' => $this->viewportWidths[$viewport], 'width' => $observation['border_box']['width'], 'height' => $observation['border_box']['height']);
         }
         usort($widths, static fn (array $a, array $b): int => $a['viewport'] <=> $b['viewport']);
         return $widths;
@@ -619,6 +619,35 @@ final class BoxTreeWrapperEvidence
             if ($box['width'] <= 0.0 || $box['height'] <= 0.0 || 'none' === self::style($observation['used_styles'], 'display')
                 || in_array(self::style($observation['used_styles'], 'visibility'), array('hidden', 'collapse'), true)) continue;
             $boxes[] = array('viewport' => $this->viewportWidths[$viewport], 'left' => $box['x'], 'width' => $box['width']);
+        }
+        return $boxes;
+    }
+
+    /**
+     * The element's content box (its border box less its horizontal borders
+     * and padding) at every captured viewport it has a box at, keyed by that
+     * viewport's width; null when the element has no evidence. A viewport
+     * whose insets are not lengths is left out.
+     *
+     * @return array<int, array{left: float, width: float}>|null
+     */
+    public function renderedContentBoxes(DOMElement $element): ?array
+    {
+        $node = $this->node($element);
+        if (null === $node) return null;
+        $boxes = array();
+        foreach ($this->viewports as $viewport) {
+            $observation = self::observation($node, $viewport);
+            if (! isset($this->viewportWidths[$viewport]) || null === $observation || $observation['border_box']['width'] <= 0.0) continue;
+            $inset = array();
+            foreach (array('left', 'right') as $side) {
+                $border = self::pixels(self::borderWidth(self::style($observation['used_styles'], 'border-' . $side)));
+                $padding = self::pixels(self::style($observation['used_styles'], 'padding-' . $side));
+                if (null === $border || null === $padding) continue 2;
+                $inset[$side] = $border + $padding;
+            }
+            $box = $observation['border_box'];
+            $boxes[(int) round($this->viewportWidths[$viewport])] = array('left' => $box['x'] + $inset['left'], 'width' => $box['width'] - $inset['left'] - $inset['right']);
         }
         return $boxes;
     }

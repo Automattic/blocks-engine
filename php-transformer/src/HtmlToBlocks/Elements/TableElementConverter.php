@@ -46,6 +46,10 @@ final class TableElementConverter implements ElementConverter
             return ConversionOutcome::handled($this->context->nestedLayoutTableColumnsBlock($element, $fallbacks));
         }
 
+        if ( $policy->isTableHostLayoutTable($element) ) {
+            return ConversionOutcome::handled($this->context->mediaLayoutTableColumnsBlock($element, $fallbacks));
+        }
+
         if ( $policy->isMediaLayoutTable($element) ) {
             return ConversionOutcome::handled($this->context->mediaLayoutTableColumnsBlock($element, $fallbacks));
         }
