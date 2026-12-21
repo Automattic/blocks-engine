@@ -743,7 +743,19 @@ final class RouteShellVariants
         $position = 'header' === $area ? 0 : count($ranges) - 1;
         $outer = $ranges[$position];
         $block = substr($markup, $base + $outer['offset'], $outer['length']);
-        if ('header' === $area && ShellCandidateDiscovery::isGroupBlock($block) && preg_match('/"tagName":"header"/', $block) && str_contains($block, '<!-- wp:heading')) {
+        // A banner wrapper can hold that landmark after a backdrop of its own
+        // (a background slider, an overlay), behind leading blocks with no
+        // heading or navigation (a skip link). When every heading of the
+        // wrapper is in the landmark, the landmark's children are the edge:
+        // the backdrop and the lead stay with the route's hero.
+        $landmark = 'header' === $area ? self::wrappedHeaderLandmark($index, $ranges) : null;
+        if (null !== $landmark) {
+            $children = $index->children($landmark['range']);
+            if (count($children) > 1) {
+                array_splice($ranges, 0, $landmark['position'] + 1, $children);
+                $depth += $landmark['levels'] + 1;
+            }
+        } elseif ('header' === $area && ShellCandidateDiscovery::isGroupBlock($block) && preg_match('/"tagName":"header"/', $block) && str_contains($block, '<!-- wp:heading')) {
             $children = $index->children($outer);
             if (count($children) > 1) {
                 array_splice($ranges, $position, 1, $children);
@@ -781,6 +793,36 @@ final class RouteShellVariants
         // page end follows the edge, its innermost block is the content.
         if (!$contentFollows) array_pop($edge);
         return $edge;
+    }
+
+    /**
+     * The header landmark a route opens with when it is not the first block
+     * itself: the first block that holds it comes after leads with no heading
+     * or navigation, or wraps it as the last child at each level after a
+     * backdrop. The wrapper has no heading or navigation outside it.
+     *
+     * @param list<array{offset:int,length:int}> $ranges
+     * @return array{position:int,range:array{offset:int,length:int},levels:int}|null
+     */
+    private static function wrappedHeaderLandmark(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $ranges): ?array
+    {
+        $block = static fn(array $range): string => substr($index->markup, $range['offset'], $range['length']);
+        $chrome = static fn(string $markup): array => array(substr_count($markup, '<!-- wp:heading'), preg_match_all('/<!--\s*wp:navigation\b/', $markup));
+        $position = 0;
+        while (isset($ranges[$position + 1]) && !preg_match('/"tagName":"header"/', $block($ranges[$position]))) {
+            if (array(0, 0) !== $chrome($block($ranges[$position]))) return null;
+            ++$position;
+        }
+        $outer = $ranges[$position]; $levels = 0;
+        while (1 !== preg_match('/^<!--\s*wp:group\s+\{[^}]*"tagName":"header"/', $block($outer))) {
+            $children = $index->children($outer);
+            $last = end($children);
+            if (false === $last || !ShellCandidateDiscovery::isGroupBlock($block($last)) || !preg_match('/"tagName":"header"/', $block($last))) return null;
+            $outer = $last;
+            ++$levels;
+        }
+        if ((0 === $position && 0 === $levels) || 0 === $chrome($block($outer))[0] || $chrome($block($ranges[$position])) !== $chrome($block($outer))) return null;
+        return array('position' => $position, 'range' => $outer, 'levels' => $levels);
     }
 
     /**

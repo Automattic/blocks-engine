@@ -2250,6 +2250,14 @@ final class ShellExtraction
             $cursor = null;
             foreach ($nodes as $id => $node) if ($node['offset'] === $found[0][0][1]) { $cursor = $id; break; }
             if (null === $cursor) return $unchanged;
+            // A part inside a hero header is only its navbar. Keep the
+            // preceding layers (such as a backdrop or skip link) in their
+            // original wrappers instead of moving them inside the landmark.
+            $parent = $nodes[$cursor]['parent'];
+            if ('route_edge' === ($parts[$partIndex]['provenance']['reason'] ?? null) && null !== $parent && str_contains($nodes[$parent]['attributes'], '"tagName":"header"')) {
+                $remainder = substr($frame['opening'], $nodes[$cursor]['end'], $nodes[$parent]['end'] - $nodes[$cursor]['end']);
+                if (str_contains($remainder, '<!-- wp:heading')) return $unchanged;
+            }
             // The preceding siblings of the reference and of each ancestor,
             // outermost first, which is their document order.
             $ranges = array();
