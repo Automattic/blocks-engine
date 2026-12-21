@@ -67,8 +67,12 @@ final class MediaPatternContext
         return false;
     }
     public function mediaTextStyle(DOMElement $element): string { return $this->styleResolver->mediaTextPresentation()->mediaTextPresentationStyle($element); }
-    /** Whether a media/container-conditional rule varies the element's min-height. */
-    public function hasConditionalMinHeight(DOMElement $element): bool { return array() === $this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($element, array( 'min-height' => '0' )); }
+    /**
+     * Whether a media/container-conditional rule varies the element's
+     * min-height or height, either of which a cover's inline minHeight would
+     * freeze at the base breakpoint.
+     */
+    public function hasConditionalMinHeight(DOMElement $element): bool { return 2 !== count($this->styleResolver->conditionalStyle()->classOwnedResponsiveDeclarations($element, array( 'min-height' => '0', 'height' => '0' ))); }
     /**
      * Whether the source sizes the box by `aspect-ratio` or an explicit
      * `height` at some viewport while declaring no `min-height` at any.
