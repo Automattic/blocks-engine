@@ -308,7 +308,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             $navigationAttrs = $this->responsive->withInlineNavigationDisplay($navigationAttrs, $element, $navigationContext);
         }
         if ( $label instanceof DOMElement ) {
-            $navigationAttrs['layout'] = array( 'type' => 'flex', 'orientation' => 'vertical' );
+            $navigationAttrs = $this->responsive->withLabeledNavigationLayout($navigationAttrs, $element, $listSource, $navigationContext);
         }
         if ( $listSource instanceof DOMElement && 'never' === $navigationAttrs['overlayMenu']
             && $this->responsive->projectInlineListFlow($navigationAttrs, $links, $listSource, $listItems, $navigationContext) ) {

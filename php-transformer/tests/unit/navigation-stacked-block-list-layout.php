@@ -78,6 +78,26 @@ $assert(null === $flexListLayout || ( 'flex' === ($flexListLayout['type'] ?? nul
 $assert(array( 'type' => 'default' ) === $layout('.menu{direction:ltr}'), 'a menu with UA list-item display stacks in core flow');
 $assert(null === $layout('.item{display:flex}'), 'flex items keep core\'s row');
 
+// A labeled section (#8810): a heading over linked cards that stack as
+// blocks. In core's vertical flex column the items shrank to their content and
+// the cards' margins stopped collapsing with the label's. The `<li>`s sit
+// directly in the `<nav>`, which the HTML parser keeps as their list.
+$labeled = static function (string $source): array {
+    $serialized = (string) (( new HtmlTransformer() )->transform($source, array())->toArray()['serialized_blocks'] ?? '');
+    preg_match('/<!-- wp:navigation (\{.*?\}) (?:\/)?-->/', $serialized, $match);
+
+    return json_decode($match[1] ?? '{}', true) ?: array();
+};
+$cards = (string) file_get_contents(dirname(__DIR__) . '/fixtures/navigation-labeled-card-stack.html');
+$attrs = $labeled($cards);
+$assert(array( 'type' => 'default' ) === ($attrs['layout'] ?? null), 'a labeled section of block items stacks in core flow', json_encode($attrs));
+$assert(str_contains((string) ($attrs['className'] ?? ''), 'blocks-engine-list-navigation'), 'its items keep their list-item display', json_encode($attrs));
+$assert(! str_contains((string) ($attrs['className'] ?? ''), 'navigation-band'), 'the card box keeps its margins without a band restating them', json_encode($attrs));
+$attrs = $labeled(str_replace(array( '<li class="item">', '</li></nav>' ), array( '<ul class="list"><li class="item">', '</li></ul></nav>' ), $cards));
+$assert(array( 'type' => 'default' ) === ($attrs['layout'] ?? null), 'so does one whose items sit in a list', json_encode($attrs));
+$attrs = $labeled(str_replace('.item{', '.item{display:inline-block;', $cards));
+$assert(array( 'type' => 'flex', 'orientation' => 'vertical' ) === ($attrs['layout'] ?? null), 'a labeled section of inline items keeps core\'s column', json_encode($attrs));
+
 if ( 0 < $failures ) {
     fwrite(STDERR, "Navigation stacked block list layout: {$failures} failed, {$passes} passed\n");
     exit(1);
