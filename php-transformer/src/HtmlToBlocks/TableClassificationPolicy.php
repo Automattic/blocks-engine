@@ -6,7 +6,9 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\RichTextRoundTrip;
+use Closure;
 use DOMElement;
 
 final class TableClassificationPolicy
@@ -50,12 +52,23 @@ final class TableClassificationPolicy
      * drops, such as a bare `<hr>`, saves differently from what was stored, so
      * the editor flags the table invalid (a spanned cell has no deprecated save
      * to fall back on). Layout lowerings own their cells' blocks and need not ask.
+     *
+     * `$richTextContent` maps a cell and its serialized content to the RichText
+     * value the table will store (an inline SVG becomes an image object), or
+     * null when it cannot; that value is what must round-trip.
+     *
+     * @param (Closure(DOMElement, string): ?string)|null $richTextContent
      */
-    public function cellsRoundTripRichText(DOMElement $table): bool
+    public function cellsRoundTripRichText(DOMElement $table, ?Closure $richTextContent = null): bool
     {
         foreach ( $this->rowsForTable($table) as $row ) {
             foreach ( $this->cellsForRow($row) as $cell ) {
-                if ( ! RichTextRoundTrip::keepsContent(SourceDom::canonicalizedSerializationClone($cell)) ) {
+                $clone = SourceDom::canonicalizedSerializationClone($cell);
+                if ( null !== $richTextContent && $clone->getElementsByTagName('svg')->length > 0 ) {
+                    $content = $richTextContent($cell, SourceDom::innerHtml($clone));
+                    $clone = null === $content ? null : HtmlSerialization::parseFragment('<div>' . $content . '</div>')->getElementsByTagName('div')->item(0);
+                }
+                if ( ! $clone instanceof DOMElement || ! RichTextRoundTrip::keepsContent($clone) ) {
                     return false;
                 }
             }

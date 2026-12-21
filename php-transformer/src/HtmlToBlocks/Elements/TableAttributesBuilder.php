@@ -28,7 +28,8 @@ final class TableAttributesBuilder
         private readonly StyleResolver $styleResolver,
         private readonly NavigationToggleSuppressor $navigationToggleSuppressor,
         private readonly HtmlTransformerSession $session,
-        private readonly ?\Closure $ownedTextColorMarkup = null
+        private readonly ?\Closure $ownedTextColorMarkup = null,
+        private readonly ?\Closure $svgImageContent = null
     ) {
     }
 
@@ -469,12 +470,15 @@ final class TableAttributesBuilder
      * inline elements moves to an inline colour mark, so the cell's text
      * colour has a native owner instead of a stylesheet rule that silently
      * overrides the colour control of the block around the table.
+     * An inline SVG becomes the image object RichText keeps.
      */
     private function cellContent(DOMElement $cell): string
     {
-        return null === $this->ownedTextColorMarkup
+        $content = null === $this->ownedTextColorMarkup
             ? SourceDom::innerHtml($cell)
             : (string) ($this->ownedTextColorMarkup)($cell, false, true);
+
+        return null === $this->svgImageContent ? $content : (($this->svgImageContent)($cell, $content) ?? $content);
     }
 
     private function layoutGeometry(): LayoutGeometryState
