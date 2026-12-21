@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ImageLowering;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\CapturedDialogConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedMenuDialogFold;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LoweredLinkHost;
@@ -194,8 +195,10 @@ final class NavigationPattern implements PatternRecognizerInterface
         // belong to the buttons pattern, which preserves their pill geometry and
         // styling. Defer so navigation does not flatten them into menu items.
         // A current-page link run is site navigation even when its padded
-        // items look like buttons: the route selection proves the menu.
-        if ( 'nav' !== strtolower($element->tagName) && ! $this->discovery->hasDirectListNavigationSignal($element) && ! MenuVocabulary::isCurrentPageLinkRun($element) && $this->discovery->hasButtonStyledLinkChildren($element, $navigationContext) ) {
+        // items look like buttons: the route selection proves the menu. So is
+        // a menu panel a toggle opens, adopted in place as the dialog: the
+        // phone menu pads its links as tap targets, not as calls to action.
+        if ( 'nav' !== strtolower($element->tagName) && ! $this->discovery->hasDirectListNavigationSignal($element) && ! MenuVocabulary::isCurrentPageLinkRun($element) && ! CapturedDialogConverter::isAdoptedPanel($element) && $this->discovery->hasButtonStyledLinkChildren($element, $navigationContext) ) {
             return null;
         }
 
