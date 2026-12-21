@@ -30,6 +30,8 @@ final class ListingReadMoreProjection
         else $link['class'] = implode(' ', $hooks);
         $attrs['metadata'][self::CARRIER] = self::paintAttributes($paragraph);
         if (array() !== $link) $attrs['metadata'][self::CARRIER]['link'] = $link;
+        $color = $source['style']['elements']['link']['color']['text'] ?? null;
+        if (is_string($color)) $attrs['metadata'][self::CARRIER]['linkColor'] = $color;
         if (isset($source['metadata']['blockVisibility'])) $attrs['metadata']['blockVisibility'] = $source['metadata']['blockVisibility'];
         return '<!-- wp:read-more ' . BlockAttributes::encode($attrs) . ' /-->';
     }
@@ -131,6 +133,16 @@ add_filter( 'render_block_core/read-more', static function ( string $html, array
         $tag = new WP_HTML_Tag_Processor( $html );
         if ( $tag->next_tag( 'A' ) ) $blocks_engine_listing_link_paint( $tag, $link );
         $html = $tag->get_updated_html();
+    }
+    // Core's read-more wrapper is the anchor itself. Restore the paragraph's
+    // link rule on its recreated wrapper, at the same specificity as core's.
+    if ( is_string( $carrier['linkColor'] ?? null ) ) {
+        $class = wp_unique_prefixed_id( 'wp-elements-' );
+        wp_style_engine_get_styles(
+            array( 'color' => array( 'text' => $carrier['linkColor'] ) ),
+            array( 'selector' => ".$class a:where(:not(.wp-element-button))", 'context' => 'block-supports' )
+        );
+        $carrier['class'] = trim( ( $carrier['class'] ?? '' ) . ' ' . $class );
     }
     return $blocks_engine_listing_carrier_open( 'p', $carrier ) . $html . '</p>';
 }, 10, 2 );

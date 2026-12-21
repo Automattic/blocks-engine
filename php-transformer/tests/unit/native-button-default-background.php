@@ -1,6 +1,10 @@
 <?php
 declare(strict_types=1);
 
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
+
 $fixture = json_decode((string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/native-button-default-background-fixture.php')), true, 512, JSON_THROW_ON_ERROR);
 $assert = static function (bool $condition, string $message) use ($fixture): void {
 	if ( ! $condition ) {
@@ -29,10 +33,10 @@ $assert(1 === preg_match('/(blocks-engine-control-[0-9a-f]+-\d+)/', (string) ($n
 // authored radius or border keeps the `buttonface` fill and the other families.
 // A family reverts through any class the button carries: its marker, or the
 // class every button keeping that family shares.
-$revertedFamilies = static function (array $block) use ($fixture): array {
+$revertedFamilies = static function (array $attrs) use ($fixture): array {
 	$reverted = array();
 	foreach (array('background-color', 'border-style', 'border-width', 'border-color', 'border-radius') as $property) {
-		foreach (preg_split('/\s+/', (string) ($block['attrs']['className'] ?? '')) as $class) {
+		foreach (preg_split('/\s+/', (string) ($attrs['className'] ?? '')) as $class) {
 			if ('' !== $class && 1 === preg_match('/\.' . preg_quote($class, '/') . '\.' . preg_quote($class, '/') . '>\.wp-block-button__link[^{]*\{[^}]*' . preg_quote($property, '/') . ':revert!important/', $fixture['css'])) {
 				$reverted[] = $property;
 				break;
@@ -41,12 +45,44 @@ $revertedFamilies = static function (array $block) use ($fixture): array {
 	}
 	return $reverted;
 };
-$assert(array('background-color', 'border-style', 'border-width', 'border-color', 'border-radius') === $revertedFamilies($nativeButton), 'user-agent painted button reverts every chrome family to the browser chrome');
-$nativeButtons = array_values(array_filter($buttons, static fn (array $block): bool => 'button' === ($block['attrs']['tagName'] ?? '')));
-$assert(array('background-color', 'border-style', 'border-width', 'border-color') === $revertedFamilies($nativeButtons[1] ?? array()), 'button with only an authored radius keeps the user-agent fill and border');
-$assert(array('background-color') === $revertedFamilies($nativeButtons[2] ?? array()), 'button with an authored border keeps the user-agent fill');
+$nativeButtons = array_column(array_filter(array_column($buttons, 'attrs'), static fn (array $attrs): bool => 'button' === ($attrs['tagName'] ?? '')), null, 'text');
+foreach (array(
+	'Copy link' => array('background-color', 'border-style', 'border-width', 'border-color', 'border-radius'),
+	'Register' => array('background-color', 'border-style', 'border-width', 'border-color'),
+	'Get started' => array('background-color'),
+	'Send' => array('background-color', 'border-radius'),
+) as $label => $families) {
+	$assert($families === $revertedFamilies($nativeButtons[$label] ?? array()), "{$label} reverts only the expected user-agent chrome on its saved button");
+}
 // The border revert reads nothing of the button, so the buttons keeping the
 // user-agent border share one copy of it rather than one per button.
 $assert(1 === substr_count($fixture['css'], 'border-style:revert!important') && 1 === substr_count($fixture['css'], 'border-color:revert!important'), 'buttons keeping the user-agent border share one border revert');
-$assert(! str_contains((string) ($nativeButtons[2]['attrs']['className'] ?? ''), 'is-style-outline'), 'button showing the user-agent fill is not an outline button');
+$assert(! str_contains((string) ($nativeButtons['Get started']['className'] ?? ''), 'is-style-outline'), 'button showing the user-agent fill is not an outline button');
+// Providers materialize the form's graph rather than the standalone core/button.
+$form = (new HtmlTransformer())->transform(
+	'<form method="post" action="/contact"><input name="email" type="email">'
+	. '<input type="button" class="contact-form-button contact-form-button-submit" value="Send">'
+	. '<button type="submit">Submit</button><button class="filled">Filled</button>'
+	. '<button class="responsive-fill">Responsive fill</button><button class="custom">Custom</button>'
+	. '<button class="interactive">Interactive</button><button class="responsive-custom">Responsive custom</button>'
+	. '<button class="reset">Reset</button></form>',
+	array('static_css' => 'button,html input[type="button"],input[type="reset"],input[type="submit"]{-webkit-appearance:button}'
+		. '.contact-form-button { color:#9a988b; border:2px outset #000 }'
+		. '.filled { background:transparent } @media (max-width:600px) { .responsive-fill { background-color:red } .responsive-custom { -webkit-appearance:NoNe !important } }'
+		. '.custom { appearance:none } .interactive:hover { background-color:red } .reset { all:unset }'
+		. '.responsive-custom, .reset { color:#123456 }')
+)->toArray()['fallbacks'][0];
+$rows = array_column($form['presentation_graph']['controls'], 'control', 'index');
+$styles = static fn (int $index): array => $rows[$index]['styles'] ?? array();
+$assert('buttonface' === ($styles(1)['background_color'] ?? null), 'form input button carries the UA ButtonFace fill');
+$assert('buttonface' === ($styles(2)['background_color'] ?? null), 'form button submit carries the UA ButtonFace fill');
+$assert(array('background_color' => 'buttonface', 'border' => '2px outset #000', 'border_radius' => 'revert', 'color' => '#9a988b') === $styles(1), 'form input button keeps its authored border and text color, adding only its unauthored chrome');
+$assert(array('background_color', 'border_color', 'border_radius', 'border_style', 'border_width', 'color') === array_keys($styles(2)), 'plain form submit carries only the standalone guard properties');
+$assert(! isset($styles(0)['background_color']), 'data-entry input does not get button chrome');
+$assert(array('background' => 'transparent') === $styles(3), 'authored transparent shorthand suppresses UA chrome');
+$assert(array() === $styles(4), 'responsive author fill suppresses base UA chrome');
+$assert(array('appearance' => 'none') === $styles(5), 'appearance reset suppresses UA chrome');
+$assert(array() === $styles(6), 'authored hover fill stays with the interaction stylesheet');
+$assert(isset($rows[7]) && ! isset($styles(7)['background_color']), 'mixed-case prefixed appearance reset at a breakpoint suppresses base UA chrome');
+$assert(isset($rows[8]) && ! isset($styles(8)['background_color']), 'authored all shorthand suppresses UA chrome');
 fwrite(STDOUT, "native button default background tests: passed\n");

@@ -960,8 +960,10 @@ final class RouteStateProjector
         $documents = array_filter($documents, static fn($unused, int $index): bool => isset($sheets[(string) ($files[$index]['path'] ?? '')]), ARRAY_FILTER_USE_BOTH);
         if (count($documents) < 2) return $files;
         $transformer = new CssStylesheetTransformer();
-        $classPattern = '/\.(-?[A-Za-z_][A-Za-z0-9_-]*)/';
-        $named = static fn(string $class): string => '/\.' . preg_quote($class, '/') . '(?![A-Za-z0-9_-])/';
+        // An escape continues a class name (`.gap-3\.5` names `gap-3.5`), so
+        // a name followed by one is not that shorter class.
+        $classPattern = '/\.(-?[A-Za-z_][A-Za-z0-9_-]*+)(?!\\\\)/';
+        $named = static fn(string $class): string => '/\.' . preg_quote($class, '/') . '(?![A-Za-z0-9_\\\\-])/';
         $scoped = array(); $meanings = array(); $worn = array();
         foreach (array_keys($documents) as $index) {
             $document = HtmlSerialization::parseFragment($files[$index]['content']);

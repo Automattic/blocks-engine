@@ -23,7 +23,7 @@ use DOMDocument;
 use DOMElement;
 use InvalidArgumentException;
 
-/** Emits bounded authored presentation facts for provider-materialized form controls. */
+/** Emits bounded presentation facts for provider-materialized form controls. */
 final class FormPresentationGraphBuilder
 {
     private const MAX_CONTROLS = 128;
@@ -640,7 +640,7 @@ final class FormPresentationGraphBuilder
     }
 
     /** @param list<array<string, mixed>> $stylesheets @return array<string, mixed> */
-    public function build(DOMElement $form, array $stylesheets, string $inlineCss = ''): array
+    public function build(DOMElement $form, array $stylesheets, string $inlineCss = '', ?StyleResolver $styleResolver = null): array
     {
         $this->stylesheetDiagnostics = array();
         $this->diagnostics = array();
@@ -740,6 +740,12 @@ final class FormPresentationGraphBuilder
                 }
                 if ( 'required_marker' === $role ) {
                     $this->carryMarkerGap($styles, $provenance, $element, $analysis['rules'], $customPropertyAnalysis['rules']);
+                }
+                // UA chrome is a fallback, not an authored declaration or variant.
+                if ( 'control' === $role && null !== $styleResolver && ! $this->truncated
+                    && array() !== ($chrome = NativeButtonChrome::formControlStyles($element, $styleResolver)) ) {
+                    $styles += $chrome;
+                    ksort($styles);
                 }
                 if ( array() !== $styles || 'required_marker' === $role ) {
                     $row[$role] = array( 'styles' => $styles, 'provenance' => $provenance );
@@ -2049,7 +2055,8 @@ final class FormPresentationGraphBuilder
         if ( 'select' === $tag || 'textarea' === $tag ) {
             return true;
         }
-        return 'input' === $tag && ! in_array(strtolower(trim($element->getAttribute('type'))), array( 'submit', 'button', 'reset', 'image', 'hidden' ), true);
+        return 'input' === $tag && ! FormControlClassifier::isNativeButton($element)
+            && ! in_array(FormControlClassifier::controlType($element), array( 'image', 'hidden' ), true);
     }
 
     /**

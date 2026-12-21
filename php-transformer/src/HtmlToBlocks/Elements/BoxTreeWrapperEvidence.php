@@ -175,7 +175,7 @@ final class BoxTreeWrapperEvidence
         $child = null;
         foreach ($wrapper->childNodes as $childNode) {
             if ($childNode instanceof DOMText && '' !== trim($childNode->data)) return self::answer(self::LOAD_BEARING, 'text_content');
-            if (! $childNode instanceof DOMElement) continue;
+            if (! $childNode instanceof DOMElement || $this->isEmptyZeroBox($childNode)) continue;
             if (null !== $child) return self::answer(self::LOAD_BEARING, 'not_single_child');
             $child = $childNode;
         }
@@ -222,6 +222,27 @@ final class BoxTreeWrapperEvidence
             }
         }
         return self::answer(self::NEUTRAL, 'neutral');
+    }
+
+    /**
+     * An empty element whose observed box has no area and paints nothing at
+     * every viewport: it takes no room beside its sibling and draws nothing,
+     * so the wrapper's geometry is its other child's.
+     */
+    private function isEmptyZeroBox(DOMElement $element): bool
+    {
+        if (0 !== SourceDom::childElementCount($element) || '' !== trim($element->textContent ?? '')) return false;
+        $node = $this->node($element);
+        if (null === $node) return false;
+        foreach ($this->viewports as $viewport) {
+            $observation = self::observation($node, $viewport);
+            if (null === $observation) return false;
+            $box = $observation['border_box'];
+            $styles = $observation['used_styles'];
+            if ('none' === self::style($styles, 'display')) continue;
+            if (($box['width'] > 0.0 && $box['height'] > 0.0) || ! in_array(self::style($styles, 'position'), array('static', 'relative'), true) || null !== self::paintReason($styles)) return false;
+        }
+        return true;
     }
 
     /** Classify the observed geometry, not selector or site names. */
@@ -576,6 +597,45 @@ final class BoxTreeWrapperEvidence
             $values[$viewport] = self::style($observation['used_styles'], $property);
         }
         return $values;
+    }
+
+    /**
+     * Captured viewport widths in CSS px, by viewport name, or null when any
+     * captured viewport lacks one.
+     *
+     * @return array<string, float>|null
+     */
+    public function viewportWidths(): ?array
+    {
+        if (array() === $this->viewports) return null;
+        foreach ($this->viewports as $viewport) {
+            if (! isset($this->viewportWidths[$viewport])) return null;
+        }
+        return $this->viewportWidths;
+    }
+
+    /**
+     * Whether every generated box of `$element` is empty at every captured
+     * viewport: its content is the empty string and its border box has no
+     * area. Such a box paints nothing and lays out no line, whatever text
+     * properties it inherits. A pseudo-element the capture did not record
+     * generated no box. Missing evidence for the element fails.
+     */
+    public function generatedBoxesAreEmpty(DOMElement $element): bool
+    {
+        $node = $this->node($element);
+        if (null === $node) return false;
+        foreach ($this->viewports as $viewport) {
+            if (null === self::observation($node, $viewport)) return false;
+            $pseudo = $node['viewports'][$viewport]['pseudo'] ?? array();
+            if (! is_array($pseudo)) return false;
+            foreach ($pseudo as $generated) {
+                if (! is_array($generated) || ! in_array(trim((string) ($generated['content'] ?? '')), array('""', "''"), true)) return false;
+                $box = $generated['border_box'] ?? null;
+                if (! is_array($box) || 0.0 !== (float) ($box['width'] ?? -1) || 0.0 !== (float) ($box['height'] ?? -1)) return false;
+            }
+        }
+        return true;
     }
 
     /**

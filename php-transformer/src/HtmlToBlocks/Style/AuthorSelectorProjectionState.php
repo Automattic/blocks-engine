@@ -583,6 +583,31 @@ final class AuthorSelectorProjectionState
         return array_keys($this->restatedSelectorArms[self::restatedSelectorKey($selector)] ?? array());
     }
 
+    /**
+     * Declarations a restated wrapper fold keeps off the folded child: the
+     * child carries `$marker`, and every rule with the authored `$selector`
+     * applies `$properties` to elements without it only. Keyed like
+     * {@see self::$restatedSelectorArms}.
+     *
+     * @var array<string, array<string, array<string, true>>> selector => property => marker
+     */
+    private array $restatedSelectorExclusions = array();
+
+    /** @param list<string> $properties */
+    public function addRestatedSelectorExclusion(string $selector, array $properties, string $marker): void
+    {
+        foreach ($properties as $property) $this->restatedSelectorExclusions[self::restatedSelectorKey($selector)][strtolower($property)][$marker] = true;
+    }
+
+    /** @return array<string, list<string>> property => markers of the elements the selector's rules must spare */
+    public function restatedSelectorExclusions(string $selector): array
+    {
+        if ( array() === $this->restatedSelectorExclusions ) {
+            return array();
+        }
+        return array_map(static fn (array $markers): array => array_keys($markers), $this->restatedSelectorExclusions[self::restatedSelectorKey($selector)] ?? array());
+    }
+
     private static function restatedSelectorKey(string $selector): string
     {
         return (string) preg_replace('/\s+/', ' ', trim($selector));

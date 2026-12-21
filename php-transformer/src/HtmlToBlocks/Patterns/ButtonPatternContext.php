@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NativeButtonChrome;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AccessibleLinkBlockGenerator;
@@ -166,12 +167,12 @@ final class ButtonPatternContext
             )))) {
             $declarations['padding'] = '0px';
         }
-        // A <button> keeps the user-agent padding (`1px 6px`) on each side its
+        // A native button keeps the user-agent padding (`1px 6px`) on each side its
         // author leaves unstated. The native attribute fills those sides with
         // zero, so a `py-*`-only button would lose its 6px inline padding, and
         // a button with no padding at all would take the theme's button padding.
         $paddingKeys = array_filter(array_keys($declarations), static fn (string $property): bool => str_starts_with($property, 'padding'));
-        if ( 'button' === strtolower($element->tagName) && ! in_array('padding', $paddingKeys, true) ) {
+        if ( FormControlClassifier::isNativeButton($element) && ! in_array('padding', $paddingKeys, true) ) {
             $declarations = array( 'padding' => '1px 6px' ) + $declarations;
         }
         // Source buttons without authored corners are square. Core/button instead
@@ -180,12 +181,12 @@ final class ButtonPatternContext
         // belong to the projected stylesheet, including individual corners.
         // A button painting the user-agent chrome reverts its corners in
         // generated support instead: an author radius drops the native frame.
-        if ( 'button' === strtolower($element->tagName)
+        if ( FormControlClassifier::isNativeButton($element)
             && array() === array_intersect_key($declarations, array_flip(array(
                 'border-radius', 'border-top-left-radius', 'border-top-right-radius',
                 'border-bottom-left-radius', 'border-bottom-right-radius',
             )))
-            && ! NativeButtonChrome::userAgentPainted($element, $this->styleResolver) ) {
+            && ! NativeButtonChrome::userAgentFaceAndRadius($element, $this->styleResolver) ) {
             $declarations['border-radius'] = '0px';
         }
 

@@ -397,7 +397,7 @@ final class AnchorLowering implements ButtonLinkLeftovers
     {
         if ( '' === LinkUrlSanitizer::sanitize(SourceDom::attr($anchor, 'href'))
             || ! $this->sourceElementClassifier->isFlowContentAnchor($anchor)
-            || str_contains(strtolower(SourceDom::attr($anchor, 'style')), 'text-decoration') ) {
+            || $this->declaresInlineTextDecoration($anchor) ) {
             return false;
         }
         // Microdata cards keep their source anchor for commerce and listing
@@ -484,7 +484,66 @@ final class AnchorLowering implements ButtonLinkLeftovers
         }
         return $hasHeading || $hasImage
             || (null !== SourceDom::firstChildElement($anchor, 'div')
-                && null !== SourceDom::firstChildElement($anchor, 'p'));
+                && null !== SourceDom::firstChildElement($anchor, 'p'))
+            || $this->wrapsSingleLabel($anchor);
+    }
+
+    /**
+     * Whether the anchor's inline style decorates its text. `none` is carried
+     * onto the stretched carrier link (see linkPropagationAttributes()), so
+     * only a visible inline decoration keeps the source wrapper.
+     */
+    private function declaresInlineTextDecoration(DOMElement $anchor): bool
+    {
+        foreach ( explode(';', strtolower(SourceDom::attr($anchor, 'style'))) as $declaration ) {
+            [$property, $value] = array_map('trim', explode(':', $declaration, 2) + array('', ''));
+            if ( str_starts_with($property, 'text-decoration')
+                && 'none' !== trim(str_replace('!important', '', $value)) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether an identity-less anchor holds one label paragraph inside a chain
+     * of plain div wrappers (a text link laid out by block boxes). The
+     * paragraph is the whole link label, so it can carry the destination.
+     * An anchor with a class or id keeps its source wrapper: author rules and
+     * route-state neutralization key on that identity (a current-item class
+     * in shared chrome, paint inherited from the wrapper's class). Without
+     * one, only its inline style and type rules apply, which the stretched
+     * group carries. A carrier link would not keep aria-current.
+     */
+    private function wrapsSingleLabel(DOMElement $anchor): bool
+    {
+        if ( $anchor->hasAttribute('class') || $anchor->hasAttribute('id') || $anchor->hasAttribute('aria-current') ) {
+            return false;
+        }
+        for ( $node = $anchor; ; ) {
+            $only = null;
+            foreach ( $node->childNodes as $child ) {
+                if ( $child instanceof DOMElement ) {
+                    if ( null !== $only ) {
+                        return false;
+                    }
+                    $only = $child;
+                } elseif ( '' !== trim($child->textContent) ) {
+                    return false;
+                }
+            }
+            if ( ! $only instanceof DOMElement ) {
+                return false;
+            }
+            $tag = strtolower($only->tagName);
+            if ( 'p' === $tag ) {
+                return '' !== trim($only->textContent);
+            }
+            if ( 'div' !== $tag ) {
+                return false;
+            }
+            $node = $only;
+        }
     }
 
     /**
