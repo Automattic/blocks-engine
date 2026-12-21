@@ -44,7 +44,18 @@ final class TaxonomyProjection
         $linksBySource = array();
         foreach ($documents as $document) {
             $source = $document['source_path'] ?? null;
-            if (is_string($source)) $linksBySource[$source] = ReciprocalArchiveProof::links((string) ($document['html'] ?? ''), $sourceOrigin);
+            if (is_string($source)) $linksBySource[$source] = ReciprocalArchiveProof::slottedLinks((string) ($document['html'] ?? ''), $sourceOrigin);
+        }
+        $postAt = static function (string $href) use ($routeByLinkPath, $documentsByRoute): ?array {
+            $document = $documentsByRoute[$routeByLinkPath[$href] ?? $href] ?? null;
+            return is_array($document) && 'post' === ($document['metadata']['post_type'] ?? null) ? $document : null;
+        };
+        // Slots that list posts on single posts are chrome (menus, sidebars,
+        // recent and related posts), never an archive's own listing.
+        $chromeSlots = array();
+        foreach ($documents as $document) {
+            if ('post' !== ($document['metadata']['post_type'] ?? null) || !is_string($document['source_path'] ?? null)) continue;
+            foreach ($linksBySource[$document['source_path']] ?? array() as $link) if (null !== $postAt($link['href'])) $chromeSlots[$link['slot']] = true;
         }
 
         $siteName = self::sharedTitleSuffix($documents);
@@ -62,11 +73,10 @@ final class TaxonomyProjection
                 $diagnostics[] = array('code' => 'wordpress_site_plan_taxonomy_archive_unsupported_spelling', 'severity' => 'info', 'message' => 'A captured taxonomy route or slug spelling is outside the canonical term vocabulary, so the collection stays explicitly unproven.', 'source_path' => $source, 'source_route' => $route);
                 continue;
             }
-            $classes = DocumentRootContext::bodyClasses($archive);
-            $bodyIdentity = in_array('archive', $classes, true) && in_array($termMatch[1], $classes, true) && in_array($termMatch[1] . '-' . $slug, $classes, true);
+            $bodyIdentity = self::hasTermBodyIdentity($archive, $termMatch[1], $slug);
             $heading = ReciprocalArchiveProof::heading((string) ($archive['html'] ?? ''));
             $listed = array();
-            foreach (ReciprocalArchiveProof::links((string) ($archive['html'] ?? ''), $sourceOrigin) as $link) {
+            foreach ($linksBySource[$source] ?? array() as $link) {
                 $listedRoute = $routeByLinkPath[$link['href']] ?? $link['href'];
                 $listedDocument = $documentsByRoute[$listedRoute] ?? null;
                 if (!is_array($listedDocument)) continue;
@@ -131,12 +141,20 @@ final class TaxonomyProjection
                     $name = self::documentTitle($archive);
                     if ('' !== $siteName) $name = preg_replace('~ (?:–|\\||-) ' . preg_quote($siteName, '~') . '$~u', '', $name) ?? $name;
                 }
+                if ('' !== $name) {
+                    $listing = self::listingMembers($archiveDocuments, $termMatch[1], $slug, $linksBySource, $chromeSlots, $postAt);
+                    $members = array_values(array_unique(array_merge($members, $listing['members'])));
+                    $unreachable = self::unreachablePages($archiveDocuments, $route, $listing['entries_by_view'], count($members));
+                    if (array() !== $unreachable) $diagnostics[] = array('code' => 'wordpress_site_plan_taxonomy_archive_pagination_shortfall', 'severity' => 'warning', 'message' => 'The archive proves ' . count($members) . ' members, too few to fill its captured numbered pages ' . implode(', ', $unreachable) . ' at the captured page size, so WordPress will not serve those pages.', 'source_path' => $source, 'source_route' => $route);
+                }
             }
             if (array() === $members && (!$bodyIdentity || '' === $name)) {
                 $diagnostics[] = array('code' => 'wordpress_site_plan_taxonomy_archive_unproven', 'severity' => 'info', 'message' => 'A captured taxonomy collection lacked matching article return links, source labels, or post members.', 'source_path' => $source, 'source_route' => $route);
                 continue;
             }
-            // Identity proves the archive and its numbered captures, never their members.
+            // Identity alone proves the archive and its numbered captures, never
+            // their members; members come from reciprocal links or from the
+            // listing those identity-proven views enumerate.
             if ($bodyIdentity) foreach ($archiveDocuments as $archiveRoute => $sibling) {
                 if ($archiveRoute !== $route) $paginationSources[(string) $sibling['source_path']] = true;
             }
@@ -252,6 +270,81 @@ final class TaxonomyProjection
             $result['entities'][] = $entity + array('evidence' => array('membership' => true, 'name' => true, 'archive' => true), 'provenance' => DeclaredContent::PROVENANCE);
         }
         return $result;
+    }
+
+    /**
+     * WordPress names a term archive in its body classes: `archive`, the
+     * taxonomy, and `<taxonomy>-<class>`, where the class is the slug through
+     * `sanitize_html_class()` (percent-encoded octets and other characters
+     * removed), or the term id when nothing of the slug survives, as for a
+     * slug written wholly in a non-Latin script.
+     */
+    private static function hasTermBodyIdentity(array $document, string $taxonomyClass, string $slug): bool
+    {
+        $classes = DocumentRootContext::bodyClasses($document);
+        if (!in_array('archive', $classes, true) || !in_array($taxonomyClass, $classes, true)) return false;
+        $class = (string) preg_replace('/[^A-Za-z0-9_-]/', '', (string) preg_replace('/%[a-fA-F0-9]{2}/', '', $slug));
+        if ('' !== trim($class, '-') && !is_numeric($class)) return in_array($taxonomyClass . '-' . $class, $classes, true);
+        return array() !== preg_grep('/^' . preg_quote($taxonomyClass, '/') . '-[1-9][0-9]*$/', $classes);
+    }
+
+    /**
+     * Posts an identity-proven archive enumerates in its own listing, across
+     * the archive and its numbered captures that carry the same identity.
+     * WordPress single posts often print only their primary term, so these
+     * members have no reciprocal link. A listing link counts only in a slot
+     * that lists no posts on any single post (shared chrome), and, across two
+     * or more views, only when its slot does not repeat it on every view: a
+     * paginated listing enumerates an entry once, a widget repeats it.
+     *
+     * @param array<string,array<string,mixed>> $views @param array<string,array<int,array{href:string,label:string,slot:string}>> $linksBySource @param array<string,bool> $chromeSlots
+     * @return array{members:list<string>,entries_by_view:array<string,int>}
+     */
+    private static function listingMembers(array $views, string $taxonomyClass, string $slug, array $linksBySource, array $chromeSlots, \Closure $postAt): array
+    {
+        $views = array_filter($views, static fn(array $view): bool => self::hasTermBodyIdentity($view, $taxonomyClass, $slug));
+        $viewsByEntry = array();
+        foreach ($views as $view) {
+            $viewSource = (string) ($view['source_path'] ?? '');
+            foreach ($linksBySource[$viewSource] ?? array() as $link) {
+                if (isset($chromeSlots[$link['slot']])) continue;
+                $post = $postAt($link['href']);
+                if (null !== $post) $viewsByEntry[(string) $post['source_path']][$link['slot']][$viewSource] = true;
+            }
+        }
+        $members = array();
+        $entriesByView = array();
+        foreach ($viewsByEntry as $postSource => $slots) {
+            $listedOn = array();
+            foreach ($slots as $slotViews) if (count($views) < 2 || count($slotViews) < count($views)) $listedOn += $slotViews;
+            if (array() === $listedOn) continue;
+            $members[] = (string) $postSource;
+            foreach (array_keys($listedOn) as $viewSource) $entriesByView[(string) $viewSource] = ($entriesByView[(string) $viewSource] ?? 0) + 1;
+        }
+        return array('members' => $members, 'entries_by_view' => $entriesByView);
+    }
+
+    /**
+     * Numbered captures the proven membership cannot fill. WordPress fills
+     * every page before the last, so the first page's proven entries are a
+     * lower bound on the page size, and page N is served only when more than
+     * (N - 1) pages' worth of members exist. The bound under-reports rather
+     * than flagging a page WordPress would serve.
+     *
+     * @param array<string,array<string,mixed>> $views @param array<string,int> $entriesByView
+     * @return list<string>
+     */
+    private static function unreachablePages(array $views, string $route, array $entriesByView, int $memberCount): array
+    {
+        $pageSize = $entriesByView[(string) ($views[$route]['source_path'] ?? '')] ?? 0;
+        if (0 === $pageSize) return array();
+        $unreachable = array();
+        foreach ($views as $viewRoute => $view) {
+            if (!preg_match('~^' . preg_quote($route, '~') . '/page/([1-9][0-9]{0,5})$~', (string) $viewRoute, $page)) continue;
+            if ($memberCount <= ((int) $page[1] - 1) * $pageSize) $unreachable[(int) $page[1]] = (string) $viewRoute;
+        }
+        ksort($unreachable);
+        return array_values($unreachable);
     }
 
     /** A canonical term slug for a declared name without a captured archive route. */
