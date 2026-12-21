@@ -376,9 +376,11 @@ final class SourceStyleResolutionState
                 'families' => array_fill_keys(array_map(static fn (int|string $property): string => ResponsivePropertyFamily::of((string) $property), array_keys($rule['declarations'] ?? array())), true),
             ), $this->navigationStateRules),
         };
+        // Every reader confirms these candidates with the matcher, or (for
+        // selectors it cannot evaluate, which stay universal) by name.
         return CssSubjectIndex::build(array_map(
             fn (array $rule): array => array_merge($rule, array('parsed_selector' => $this->parsedSelector((string) ($rule['selector'] ?? '')))), $rules
-        ));
+        ), true);
     }
 
     /**
