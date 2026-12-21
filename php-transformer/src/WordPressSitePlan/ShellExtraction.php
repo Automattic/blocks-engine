@@ -1964,6 +1964,9 @@ final class ShellExtraction
             }
         }
         if (null !== $fallback) {
+            // The entry route's hero media around its header is that route's
+            // own; front-page keeps it, the generic templates do not.
+            if ($fallback !== ($frames['page'] ?? null)) $fallback = self::withoutRouteMedia($fallback);
             $hasCapturedPosts = (bool) array_filter($pages, static fn(array $page): bool => 'post' === ($page['post_type'] ?? null));
             foreach (array('single', 'index', 'archive', 'search', '404') as $slug) {
                 // Captured posts retain occurrence-owned chrome in their layout.
@@ -2494,11 +2497,48 @@ final class ShellExtraction
         if ($header === $outer || null === $parent) return null;
         for ($up = $parent; $up !== $outer; $up = $nodes[$up]['parent']) {
             $peers = $nodes[$nodes[$up]['parent']]['children'];
-            if ('group' !== $nodes[$up]['name'] || end($peers) !== $up) return null;
+            if (!self::isFrameWrapper($nodes[$up]['name']) || end($peers) !== $up) return null;
         }
         $siblings = $nodes[$parent]['children'];
         $from = (int) array_search($header, $siblings, true) + 1;
         return $from < count($siblings) ? array($siblings, $from, count($siblings) - 1) : null;
+    }
+
+    /**
+     * The frame without the media containers (a cover, or a group with a
+     * background image) that hold its shell references: each is replaced by
+     * the template parts and the content slot it holds, in order, so its
+     * image and the route's own copy beside the header do not repeat.
+     *
+     * @param array{opening:string,closing:string,shells:array<int,string>} $frame
+     * @return array{opening:string,closing:string,shells:array<int,string>}
+     */
+    private static function withoutRouteMedia(array $frame): array
+    {
+        $slot = '<!-- wp:blocks-engine/frame-slot /-->';
+        $markup = $frame['opening'] . $slot . $frame['closing'];
+        while (true) {
+            $nodes = ShellCandidateDiscovery::blockNodes(new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex($markup));
+            $media = null;
+            foreach ($nodes as $node) {
+                if ('cover' !== $node['name'] && !str_contains($node['attributes'], '"backgroundImage"')) continue;
+                if (str_contains(substr($markup, $node['offset'], $node['end'] - $node['offset']), 'wp:template-part')) { $media = $node; break; }
+            }
+            if (null === $media) break;
+            $kept = '';
+            foreach ($nodes as $node) {
+                if ($node['offset'] > $media['offset'] && $node['end'] <= $media['end'] && in_array($node['name'], array('template-part', 'blocks-engine/frame-slot'), true)) $kept .= substr($markup, $node['offset'], $node['end'] - $node['offset']);
+            }
+            $markup = substr($markup, 0, $media['offset']) . $kept . substr($markup, $media['end']);
+        }
+        [$opening, $closing] = explode($slot, $markup, 2);
+        return array('opening' => $opening, 'closing' => $closing) + $frame;
+    }
+
+    /** A group, a cover (a hero the header overlays) or a transient layout shell. */
+    private static function isFrameWrapper(string $name): bool
+    {
+        return in_array($name, array('group', 'cover'), true) || str_ends_with($name, '/layout-shell');
     }
 
     /** @param array<int,array<string,mixed>> $nodes @param array<int,int> $ids */
