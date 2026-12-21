@@ -425,6 +425,18 @@ final class EngineSupportCss
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'cover) img{width:100%;height:100%;object-fit:cover}'
                 . "\n" . ':root :where(.' . ImageLowering::BACKGROUND_IMAGE_SCALE_CLASS_PREFIX . 'contain) img{width:100%;height:100%;object-fit:contain}';
         }
+        if ( str_contains($serializedBlocks, ImageLowering::BACKGROUND_IMAGE_FIGURE_HOST_CLASS) ) {
+            // The figure is the source background host's own box: author CSS
+            // sizes it, and its image fills that box out of flow, as the
+            // background painted it, clipped to the host's corners. Low
+            // specificity on the containing block lets authored positioning win.
+            $host = ImageLowering::BACKGROUND_IMAGE_FIGURE_HOST_CLASS;
+            $parts[] = ':where(.' . $host . '){position:relative}'
+                . "\n" . ':root .' . $host . '>img,:root .' . $host . '>a{position:absolute;inset:0;display:block;width:100%;height:100%;max-width:none;margin:0;border-radius:inherit}'
+                . "\n" . ':root .' . $host . '>a>img{display:block;width:100%;height:100%;max-width:none;border-radius:inherit}'
+                . "\n" . ':root .' . $host . '-cover img{object-fit:cover}'
+                . "\n" . ':root .' . $host . '-contain img{object-fit:contain}';
+        }
         if ( str_contains($serializedBlocks, AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS) ) {
             $parts[] = self::inlineLayoutCarrierBoxCss(AuthorStylesheetProjector::INLINE_LAYOUT_CARRIER_CLASS, $serializedBlocks);
             // The editor's links are click-through, so neither a click nor
