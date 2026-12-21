@@ -54,13 +54,14 @@ $makeConverter = static function (array $overrides = array()): TableElementConve
     );
     $c = array_merge($defaults, $overrides);
 
+    $policy = new TableClassificationPolicy();
     return new TableElementConverter(new ElementPresentationResolverFixture($c['presentation']), $c['createBlock'], new TableElementContext(
-        new TableClassificationPolicy(),
+        $policy,
         $c['nested'],
         $c['group'],
         $c['media'],
         $c['tableAttrs'],
-        static fn (): bool => false
+        static fn (DOMElement $e): bool => $policy->cellsRoundTripRichText($e)
     ));
 };
 

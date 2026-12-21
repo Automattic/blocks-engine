@@ -329,6 +329,8 @@ final class EmptyElementFootprint
         }
         foreach ( array_merge(array( $element ), SourceDom::descendantElements($element)) as $node ) {
             if ( in_array(strtolower($node->tagName), self::CONTENT_TAGS, true)
+                // An icon-font hook may paint via a stylesheet absent from the capture.
+                || 1 === preg_match('/(?:^|\s)(?:icon|icon-[\w-]+|fa[bsrl]?|fa-[\w-]+)(?=\s|$)/i', SourceDom::attr($node, 'class'))
                 || $this->occupiesInFlowSpace($node)
                 || $this->hasVisibleEmptyVisualPaint($this->styleResolver->structuralPresentationDeclarations($node), $node)
                 || $this->hasFlowClear($node)

@@ -83,7 +83,7 @@ final class AuthorProjection
             $source = (string) ($archive['source_path'] ?? '');
             $route = $claimsBySource[$source] ?? '';
             if (!preg_match('~(?:^|/)author/[^/]+$~', $route)) continue;
-            $slug = basename($route);
+            $slug = PageRoute::slug($route);
             $name = ReciprocalArchiveProof::heading((string) ($archive['html'] ?? ''));
             $members = array();
             $pagination = array();

@@ -48,6 +48,7 @@ final class GlobalShellArtifacts
             if ( 1 !== count($children) ) return $artifacts;
             $container = $children[0];
         }
+        $masthead = false;
         foreach ( $container->childNodes as $child ) {
             if ( ! $child instanceof DOMElement ) {
                 continue;
@@ -56,10 +57,16 @@ final class GlobalShellArtifacts
             if ( ! in_array($area, array( 'header', 'footer' ), true) ) {
                 continue;
             }
-            // A document heading makes this a page introduction, not reusable chrome.
-            // It remains editable with the page even when authored in a header landmark.
-            if ( 'header' === $area && 0 < $child->getElementsByTagName('h1')->length && 0 === $child->getElementsByTagName('nav')->length ) {
-                continue;
+            if ( 'header' === $area ) {
+                $navigates = self::holdsNavigation($child);
+                // A document heading makes this a page introduction, not reusable chrome.
+                // It remains editable with the page even when authored in a header landmark.
+                // So is a header without navigation after the masthead that has it:
+                // a section heading (a hero, a call-out band) between page sections.
+                if ( ! $navigates && ( $masthead || 0 < $child->getElementsByTagName('h1')->length ) ) {
+                    continue;
+                }
+                $masthead = $masthead || $navigates;
             }
 
             // The landmark converts like any other element, so its group
@@ -107,5 +114,18 @@ final class GlobalShellArtifacts
         foreach ($removals as $child) $child->parentNode?->removeChild($child);
 
         return $artifacts;
+    }
+
+    private static function holdsNavigation(DOMElement $element): bool
+    {
+        if ( 0 < $element->getElementsByTagName('nav')->length ) {
+            return true;
+        }
+        foreach ( $element->getElementsByTagName('*') as $descendant ) {
+            if ( 'navigation' === strtolower(trim(SourceDom::attr($descendant, 'role'))) ) {
+                return true;
+            }
+        }
+        return false;
     }
 }

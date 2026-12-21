@@ -42,4 +42,20 @@ if (array('one.png', 'two.png') !== $policyCalls || '/assets/one.png, /assets/tw
     throw new RuntimeException('Srcset rewriting must delegate URL policy once per ordered candidate.');
 }
 
+$barePath = '/media/logo.png';
+$distinctWidths = $barePath . '?candidate=small 120w, ' . $barePath . '?candidate=large 480w';
+if ($distinctWidths !== SrcsetParser::rewrite($distinctWidths, static fn(): string => $barePath)) {
+    throw new RuntimeException('Normalizing a local width family to its own bare path must preserve distinct candidate queries.');
+}
+foreach (array(
+    array($distinctWidths, '/media/remapped.png', '120w', '480w'),
+    array($barePath . '?candidate=small 1x, ' . $barePath . '?candidate=large 2x', $barePath, '1x', '2x'),
+    array($barePath . '?candidate=small 120w, /media/other.png?candidate=large 480w', $barePath, '120w', '480w'),
+    array('https://example.test/logo.png?a 120w, https://example.test/logo.png?b 480w', 'https://example.test/logo.png', '120w', '480w'),
+) as [$input, $target, $first, $second]) {
+    if ($target . ' ' . $first . ', ' . $target . ' ' . $second !== SrcsetParser::rewrite($input, static fn(): string => $target)) {
+        throw new RuntimeException('Other rewrites must still honor the returned URL.');
+    }
+}
+
 fwrite(STDOUT, "Srcset parser contract passed\n");

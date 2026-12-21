@@ -306,13 +306,14 @@ final class DisclosureControlPresentation
         // Flex/button-like disclosures use the carrier as their authored
         // interactive layout. Native list-item summaries must not do so.
         $nativeSummaryDisplay = $this->styles->resolvedPresentationDeclarations($control)['display'] ?? 'list-item';
-        if ( $hasContentCarrier && ! in_array($nativeSummaryDisplay, array('list-item', ''), true) ) {
+        $carrierHoldsBox = $hasContentCarrier && ! in_array($nativeSummaryDisplay, array('list-item', ''), true);
+        if ( $carrierHoldsBox ) {
             $carrierCss = $this->disclosureControlCarriedCss($control, array() !== $conditionalDisplay, true, true);
         }
         // A native summary lowered to an accordion toggle carries its resting
         // gap (accordionToggleBoxCss); its conditioned gap travels the same way
         // its conditioned padding does, or the label wraps at the wrong width.
-        $conditionalPresentation = $this->conditionalPresentation($control, $isSummary || null !== $summaryDeclarations);
+        $conditionalPresentation = $this->conditionalPresentation($control, $isSummary || null !== $summaryDeclarations, $carrierHoldsBox);
         $titleCss = str_starts_with($prefix, 'blocks-engine-accordion-toggle-')
             ? $this->styles->stylesheetRuleAnalyzer()->cssDeclarationString($this->disclosureSummaryLabelTypography($control)) : '';
         $controlDisplay = CssValueInspector::declared($this->styles->resolvedPresentationDeclarations($control), 'display');
@@ -687,7 +688,7 @@ final class DisclosureControlPresentation
     }
 
     /** @return array<string, string> */
-    private function conditionalPresentation(DOMElement $control, bool $carrySummaryLayout = false): array
+    private function conditionalPresentation(DOMElement $control, bool $carrySummaryLayout = false, bool $carrierHoldsBox = false): array
     {
         $rules = array();
         // These are the same visual families the bare core trigger cannot
@@ -695,6 +696,19 @@ final class DisclosureControlPresentation
         $properties = array('padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'font-family', 'font-size', 'font-weight', 'line-height', 'min-height', 'min-width', 'height', 'width', 'color', 'background-color', 'border-radius', 'align-items', 'justify-content');
         if ( $carrySummaryLayout ) {
             $properties = array_merge($properties, array('gap', 'row-gap', 'column-gap', 'flex-direction', 'flex-wrap'));
+        }
+        // The summary's own border, background and shadow are reset under a
+        // box-holding carrier, so author rules aimed at the summary no longer
+        // paint them; the conditioned values travel with the carrier's box.
+        if ( $carrierHoldsBox ) {
+            $properties = array_merge($properties, array(
+                'border', 'border-width', 'border-style', 'border-color',
+                'border-top', 'border-right', 'border-bottom', 'border-left',
+                'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
+                'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
+                'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
+                'background', 'box-shadow',
+            ));
         }
         foreach ( $properties as $property ) {
             foreach ( $this->styles->conditionalStyle()->declaredPresentation($control, $property)->conditional() as $condition => $value ) {

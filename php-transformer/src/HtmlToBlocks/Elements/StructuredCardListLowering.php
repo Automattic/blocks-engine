@@ -230,7 +230,11 @@ final class StructuredCardListLowering
                 continue;
             }
 
-            $block = $this->cardFragmentBlock($child);
+            // A fragment without text (an icon-font glyph, a painted empty box)
+            // takes the ordinary element path, which decides whether it renders.
+            $block = $this->runtime->hasVisibleText(SourceDom::outerHtml($child))
+                ? $this->cardFragmentBlock($child)
+                : $this->tree->element($child, $fallbacks, true);
             if ( null !== $block ) {
                 $fragmentBlocks[] = $block;
             }

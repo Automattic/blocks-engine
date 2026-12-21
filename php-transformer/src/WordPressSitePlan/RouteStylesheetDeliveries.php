@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorTokenizer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSpecificityShimCompactor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
 
@@ -26,8 +27,10 @@ use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
  * what the shared sheet matches. The shared sheet stays as it is for the
  * frame fallback, where no route's classes are known. Documents whose roots
  * agree on the sheet's route classes share one copy, and a copy saving less
- * than {@see MIN_SAVED_BYTES} is not written. The root route tests a copy's
- * arms still spell always hold on that root, so the copy writes them out.
+ * than {@see MIN_SAVED_BYTES} is not written. An empty copy instead drops
+ * the route's instances, unless that would leave the sheet without any
+ * instances and make it global. The root route tests a copy's arms still
+ * spell always hold on that root, so the copy writes them out.
  *
  * A copy also leaves out the arms that require an authored class the
  * document cannot carry: one another document's markup names (so it is an
@@ -97,6 +100,12 @@ final class RouteStylesheetDeliveries
      * these.
      */
     private const RENDERED_CLASS = '/^(?:entry-|lightbox-|hidden-by-default$|disable-default-overlay$|always-shown$|photo$|fn$|url$|vcard$|says$|reply$|dots$|next$|prev$|cat-item|more-link$|edit-link$|gallery|pingback$|trackback$|rss-|widget|wpcf7|rich-text$|block-|interface-|edit-)/i';
+    /**
+     * Blocks that print other posts' saved content, whose classes no markup
+     * of the document spells: core/post-content, and core/latest-posts,
+     * which can print each post's full content.
+     */
+    private const RENDERS_POST_CONTENT = '/<!--\s+wp:(?:core\/)?(?:post-content|latest-posts)[\s\/]/';
     /** A class selector's spelling, whole (never cut at a hex escape). */
     private const CLASS_SPELLING = '/(?<!\\\\)\.((?:[\w-]|\\\\[^0-9a-fA-F\s])++)(?![\w\\\\-])/';
     /** A copy saving less than this costs more theme bytes than visitors gain. */
@@ -159,14 +168,15 @@ final class RouteStylesheetDeliveries
             if (!isset($sheets[$index]) && !isset($compiledBySheet[$index])) continue;
             [$named, $authored] = $sheets[$index] ?? array(array(), array());
             $compiled = $compiledBySheet[$index] ?? array();
-            $deliveries = $byAbsent = array();
+            $deliveries = $byAbsent = $unloaded = array();
             $requirements = $spelled = null;
             foreach ($asset['stylesheet_instances'] as $instance) {
                 $source = is_array($instance) ? ($instance['source_path'] ?? null) : null;
                 if (!is_string($source) || !isset($rootClasses[$source]) || isset($deliveries[$source])) continue;
                 $absent = array_values(array_filter($named, static fn(string $class): bool => !isset($rootClasses[$source][$class])));
                 $present = array_values(array_diff($named, $absent));
-                // A document whose markup is not known (an archive root) keeps every authored arm.
+                // A document whose markup is not known (an archive root, or one
+                // printing other posts' content) keeps every authored arm.
                 $tokens = $carried['documents'][$source] ?? null;
                 $uncarried = null === $tokens ? array() : array_keys(array_filter($authored, static fn(string $class): bool => !isset($tokens[$class])));
                 $apart = array() !== $authored && isset($elements[$source]) ? self::apartRequirements($requirements ??= self::compoundRequirements($asset['content'], $spelled = self::spelledClasses($asset['content'], $authored, $carried)), $elements[$source]) : array();
@@ -188,17 +198,30 @@ final class RouteStylesheetDeliveries
                         $content = (new CssStylesheetTransformer())->withoutRestatedArms(CssSelectorListCompactor::withoutSubsumedArmsInStylesheet($content));
                         $content = CssSelectorListCompactor::mergeClassWhereListsInStylesheet($content);
                     }
-                    // Apply the compiled-class proof to the CSS this route
-                    // would otherwise receive, not to an undelivered copy.
-                    if (!self::worthCopying($asset['content'], $content)) $content = $asset['content'];
-                    $pruned = self::withoutRequiredClasses($content, $unmatched, false);
-                    if ('' !== trim($pruned)) $content = $pruned;
-                    $byAbsent[$key] = self::worthCopying($asset['content'], $content) ? self::copy($asset, $content, $targets, $copies) : null;
+                    if ('' !== trim($content)) {
+                        // Apply the compiled-class proof to the CSS this route
+                        // would otherwise receive, not to an undelivered copy.
+                        if (!self::worthCopying($asset['content'], $content)) $content = $asset['content'];
+                        $content = self::withoutRequiredClasses($content, $unmatched, false);
+                    }
+                    if ('' === trim($content) && '' !== trim($asset['content'])) {
+                        $byAbsent[$key] = false;
+                    } else {
+                        $byAbsent[$key] = self::worthCopying($asset['content'], $content) ? self::copy($asset, $content, $targets, $copies) : null;
+                    }
                 }
-                if (null === $byAbsent[$key]) continue;
+                if (false === $byAbsent[$key]) $unloaded[$source] = true;
+                if (!is_string($byAbsent[$key])) continue;
                 $deliveries[$source] = $byAbsent[$key];
                 $scope = PageStylesheets::documentScope($documentsBySource[$source]);
                 if (!in_array($scope, $copies[$byAbsent[$key]]['scopes'], true)) $copies[$byAbsent[$key]]['scopes'][] = $scope;
+            }
+            // Routes none of whose arms can match drop their instances, as long
+            // as some route still loads the sheet: one without instances would
+            // load on every view.
+            if (array() !== $unloaded) {
+                $kept = array_values(array_filter($asset['stylesheet_instances'], static fn(mixed $instance): bool => !is_array($instance) || !isset($unloaded[(string) ($instance['source_path'] ?? '')])));
+                if (array() !== $kept) $asset['stylesheet_instances'] = $kept;
             }
             if (array() === $deliveries) continue;
             ksort($deliveries, SORT_STRING);
@@ -721,8 +744,13 @@ final class RouteStylesheetDeliveries
             if (!is_string($document['canonical_block_markup'] ?? null)) continue;
             $tokens = self::tokens($document['canonical_block_markup'] . "\n" . (string) json_encode($document['document_metadata'] ?? null, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n" . ($owned[(string) $source] ?? ''));
             $elsewhere += $tokens;
-            // A document that renders other posts' content can carry their classes.
-            if (1 === preg_match('/<!--\s+wp:(?:query|post-content|post-excerpt|latest-posts)[\s\/]/', $document['canonical_block_markup'])) continue;
+            // A document that renders other posts' content can carry their
+            // classes. A query loop alone does not: its post template's blocks
+            // are in the markup, and core/post-excerpt prints the excerpt
+            // through wp_trim_words(), which strips every tag. What WordPress
+            // adds around each post (post classes, featured image classes) is
+            // generated, never pruned by absence.
+            if (1 === preg_match(self::RENDERS_POST_CONTENT, $document['canonical_block_markup'])) continue;
             $documents[(string) $source] = $tokens;
         }
         return array('documents' => $documents, 'elsewhere' => $elsewhere, 'shared' => self::tokens($shared . "\n" . $scripts), 'scripts' => $scripts);
@@ -1046,7 +1074,7 @@ final class RouteStylesheetDeliveries
     /** @param array<string,mixed> $asset @param array<int,string> $stylesheets */
     private static function imported(array $asset, array $stylesheets, int $index): bool
     {
-        $name = basename((string) ($asset['target_path'] ?? $asset['source_path'] ?? ''));
+        $name = ArtifactPath::filename((string) ($asset['target_path'] ?? $asset['source_path'] ?? ''));
         if ('' === $name) return true;
         foreach ($stylesheets as $other => $css) {
             if ($other !== $index && str_contains($css, $name)) return true;

@@ -6,7 +6,9 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\RichTextRoundTrip;
+use Closure;
 use DOMElement;
 
 final class TableClassificationPolicy
@@ -50,12 +52,25 @@ final class TableClassificationPolicy
      * drops, such as a bare `<hr>`, saves differently from what was stored, so
      * the editor flags the table invalid (a spanned cell has no deprecated save
      * to fall back on). Layout lowerings own their cells' blocks and need not ask.
+     *
+     * `$richTextContent` maps a cell and its serialized content to the RichText
+     * value the table will store (an inline SVG becomes an image object), or
+     * null when it cannot; that value is what must round-trip.
+     *
+     * @param (Closure(DOMElement, string): ?string)|null $richTextContent
+     * @param (Closure(DOMElement, DOMElement): void)|null $prepareCell Prepares the clone before materialization.
      */
-    public function cellsRoundTripRichText(DOMElement $table): bool
+    public function cellsRoundTripRichText(DOMElement $table, ?Closure $richTextContent = null, ?Closure $prepareCell = null): bool
     {
         foreach ( $this->rowsForTable($table) as $row ) {
             foreach ( $this->cellsForRow($row) as $cell ) {
-                if ( ! RichTextRoundTrip::keepsContent(SourceDom::canonicalizedSerializationClone($cell)) ) {
+                $clone = SourceDom::canonicalizedSerializationClone($cell);
+                $prepareCell?->__invoke($cell, $clone);
+                if ( null !== $richTextContent && $clone->getElementsByTagName('svg')->length > 0 ) {
+                    $content = $richTextContent($cell, SourceDom::innerHtml($clone));
+                    $clone = null === $content ? null : HtmlSerialization::parseFragment('<div>' . $content . '</div>')->getElementsByTagName('div')->item(0);
+                }
+                if ( ! $clone instanceof DOMElement || ! RichTextRoundTrip::keepsContent($clone) ) {
                     return false;
                 }
             }
@@ -190,6 +205,7 @@ final class TableClassificationPolicy
     public function lowersToColumns(DOMElement $table): bool
     {
         return $this->isNestedLayoutTableMember($table)
+            || $this->isTableHostLayoutTable($table)
             || $this->isMediaLayoutTable($table)
             || $this->isStructuredLayoutTable($table)
             || $this->isMetadataLayoutTable($table)
@@ -203,11 +219,25 @@ final class TableClassificationPolicy
      * string and drops the cell's own id and class, so every source rule keyed
      * on the cell (`#menu-cell ul li a`) stops matching. Columns keep each cell
      * as a block that owns its identity and converts its content natively.
+     * A cell holding a named region - a `<div>` or sectioning element with an
+     * id or class, empty or not - is laid out the same way: core/table would
+     * drop that identity, or keep the whole grid as core/html when the region
+     * is empty.
      */
     public function isStructuredLayoutTable(DOMElement $table): bool
     {
         if ( ! $this->isMultiCellLayoutTable($table) ) {
             return false;
+        }
+
+        foreach ( self::REGION_CELL_CONTENT as $tagName ) {
+            foreach ( $table->getElementsByTagName($tagName) as $region ) {
+                if ( $region instanceof DOMElement
+                    && ( $region->hasAttribute('id') || '' !== trim($region->getAttribute('class')) )
+                    && SourceDom::belongsToTable($region, $table) ) {
+                    return true;
+                }
+            }
         }
 
         foreach ( self::STRUCTURED_CELL_CONTENT as $tagName ) {
@@ -221,7 +251,37 @@ final class TableClassificationPolicy
         return false;
     }
 
+    /**
+     * A headerless multi-cell table that holds another table in a cell. A
+     * core/table cell is RichText and cannot hold a table, so the only other
+     * outcome is a core/html block for the whole region. The cells lower to
+     * columns and each nested table converts on its own, so a nested data
+     * table still becomes core/table. A caption alone does not make the outer
+     * grid tabular: it has no header cells or row groups to name.
+     */
+    public function isTableHostLayoutTable(DOMElement $table): bool
+    {
+        if ( 'table' !== strtolower($table->tagName) || ! $this->hasDescendantTable($table) || $this->isNestedLayoutTable($table) ) {
+            return false;
+        }
+
+        $signals = $this->tableSignals($table);
+        if ( true === $signals['grid_signals'] || true === $signals['has_colspan'] || true === $signals['has_rowspan'] || 0 === $signals['row_count'] ) {
+            return false;
+        }
+
+        foreach ( $signals['column_counts'] as $columnCount ) {
+            if ( $columnCount < 2 ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private const STRUCTURED_CELL_CONTENT = array( 'ul', 'ol', 'dl', 'form', 'nav', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote' );
+
+    private const REGION_CELL_CONTENT = array( 'div', 'section', 'article', 'aside', 'header', 'footer', 'main' );
 
     /**
      * Representable, headerless, and at least two cells in every row: the
@@ -382,6 +442,9 @@ final class TableClassificationPolicy
         $rectangular = array() !== $nonEmptyColumnCounts && 1 === count(array_unique($nonEmptyColumnCounts));
         $hasCaption = null !== $this->firstDirectChild($table, 'caption');
         $hasSection = null !== $this->firstDirectChild($table, 'thead') || null !== $this->firstDirectChild($table, 'tfoot');
+        $gridSignals = $hasHeaderCell || $hasSection
+            || in_array(strtolower($table->getAttribute('role')), array('table', 'grid', 'treegrid'), true)
+            || $table->hasAttribute('summary') || $table->hasAttribute('aria-label') || $table->hasAttribute('aria-labelledby');
 
         return array(
             'has_descendant_table' => $this->hasDescendantTable($table),
@@ -390,9 +453,8 @@ final class TableClassificationPolicy
             'row_count'            => count($rows),
             'column_counts'        => $columnCounts,
             'rectangular'          => $rectangular,
-            'data_signals'         => $hasHeaderCell || $hasCaption || $hasSection
-                || in_array(strtolower($table->getAttribute('role')), array('table', 'grid', 'treegrid'), true)
-                || $table->hasAttribute('summary') || $table->hasAttribute('aria-label') || $table->hasAttribute('aria-labelledby'),
+            'grid_signals'         => $gridSignals,
+            'data_signals'         => $gridSignals || $hasCaption,
         );
     }
 

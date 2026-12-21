@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Contract\RichTextInlineTags;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockMaterializer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\LayoutShellBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
@@ -1234,11 +1235,12 @@ final class WrapperDecision
      * {@see EmptyVisualRetentionPolicy::preservesScriptStateWrapper()}. The
      * attribute guards run per attribute, in source attribute order. With
      * `$coreCarriesHidden`, the question is whether the state needs a layout
-     * shell: a Core block keeps a native `hidden` in its runtime attribute
-     * metadata and its `id` and `class` as attributes, so a wrapper carrying
-     * nothing else does not. `$coreCarriesDevice` (default: the same as
-     * `$coreCarriesHidden`) asks only about a folded device variant's tag,
-     * which every Core block carries, whatever becomes of `hidden`.
+     * shell: a Core block keeps a native `hidden` (with the wrapper's
+     * `aria-*`) in its runtime attribute metadata and its `id` and
+     * `class` as attributes, so a wrapper carrying nothing else does not.
+     * `$coreCarriesDevice` (default: the same as `$coreCarriesHidden`) asks
+     * only about a folded device variant's tag, which every Core block
+     * carries, whatever becomes of `hidden`.
      */
     public static function scriptState(EmptyVisualRetentionPolicy $signals, DOMElement $element, bool $coreCarriesHidden = false, ?bool $coreCarriesDevice = null): WrapperDisposition
     {
@@ -1266,17 +1268,29 @@ final class WrapperDecision
         // An author data attribute no script reads is not state: a Core block
         // drops it unless author CSS selects it, which the render filter then
         // restores (RuntimeIslandAnalyzer::runtimeAttributesCarriedBy()), as
-        // it does on a wrapper without `hidden`.
+        // it does on a wrapper without `hidden`. Its `aria-*` (a live region
+        // or a labelled control pad the script reveals) ride
+        // with `hidden` in the Group's runtime metadata (BlockMaterializer).
         $runtimeTarget = $signals->isRuntimeDomTarget($element);
-        $coreCarried = $coreCarriesHidden
+        // A Core block carries a native `inert` too, with the `role` and
+        // `aria-*` beside it, and treats its `style` and data attributes as
+        // on any other wrapper: a carousel slide its script left inert needs
+        // no layout shell.
+        $inert = $element->hasAttribute('inert');
+        $coreCarriedAttribute = static fn (string $name): bool => ! $runtimeTarget && (
+            BlockMaterializer::isHiddenCarriedAriaAttribute($name)
+            || ( $inert && ( 'role' === $name || 'style' === $name || str_starts_with($name, 'data-') ) )
+            || ( str_starts_with($name, 'data-') && ! str_starts_with($name, 'data-blocks-engine-') )
+        );
+        $coreCarried = $coreCarriesHidden && ! ( $inert && $runtimeTarget )
             && array() === array_filter(
-                array_diff(array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes ?? array(), false)), array_merge(array( 'hidden', 'id', 'class' ), $coreCarriesDevice ? array( CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE ) : array())),
-                static fn (string $name): bool => $runtimeTarget || ! str_starts_with($name, 'data-') || str_starts_with($name, 'data-blocks-engine-')
+                array_diff(array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes ?? array(), false)), array_merge(BlockMaterializer::CORE_CARRIED_STATE_ATTRIBUTES, array( 'id', 'class' ), $coreCarriesDevice ? array( CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE ) : array())),
+                static fn (string $name): bool => ! $coreCarriedAttribute($name)
             );
         foreach ( $element->attributes ?? array() as $attribute ) {
             $name = strtolower($attribute->nodeName);
             $preserve = self::firstMatch(array(
-                array(self::STAGE_IDENTITY, 'boolean_state_attribute', fn (): bool => LayoutShellBlockGenerator::isBooleanAttribute($name) && ! ( $coreCarried && 'hidden' === $name )),
+                array(self::STAGE_IDENTITY, 'boolean_state_attribute', fn (): bool => LayoutShellBlockGenerator::isBooleanAttribute($name) && ! ( $coreCarried && in_array($name, BlockMaterializer::CORE_CARRIED_STATE_ATTRIBUTES, true) )),
                 array(self::STAGE_IDENTITY, 'runtime_target_state_attribute', fn (): bool => $signals->isRuntimeDomTarget($element) && ( str_starts_with($name, 'data-') || str_starts_with($name, 'aria-') || 'role' === $name )),
             ), WrapperDisposition::preserve(...));
             if (null !== $preserve) {
@@ -1311,6 +1325,10 @@ final class WrapperDecision
             array(self::STAGE_IDENTITY, 'source_comment', fn (): bool => XML_COMMENT_NODE === $node->nodeType),
             array(self::STAGE_GEOMETRY, 'inert_hidden_empty_element', fn (): bool => $node instanceof DOMElement && $signals->isInertHiddenEmptyElement($node)),
             array(self::STAGE_GEOMETRY, 'display_none_empty_element', fn (): bool => $node instanceof DOMElement && $signals->isExplicitlyDisplayNoneEmptyElement($node)),
+            // An empty flow box the empty-visual policy drops emits no block
+            // (an app's unused toast live region beside its root, #8742): the
+            // wrapper already holds only its other child in WordPress.
+            array(self::STAGE_GEOMETRY, 'dropped_empty_flow_element', fn (): bool => $node instanceof DOMElement && $signals->isDroppedEmptyFlowElement($node)),
         ), WrapperDisposition::drop(...))?->reason;
     }
 
@@ -1467,6 +1485,7 @@ final class WrapperDecision
                 'source_comment' => self::STAGE_IDENTITY,
                 'inert_hidden_empty_element' => self::STAGE_GEOMETRY,
                 'display_none_empty_element' => self::STAGE_GEOMETRY,
+                'dropped_empty_flow_element' => self::STAGE_GEOMETRY,
             ),
         );
     }

@@ -6,7 +6,7 @@ declare(strict_types=1);
  * materialized as a standalone image that cannot see that stylesheet. The
  * cascaded text presentation (family, weight, size) has to be baked onto each
  * `<text>`. A family that only exists through an author `@font-face` cannot be
- * loaded by an image document at all, so that SVG stays inline instead.
+ * loaded by an image document at all, so that SVG renders inline instead.
  */
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
@@ -41,7 +41,7 @@ $transform = static function (string $css): array {
     $inline = '';
     $walk = static function (array $blocks) use (&$walk, &$inline): void {
         foreach ( $blocks as $block ) {
-            $inline .= (string) ( $block['attrs']['svg'] ?? '' );
+            $inline .= (string) ( $block['attrs']['svg'] ?? $block['attrs']['metadata']['blocksEngineInlineSvg']['svg'] ?? '' );
             $walk($block['innerBlocks'] ?? array());
         }
     };
@@ -59,12 +59,14 @@ $assert(str_contains($text, 'font-weight:700'), '3: the asset text carries the a
 $assert(str_contains($text, 'font-size:40px'), '4: the asset text carries the author font-size', $text);
 $assert(str_contains($text, 'fill:#ff5400'), '5: the asset text keeps its baked fill', $text);
 
-// 2. Author web font: an image cannot load it, so the SVG stays inline.
+// 2. Author web font: an image document cannot load it, so the front end
+// renders the source SVG inline (core/image's in-page SVG); the asset is the
+// editor's frame, carrying the cascaded family for the webfont SVG consumer.
 $webFont = $transform(
     '@font-face { font-family: "Marquee Sans"; src: url(marquee.woff2) format("woff2") }'
     . '.label { font-family: "Marquee Sans", monospace; font-weight: 700; fill: #ff5400; font-size: 40px }'
 );
-$assert(! str_contains($webFont['blocks'], 'materialized-svg'), '6: the web-font SVG is not externalized as an image', $webFont['blocks']);
+$assert(str_contains($webFont['blocks'], 'blocksEngineInlineSvg') && str_contains($webFont['svg'], 'Marquee Sans'), '6: the web-font SVG renders in the page document, its asset naming the family', $webFont['blocks'] . $webFont['svg']);
 $assert(
     1 === preg_match('/<svg\b[^>]*viewBox="0 0 600 100"[^>]*>\s*<text\b[^>]*class="label"[^>]*>MAKE IT MAKE SENSE<\/text>\s*<\/svg>/', $webFont['inline']),
     '7: the web-font SVG stays inline with its text intact',

@@ -88,6 +88,7 @@ final class HtmlTagScanner
         return 0;
     }
 
+    /** Scan a named element, '#comment', or every element with '*'. */
     public static function scan(string $html, string $name): array
     {
         $key = null === self::$documents ? null : hash('sha256', $html);
@@ -148,8 +149,8 @@ final class HtmlTagScanner
                 $content = substr($html, $offset, $close['offset'] - $offset);
                 $offset = $close['end_offset'];
             }
-            // Retain declarations, not a second copy of every document tag.
-            if ($name !== $tagName && (null === $key || !in_array($tagName, array('style', 'script', 'link'), true))) continue;
+            // Cache declarations, not a second copy of every document tag.
+            if ('*' !== $name && $name !== $tagName && (null === $key || !in_array($tagName, array('style', 'script', 'link'), true))) continue;
             $record = array(
                 'tag' => substr($html, $open, $openEnd + 1 - $open),
                 'attributes' => substr($html, $attributeStart, $openEnd - $attributeStart),
@@ -161,7 +162,7 @@ final class HtmlTagScanner
                 'inert' => $inTemplate,
             );
             if (null !== $key) $all[$tagName][] = $record;
-            if ($name === $tagName) $tags[] = $record;
+            if ('*' === $name || $name === $tagName) $tags[] = $record;
         }
         if (null !== $key) self::$documents[$key] = $all;
         return $tags;

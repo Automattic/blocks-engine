@@ -175,7 +175,7 @@ final class BoxTreeWrapperEvidence
         $child = null;
         foreach ($wrapper->childNodes as $childNode) {
             if ($childNode instanceof DOMText && '' !== trim($childNode->data)) return self::answer(self::LOAD_BEARING, 'text_content');
-            if (! $childNode instanceof DOMElement) continue;
+            if (! $childNode instanceof DOMElement || $this->isEmptyZeroBox($childNode)) continue;
             if (null !== $child) return self::answer(self::LOAD_BEARING, 'not_single_child');
             $child = $childNode;
         }
@@ -222,6 +222,27 @@ final class BoxTreeWrapperEvidence
             }
         }
         return self::answer(self::NEUTRAL, 'neutral');
+    }
+
+    /**
+     * An empty element whose observed box has no area and paints nothing at
+     * every viewport: it takes no room beside its sibling and draws nothing,
+     * so the wrapper's geometry is its other child's.
+     */
+    private function isEmptyZeroBox(DOMElement $element): bool
+    {
+        if (0 !== SourceDom::childElementCount($element) || '' !== trim($element->textContent ?? '')) return false;
+        $node = $this->node($element);
+        if (null === $node) return false;
+        foreach ($this->viewports as $viewport) {
+            $observation = self::observation($node, $viewport);
+            if (null === $observation) return false;
+            $box = $observation['border_box'];
+            $styles = $observation['used_styles'];
+            if ('none' === self::style($styles, 'display')) continue;
+            if (($box['width'] > 0.0 && $box['height'] > 0.0) || ! in_array(self::style($styles, 'position'), array('static', 'relative'), true) || null !== self::paintReason($styles)) return false;
+        }
+        return true;
     }
 
     /** Classify the observed geometry, not selector or site names. */
@@ -619,6 +640,35 @@ final class BoxTreeWrapperEvidence
             if ($box['width'] <= 0.0 || $box['height'] <= 0.0 || 'none' === self::style($observation['used_styles'], 'display')
                 || in_array(self::style($observation['used_styles'], 'visibility'), array('hidden', 'collapse'), true)) continue;
             $boxes[] = array('viewport' => $this->viewportWidths[$viewport], 'left' => $box['x'], 'width' => $box['width']);
+        }
+        return $boxes;
+    }
+
+    /**
+     * The element's content box (its border box less its horizontal borders
+     * and padding) at every captured viewport it has a box at, keyed by that
+     * viewport's width; null when the element has no evidence. A viewport
+     * whose insets are not lengths is left out.
+     *
+     * @return array<int, array{left: float, width: float}>|null
+     */
+    public function renderedContentBoxes(DOMElement $element): ?array
+    {
+        $node = $this->node($element);
+        if (null === $node) return null;
+        $boxes = array();
+        foreach ($this->viewports as $viewport) {
+            $observation = self::observation($node, $viewport);
+            if (! isset($this->viewportWidths[$viewport]) || null === $observation || $observation['border_box']['width'] <= 0.0) continue;
+            $inset = array();
+            foreach (array('left', 'right') as $side) {
+                $border = self::pixels(self::borderWidth(self::style($observation['used_styles'], 'border-' . $side)));
+                $padding = self::pixels(self::style($observation['used_styles'], 'padding-' . $side));
+                if (null === $border || null === $padding) continue 2;
+                $inset[$side] = $border + $padding;
+            }
+            $box = $observation['border_box'];
+            $boxes[(int) round($this->viewportWidths[$viewport])] = array('left' => $box['x'] + $inset['left'], 'width' => $box['width'] - $inset['left'] - $inset['right']);
         }
         return $boxes;
     }

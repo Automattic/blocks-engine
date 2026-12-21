@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssIdent;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\CapturedDialogConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Closure;
@@ -95,6 +96,7 @@ final class HiddenStateResolver
             || $this->hasKeyboardFocusReveal($element, $declarations)
             || $this->session->authorSelectorProjectionState()->isRuntimeAttributePath(SourceDom::sourceElementIdentity($element))
             || $this->hasRetainedCaptureDialogTrigger($element)
+            || CapturedDialogConverter::isAdoptedPanel($element)
             || $this->isNativeNavigationDropdownPanel($element)
             || ($this->declaresHiddenState($declarations) && $this->hasRevealedTwin($element))
         ) {
@@ -221,7 +223,11 @@ final class HiddenStateResolver
         return $this->unrepairableElements[$document];
     }
 
-    /** Source-wired capture panels remain reachable without dialog projection. */
+    /**
+     * Source-wired capture panels remain reachable without dialog projection.
+     * A panel adopted in place as the dialog is opened by the dialog runtime,
+     * which owns its closed rest (see CapturedDialogConverter::isAdoptedPanel).
+     */
     private function hasRetainedCaptureDialogTrigger(DOMElement $element): bool
     {
         $key = trim(SourceDom::attr($element, CaptureEvidence::DIALOG_PANEL));

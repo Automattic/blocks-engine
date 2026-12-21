@@ -574,6 +574,7 @@ final class ArtifactPageCompiler
             $walk($body);
             foreach ($rows as &$areaRows) foreach ($areaRows as &$row) {
                 $row['source_identity'] = 'markup:' . hash('sha256', \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity::markup($row['identity']));
+                $row['resting_identities'] = array_map(static fn(string $identity): string => 'markup:' . hash('sha256', \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ChromeIdentity::markup($identity)), SourceShells::restingDialogIdentities($row['markup']));
                 // Include provenance describes transport, not a different shell.
                 // An expanded include and identical inline markup must share the
                 // same compilation group and its canonical support assets.
@@ -590,10 +591,18 @@ final class ArtifactPageCompiler
         $authorStylesheetProjections = array();
         $runtimeScriptProjections = array();
         foreach (array('header', 'footer') as $area) {
+            // A route whose capture opened a panel joins the routes that show
+            // the same landmark at rest.
+            $atRest = array();
+            foreach ($documents as $document) {
+                foreach ($document['rows'][$area] as $variant => $row) if (array() === $row['resting_identities']) $atRest[$variant][$row['source_identity']] = true;
+            }
             $groups = array();
             foreach ($documents as $path => $document) {
                 foreach ($document['rows'][$area] as $variant => $row) {
-                    $groups[$variant][$row['source_identity']][$path] = $document;
+                    $identity = $row['source_identity'];
+                    foreach ($row['resting_identities'] as $resting) if (isset($atRest[$variant][$resting])) { $identity = $resting; break; }
+                    $groups[$variant][$identity][$path] = $document;
                 }
             }
             foreach ($groups as $variant => $variantGroups) foreach ($variantGroups as $sourceIdentity => $members) {
@@ -603,13 +612,16 @@ final class ArtifactPageCompiler
                 // stylesheets most members load alone shape the shared shell.
                 [$styleMembers, $members] = $this->membersSharingLandmarkStyles($members, $area, $variant, $files, $entryPath);
                 if (count($members) < 2 || array() === $styleMembers) continue;
-                $sourcePath = isset($styleMembers[$entryPath]) ? $entryPath : (string) array_key_first($styleMembers);
+                // A member whose capture opened a panel joined by its resting
+                // identity; the shell is compiled from a member seen at rest.
+                $canonicalMembers = array_filter($styleMembers, static fn(array $member): bool => array() === $member['rows'][$area][$variant]['resting_identities']) ?: $styleMembers;
+                $sourcePath = isset($canonicalMembers[$entryPath]) ? $entryPath : (string) array_key_first($canonicalMembers);
                 // Identity excludes capture-only entrance state, but the emitted
                 // part must retain it. Prefer a member that observed entrances,
                 // even when the entry route was too short to trigger them.
                 $canonicalSource = $members[$sourcePath]['rows'][$area][$variant]['markup'];
                 $evidenceSourcePath = $sourcePath;
-                foreach ($styleMembers as $memberPath => $member) {
+                foreach ($canonicalMembers as $memberPath => $member) {
                     $candidate = $member['rows'][$area][$variant]['markup'];
                     if (SourceShells::evidenceCount($candidate) > SourceShells::evidenceCount($canonicalSource)) {
                         $canonicalSource = $candidate;

@@ -27,11 +27,30 @@ final class PreparedPageAnalysis
         return $this->boxTrees ??= new BoxTreeIndex($this->files);
     }
 
-    /** @param list<string> $evidence @param array<int,array<string,mixed>> $pageFiles */
+    /** @param list<string|array{file:string}> $evidence @param array<int,array<string,mixed>> $pageFiles */
     public function selectorPruner(array $evidence, array $pageFiles): UnreachableSelectorPruner
     {
-        $this->selectorPruner ??= new UnreachableSelectorPruner($evidence, true, ArtifactStylesheets::selectorStylesheets($this->files));
+        $this->selectorPruner ??= new UnreachableSelectorPruner($this->evidenceTexts($evidence), true, ArtifactStylesheets::selectorStylesheets($this->files));
         return $this->selectorPruner->forPageStylesheets(ArtifactStylesheets::selectorStylesheets($pageFiles));
+    }
+
+    /**
+     * Resolve evidence the shared plan names by shared file path.
+     *
+     * @param list<string|array{file:string}> $evidence
+     * @return list<string>
+     */
+    private function evidenceTexts(array $evidence): array
+    {
+        $contents = array_column($this->files, 'content', 'path');
+        foreach ($evidence as &$text) {
+            if (is_string($text)) continue;
+            $path = is_array($text) && is_string($text['file'] ?? null) ? $text['file'] : '';
+            if (!is_string($contents[$path] ?? null)) throw new \InvalidArgumentException('Site selector evidence names a file the shared plan does not carry.');
+            $text = $contents[$path];
+        }
+        unset($text);
+        return $evidence;
     }
 
     /** @param array<int,array<string,mixed>> $pageFiles @param array<int,array<string,mixed>> $allFiles */

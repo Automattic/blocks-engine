@@ -30,7 +30,8 @@ final class TableAttributesBuilder
         private readonly StyleResolver $styleResolver,
         private readonly NavigationToggleSuppressor $navigationToggleSuppressor,
         private readonly HtmlTransformerSession $session,
-        private readonly ?\Closure $ownedTextColorMarkup = null
+        private readonly ?\Closure $ownedTextColorMarkup = null,
+        private readonly ?\Closure $svgImageContent = null
     ) {
     }
 
@@ -45,12 +46,13 @@ final class TableAttributesBuilder
      * A cell element with no text that RichText cannot keep (an empty `<div>`
      * or `<span>`) would make core/table save different markup from what was
      * stored. When every such element renders nothing, removing it keeps the
-     * table native instead of falling back to core/html. Returns whether anything was removed; with
-     * one element that `$keepsElement` holds on to, nothing is.
+     * table native instead of falling back to core/html. Probe the cleaned
+     * clones first so a table that still fails keeps all its original markup.
      *
      * @param Closure(DOMElement): bool $keepsElement
+     * @param Closure(DOMElement, Closure(DOMElement, DOMElement): void): bool $cellsRoundTrip
      */
-    public function dropRenderlessCellElements(DOMElement $table, Closure $keepsElement): bool
+    public function dropRenderlessCellElements(DOMElement $table, Closure $keepsElement, Closure $cellsRoundTrip): bool
     {
         // A detached core/html island fragment has no author styles that
         // could prove an element renders nothing.
@@ -59,38 +61,43 @@ final class TableAttributesBuilder
         }
 
         $drops = array();
-        foreach ( $table->getElementsByTagName('*') as $cell ) {
-            if ( ! $cell instanceof DOMElement || ! in_array(strtolower($cell->tagName), array( 'td', 'th' ), true) || ! SourceDom::belongsToTable($cell, $table) ) {
-                continue;
-            }
-            // Lossiness is judged on the saved form, without capture evidence
-            // attributes; the clone keeps the source's element order.
+        $prepare = static function (DOMElement $cell, DOMElement $clone) use ($keepsElement, &$drops): void {
+            // The canonical clone keeps source element order until we prune it.
             $sourceElements = SourceDom::subtreeElements($cell);
-            $savedElements = SourceDom::subtreeElements(SourceDom::canonicalizedSerializationClone($cell));
-            foreach ( RichTextRoundTrip::lossyElements($savedElements[0]) as $lossy ) {
-                $element = $sourceElements[array_search($lossy, $savedElements, true)];
-                if ( $keepsElement($element) ) {
-                    return false;
+            $savedElements = SourceDom::subtreeElements($clone);
+            foreach ( RichTextRoundTrip::lossyElements($clone) as $lossy ) {
+                $index = array_search($lossy, $savedElements, true);
+                if ( false === $index ) {
+                    continue;
                 }
+                $element = $sourceElements[$index];
+                if ( null !== SourceDom::ancestorElement($element, 'svg') || $keepsElement($element) ) {
+                    continue;
+                }
+                self::removeRenderlessElement($lossy);
                 $drops[] = $element;
             }
-        }
-        if ( array() === $drops ) {
+        };
+        if ( ! $cellsRoundTrip($table, $prepare) || array() === $drops ) {
             return false;
         }
 
         foreach ( $drops as $element ) {
-            // Whitespace inside the element may be the only space between
-            // two text runs; it stays as one space.
-            if ( '' !== $element->textContent && $element->ownerDocument instanceof \DOMDocument ) {
-                $element->parentNode?->replaceChild($element->ownerDocument->createTextNode(' '), $element);
-            } else {
-                $element->parentNode?->removeChild($element);
-            }
+            self::removeRenderlessElement($element);
         }
         $this->onSourceMarkupMutated();
 
         return true;
+    }
+
+    private static function removeRenderlessElement(DOMElement $element): void
+    {
+        // Whitespace inside the element may be the only space between text runs.
+        if ( '' !== $element->textContent && $element->ownerDocument instanceof \DOMDocument ) {
+            $element->parentNode?->replaceChild($element->ownerDocument->createTextNode(' '), $element);
+        } else {
+            $element->parentNode?->removeChild($element);
+        }
     }
 
     /**
@@ -286,9 +293,7 @@ final class TableAttributesBuilder
     }
 
     /**
-     * Whether the table's visible caption renders above it. `caption-side`
-     * inherits and defaults to `top`, so the nearest declared value from the
-     * caption outward decides.
+     * Whether the table's visible caption renders above it.
      */
     private function captionRendersAtTop(DOMElement $table): bool
     {
@@ -299,15 +304,7 @@ final class TableAttributesBuilder
         ) {
             return false;
         }
-        for ( $node = $caption; $node instanceof DOMElement; $node = $node->parentNode ) {
-            $side = strtolower(trim((string) ($this->styleResolver->structuralPresentationDeclarations($node)['caption-side'] ?? '')));
-            $side = trim((string) preg_replace('/\s*!important$/', '', $side));
-            if ( '' === $side || 'inherit' === $side || 'unset' === $side ) {
-                continue;
-            }
-            return ! in_array($side, array( 'bottom', 'block-end' ), true);
-        }
-        return true;
+        return ! $this->styleResolver->captionRendersBelow($caption);
     }
 
     /** `width`, `height` and `bgcolor` are hints, not inline styles: keep the entire selector at zero specificity. */
@@ -533,12 +530,15 @@ final class TableAttributesBuilder
      * inline elements moves to an inline colour mark, so the cell's text
      * colour has a native owner instead of a stylesheet rule that silently
      * overrides the colour control of the block around the table.
+     * An inline SVG becomes the image object RichText keeps.
      */
     private function cellContent(DOMElement $cell): string
     {
-        return null === $this->ownedTextColorMarkup
+        $content = null === $this->ownedTextColorMarkup
             ? SourceDom::innerHtml($cell)
             : (string) ($this->ownedTextColorMarkup)($cell, false, true);
+
+        return null === $this->svgImageContent ? $content : (($this->svgImageContent)($cell, $content) ?? $content);
     }
 
     private function layoutGeometry(): LayoutGeometryState
