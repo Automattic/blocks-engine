@@ -16,6 +16,9 @@ final class BlockMaterializer
     /** Block metadata key holding source hooks a dynamic block renders for scripts. */
     public const RUNTIME_ATTRIBUTES_KEY = 'blocksEngineRuntimeAttributes';
 
+    /** Native resting state that the render filter restores on the block root. */
+    public const CORE_CARRIED_STATE_ATTRIBUTES = array('hidden', 'inert');
+
     /** Capture presentation hooks every native block root restores on render. */
     public const RESTORED_CAPTURE_ATTRIBUTES = array(CaptureEvidence::DEVICE_INLINE, CaptureEvidence::DEVICE_CLASS, CaptureEvidence::VIEWPORT_ENTRANCE, CaptureEvidence::RESPONSIVE_FRAGMENT);
 
@@ -96,20 +99,22 @@ final class BlockMaterializer
                 && preg_match('/^\s*<a\b[^>]*\s' . preg_quote(CaptureEvidence::VIEWPORT_ENTRANCE, '/') . '=/i', (string) ($attrs['content'] ?? ''))) {
                 unset($runtimeAttributes[CaptureEvidence::VIEWPORT_ENTRANCE]);
             }
-            // Preserve native hidden state without changing the block identity.
-            // A block cannot save `hidden`, so the generic render filter
-            // restores it on the materialized root, where page scripts can
-            // remove it again (`row.hidden = !phone`).
-            if ($sourceFacts->sourceElement->hasAttribute('hidden')) {
-                $runtimeAttributes['hidden'] = $sourceFacts->sourceElement->getAttribute('hidden');
-                // A hidden wrapper keeps its accessibility contract for when
-                // the script reveals it: a live region still announces, a
-                // labelled control pad keeps its name. Group and paragraph
-                // roots are the source element itself.
-                if (in_array($name, array('core/group', 'core/paragraph'), true)) {
-                    foreach ($sourceFacts->sourceElement->attributes ?? array() as $attribute) {
-                        $attributeName = strtolower($attribute->nodeName);
-                        if (self::isHiddenCarriedAriaAttribute($attributeName)) $runtimeAttributes[$attributeName] ??= (string) $attribute->nodeValue;
+            // Restore native resting state on the front end, not in the editor.
+            $element = $sourceFacts->sourceElement;
+            foreach (self::CORE_CARRIED_STATE_ATTRIBUTES as $stateAttribute) {
+                if ($element->hasAttribute($stateAttribute)) {
+                    $runtimeAttributes[$stateAttribute] = $element->getAttribute($stateAttribute);
+                }
+            }
+            $inert = $element->hasAttribute('inert');
+            // Inert slides keep their role and ARIA state. Hidden Groups and
+            // paragraphs keep ARIA so their names and live regions still work
+            // when revealed, but do not take over a hidden dialog's role.
+            if ($inert || ($element->hasAttribute('hidden') && in_array($name, array('core/group', 'core/paragraph'), true))) {
+                foreach ($element->attributes ?? array() as $attribute) {
+                    $attributeName = strtolower($attribute->nodeName);
+                    if (self::isHiddenCarriedAriaAttribute($attributeName) || ($inert && 'role' === $attributeName)) {
+                        $runtimeAttributes[$attributeName] ??= (string) $attribute->nodeValue;
                     }
                 }
             }
@@ -148,11 +153,7 @@ final class BlockMaterializer
         return $block;
     }
 
-    /**
-     * `aria-*`, which a hidden Group or paragraph carries with `hidden` in its
-     * runtime metadata. A `role` still keeps its layout shell: a hidden
-     * `role="dialog"` panel belongs to the dialog contract.
-     */
+    /** `aria-*` supported by the render filter alongside hidden or inert state. */
     public static function isHiddenCarriedAriaAttribute(string $name): bool
     {
         return 1 === preg_match('/^aria-[a-z]+$/D', $name);

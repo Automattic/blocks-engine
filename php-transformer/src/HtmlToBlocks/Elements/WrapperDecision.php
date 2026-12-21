@@ -1272,15 +1272,25 @@ final class WrapperDecision
         // or a labelled control pad the script reveals) ride
         // with `hidden` in the Group's runtime metadata (BlockMaterializer).
         $runtimeTarget = $signals->isRuntimeDomTarget($element);
-        $coreCarried = $coreCarriesHidden
+        // A Core block carries a native `inert` too, with the `role` and
+        // `aria-*` beside it, and treats its `style` and data attributes as
+        // on any other wrapper: a carousel slide its script left inert needs
+        // no layout shell.
+        $inert = $element->hasAttribute('inert');
+        $coreCarriedAttribute = static fn (string $name): bool => ! $runtimeTarget && (
+            BlockMaterializer::isHiddenCarriedAriaAttribute($name)
+            || ( $inert && ( 'role' === $name || 'style' === $name || str_starts_with($name, 'data-') ) )
+            || ( str_starts_with($name, 'data-') && ! str_starts_with($name, 'data-blocks-engine-') )
+        );
+        $coreCarried = $coreCarriesHidden && ! ( $inert && $runtimeTarget )
             && array() === array_filter(
-                array_diff(array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes ?? array(), false)), array_merge(array( 'hidden', 'id', 'class' ), $coreCarriesDevice ? array( CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE ) : array())),
-                static fn (string $name): bool => $runtimeTarget || ! ( ( str_starts_with($name, 'data-') && ! str_starts_with($name, 'data-blocks-engine-') ) || BlockMaterializer::isHiddenCarriedAriaAttribute($name) )
+                array_diff(array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes ?? array(), false)), array_merge(BlockMaterializer::CORE_CARRIED_STATE_ATTRIBUTES, array( 'id', 'class' ), $coreCarriesDevice ? array( CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE ) : array())),
+                static fn (string $name): bool => ! $coreCarriedAttribute($name)
             );
         foreach ( $element->attributes ?? array() as $attribute ) {
             $name = strtolower($attribute->nodeName);
             $preserve = self::firstMatch(array(
-                array(self::STAGE_IDENTITY, 'boolean_state_attribute', fn (): bool => LayoutShellBlockGenerator::isBooleanAttribute($name) && ! ( $coreCarried && 'hidden' === $name )),
+                array(self::STAGE_IDENTITY, 'boolean_state_attribute', fn (): bool => LayoutShellBlockGenerator::isBooleanAttribute($name) && ! ( $coreCarried && in_array($name, BlockMaterializer::CORE_CARRIED_STATE_ATTRIBUTES, true) )),
                 array(self::STAGE_IDENTITY, 'runtime_target_state_attribute', fn (): bool => $signals->isRuntimeDomTarget($element) && ( str_starts_with($name, 'data-') || str_starts_with($name, 'aria-') || 'role' === $name )),
             ), WrapperDisposition::preserve(...));
             if (null !== $preserve) {
