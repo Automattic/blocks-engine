@@ -838,7 +838,7 @@ final class ImageLowering
             $attrs['className'] = SourceDom::mergeClassNames(
                 (string) ($attrs['className'] ?? ''),
                 self::RESPONSIVE_IMAGE_SOURCE_SIZE_CLASS,
-                $sharedFileWidthFamily ? '' : $this->observedSourceSizeClassName($image, $this->session->boxTreeWrapperEvidence()->borderBoxWidths($image))
+                $sharedFileWidthFamily ? '' : $this->observedSourceSizeClassName(null, $this->session->boxTreeWrapperEvidence()->borderBoxWidths($image))
             );
         }
 
@@ -1291,18 +1291,19 @@ final class ImageLowering
      * whose observation the previous share already reproduces add no rule.
      *
      * The observations say nothing about viewports narrower than the first
-     * one. There the image keeps the width its authored `sizes` slot gives
-     * it, as in the source; the first share covers them only when `sizes`
-     * cannot be restated as CSS.
+     * one. There an image whose candidates are distinct resources keeps the
+     * width its authored `sizes` slot gives it, as in the source. The first
+     * share covers them for a same-resource family (whose first fetch fixes
+     * its density) or when `sizes` cannot be restated as CSS.
      *
      * @param list<array{viewport: float, width: float, height: float}>|null $observations
      */
-    private function observedSourceSizeClassName(DOMElement $image, ?array $observations): string
+    private function observedSourceSizeClassName(?DOMElement $slotSizedImage, ?array $observations): string
     {
         if ( null === $observations || array() === $observations ) {
             return '';
         }
-        $slots = $this->sizesSlots(SourceDom::attr($image, 'sizes'));
+        $slots = null === $slotSizedImage ? null : $this->sizesSlots(SourceDom::attr($slotSizedImage, 'sizes'));
         $ranges = array();
         $share = null;
         foreach ( $observations as $observation ) {
