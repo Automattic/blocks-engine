@@ -2001,4 +2001,93 @@ final class NavigationDiscovery
 
         return false;
     }
+
+    /**
+     * Whether the element is a document's own index (a table of contents)
+     * rather than site navigation: it sits in the page's content region, not
+     * its banner or footer, and every destination is a fragment of the same
+     * document that addresses one of its headings. Core navigation would save
+     * it as a shared menu entity per post (#8841); it is post content instead.
+     * A jump menu to page sections (a one-page site's menu) is not an index.
+     */
+    public function isInContentFragmentIndex(DOMElement $element): bool
+    {
+        $fragments = array();
+        foreach ( $element->getElementsByTagName('a') as $link ) {
+            if ( ! $link instanceof DOMElement || ! $link->hasAttribute('href') ) {
+                continue;
+            }
+            $href = trim(SourceDom::attr($link, 'href'));
+            if ( ! str_starts_with($href, '#') ) {
+                return false;
+            }
+            // A bare `#` is an in-place control (a collapse toggle), not a destination.
+            if ( '#' !== $href ) {
+                $fragments[] = SourceDom::anchorAttributeValue(rawurldecode(substr($href, 1)));
+            }
+        }
+        if ( array() === $fragments || ! $this->isInContentRegion($element) ) {
+            return false;
+        }
+
+        $root = $element->ownerDocument?->documentElement;
+        if ( ! $root instanceof DOMElement ) {
+            return false;
+        }
+        $targets = array();
+        foreach ( $root->getElementsByTagName('*') as $candidate ) {
+            if ( ! $candidate instanceof DOMElement || $this->containsNode($element, $candidate) ) {
+                continue;
+            }
+            $id = SourceDom::anchorAttributeValue(SourceDom::attr($candidate, 'id'));
+            $name = 'a' === strtolower($candidate->tagName) ? SourceDom::anchorAttributeValue(SourceDom::attr($candidate, 'name')) : '';
+            if ( ( '' !== $id || '' !== $name ) && self::addressesHeading($candidate) ) {
+                if ( '' !== $id ) $targets[$id] = true;
+                if ( '' !== $name ) $targets[$name] = true;
+            }
+        }
+        foreach ( $fragments as $fragment ) {
+            if ( '' === $fragment || ! isset($targets[$fragment]) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * A fragment target addresses a heading when it is the heading, sits
+     * inside one, or is an empty marker placed directly before one.
+     */
+    private static function addressesHeading(DOMElement $target): bool
+    {
+        $isHeading = static fn (mixed $node): bool => $node instanceof DOMElement && 1 === preg_match('/^h[1-6]$/', strtolower($node->tagName));
+        for ( $node = $target; $node instanceof DOMElement; $node = $node->parentNode ) {
+            if ( $isHeading($node) ) {
+                return true;
+            }
+        }
+
+        return '' === trim($target->textContent ?? '') && $isHeading($target->nextElementSibling);
+    }
+
+    /**
+     * The nearest landmark decides: content (`main`, `article`) before any
+     * banner or footer means the element belongs to the page's own content.
+     */
+    private function isInContentRegion(DOMElement $element): bool
+    {
+        for ( $node = $element->parentNode; $node instanceof DOMElement && 'body' !== strtolower($node->tagName); $node = $node->parentNode ) {
+            $tag = strtolower($node->tagName);
+            $role = strtolower(trim(SourceDom::attr($node, 'role')));
+            if ( in_array($tag, array( 'header', 'footer' ), true) || in_array($role, array( 'banner', 'contentinfo' ), true) ) {
+                return false;
+            }
+            if ( in_array($tag, array( 'main', 'article' ), true) || in_array($role, array( 'main', 'article' ), true) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

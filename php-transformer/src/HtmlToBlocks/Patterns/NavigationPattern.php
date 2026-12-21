@@ -86,6 +86,12 @@ final class NavigationPattern implements PatternRecognizerInterface
                 return null;
             }
         }
+        // A table of contents in the page's own content is part of the post:
+        // its list of same-document anchor links stays editable content
+        // instead of a saved navigation entity per post (#8841).
+        if ( $this->discovery->isInContentFragmentIndex($element) ) {
+            return null;
+        }
         $presentationAttributes = $context->presentationAttributes(...);
         $innerHtml = SourceDom::innerHtml(...);
         $createBlock = $this->createBlock->createBlock(...);
