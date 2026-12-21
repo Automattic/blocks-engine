@@ -1629,7 +1629,9 @@ final class NavigationToggleSuppressor
         // A native details disclosure owns its summary and panel navigation.
         // It remains an independent mobile surface, rather than evidence that a
         // sibling desktop navigation should be replaced by Core's overlay toggle.
-        if ( $this->isInsideNativeDisclosure($navigationRoot) ) {
+        // So does an adopted resting dialog panel: its trigger survives and
+        // opens that copy, so the inline menu collapses where the source does.
+        if ( $this->isInsideNativeDisclosure($navigationRoot) || $this->isInsideAdoptedRestingPanel($navigationRoot) ) {
             return null;
         }
         $signature = $this->sourceNavigationSignature($navigationRoot);
@@ -1647,6 +1649,7 @@ final class NavigationToggleSuppressor
                 || SourceDom::documentVariantRoot($candidate) !== $variantRoot
                 || $this->isInsideProjectedNavigationSuppressed($candidate)
                 || $this->isInsideNativeDisclosure($candidate)
+                || $this->isInsideAdoptedRestingPanel($candidate)
                 || SourceDom::elementContains($navigationRoot, $candidate)
                 || SourceDom::elementContains($candidate, $navigationRoot)
                 || ! $this->isEquivalentNavigationVariantCandidate($candidate)
