@@ -59,6 +59,20 @@ final class AuthorStylesheetProjector
 
     private readonly NavigationContainerHostScope $navigationContainerScope;
 
+    /**
+     * Element facts remembered for one projection pass. Each layered rule
+     * re-asks them about every source element it reaches, yet the answer
+     * depends only on the element, so a stylesheet whose rules reach the
+     * same elements many times would otherwise recompute them per rule. The
+     * analyzed source is fixed while a pass runs; see project().
+     *
+     * @var \WeakMap<DOMElement, array<string, bool>>|null Family => wholly layered.
+     */
+    private ?\WeakMap $passLayering = null;
+
+    /** @var \WeakMap<DOMElement, LayoutParticipation>|null */
+    private ?\WeakMap $passParticipation = null;
+
     public function __construct(
         private readonly StyleResolver $styleResolver,
         private readonly AuthorSelectorSemanticPreparer $semanticPreparer,
@@ -77,6 +91,21 @@ final class AuthorStylesheetProjector
      *     analyzed source cascade, which already reads the stylesheet under them.
      */
     public function project(string $stylesheet, AuthorStylesheetProjectionContext $context, array $outerConditions = array()): string
+    {
+        $layering = $this->passLayering;
+        $participation = $this->passParticipation;
+        $this->passLayering = new \WeakMap();
+        $this->passParticipation = new \WeakMap();
+        try {
+            return $this->projectPass($stylesheet, $context, $outerConditions);
+        } finally {
+            $this->passLayering = $layering;
+            $this->passParticipation = $participation;
+        }
+    }
+
+    /** @param list<string> $outerConditions */
+    private function projectPass(string $stylesheet, AuthorStylesheetProjectionContext $context, array $outerConditions): string
     {
         $bridges = array();
         $layoutSubjects = $this->implicitLayoutSubjects($context->emittedMarkup);
@@ -406,8 +435,7 @@ final class AuthorStylesheetProjector
                 $pattern = '/^' . preg_quote($family, '/') . '(?:-.*)?$/';
                 $layered = true;
                 foreach ( $subjects as $element ) {
-                    $ownership = $this->styleResolver->authorPropertyFamilyLayering($element, array($property => $pattern), true);
-                    if ( ! ($ownership[$property] ?? false) ) $layered = false;
+                    if ( ! $this->familyIsLayered($element, $family, $pattern) ) $layered = false;
                 }
                 if ( $layered ) $properties[] = $property . ':revert-layer';
             }
@@ -419,6 +447,33 @@ final class AuthorStylesheetProjector
             if ( ! preg_match('/^@layer\\b/i', trim($condition)) && '' !== $rules ) $rules = $condition . '{' . $rules . '}';
         }
         return $rules;
+    }
+
+    /**
+     * Whether every author rule reaching the element that declares the family
+     * is layered. The pattern derives from the family alone, so the family
+     * names the answer for the whole pass.
+     */
+    private function familyIsLayered(DOMElement $element, string $family, string $pattern): bool
+    {
+        if ( null === $this->passLayering ) {
+            return $this->styleResolver->authorPropertyFamilyLayering($element, array($family => $pattern), true)[$family] ?? false;
+        }
+        $known = $this->passLayering[$element] ?? array();
+        if ( ! isset($known[$family]) ) {
+            $known[$family] = $this->styleResolver->authorPropertyFamilyLayering($element, array($family => $pattern), true)[$family] ?? false;
+            $this->passLayering[$element] = $known;
+        }
+        return $known[$family];
+    }
+
+    /** The source element's layout participation, resolved once per pass. */
+    private function layoutParticipation(DOMElement $element): LayoutParticipation
+    {
+        if ( null === $this->passParticipation ) {
+            return LayoutParticipation::resolve($element, $this->styleResolver);
+        }
+        return $this->passParticipation[$element] ??= LayoutParticipation::resolve($element, $this->styleResolver);
     }
 
     /**
@@ -1981,7 +2036,7 @@ final class AuthorStylesheetProjector
                 $carriers[$selector][] = array(
                     'marker' => $marker,
                     'element' => $element,
-                    'flattened' => LayoutParticipation::resolve($element, $this->styleResolver)->neutralizeButtonWrapper(),
+                    'flattened' => $this->layoutParticipation($element)->neutralizeButtonWrapper(),
                     'outranked' => array_filter(
                         $this->styleResolver->outrankedAuthorLonghands($element, $selector, $body),
                         fn (string $longhand): bool => ! $this->isBlockCarriedColourLonghand($longhand),
@@ -2450,7 +2505,7 @@ final class AuthorStylesheetProjector
             function (string $selector, array $parsed, string $marker, DOMElement $element) use ($context): string {
                 // Layout-participating declarations follow the box that still
                 // generates a box after synthesized wrappers are neutralized.
-                $participation = LayoutParticipation::resolve($element, $this->styleResolver);
+                $participation = $this->layoutParticipation($element);
                 $box = $participation->participatingBox();
                 if ( LayoutParticipation::BOX_BUTTON_WRAPPER === $box ) {
                     return $this->projectButtonBoxSelector($selector, $parsed, $marker, $context);
@@ -2477,7 +2532,7 @@ final class AuthorStylesheetProjector
                 // saves its own core/button around the same control marker
                 // keeps a wrapper box and applies the source shift itself, and
                 // a second application on the link would double it.
-                $participation = LayoutParticipation::resolve($element, $this->styleResolver);
+                $participation = $this->layoutParticipation($element);
                 if ( LayoutParticipation::BOX_LINK !== $participation->participatingBox() ) {
                     return $this->projectButtonBoxSelector($selector, $parsed, $marker, $context);
                 }
