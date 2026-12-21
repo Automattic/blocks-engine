@@ -26,6 +26,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\CoverStyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\ResponsiveMediaBlockGenerator;
 use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssBackgroundShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use DOMElement;
 
@@ -148,7 +149,10 @@ final class ImageLowering
             return $this->blocks->createBlock('core/group', $attrs, array(), $element);
         }
 
+        // A `background` shorthand resets size and position, so whichever of
+        // it and the longhands comes last supplies them.
         $declarations = $this->styleResolver->presentationDeclarations($element);
+        $declarations = array_replace($declarations, self::backgroundGeometry($declarations));
         // The inline URL can be sized and positioned by author stylesheets,
         // including link/import media conditions active at the reference viewport.
         $author = $this->styleResolver->authorViewport->reference($element, array('background-size', 'background-position'));
@@ -160,7 +164,7 @@ final class ImageLowering
                 $declarations[$property] = $author[$property];
             }
         }
-        $declarations = array_replace($declarations, array_intersect_key(SourceDeclarations::inline($element), array_flip(array('background-size', 'background-position'))));
+        $declarations = array_replace($declarations, self::backgroundGeometry(SourceDeclarations::inline($element)));
         if ( (new CoverStyleResolver())->hasRepeatingBackground($style) ) {
             $attrs = $this->styleResolver->presentationAttributes($element);
             $attrs['style']['background'] = array_filter(array(
@@ -260,6 +264,26 @@ final class ImageLowering
             $attrs['className'] = SourceDom::mergeClassNames((string) $attrs['className'], $stack);
         }
         return $this->blocks->createBlock('core/group', $attrs, array( $image ), $element);
+    }
+
+    /**
+     * The background size and position an ordered declaration list sets,
+     * from its longhands or a later `background` shorthand.
+     *
+     * @param array<string, string> $declarations
+     * @return array<string, string>
+     */
+    private static function backgroundGeometry(array $declarations): array
+    {
+        $geometry = array();
+        foreach ( $declarations as $property => $value ) {
+            if ( 'background' === $property ) {
+                $geometry = array_replace($geometry, CssBackgroundShorthand::geometry($value));
+            } elseif ( 'background-size' === $property || 'background-position' === $property ) {
+                $geometry[$property] = $value;
+            }
+        }
+        return $geometry;
     }
 
     /**
