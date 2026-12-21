@@ -138,6 +138,7 @@ final class RouteShellVariants
             $partLandmark = 1 === count($partRows) ? $partRows[0]['markup'] : $part['canonical_block_markup'];
             $partCopy = self::chromeCopy($partLandmark);
             $partNavigationClasses = self::navigationClasses($partLandmark);
+            $entryTie = 1 === count($part['provenance']['sources'] ?? array());
             foreach ($pages as $index => $page) {
                 // Do not promote a second occurrence on a route that already
                 // contributed its shell, or one retained for unsafe placement.
@@ -171,8 +172,11 @@ final class RouteShellVariants
                 // it moves to its own variant part rather than staying content.
                 $copy = self::chromeCopy($row['markup']);
                 // A bracketed route edge is proven chrome by the repeated
-                // blocks around it {@see bracketedEdgeLength()}.
-                $pageChrome = $edgeRow || !empty($row['document_level']) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? '')) && array() !== array_intersect(self::chromeReferences($row['markup']), self::chromeReferences($partLandmark));
+                // blocks around it {@see bracketedEdgeLength()}. A page
+                // landmark is when it shares what the site part shows, or when
+                // the site part is the entry route's alone: the two page
+                // landmarks tied, so each is its route's chrome by declaration.
+                $pageChrome = $edgeRow || (!empty($row['document_level']) || !empty($row['page_landmark'])) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? '')) && ($entryTie || array() !== array_intersect(self::chromeReferences($row['markup']), self::chromeReferences($partLandmark)));
                 if (!$anchorVariant && !$pageChrome && (array() === $copy || $copy !== $partCopy)) continue;
                 $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array($row));
                 if ($bindings['blocked']) continue;
@@ -739,7 +743,19 @@ final class RouteShellVariants
         $position = 'header' === $area ? 0 : count($ranges) - 1;
         $outer = $ranges[$position];
         $block = substr($markup, $base + $outer['offset'], $outer['length']);
-        if ('header' === $area && ShellCandidateDiscovery::isGroupBlock($block) && preg_match('/"tagName":"header"/', $block) && str_contains($block, '<!-- wp:heading')) {
+        // A banner wrapper can hold that landmark after a backdrop of its own
+        // (a background slider, an overlay), behind leading blocks with no
+        // heading or navigation (a skip link). When every heading of the
+        // wrapper is in the landmark, the landmark's children are the edge:
+        // the backdrop and the lead stay with the route's hero.
+        $landmark = 'header' === $area ? self::wrappedHeaderLandmark($index, $ranges) : null;
+        if (null !== $landmark) {
+            $children = $index->children($landmark['range']);
+            if (count($children) > 1) {
+                array_splice($ranges, 0, $landmark['position'] + 1, $children);
+                $depth += $landmark['levels'] + 1;
+            }
+        } elseif ('header' === $area && ShellCandidateDiscovery::isGroupBlock($block) && preg_match('/"tagName":"header"/', $block) && str_contains($block, '<!-- wp:heading')) {
             $children = $index->children($outer);
             if (count($children) > 1) {
                 array_splice($ranges, $position, 1, $children);
@@ -777,6 +793,36 @@ final class RouteShellVariants
         // page end follows the edge, its innermost block is the content.
         if (!$contentFollows) array_pop($edge);
         return $edge;
+    }
+
+    /**
+     * The header landmark a route opens with when it is not the first block
+     * itself: the first block that holds it comes after leads with no heading
+     * or navigation, or wraps it as the last child at each level after a
+     * backdrop. The wrapper has no heading or navigation outside it.
+     *
+     * @param list<array{offset:int,length:int}> $ranges
+     * @return array{position:int,range:array{offset:int,length:int},levels:int}|null
+     */
+    private static function wrappedHeaderLandmark(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $ranges): ?array
+    {
+        $block = static fn(array $range): string => substr($index->markup, $range['offset'], $range['length']);
+        $chrome = static fn(string $markup): array => array(substr_count($markup, '<!-- wp:heading'), preg_match_all('/<!--\s*wp:navigation\b/', $markup));
+        $position = 0;
+        while (isset($ranges[$position + 1]) && !preg_match('/"tagName":"header"/', $block($ranges[$position]))) {
+            if (array(0, 0) !== $chrome($block($ranges[$position]))) return null;
+            ++$position;
+        }
+        $outer = $ranges[$position]; $levels = 0;
+        while (1 !== preg_match('/^<!--\s*wp:group\s+\{[^}]*"tagName":"header"/', $block($outer))) {
+            $children = $index->children($outer);
+            $last = end($children);
+            if (false === $last || !ShellCandidateDiscovery::isGroupBlock($block($last)) || !preg_match('/"tagName":"header"/', $block($last))) return null;
+            $outer = $last;
+            ++$levels;
+        }
+        if ((0 === $position && 0 === $levels) || 0 === $chrome($block($outer))[0] || $chrome($block($ranges[$position])) !== $chrome($block($outer))) return null;
+        return array('position' => $position, 'range' => $outer, 'levels' => $levels);
     }
 
     /**
@@ -1044,7 +1090,7 @@ final class RouteShellVariants
      * Wordmark evidence is cross-route, not a class-name convention. Only the
      * comparison copy ignores route state; the emitted leaf is a live site title.
      */
-    public static function withWordmarkRouteState(array $pages, array $assets): array
+    public static function withWordmarkRouteState(array $pages, array $assets, ?DesignSystem $designSystem = null): array
     {
         $properties = array('color', 'text-decoration', 'text-decoration-line', 'font-size', 'font-family', 'font-style', 'font-weight', 'letter-spacing', 'line-height', 'text-transform');
         // Only rules a wordmark element could be a candidate for are kept.
@@ -1129,7 +1175,7 @@ final class RouteShellVariants
                             // or conditional presentation. Classes alone are not
                             // evidence: unconditional typography can be promoted.
                             if ('a' === $element->tagName && '' !== trim($element->getAttribute('class')) && self::wordmarkAnchorNeedsPresentation($element, $subjectIndex, $properties)) { $valid = false; break; }
-                            $presentation = self::wordmarkPresentation($element, $presentation, $subjectIndex, $properties);
+                            $presentation = self::wordmarkPresentation($element, $presentation, $subjectIndex, $properties, $designSystem);
                             if ('a' === $element->tagName) {
                                 // Core's live title replaces this anchor. Conditional
                                 // visibility belongs to that source box, not its new
@@ -1494,7 +1540,7 @@ final class RouteShellVariants
     }
 
     /** Resolve the single text leaf through its wrappers, not block-support placement. */
-    private static function wordmarkPresentation(\DOMElement $element, array $inherited, array $subjectIndex, array $properties): array
+    private static function wordmarkPresentation(\DOMElement $element, array $inherited, array $subjectIndex, array $properties, ?DesignSystem $designSystem): array
     {
         $facts = array();
         $rules = array_column(\Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::entries($element, $subjectIndex), 'rule');
@@ -1516,6 +1562,12 @@ final class RouteShellVariants
             $value = preg_replace('/var\(--wp--preset--[^,()]+,\s*([^()]+)\)/', '$1', $value) ?? $value;
             if (in_array(strtolower($value), array('inherit', 'unset', 'currentcolor'), true)) continue;
             if ('color' === $property) {
+                // Compare the paint, not whether a route already bound it to
+                // a preset. The extracted site title binds its own color.
+                if (str_starts_with($value, 'var(--wp--preset--color--') && str_ends_with($value, ')')) {
+                    $slug = substr($value, strlen('var(--wp--preset--color--'), -1);
+                    $value = $designSystem?->color($slug) ?? $value;
+                }
                 $color = \Automattic\BlocksEngine\PhpTransformer\Css\CssColor::parse($value);
                 if (null !== $color) $value = json_encode($color);
             }

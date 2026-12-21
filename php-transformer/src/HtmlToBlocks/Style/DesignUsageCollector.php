@@ -9,6 +9,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssColor;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssFontShorthand;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssLength;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use DOMElement;
 use DOMText;
 
@@ -452,7 +453,8 @@ final class DesignUsageCollector
         }
         $background = $this->backgroundColor($declarations);
         $opaque = null !== $background && CssColor::opaque($background);
-        $control = in_array($tag, array('button', 'a'), true) || 'button' === strtolower($element->getAttribute('role'));
+        $nativeButton = FormControlClassifier::isNativeButton($element);
+        $control = 'a' === $tag || $nativeButton || 'button' === strtolower($element->getAttribute('role'));
         if ($opaque) {
             $context['background'] = (string) CssColor::hex($background);
             if ($control) $context['role'] = 'button';
@@ -467,13 +469,13 @@ final class DesignUsageCollector
         // A button look is a styled control: an authored corner. Its size
         // joins the look only when the button states one; an inherited size
         // belongs to the surrounding text, not to the button. A styled
-        // `<button>` with no authored corner renders the square default its
+        // native button with no authored corner renders the square default its
         // core/button restates (ButtonPatternContext::nativePresentationStyle()),
         // so it votes that corner; one painting the user-agent chrome does not.
         $corner = $declarations['border-radius'] ?? null;
-        if (null === $corner && 'button' === $tag && $this->buttonElements->offsetExists($element)
+        if (null === $corner && $nativeButton && $this->buttonElements->offsetExists($element)
             && array() === array_intersect_key($declarations, array_flip(array('border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius')))
-            && !NativeButtonChrome::userAgentPainted($element, $this->resolver)) $corner = '0px';
+            && !NativeButtonChrome::userAgentFaceAndRadius($element, $this->resolver)) $corner = '0px';
         if ($this->buttonElements->offsetExists($element) && null !== $corner) {
             $lookDeclarations = array_map(self::clean(...), array('border-radius' => $corner) + $declarations);
             $padding = $this->paddingObservations($lookDeclarations, (float) $context['size']);

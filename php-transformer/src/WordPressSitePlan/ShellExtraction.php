@@ -9,7 +9,10 @@ use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeEntityManifest;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
 use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
 
@@ -34,7 +37,7 @@ final class ShellExtraction
     public readonly ShellCandidateDiscovery $discovery;
     public readonly RouteShellVariants $routeVariants;
 
-    public function __construct(private readonly RouteLinks $links)
+    public function __construct(private readonly RouteLinks $links, private readonly ?DesignSystem $designSystem = null)
     {
         $this->bindings = new ShellRuntimeBindings();
         $this->discovery = new ShellCandidateDiscovery($links, $this->bindings);
@@ -879,7 +882,7 @@ final class ShellExtraction
     {
         $this->bindings->resolveManifestEntities($runtimeDeclarations, $runtimeEntityRecords);
         $this->reanchoredOrigins = array();
-        $pages = RouteShellVariants::withWordmarkRouteState(RouteShellVariants::withRouteCurrentLinksAtRest($pages), $assets);
+        $pages = RouteShellVariants::withWordmarkRouteState(RouteShellVariants::withRouteCurrentLinksAtRest($pages), $assets, $this->designSystem);
         // Route-numbered id canonicalization must not merge a shell whose id an
         // applying stylesheet names, so the shared-chrome scoping inventory of
         // stylesheet selectors is computed for the candidate pages up front.
@@ -952,9 +955,15 @@ final class ShellExtraction
             // repetition: the entry page establishes the shared shell, and the
             // other route keeps its own, as a route variant part when it proves
             // to be route chrome {@see RouteShellVariants::withRouteLocalShellVariants()}.
+            // Routes without any candidate for the area (a bare sign-in card)
+            // cast no vote, so they do not keep the two shelled routes tied.
             $entryTie = false;
-            if (2 === count($applicable) && 2 === count($clusters) && array() === array_filter($candidates, static fn(array $rows): bool => !self::isPageLandmark($rows[0], $area))) {
+            if (2 === count($candidates) && 2 === count($clusters) && array() === array_filter($candidates, static fn(array $rows): bool => !self::isPageLandmark($rows[0], $area))) {
                 foreach ($clusters as $tied) if (!empty($pages[$tied['indexes'][0]]['entrypoint'])) { $cluster = $tied; $entryTie = true; }
+                // One design whose entry copy links its own sections in place
+                // (`#about`) cannot render elsewhere: the other route, whose
+                // links already leave the page, supplies the site shell.
+                if ($entryTie) foreach ($clusters as $tied) if ($tied !== $cluster && self::linksInPlace((string) ($clusterIdentities[$cluster['indexes'][0]] ?? ''), (string) ($clusterIdentities[$tied['indexes'][0]] ?? ''))) { $cluster = $tied; break; }
             }
             if (!is_array($cluster) || (!$entryOnly && !$entryTie && count($cluster['indexes']) < count($applicable) && (count($cluster['indexes']) < 2 || (is_array($runnerUp) && count($cluster['indexes']) === count($runnerUp['indexes']))))) {
                 $partitioned = $this->viewportPartitionWithoutCandidate($pages, array_keys($applicable), $area, $runtimeDeclarations, $partSlug);
@@ -1736,13 +1745,24 @@ final class ShellExtraction
         return array('source_path' => 'wordpress-site-plan/shared/' . $partSlug . '#' . $area, 'slug' => $partSlug, 'title' => ucfirst($area), 'post_type' => 'wp_template_part', 'parent_source_path' => '', 'entrypoint' => false, 'area' => $area, 'tag_name' => 'div', 'placement' => array('kind' => 'shared_shell', 'source_path' => $sourcePath, 'template_slugs' => $templateSlugs), 'canonical_block_markup' => $markup, 'metadata' => array(), 'document_metadata' => array('source_context' => array('source_path' => 'wordpress-site-plan/shared/' . $partSlug . '#' . $area, 'kind' => 'template_part'), 'title' => ucfirst($area), 'title_declaration' => array('order' => 0, 'placement' => 'head'), 'meta' => array(), 'links' => array(), 'scripts' => array()), 'provenance' => self::shellProvenance($area, 'extracted', 'native_template_fallback', array_intersect_key($candidates, array_flip($donor['indexes'])), $donor['identity']), 'reconciliation_identity' => WordPressSitePlan::identity('template-part', 'wordpress-site-plan/shared/' . $partSlug . '#' . $area, 'parts/' . $partSlug . '.html'), 'content_hash' => WordPressSitePlan::contentHash($markup)) + (is_array($candidate['ancestor_context'] ?? null) ? array('ancestor_context' => $candidate['ancestor_context']) : array());
     }
 
-    /** Whether a shell candidate is a header or footer landmark at the top level of its page. @param array<string,mixed> $candidate */
+    /** Whether a shell candidate is its page's header or footer landmark: at the top level, or nested outside any content region. @param array<string,mixed> $candidate */
     private static function isPageLandmark(array $candidate, string $area): bool
     {
-        if (!empty($candidate['nested_shell'])) return false;
+        if (!empty($candidate['nested_shell']) && empty($candidate['page_landmark'])) return false;
         $tokens = (new \Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex((string) ($candidate['markup'] ?? '')))->tokens();
         $attrs = json_decode($tokens[0]['attributes'] ?? '', true);
         return $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? ''));
+    }
+
+    /**
+     * Whether a tied entry shell is the other route's design (equal apart from
+     * internal link targets) but links in-page fragments (`#about`) the other
+     * route's copy does not, so it cannot render on other routes.
+     */
+    private static function linksInPlace(string $entry, string $other): bool
+    {
+        $fragments = static fn(string $markup): int => (int) preg_match_all('~(?:\bhref="|"url":")#[^"]+"~', str_replace('\\/', '/', $markup));
+        return self::withoutInternalLinkTargets($entry) === self::withoutInternalLinkTargets($other) && 0 < $fragments($entry) && 0 === $fragments($other);
     }
 
     /** Shell identity markup without the route state of its internal links. */
@@ -1853,10 +1873,14 @@ final class ShellExtraction
         // template already binds as a shared part is that route's alone.
         $boundAreas = array();
         foreach ($parts as $part) if ('shared_shell' === ($part['placement']['kind'] ?? null) && in_array('page', $part['placement']['template_slugs'] ?? array(), true)) $boundAreas[(string) ($part['area'] ?? '')] = true;
+        // So is a frame around a part only that route renders as its own
+        // variant of the area: other pages render the site part instead.
+        $routeVariants = array();
+        foreach ($parts as $part) if (isset($areas[(string) $part['slug']]) && 'route_variant' === ($part['provenance']['reason'] ?? null) && 1 === count($part['placement']['source_paths'] ?? array())) $routeVariants[(string) $part['slug']] = true;
         $groups = array();
         foreach (array_intersect_key($split, $inner) as $index => $frame) {
             preg_match_all('/<!--\s*wp:template-part\s+\{[^}]*"slug":"([^"]+)"/', $frame['opening'] . $frame['closing'], $slugs);
-            foreach ($slugs[1] as $slug) if (isset($areas[$slug], $boundAreas[$areas[$slug]])) continue 2;
+            foreach ($slugs[1] as $slug) if (isset($areas[$slug]) && (isset($boundAreas[$areas[$slug]]) || isset($routeVariants[$slug]))) continue 2;
             $groups[RouteShellVariants::frameIdentity($frame)][] = $index;
         }
         $generic = null;
@@ -1946,7 +1970,10 @@ final class ShellExtraction
                 if ('single' === $slug && $hasCapturedPosts) continue;
                 $frames[$slug] = $fallback;
             }
-            if (!isset($frames['page']) && 1 === count(array_filter($pages, static fn(array $page): bool => empty($page['synthetic'])))) {
+            // With no inner route framed by the site parts (a single page, or
+            // inner routes that render their own variants or no shell), the
+            // generic page template still renders the site frame.
+            if (!isset($frames['page']) && null === $generic) {
                 $frames['page'] = $fallback;
                 $genericSource = (string) $pages[array_key_first($split) ?? $entry]['source_path'];
             }
@@ -2198,15 +2225,18 @@ final class ShellExtraction
      * layers that were siblings of an outer wrapper now nest inside the part.
      * An inert holder opening the frame (no content, no paint) is page-owned
      * and stays where it is. A run made only of bare decorative boxes also
-     * stays, so the frame's own child selectors still reach it.
+     * stays, so the frame's own child selectors still reach it. A layer in
+     * a mixed run selected through a child or sibling combinator stays with
+     * everything before it; only the suffix can fold into the header.
      *
      * @param array<string,array{opening:string,closing:string,shells:array<int,string>}> $frames
      * @param array<int,array<string,mixed>> $parts
      * @param array<int,array<string,mixed>> $pages
      * @param array<int,array<string,mixed>> $declarations
+     * @param list<string> $stylesheets
      * @return array{frames:array<string,array{opening:string,closing:string,shells:array<int,string>}>,parts:array<int,array<string,mixed>>}
      */
-    public function foldFrameLeadingChrome(array $frames, array $parts, array $pages, array $declarations): array
+    public function foldFrameLeadingChrome(array $frames, array $parts, array $pages, array $declarations, array $stylesheets = array()): array
     {
         $unchanged = array('frames' => $frames, 'parts' => $parts);
         $headers = array_keys(array_filter($parts, static fn(array $part): bool => 'header' === ($part['area'] ?? null) && 'inline_shared_shell' === ($part['placement']['kind'] ?? null)));
@@ -2226,6 +2256,14 @@ final class ShellExtraction
             $cursor = null;
             foreach ($nodes as $id => $node) if ($node['offset'] === $found[0][0][1]) { $cursor = $id; break; }
             if (null === $cursor) return $unchanged;
+            // A part inside a hero header is only its navbar. Keep the
+            // preceding layers (such as a backdrop or skip link) in their
+            // original wrappers instead of moving them inside the landmark.
+            $parent = $nodes[$cursor]['parent'];
+            if ('route_edge' === ($parts[$partIndex]['provenance']['reason'] ?? null) && null !== $parent && str_contains($nodes[$parent]['attributes'], '"tagName":"header"')) {
+                $remainder = substr($frame['opening'], $nodes[$cursor]['end'], $nodes[$parent]['end'] - $nodes[$cursor]['end']);
+                if (str_contains($remainder, '<!-- wp:heading')) return $unchanged;
+            }
             // The preceding siblings of the reference and of each ancestor,
             // outermost first, which is their document order.
             $ranges = array();
@@ -2249,6 +2287,12 @@ final class ShellExtraction
             if (array() !== $blocks && array() === array_filter($blocks, static fn(string $block): bool => !ShellCandidateDiscovery::hasEmptyContent($block) || 1 !== preg_match('/^<!--[^>]*blocks-engine-empty-visual-group/', $block))) return $unchanged;
             $run = implode('', $blocks);
             if ('' === $run || str_contains($run, 'wp:template-part') || ShellCandidateDiscovery::containsMainLandmark($run)) return $unchanged;
+            $lastBound = self::lastPositionBoundRange($frame, $ranges, $positionSelectors ??= self::positionSelectors($stylesheets));
+            if (null !== $lastBound) {
+                $ranges = array_slice($ranges, $lastBound + 1);
+                if (array() === $ranges) return $unchanged;
+                $run = implode('', array_slice($blocks, $lastBound + 1));
+            }
             $runs[$template] = array('run' => $run, 'ranges' => $ranges);
         }
         // Frames of different routes can encode the same wrappers differently
@@ -2265,6 +2309,64 @@ final class ShellExtraction
         $parts[$partIndex]['canonical_block_markup'] = $partMarkup;
         $parts[$partIndex]['content_hash'] = WordPressSitePlan::contentHash($partMarkup);
         return array('frames' => $frames, 'parts' => $parts);
+    }
+
+    /**
+     * Selectors whose subject is related to its parent or a sibling.
+     *
+     * @param list<string> $stylesheets
+     * @return list<array<string,mixed>>
+     */
+    private static function positionSelectors(array $stylesheets): array
+    {
+        $selectors = array();
+        $transformer = new CssStylesheetTransformer();
+        foreach ($stylesheets as $stylesheet) {
+            if (false === strpbrk($stylesheet, '>+~')) continue;
+            $transformer->visitStyleRules($stylesheet, static function (string $prelude) use (&$selectors): void {
+                foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
+                    $selector = trim($selector);
+                    if (isset($selectors[$selector]) || false === strpbrk($selector, '>+~')) continue;
+                    $parsed = CssSelectorMatcher::parse($selector);
+                    if ($parsed['supported'] && in_array(end($parsed['combinators']), array('>', '+', '~'), true)) $selectors[$selector] = $parsed;
+                }
+            });
+        }
+        return array_values($selectors);
+    }
+
+    /**
+     * Find the last run layer whose root has position-dependent styling in
+     * its original frame. All earlier layers must stay to preserve order.
+     *
+     * @param array{opening:string,closing:string} $frame
+     * @param list<array{start:int,end:int}> $ranges
+     * @param list<array<string,mixed>> $selectors
+     */
+    private static function lastPositionBoundRange(array $frame, array $ranges, array $selectors): ?int
+    {
+        if (array() === $selectors) return null;
+        $opening = $frame['opening'];
+        $marker = 'data-blocks-engine-fold-range';
+        while (str_contains($opening, $marker) || str_contains($frame['closing'], $marker)) $marker .= '-x';
+        // Work backwards so inserting a marker never shifts unprocessed offsets.
+        foreach (array_reverse($ranges, true) as $index => $range) {
+            $block = substr($opening, $range['start'], $range['end'] - $range['start']);
+            if (1 !== preg_match('/\A<!--.*?-->\s*<[a-zA-Z][a-zA-Z0-9-]*/s', $block, $tag)) continue;
+            $opening = substr_replace($opening, ' ' . $marker . '="' . $index . '"', $range['start'] + strlen($tag[0]), 0);
+        }
+        $document = HtmlSerialization::parseDocument('<div class="wp-site-blocks">' . $opening . $frame['closing'] . '</div>');
+        $lastBound = null;
+        foreach ((new \DOMXPath($document))->query('//*[@' . $marker . ']') ?: array() as $element) {
+            if (!$element instanceof \DOMElement) continue;
+            foreach ($selectors as $selector) {
+                if (CssSelectorMatcher::matches($element, $selector, true)['matches']) {
+                    $lastBound = max($lastBound ?? 0, (int) $element->getAttribute($marker));
+                    break;
+                }
+            }
+        }
+        return $lastBound;
     }
 
     /**

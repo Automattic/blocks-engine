@@ -656,7 +656,7 @@ final class WrapperCoalescer
     {
         $evidence = $this->session->boxTreeWrapperEvidence();
         if (! $evidence->hasEvidence()) return null;
-        $this->restatementProof ??= new RestatedWrapperFold($this->session, fn (string $property): bool => $this->isInheritedTextProperty($property));
+        $this->restatementProof ??= new RestatedWrapperFold($this->session, fn (string $property): bool => $this->isInheritedTextProperty($property), $this->styleResolver);
         $this->restatedIdentity ??= new RestatedWrapperIdentity($this->session, $this->runtimeIslands);
         $decision = $this->decision()->restatedWrapperFold(
             $element,
@@ -685,6 +685,16 @@ final class WrapperCoalescer
         foreach ($decision['arms'] as $selector => $arms) {
             foreach ($arms as $arm) $projections->addRestatedSelectorArm($selector, '' === $projectedClass ? $arm : RestatedWrapperFold::projectedArm($arm, $projectedClass));
         }
+        // A wrapper declaration the child's own value shadowed stays off the
+        // child: the rule spares the element carrying this marker.
+        $exclusionClass = '';
+        if (array() !== $decision['exclusions']) {
+            // Named by what it spares, never by where the child sits: a shared
+            // part compiled with every page must carry one marker for its
+            // template part and every route's sheet to agree on.
+            $exclusionClass = $projections->ensureAttributeMarker($element->getNodePath() ?? '', 'restated-wrapper-exclusion:' . json_encode($decision['exclusions'], JSON_UNESCAPED_SLASHES));
+            foreach ($decision['exclusions'] as $selector => $properties) $projections->addRestatedSelectorExclusion($selector, $properties, $exclusionClass);
+        }
         // What moves lands on the source child too, so every later reader of
         // the child (attribute transport, direction) sees it there.
         foreach ($decision['moved_attributes'] as $name => $value) $sourceChild->setAttribute($name, $value);
@@ -692,7 +702,7 @@ final class WrapperCoalescer
         if (isset($decision['attrs']['style'])) {
             $childAttrs['style'] = array_replace_recursive($decision['attrs']['style'], $childAttrs['style'] ?? array());
         }
-        $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass)));
+        $childAttrs['className'] = SourceDom::mergeClassNames((string) ($decision['attrs']['className'] ?? ''), (string) ($childAttrs['className'] ?? ''), ...SourceDom::classNames($element), ...array_filter(array($projectedClass, $exclusionClass)));
         $childAttrs = $this->withFoldedWrapperTextPaint($element, $sourceChild, $childAttrs, (string) ($childBlock['blockName'] ?? ''));
         $childAttrs = $this->withoutWrapperDeferringStyle($element, $childAttrs);
         if ('' !== $decision['moved_id']) $childAttrs['anchor'] = $decision['moved_id'];

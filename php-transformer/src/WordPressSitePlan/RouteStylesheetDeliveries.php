@@ -27,8 +27,10 @@ use Automattic\BlocksEngine\PhpTransformer\Support\StepTimer;
  * what the shared sheet matches. The shared sheet stays as it is for the
  * frame fallback, where no route's classes are known. Documents whose roots
  * agree on the sheet's route classes share one copy, and a copy saving less
- * than {@see MIN_SAVED_BYTES} is not written. The root route tests a copy's
- * arms still spell always hold on that root, so the copy writes them out.
+ * than {@see MIN_SAVED_BYTES} is not written. An empty copy instead drops
+ * the route's instances, unless that would leave the sheet without any
+ * instances and make it global. The root route tests a copy's arms still
+ * spell always hold on that root, so the copy writes them out.
  *
  * A copy also leaves out the arms that require an authored class the
  * document cannot carry: one another document's markup names (so it is an
@@ -166,7 +168,7 @@ final class RouteStylesheetDeliveries
             if (!isset($sheets[$index]) && !isset($compiledBySheet[$index])) continue;
             [$named, $authored] = $sheets[$index] ?? array(array(), array());
             $compiled = $compiledBySheet[$index] ?? array();
-            $deliveries = $byAbsent = array();
+            $deliveries = $byAbsent = $unloaded = array();
             $requirements = $spelled = null;
             foreach ($asset['stylesheet_instances'] as $instance) {
                 $source = is_array($instance) ? ($instance['source_path'] ?? null) : null;
@@ -196,17 +198,30 @@ final class RouteStylesheetDeliveries
                         $content = (new CssStylesheetTransformer())->withoutRestatedArms(CssSelectorListCompactor::withoutSubsumedArmsInStylesheet($content));
                         $content = CssSelectorListCompactor::mergeClassWhereListsInStylesheet($content);
                     }
-                    // Apply the compiled-class proof to the CSS this route
-                    // would otherwise receive, not to an undelivered copy.
-                    if (!self::worthCopying($asset['content'], $content)) $content = $asset['content'];
-                    $pruned = self::withoutRequiredClasses($content, $unmatched, false);
-                    if ('' !== trim($pruned)) $content = $pruned;
-                    $byAbsent[$key] = self::worthCopying($asset['content'], $content) ? self::copy($asset, $content, $targets, $copies) : null;
+                    if ('' !== trim($content)) {
+                        // Apply the compiled-class proof to the CSS this route
+                        // would otherwise receive, not to an undelivered copy.
+                        if (!self::worthCopying($asset['content'], $content)) $content = $asset['content'];
+                        $content = self::withoutRequiredClasses($content, $unmatched, false);
+                    }
+                    if ('' === trim($content) && '' !== trim($asset['content'])) {
+                        $byAbsent[$key] = false;
+                    } else {
+                        $byAbsent[$key] = self::worthCopying($asset['content'], $content) ? self::copy($asset, $content, $targets, $copies) : null;
+                    }
                 }
-                if (null === $byAbsent[$key]) continue;
+                if (false === $byAbsent[$key]) $unloaded[$source] = true;
+                if (!is_string($byAbsent[$key])) continue;
                 $deliveries[$source] = $byAbsent[$key];
                 $scope = PageStylesheets::documentScope($documentsBySource[$source]);
                 if (!in_array($scope, $copies[$byAbsent[$key]]['scopes'], true)) $copies[$byAbsent[$key]]['scopes'][] = $scope;
+            }
+            // Routes none of whose arms can match drop their instances, as long
+            // as some route still loads the sheet: one without instances would
+            // load on every view.
+            if (array() !== $unloaded) {
+                $kept = array_values(array_filter($asset['stylesheet_instances'], static fn(mixed $instance): bool => !is_array($instance) || !isset($unloaded[(string) ($instance['source_path'] ?? '')])));
+                if (array() !== $kept) $asset['stylesheet_instances'] = $kept;
             }
             if (array() === $deliveries) continue;
             ksort($deliveries, SORT_STRING);

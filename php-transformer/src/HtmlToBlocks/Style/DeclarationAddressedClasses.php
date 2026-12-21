@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorListCompactor;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Closure;
@@ -76,8 +77,9 @@ final class DeclarationAddressedClasses
 
     /**
      * The surface with every `:is()`/`:where()` list on the control's path
-     * reduced to the control's own alternatives plus the set of its sibling
-     * alternatives, sibling carriers named by kind only.
+     * reduced to the control's own alternatives and any added specificity.
+     * If the weight cannot be read, keep the sibling text, with provisional
+     * sibling carriers named by kind only.
      *
      * A carrier inside a nested list the compactor cannot expand (an outer
      * list mixes specificities) otherwise takes every sibling alternative's
@@ -94,7 +96,7 @@ final class DeclarationAddressedClasses
      */
     private static function peerNeutral(string $surface): string
     {
-        if (!preg_match(self::PATTERN, $surface)) return $surface;
+        if (!str_contains($surface, ',') || !preg_match('/:(?:is|where|matches|-webkit-any|-moz-any)\(/i', $surface)) return $surface;
         return self::reduceAlternatives($surface) ?? $surface;
     }
 
@@ -108,6 +110,7 @@ final class DeclarationAddressedClasses
             $content = substr($selector, $group['start'] + 1, $group['end'] - $group['start'] - 1);
             if (!$group['list'] || !str_contains($content, '__control__')) continue;
             $own = array();
+            $originalOwn = array();
             $siblings = array();
             $from = 0;
             foreach (array_merge($group['commas'], array($group['end'])) as $comma) {
@@ -117,19 +120,72 @@ final class DeclarationAddressedClasses
                     $reduced = self::reduceAlternatives($alternative);
                     if (null === $reduced) return null;
                     $own[] = $reduced;
+                    $originalOwn[] = trim($alternative);
                     continue;
                 }
-                $siblings[] = preg_replace_callback(
+                $siblings[] = trim($alternative);
+            }
+            // Weigh original alternatives, not identity strings that may
+            // already contain an inner list's synthetic specificity token.
+            $weight = self::siblingWeight(substr($selector, max(0, $group['start'] - 6), min(6, $group['start'])), $originalOwn, $siblings);
+            if (null !== $weight) {
+                $siblings = $weight;
+            } else {
+                $siblings = array_map(static fn (string $alternative): string => preg_replace_callback(
                     self::PATTERN,
                     static fn (array $match): string => preg_replace('/-[a-f0-9]{12}-[0-9]+$/', '-__peer__', $match[0]) ?? $match[0],
-                    trim($alternative)
-                ) ?? $alternative;
+                    $alternative
+                ) ?? $alternative, $siblings);
+                $siblings = array_values(array_unique($siblings));
+                sort($siblings, SORT_STRING);
             }
-            $siblings = array_values(array_unique($siblings));
-            sort($siblings, SORT_STRING);
             $selector = substr_replace($selector, implode(',', array_merge($own, $siblings)), $group['start'] + 1, $group['end'] - $group['start'] - 1);
         }
         return $selector;
+    }
+
+    /**
+     * What sibling alternatives add to a list the control already matches
+     * through its own: nothing under `:where()`, and under `:is()` only the
+     * specificity of the list's most specific alternative. A route that
+     * gathers a different set of other selectors into the same generated
+     * list (an editor restatement of every rule that hides an element) then
+     * leaves the control's address alone unless it changes that weight.
+     * Null keeps the siblings' text when an alternative cannot be weighed.
+     *
+     * @param list<string> $own
+     * @param list<string> $siblings
+     * @return list<string>|null
+     */
+    private static function siblingWeight(string $before, array $own, array $siblings): ?array
+    {
+        if (array() === $siblings || ':where' === strtolower($before)) return array();
+        $ownWeight = self::listWeight($own);
+        $siblingWeight = self::listWeight($siblings);
+        if (null === $ownWeight || null === $siblingWeight) return null;
+        return $siblingWeight > $ownWeight ? array('__specificity(' . implode(',', $siblingWeight) . ')__') : array();
+    }
+
+    /** @param list<string> $alternatives @return array{int, int, int}|null */
+    private static function listWeight(array $alternatives): ?array
+    {
+        $weight = array(0, 0, 0);
+        foreach ($alternatives as $alternative) {
+            // A bare pseudo-class weighs as a class even if the matcher cannot
+            // evaluate it. Count consecutive states separately rather than as
+            // one matcher suffix, and leave quoted attributes and comments alone.
+            if (str_contains($alternative, '\\')) return null;
+            $normalized = preg_replace(
+                '~(?:"[^"]*"|\'[^\']*\'|/\*.*?\*/)(*SKIP)(*F)|(?<!:):(?!before\b|after\b|first-line\b|first-letter\b)[a-z-][a-z0-9_-]*+(?![\w(\x80-\xff-])~is',
+                '.blocks-engine-pseudo-class',
+                $alternative
+            );
+            if (null === $normalized) return null;
+            $parsed = CssSelectorMatcher::parse($normalized);
+            if (!$parsed['supported']) return null;
+            $weight = max($weight, array_values(CssSelectorMatcher::specificityCounts($parsed)));
+        }
+        return $weight;
     }
 
     /**

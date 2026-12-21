@@ -11,6 +11,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LandmarkNavigationIdentity;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\Runtime;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use DOMElement;
 
 /** Projects unsupported block styles into deterministic generated CSS. */
@@ -271,7 +272,7 @@ final class GeneratedBlockStyleProjector
             // Core makes native buttons inherit page typography. Revert only
             // unauthored font longhands to the button's UA values; inline
             // editor typography and authored font resets remain in control.
-            if ( 'button' === strtolower($sourceControl->tagName) && ! isset($sourceDeclarations['font']) ) {
+            if ( FormControlClassifier::isNativeButton($sourceControl) && ! isset($sourceDeclarations['font']) ) {
                 foreach ( array( 'font-family', 'font-size' ) as $property ) {
                     if ( ! isset($sourceDeclarations[$property]) ) {
                         $guardedDeclarations[':not([style*="' . $property . '"]):not([style*="font:"])'][] = $property . ':revert';
@@ -638,7 +639,7 @@ final class GeneratedBlockStyleProjector
     }
 
     /**
-     * The user-agent chrome families a source `<button>` keeps when the
+     * The user-agent chrome families a native source button keeps when the
      * core/button saves a `<button>`; a saved anchor keeps none.
      *
      * @param array<string, mixed> $attrs
@@ -653,7 +654,7 @@ final class GeneratedBlockStyleProjector
 
     /**
      * Revert the theme's button paint to the user-agent chrome the source
-     * `<button>` rendered with, for each family its author left unstated.
+     * button rendered with, for each family its author left unstated.
      * Each family yields to an inline block style, so the owner's own button
      * controls still win in the editor. Only the fill reads the button (its
      * authored interaction states), so it alone is keyed to the marker; the
@@ -676,25 +677,22 @@ final class GeneratedBlockStyleProjector
             $generatedStyles->appendNativeButton($marker, $background . '{background-color:revert!important}');
             $markerRule = true;
         }
-        $shared = array();
-        if ( in_array('border', $families, true) ) {
-            $shared['border'] = array(
-                ':not([style*="border-style"]):not([style*="border-top-style"]){border-style:revert!important}',
-                ':not([style*="border-width"]):not([style*="border-top-width"]){border-width:revert!important}',
-                ':not([style*="border-color"]):not([style*="border-top-color"]):not(.has-border-color){border-color:revert!important}',
-            );
-        }
-        if ( in_array('radius', $families, true) ) {
-            $shared['radius'] = array( ':not([style*="radius"]){border-radius:revert!important}' );
-        }
-        if ( $fill && ! NativeButtonChrome::ownsColor($sourceControl, $this->styleResolver) ) {
-            $shared['color'] = array( ':not(.has-text-color){color:revert!important}' );
-        }
+        $exclusions = array(
+            'border-style' => ':not([style*="border-style"]):not([style*="border-top-style"])',
+            'border-width' => ':not([style*="border-width"]):not([style*="border-top-width"])',
+            'border-color' => ':not([style*="border-color"]):not([style*="border-top-color"]):not(.has-border-color)',
+            'border-radius' => ':not([style*="radius"])',
+            'color' => ':not(.has-text-color)',
+        );
         $classes = array();
-        foreach ( $shared as $family => $guards ) {
+        foreach ( NativeButtonChrome::sharedRevertProperties($sourceControl, $this->styleResolver, $families) as $family => $properties ) {
             $class = self::USER_AGENT_CHROME_CLASS . $family;
             $link = '.' . $class . '.' . $class . '>.wp-block-button__link';
-            $generatedStyles->registerNativeButton($class, implode('', array_map(static fn (string $guard): string => $link . $guard, $guards)));
+            $rule = '';
+            foreach ( $properties as $property ) {
+                $rule .= $link . $exclusions[$property] . '{' . $property . ':revert!important}';
+            }
+            $generatedStyles->registerNativeButton($class, $rule);
             $classes[] = $class;
         }
         return array($markerRule, $classes);

@@ -315,6 +315,53 @@ final class EmptyElementFootprint
         return false;
     }
 
+    /**
+     * Whether an element renders nothing at all: its subtree has no text, no
+     * line break, no replaced or interactive content, and no box in it takes
+     * space, paints, clears floats, ends a line as an in-flow block or carries
+     * a painted pseudo-element.
+     */
+    public function rendersNothing(DOMElement $element): bool
+    {
+        if ( '' !== SourceDom::renderedTextContent($element)
+            || $this->subtreeHasPaintedPseudo($element, $this->sourceStyles->pseudoElementRules()) ) {
+            return false;
+        }
+        foreach ( array_merge(array( $element ), SourceDom::descendantElements($element)) as $node ) {
+            if ( in_array(strtolower($node->tagName), self::CONTENT_TAGS, true)
+                // An icon-font hook may paint via a stylesheet absent from the capture.
+                || 1 === preg_match('/(?:^|\s)(?:icon|icon-[\w-]+|fa[bsrl]?|fa-[\w-]+)(?=\s|$)/i', SourceDom::attr($node, 'class'))
+                || $this->occupiesInFlowSpace($node)
+                || $this->hasVisibleEmptyVisualPaint($this->styleResolver->structuralPresentationDeclarations($node), $node)
+                || $this->hasFlowClear($node)
+                || $this->isInFlowBlockBox($node)
+                || $this->sourceMargins->hasContributingEmptyMargin($node) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** An in-flow block box splits the inline content around it onto separate lines, even when empty. */
+    private function isInFlowBlockBox(DOMElement $element): bool
+    {
+        $declarations = $this->styleResolver->structuralPresentationDeclarations($element);
+        $display = CssValueInspector::comparable((string) ($declarations['display'] ?? ''));
+        if ( '' === $display ) {
+            $display = $this->sourceElementClassifier->isInlineContentElement(strtolower($element->tagName)) ? 'inline' : 'block';
+        }
+
+        return ! in_array($display, array( 'none', 'contents' ), true)
+            && ! str_starts_with($display, 'inline')
+            // `float` is outside the source-style allow-list, as `clear` is.
+            && in_array(CssValueInspector::comparable((string) ($this->styleResolver->authorStructuralDeclarations($element)['float'] ?? 'none')), array( '', 'none' ), true)
+            && ! $this->isOutOfFlow($declarations);
+    }
+
+    /** Elements that render or accept content without text of their own. */
+    private const CONTENT_TAGS = array( 'audio', 'br', 'button', 'canvas', 'embed', 'hr', 'iframe', 'img', 'input', 'object', 'picture', 'select', 'svg', 'textarea', 'video' );
+
     public function subtreeHasPaintedPseudo(DOMElement $element, array $pseudoRules): bool
     {
         $nodes = array_merge(array( $element ), SourceDom::descendantElements($element));

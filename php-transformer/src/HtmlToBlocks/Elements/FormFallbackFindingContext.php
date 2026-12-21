@@ -5,6 +5,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements;
 
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\FallbackDiagnostic;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Diagnostics\SourceElementDescription;
 use Closure;
@@ -25,7 +26,8 @@ final class FormFallbackFindingContext
         public readonly SourceElementDescription $sourceElementDescription,
         private readonly Closure $blockBinding,
         private readonly ?Closure $resolvePresentationValue = null,
-        private readonly ?Closure $sanitizeInlineSvgMarkup = null
+        private readonly ?Closure $sanitizeInlineSvgMarkup = null,
+        public readonly ?StyleResolver $styleResolver = null
     ) {
     }
 
