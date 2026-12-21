@@ -1162,9 +1162,13 @@ JS, array('__SELECTED__' => CaptureEvidence::SELECTED_DOCUMENT, '__DEVICE__' => 
         $postTemplates = self::sharedPostStylesheetTemplates($expanded, $pages);
         $representatives = array();
         foreach ($postTemplates as $source => $templates) foreach ($templates as $template) $representatives[$template] ??= $source;
-        $designScope = static function (array $scope, ?string $route) use ($postTemplates, $representatives): array {
+        $ownTemplates = array();
+        foreach ($pages as $page) if ('post' === ($page['post_type'] ?? null)) $ownTemplates[$page['source_path']] = $page['route_template'] ?? 'single';
+        $designScope = static function (array $scope, ?string $route) use ($postTemplates, $representatives, $ownTemplates): array {
             if ('post' !== $scope['kind'] || !isset($postTemplates[$scope['source_path']])) return array($scope);
-            $scopes = array();
+            // A post whose own template is not shared (only the authored one
+            // borrows its CSS) still selects its sequence by identity.
+            $scopes = in_array($ownTemplates[$scope['source_path']] ?? 'single', $postTemplates[$scope['source_path']], true) ? array() : array($scope);
             foreach ($postTemplates[$scope['source_path']] as $template) {
                 if (null !== $route && $representatives[$template] !== $route) continue;
                 $scopes[] = array('kind' => 'post_template', 'template' => $template, 'source_path' => $scope['source_path']);
