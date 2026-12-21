@@ -56,12 +56,14 @@ $document = static function (string $device) use ($opened, $linkRun): string {
 $html = '<!doctype html><html><head><title>Profile</title><link rel="stylesheet" href="site.css"></head><body>'
     . implode('', array_map($document, array_keys($devices))) . '</body></html>';
 $css = 'body{margin:0;font-family:Arial}.bar{position:relative;display:flex;justify-content:space-between;align-items:center;height:60px;padding:0 20px;background:#fff}'
+    . '@media (max-width:991px){.bar[data-collapse="medium"] .menu{display:none}.bar[data-collapse="medium"] .menu-button{display:block}}'
+    // The menu's own display follows the collapse rule, as a site stylesheet
+    // follows its framework's: the collapse still wins on specificity.
     . '.menu{position:relative;display:flex}.link{padding:10px 16px}.menu-button{display:none;width:40px;height:40px;cursor:pointer}'
     . '.line{display:block;height:3px;margin:8px 0;background:#000}'
     . '.overlay{display:none;position:absolute;top:100%;left:0;right:0;overflow:hidden;z-index:10;background:#fff}'
     . '[data-menu-open]{position:absolute;top:0;left:0;right:0;display:block!important;background:#fff}main{padding:20px}'
-    . '@media (max-width:991px){.bar[data-collapse="medium"] .menu{display:none}.bar[data-collapse="medium"] .menu-button{display:block}'
-    . '.menu{position:absolute;top:100%;left:0;right:0;background:#fff}}';
+    . '@media (max-width:991px){.menu{position:absolute;top:100%;left:0;right:0;background:#fff}}';
 $evidence = array();
 foreach ($devices as $device => $index) {
     $evidence[] = array(
