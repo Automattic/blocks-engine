@@ -1619,27 +1619,10 @@ final class NavigationPatternContext
      */
     public function navigationAnchorBoxes(DOMElement $anchor, DOMElement $item, bool $submenuParent = false): array
     {
-        $boxes = $rendered = array();
-        $below = $anchor;
-        for ($node = $anchor->parentNode; $node instanceof DOMElement && !$node->isSameNode($item); $below = $node, $node = $node->parentNode) {
-            $tag = strtolower($node->tagName);
-            // A `<label>` holding the link is an inline box like a span; Core's
-            // anchor cannot sit inside a label, so it keeps its paint as one.
-            if ('label' === $tag) $tag = 'span';
-            if (!in_array($tag, array('div', 'span'), true)) return array();
-            $children = array();
-            foreach ($node->childNodes as $child) {
-                if ($child instanceof DOMElement) {
-                    // The item's own submenu toggle shares the row; it is not a second label.
-                    if ('button' === strtolower($child->tagName) && in_array(strtolower($child->getAttribute('aria-haspopup')), array('true', 'menu'), true)) continue;
-                    if ($submenuParent && self::isDisclosureGlyph($child, $anchor)) continue;
-                    $children[] = $child;
-                } elseif (XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent ?? '')) return array();
-            }
-            if (1 !== count($children)) return array();
+        $boxes = array();
+        foreach (self::anchorBoxChain($anchor, $item, $submenuParent) as [$node, $tag]) {
             $marker = $this->navigationSubjectMarker($node, 'box');
             $boxes[] = array('tag' => $tag, 'marker' => $marker, 'style' => SourceDeclarations::attributeText($node->getAttribute('style')), 'className' => SourceDom::mergeClassNames($node->getAttribute('class'), implode(' ', $this->sourcePresentationMarkers($node))));
-            $rendered[] = array($below, $node);
         }
         // Each box renders again, so the node below it keeps its own box.
         if (array() !== $boxes) {
@@ -1667,6 +1650,51 @@ final class NavigationPatternContext
             $node = $node->parentNode;
         }
         return array_reverse($boxes);
+    }
+
+    /**
+     * Whether the wrappers between a source item and its link render again
+     * as boxes around Core's anchor ({@see self::navigationAnchorBoxes()}):
+     * the link is a distinct subject inside the item and every wrapper on the
+     * way to it is a single-child box. Those wrappers keep their author
+     * classes, so their own margins and padding still lay them out.
+     */
+    public function retainsAnchorBoxes(DOMElement $anchor, DOMElement $item): bool
+    {
+        return !$anchor->isSameNode($item)
+            && array() !== self::anchorBoxChain($anchor, $item, false)
+            && !($this->runtimeIslands?->isRuntimeDomTarget($anchor) ?? false);
+    }
+
+    /**
+     * The wrappers between a link and its item, nearest first, with the tag
+     * each renders again as; empty unless every one is a single-child box.
+     *
+     * @return list<array{0: DOMElement, 1: string}>
+     */
+    private static function anchorBoxChain(DOMElement $anchor, DOMElement $item, bool $submenuParent): array
+    {
+        $chain = array();
+        for ($node = $anchor->parentNode; $node instanceof DOMElement && !$node->isSameNode($item); $node = $node->parentNode) {
+            $tag = strtolower($node->tagName);
+            // A `<label>` holding the link is an inline box like a span; Core's
+            // anchor cannot sit inside a label, so it keeps its paint as one.
+            if ('label' === $tag) $tag = 'span';
+            if (!in_array($tag, array('div', 'span'), true)) return array();
+            $children = array();
+            foreach ($node->childNodes as $child) {
+                if ($child instanceof DOMElement) {
+                    // The item's own submenu toggle shares the row; it is not a second label.
+                    if ('button' === strtolower($child->tagName) && in_array(strtolower($child->getAttribute('aria-haspopup')), array('true', 'menu'), true)) continue;
+                    if ($submenuParent && self::isDisclosureGlyph($child, $anchor)) continue;
+                    $children[] = $child;
+                } elseif (XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent ?? '')) return array();
+            }
+            if (1 !== count($children)) return array();
+            $chain[] = array($node, $tag);
+        }
+
+        return $chain;
     }
 
     /** Empty item siblings still own flex gaps and authored divider paint. */
