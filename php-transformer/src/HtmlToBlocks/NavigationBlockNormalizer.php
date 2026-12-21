@@ -194,7 +194,7 @@ final class NavigationBlockNormalizer
                     $childSeen,
                     $sourceProvenance,
                     $sourceBaseHiddenStates,
-                    $preserveDisclosureNavigation || $this->isNativeDisclosure($block)
+                    $preserveDisclosureNavigation || $this->isNativeDisclosure($block) || $this->isDialogShell($block)
                 );
                 $block = $this->reconcileInnerContentChildPlaceholders($block);
             }
@@ -255,6 +255,15 @@ final class NavigationBlockNormalizer
             $blocks[$index]['attrs']['overlayMenu'] = 'mobile';
         }
         return array_values($blocks);
+    }
+
+    /**
+     * A dialog its trigger still opens owns its menu, as a native disclosure
+     * does: without that copy the trigger would open an empty panel.
+     */
+    private function isDialogShell(array $block): bool
+    {
+        return is_array($block['attrs']['metadata']['blocksEngineDialog'] ?? null);
     }
 
     /** Native disclosures own their panels regardless of capture provenance. */
