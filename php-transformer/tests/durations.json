@@ -1726,6 +1726,7 @@
     "tests/unit/pseudo-element-attribute-hooks.php": 0.03,
     "tests/unit/pseudo-form-analyzer.php": 0.0,
     "tests/unit/published-author-stylesheet-weight.php": 0.1,
+    "tests/unit/published-form-fallback-readable-classes.php": 0.6,
     "tests/unit/published-generated-block-save-agreement.php": 0.3,
     "tests/unit/published-specificity-shim-width.php": 0.57,
     "tests/unit/quote-block-gap-save-validity.php": 0.0,
