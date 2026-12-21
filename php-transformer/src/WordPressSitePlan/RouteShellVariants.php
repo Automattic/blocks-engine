@@ -1090,7 +1090,7 @@ final class RouteShellVariants
      * Wordmark evidence is cross-route, not a class-name convention. Only the
      * comparison copy ignores route state; the emitted leaf is a live site title.
      */
-    public static function withWordmarkRouteState(array $pages, array $assets): array
+    public static function withWordmarkRouteState(array $pages, array $assets, ?DesignSystem $designSystem = null): array
     {
         $properties = array('color', 'text-decoration', 'text-decoration-line', 'font-size', 'font-family', 'font-style', 'font-weight', 'letter-spacing', 'line-height', 'text-transform');
         // Only rules a wordmark element could be a candidate for are kept.
@@ -1175,7 +1175,7 @@ final class RouteShellVariants
                             // or conditional presentation. Classes alone are not
                             // evidence: unconditional typography can be promoted.
                             if ('a' === $element->tagName && '' !== trim($element->getAttribute('class')) && self::wordmarkAnchorNeedsPresentation($element, $subjectIndex, $properties)) { $valid = false; break; }
-                            $presentation = self::wordmarkPresentation($element, $presentation, $subjectIndex, $properties);
+                            $presentation = self::wordmarkPresentation($element, $presentation, $subjectIndex, $properties, $designSystem);
                             if ('a' === $element->tagName) {
                                 // Core's live title replaces this anchor. Conditional
                                 // visibility belongs to that source box, not its new
@@ -1540,7 +1540,7 @@ final class RouteShellVariants
     }
 
     /** Resolve the single text leaf through its wrappers, not block-support placement. */
-    private static function wordmarkPresentation(\DOMElement $element, array $inherited, array $subjectIndex, array $properties): array
+    private static function wordmarkPresentation(\DOMElement $element, array $inherited, array $subjectIndex, array $properties, ?DesignSystem $designSystem): array
     {
         $facts = array();
         $rules = array_column(\Automattic\BlocksEngine\PhpTransformer\Css\CssSubjectIndex::entries($element, $subjectIndex), 'rule');
@@ -1562,6 +1562,12 @@ final class RouteShellVariants
             $value = preg_replace('/var\(--wp--preset--[^,()]+,\s*([^()]+)\)/', '$1', $value) ?? $value;
             if (in_array(strtolower($value), array('inherit', 'unset', 'currentcolor'), true)) continue;
             if ('color' === $property) {
+                // Compare the paint, not whether a route already bound it to
+                // a preset. The extracted site title binds its own color.
+                if (str_starts_with($value, 'var(--wp--preset--color--') && str_ends_with($value, ')')) {
+                    $slug = substr($value, strlen('var(--wp--preset--color--'), -1);
+                    $value = $designSystem?->color($slug) ?? $value;
+                }
                 $color = \Automattic\BlocksEngine\PhpTransformer\Css\CssColor::parse($value);
                 if (null !== $color) $value = json_encode($color);
             }
