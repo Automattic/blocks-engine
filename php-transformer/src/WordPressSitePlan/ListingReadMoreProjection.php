@@ -35,10 +35,12 @@ final class ListingReadMoreProjection
     }
 
     /** @return array<string,array<string,mixed>> */
-    public static function dateCarrier(string $slice): array
+    public static function dateCarrier(string $slice, bool $linked = true): array
     {
         // Restore the saved paragraph and the inline carriers around a lone
-        // date link. Mixed content and other dates keep their native path.
+        // date link, or around an unlinked date whose wrappers carry paint
+        // (relocated author typography lives on them). Mixed content and
+        // other dates keep their native path.
         if ('paragraph' !== PostBlocks::sourceBlockName($slice)) return array();
         $document = new \DOMDocument();
         if (!@$document->loadHTML('<?xml encoding="UTF-8">' . $slice, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD)) return array();
@@ -52,11 +54,23 @@ final class ListingReadMoreProjection
         $carrier = $paint($paragraph);
         $node = self::soleElement($paragraph);
         $wrappers = array();
+        $holder = $paragraph;
         while (null !== $node && in_array($node->tagName, array('mark', 'span'), true)) {
             $wrapper = array('tag' => $node->tagName) + $paint($node);
             if ('none' === $node->getAttribute('role')) $wrapper['role'] = 'none';
             $wrappers[] = $wrapper;
+            $holder = $node;
             $node = self::soleElement($node);
+        }
+        if (!$linked) {
+            // core/post-date renders the date as a <time>; only a text date
+            // or a bare <time> inside painted wrappers maps onto it.
+            if (array() === array_filter($wrappers, static fn(array $wrapper): bool => isset($wrapper['class']) || isset($wrapper['style']))) return array();
+            if (null === $node && $holder->childElementCount > 0) return array();
+            if (null !== $node && ('time' !== $node->tagName || $node->childElementCount > 0)) return array();
+            $carrier['wrappers'] = $wrappers;
+            if (null !== $node && array() !== ($timePaint = $paint($node))) $carrier['time'] = $timePaint;
+            return array(self::DATE_CARRIER => $carrier);
         }
         if (null === $node || 'a' !== $node->tagName) return array();
         $time = self::soleElement($node);
@@ -128,8 +142,11 @@ add_filter( 'render_block_core/post-date', static function ( string $html, array
     $tag = new WP_HTML_Tag_Processor( $html );
     if ( ! $tag->next_tag( 'DIV' ) ) return $html;
     $blocks_engine_listing_link_paint( $tag, $carrier );
-    if ( ! $tag->next_tag( 'A' ) ) return $html;
-    if ( is_array( $carrier['link'] ?? null ) ) $blocks_engine_listing_link_paint( $tag, $carrier['link'] );
+    // A linked date renders <a><time>, an unlinked one a bare <time>.
+    if ( ! empty( $block['attrs']['isLink'] ) ) {
+        if ( ! $tag->next_tag( 'A' ) ) return $html;
+        if ( is_array( $carrier['link'] ?? null ) ) $blocks_engine_listing_link_paint( $tag, $carrier['link'] );
+    }
     if ( is_array( $carrier['time'] ?? null ) && $tag->next_tag( 'TIME' ) ) $blocks_engine_listing_link_paint( $tag, $carrier['time'] );
     $opening = $closing = '';
     foreach ( (array) ( $carrier['wrappers'] ?? array() ) as $wrapper ) {
@@ -139,8 +156,8 @@ add_filter( 'render_block_core/post-date', static function ( string $html, array
         $closing = '</' . $name . '>' . $closing;
     }
     // Keep core's wrapper attributes and per-post link and time values.
-    return preg_replace_callback( '~^(\s*)<div\b(.*?)>(\s*<a\b.*</a>\s*)</div>(\s*)$~s',
-        static fn ( array $match ): string => $match[1] . '<p' . $match[2] . '>' . $opening . $match[3] . $closing . '</p>' . $match[4],
+    return preg_replace_callback( '~^(\s*)<div\b(.*?)>(\s*<(a|time)\b.*</\4>\s*)</div>(\s*)$~s',
+        static fn ( array $match ): string => $match[1] . '<p' . $match[2] . '>' . $opening . $match[3] . $closing . '</p>' . $match[5],
         $tag->get_updated_html() ) ?? $html;
 }, 10, 2 );
 PHP;
