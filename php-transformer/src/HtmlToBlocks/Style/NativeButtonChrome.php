@@ -26,6 +26,18 @@ final class NativeButtonChrome
         'radius'     => '/^border(?:-[a-z]+)*-radius$/',
     );
 
+    /**
+     * The user-agent button paint (`2px outset buttonborder`, square corners,
+     * `buttontext`) as values that hold on any element a provider saves.
+     */
+    private const USER_AGENT_PAINT = array(
+        'border-style'  => 'outset',
+        'border-width'  => '2px',
+        'border-color'  => 'buttonborder',
+        'border-radius' => '0px',
+        'color'         => 'buttontext',
+    );
+
     /** Whether an explicit square radius would interfere with the UA-painted face. */
     public static function userAgentFaceAndRadius(DOMElement $element, StyleResolver $resolver): bool
     {
@@ -76,8 +88,10 @@ final class NativeButtonChrome
 
     /**
      * The standalone guard's UA paint families as base form presentation.
-     * Use the system color for the fill: the provider needs a paint value,
-     * rather than a revert tied to the saved element's UA rule.
+     * Every family is a paint value, never a revert: `revert` resolves to the
+     * saved element's own UA rule, and a provider can save the control as a
+     * `<button>` on the front end but as a RichText `<div>` in the editor,
+     * where a reverted border would be none and a reverted color inherited.
      *
      * @return array<string, string>
      */
@@ -90,7 +104,7 @@ final class NativeButtonChrome
         $styles = array( 'background_color' => 'buttonface' );
         foreach ( self::sharedRevertProperties($element, $resolver, $families) as $properties ) {
             foreach ( $properties as $property ) {
-                $styles[str_replace('-', '_', $property)] = 'revert';
+                $styles[str_replace('-', '_', $property)] = self::USER_AGENT_PAINT[$property];
             }
         }
         return $styles;

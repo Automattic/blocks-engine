@@ -76,8 +76,18 @@ $rows = array_column($form['presentation_graph']['controls'], 'control', 'index'
 $styles = static fn (int $index): array => $rows[$index]['styles'] ?? array();
 $assert('buttonface' === ($styles(1)['background_color'] ?? null), 'form input button carries the UA ButtonFace fill');
 $assert('buttonface' === ($styles(2)['background_color'] ?? null), 'form button submit carries the UA ButtonFace fill');
-$assert(array('background_color' => 'buttonface', 'border' => '2px outset #000', 'border_radius' => 'revert', 'color' => '#9a988b') === $styles(1), 'form input button keeps its authored border and text color, adding only its unauthored chrome');
+$assert(array('background_color' => 'buttonface', 'border' => '2px outset #000', 'border_radius' => '0px', 'color' => '#9a988b') === $styles(1), 'form input button keeps its authored border and text color, adding only its unauthored chrome');
 $assert(array('background_color', 'border_color', 'border_radius', 'border_style', 'border_width', 'color') === array_keys($styles(2)), 'plain form submit carries only the standalone guard properties');
+// A provider saves the control as a <button> on the front end but as a
+// RichText <div> in the editor. `revert` resolves to the saved element's own
+// UA rule, so a reverted border is none in the editor (4px shorter than the
+// front end) and a reverted color inherits: the graph states the UA paint.
+$assert(array('background_color' => 'buttonface', 'border_color' => 'buttonborder', 'border_radius' => '0px', 'border_style' => 'outset', 'border_width' => '2px', 'color' => 'buttontext') === $styles(2), 'plain form submit states the UA button paint as element-independent values');
+foreach ($rows as $index => $row) {
+	foreach ($row['styles'] ?? array() as $property => $value) {
+		$assert(! in_array(strtolower(trim((string) $value)), array('revert', 'revert-layer'), true), "control {$index} {$property} does not revert to the saved element's user-agent rule");
+	}
+}
 $assert(! isset($styles(0)['background_color']), 'data-entry input does not get button chrome');
 $assert(array('background' => 'transparent') === $styles(3), 'authored transparent shorthand suppresses UA chrome');
 $assert(array() === $styles(4), 'responsive author fill suppresses base UA chrome');

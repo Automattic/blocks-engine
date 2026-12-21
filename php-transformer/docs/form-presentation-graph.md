@@ -16,9 +16,14 @@ or compiled blocks.
 
 For a native `<button>` or `<input type="button|submit|reset">` with no author
 fill, the base `control.styles` can carry `background_color: buttonface` and
-revert the author-unstated border, radius and text properties also guarded on
-standalone buttons. These are browser defaults, not author provenance or
-responsive variants. The graph does not add chrome when the author controls
+the user-agent paint for the author-unstated border, radius and text
+properties also guarded on standalone buttons: `border_style: outset`,
+`border_width: 2px`, `border_color: buttonborder`, `border_radius: 0px` and
+`color: buttontext`. These are values, never `revert`: a provider can save the
+control as a `<button>` on the front end and as a RichText `<div>` in the
+editor, and `revert` resolves to the saved element's own user-agent rule (no
+border and an inherited color on a `<div>`). They are browser defaults, not
+author provenance or responsive variants. The graph does not add chrome when the author controls
 the fill, including at a breakpoint or in a projected interaction state.
 
 ## Companion layout graph: direct child counts
