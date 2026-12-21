@@ -633,7 +633,13 @@ final class ArtifactPageCompiler
                 if (count($members) < 2 || array() === $styleMembers) continue;
                 // A member whose capture opened a panel joined by its resting
                 // identity; the shell is compiled from a member seen at rest.
-                $canonicalMembers = array_filter($styleMembers, static fn(array $member): bool => array() === $member['rows'][$area][$variant]['resting_identities']) ?: $styleMembers;
+                // When that panel was already adopted as a dialog it rests
+                // closed like every other member's, and only it records what
+                // the trigger opens: the shell is compiled from it instead, so
+                // the shared toggle still opens its menu.
+                $canonicalMembers = array_filter($styleMembers, static fn(array $member): bool => SourceShells::hasAdoptedDialog($member['rows'][$area][$variant]['markup']))
+                    ?: array_filter($styleMembers, static fn(array $member): bool => array() === $member['rows'][$area][$variant]['resting_identities'])
+                    ?: $styleMembers;
                 $sourcePath = isset($canonicalMembers[$entryPath]) ? $entryPath : (string) array_key_first($canonicalMembers);
                 // Identity excludes capture-only entrance state, but the emitted
                 // part must retain it. Prefer a member that observed entrances,

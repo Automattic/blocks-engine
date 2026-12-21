@@ -177,6 +177,15 @@ final class SourceShells
         return array_values(array_unique(array(self::identity($withContent), self::identity((string) $dom->saveHTML($root)))));
     }
 
+    private const ADOPTED_DIALOG_XPATH = '//*[@data-blocks-engine-captured-dialog="true"][@data-blocks-engine-placement="in-place"]';
+
+    /** Whether the landmark holds a captured panel adopted in place as a dialog. */
+    public static function hasAdoptedDialog(string $markup): bool
+    {
+        $xpath = new \DOMXPath(HtmlSerialization::parseDocument('<body>' . $markup . '</body>'));
+        return 0 < ($xpath->query(self::ADOPTED_DIALOG_XPATH)?->length ?? 0);
+    }
+
     private const PROJECTED_DIALOG_ID_PREFIX = 'blocks-engine-dialog-';
 
     /** Dialog bindings a captured panel adopted in place carries. */
@@ -192,7 +201,7 @@ final class SourceShells
     private static function restAdoptedDialogs(\DOMXPath $xpath): ?array
     {
         $panels = array();
-        foreach ($xpath->query('//*[@data-blocks-engine-captured-dialog="true"][@data-blocks-engine-placement="in-place"]') ?: array() as $panel) {
+        foreach ($xpath->query(self::ADOPTED_DIALOG_XPATH) ?: array() as $panel) {
             if (!$panel instanceof \DOMElement) continue;
             $closed = json_decode($panel->getAttribute('data-blocks-engine-resting-state'), true)['closed'] ?? null;
             if (!is_array($closed)) return null;
