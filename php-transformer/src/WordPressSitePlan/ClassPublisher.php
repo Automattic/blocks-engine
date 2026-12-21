@@ -1112,6 +1112,7 @@ final class ClassPublisher
         $lists = array();
         if (preg_match_all(self::HTML_CLASS, $markup, $matches)) foreach ($matches[2] as $value) $lists[] = array('context' => 'html', 'value' => html_entity_decode($value, ENT_QUOTES | ENT_HTML5));
         foreach (BlockCommentClasses::values($markup) as $value) $lists[] = array('context' => 'comment', 'value' => $value);
+        foreach (BlockCommentClasses::attributeHtmlValues($markup) as $value) $lists[] = array('context' => 'attribute_html', 'value' => $value);
         return $lists;
     }
 
