@@ -21,8 +21,11 @@ reference; differing chains, ambiguous references and runtime-bound frames keep
 in-place transport. The existing frame-content marker removes Core's extra
 post-content element at render time, so the sections remain direct flex/grid
 items rather than acquiring another layout box. This addresses #5213 without
-reviving slug-based template-part unwrapping. The public compiler contract is
-`route-invariant-footer-frame.php`.
+reviving slug-based template-part unwrapping. A headingless, header-only page
+whose header leads such a chain (a page-wide records wrapper holding the header
+and every content section) moves the chain the same way, so every template
+references the header and post content keeps only the sections. The public
+compiler contract is `route-invariant-shell-frame.php`.
 
 A shared header and footer nested in a site wrapper beside `main` (Squarespace's
 `#siteWrapper`) move with that wrapper to the templates. Chrome that precedes
@@ -51,7 +54,9 @@ capture-variant documents and site wrappers never qualify, and a header that
 opens its own wrapper ahead of `main` stays the site header. The leading
 navigation cluster, including a text-only announcement bar directly above it at
 document level, becomes the header part instead
-(`tests/unit/shell-hidden-view-header.php`, #6549).
+(`tests/unit/shell-hidden-view-header.php`, #6549). The same holds for a
+body-level `<header>` after that `<nav>` when it holds the page `<h1>` and no
+navigation: it is the page's hero, not the site header (#8354).
 
 The seven-route public compiler regression covers identical chrome beneath an
 app root, shared stylesheet scope, lifecycle templates, route-template collapse,

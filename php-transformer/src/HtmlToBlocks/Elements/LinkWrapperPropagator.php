@@ -55,13 +55,12 @@ final class LinkWrapperPropagator
     );
 
     /**
-     * Marks a RichText block whose text was painted by the source, and into
-     * whose content a content-wrapping anchor's link had to be pushed. The
-     * synthesized inline `<a>` becomes the text's nearest painted ancestor, so
-     * the browser's link colour would replace the source colour; the projected
-     * rule makes that anchor inherit its host block's colour instead.
+     * Shorthands that also set an inherited text property, so a rule declaring
+     * only the shorthand still owns the property.
      */
-    private const PROPAGATED_LINK_COLOR_CARRIER_CLASS = SourceBlockAttributeProjector::PROPAGATED_LINK_COLOR_CLASS;
+    private const INHERITED_PROPERTY_SHORTHANDS = array(
+        'font-weight' => array( 'font' ),
+    );
 
     public const PROPAGATED_LINK_CARRIER_CLASS = SourceBlockAttributeProjector::PROPAGATED_LINK_CLASS;
 
@@ -93,39 +92,46 @@ final class LinkWrapperPropagator
         // leaves the wrapper undecorated.
         $textDecoration = CssValueInspector::declared($declarations, 'text-decoration');
 
-        return array_filter(array(
+        $attributes = array(
             'href'           => $href,
             'target'         => SourceDom::attr($anchor, 'target'),
             'rel'            => SourceDom::attr($anchor, 'rel'),
             'textDecoration' => 'none' === $textDecoration ? 'none' : '',
-            'color'          => $this->linkWrapperPaintsAuthoredTextColor($anchor) ? 'inherit' : '',
-        ), static fn (string $value): bool => '' !== trim($value));
+        );
+        foreach ( array_keys(SourceBlockAttributeProjector::PROPAGATED_LINK_INHERITED_PROPERTY_CLASSES) as $property ) {
+            $attributes[$property] = $this->wrappedTextOwnsInheritedProperty($anchor, $property) ? 'inherit' : '';
+        }
+
+        return array_filter($attributes, static fn (string $value): bool => '' !== trim($value));
     }
 
     /**
-     * Whether an element strictly inside a content-wrapping anchor paints every
-     * run of the anchor's text.
+     * Whether the source sets an inherited text property (`color`,
+     * `font-weight`) on every run of a content-wrapping anchor's text from
+     * somewhere a generic link rule cannot reach once the anchor is rebuilt.
      *
      * Pushing the wrapper's href down onto an inner RichText block (see
      * {@see self::propagateInlineLink()}) rebuilds the anchor INSIDE the block
      * that the painting element became, so the synthesized `<a>` — not that
      * element — is now the text's nearest painted ancestor and the browser's
-     * link colour replaces the source colour. Making the anchor inherit
-     * restores the source's painted colour, whatever it is, because the block
-     * that inherits from still carries the source's own styling hooks.
+     * link colour replaces the source colour, and a type rule such as
+     * `a{font-weight:400}` replaces the weight the text inherited from a
+     * class on the wrapper. Making the anchor inherit restores the source's
+     * value, whatever it is, because the block that inherits from still
+     * carries the source's own styling hooks.
      *
-     * The wrapper's own colour counts only when it is owned by the wrapper's
+     * The wrapper's own value counts only when it is owned by the wrapper's
      * identity (an inline style, a class, id or attribute selector). That
      * identity stays on the container block the wrapper became, so the rebuilt
      * bare anchor loses it, including an explicit `color:inherit` that opts out
-     * of generic link paint; a colour reaching the wrapper by type alone still
-     * reaches the rebuilt anchor, and no repaint is owed. Text sitting directly
-     * in the anchor is unpainted from within, so a wrapper that holds any is
+     * of generic link paint; a value reaching the wrapper by type alone still
+     * reaches the rebuilt anchor, and nothing is owed. Text sitting directly
+     * in the anchor is unstyled from within, so a wrapper that holds any is
      * left exactly as it is.
      */
-    private function linkWrapperPaintsAuthoredTextColor(DOMElement $anchor): bool
+    private function wrappedTextOwnsInheritedProperty(DOMElement $anchor, string $property): bool
     {
-        $wrapperOwnsColor = $this->wrapperIdentityOwnsTextColor($anchor);
+        $wrapperOwnsValue = $this->wrapperIdentityOwns($anchor, $property);
         $textOwners = array();
         foreach ( array_merge(array( $anchor ), SourceDom::descendantElements($anchor)) as $element ) {
             foreach ( $element->childNodes as $node ) {
@@ -144,7 +150,7 @@ final class LinkWrapperPropagator
             if ( $textOwner->isSameNode($anchor) ) {
                 return false;
             }
-            if ( ! $wrapperOwnsColor && ! $this->paintsTextColorBelow($textOwner, $anchor) ) {
+            if ( ! $wrapperOwnsValue && ! $this->declaresValueBelow($textOwner, $anchor, $property) ) {
                 return false;
             }
         }
@@ -153,13 +159,14 @@ final class LinkWrapperPropagator
     }
 
     /**
-     * Whether the wrapper anchor's text colour comes from its own inline style
-     * or from a rule selecting it by class, id or attribute.
+     * Whether the wrapper anchor's value for an inherited text property comes
+     * from its own inline style or from a rule selecting it by class, id or
+     * attribute.
      */
-    private function wrapperIdentityOwnsTextColor(DOMElement $anchor): bool
+    private function wrapperIdentityOwns(DOMElement $anchor, string $property): bool
     {
         $inline = SourceDeclarations::inline($anchor);
-        if ( '' !== trim((string) ($inline['color'] ?? '')) ) {
+        if ( '' !== trim((string) ($inline[$property] ?? '')) ) {
             return true;
         }
         $declarations = SourceDeclarations::parse(
@@ -168,26 +175,29 @@ final class LinkWrapperPropagator
         // An explicit inheritance/reset value is still presentation owned by
         // this identity. It stays on the replacement container, while the new
         // bare anchor would otherwise pick up the site's generic link colour.
-        if ( '' === trim((string) ($declarations['color'] ?? '')) ) {
+        if ( '' === trim((string) ($declarations[$property] ?? '')) ) {
             return false;
         }
-        list( $ids, $classes ) = $this->styleResolver->authorNormalDeclarationSpecificity($anchor, array( 'color' ));
+        list( $ids, $classes ) = $this->styleResolver->authorNormalDeclarationSpecificity(
+            $anchor,
+            array_merge(array( $property ), self::INHERITED_PROPERTY_SHORTHANDS[$property] ?? array())
+        );
 
         return $ids > 0 || $classes > 0;
     }
 
-    private function isPaintedColor(string $color): bool
+    private function isOwnValue(string $value): bool
     {
-        $color = strtolower(trim($color));
+        $value = strtolower(trim($value));
 
-        return '' !== $color && ! in_array($color, array( 'inherit', 'initial', 'unset', 'revert', 'revert-layer', 'currentcolor' ), true);
+        return '' !== $value && ! in_array($value, array( 'inherit', 'initial', 'unset', 'revert', 'revert-layer', 'currentcolor' ), true);
     }
 
     /**
-     * Whether the cascade paints `$element` — or an ancestor of it below
-     * `$anchor` — with a colour of its own. That is the inheritance chain the
-     * rebuilt anchor severs, so it is the chain that decides whether the anchor
-     * must inherit.
+     * Whether the cascade gives `$element` — or an ancestor of it below
+     * `$anchor` — a value of its own for `$property`. That is the inheritance
+     * chain the rebuilt anchor severs, so it is the chain that decides whether
+     * the anchor must inherit.
      *
      * The paint is read through
      * {@see \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ConditionalStyleResolver::controlSurfaceResolvedStyle()}
@@ -198,13 +208,13 @@ final class LinkWrapperPropagator
      * rendered white. Conditions that never hold at the reference viewport
      * still count for nothing, matching what the document renders with.
      */
-    private function paintsTextColorBelow(DOMElement $element, DOMElement $anchor): bool
+    private function declaresValueBelow(DOMElement $element, DOMElement $anchor, string $property): bool
     {
         for ( $node = $element; $node instanceof DOMElement && ! $node->isSameNode($anchor); $node = $node->parentNode ) {
             $declarations = SourceDeclarations::parse(
                 $this->styleResolver->conditionalStyle()->controlSurfaceResolvedStyle($node)
             );
-            if ( $this->isPaintedColor((string) ($declarations['color'] ?? '')) ) {
+            if ( $this->isOwnValue((string) ($declarations[$property] ?? '')) ) {
                 return true;
             }
         }
@@ -382,11 +392,13 @@ final class LinkWrapperPropagator
         if ( 'true' === ($linkAttrs['stretched'] ?? '') ) {
             $replacementAttrs['className'] = SourceDom::mergeClassNames((string) ($replacementAttrs['className'] ?? ''), self::STRETCHED_LINK_CARRIER_CLASS);
         }
-        if ( 'inherit' === (string) ($linkAttrs['color'] ?? '') ) {
-            $replacementAttrs['className'] = SourceDom::mergeClassNames(
-                (string) ($replacementAttrs['className'] ?? ''),
-                self::PROPAGATED_LINK_COLOR_CARRIER_CLASS
-            );
+        foreach ( SourceBlockAttributeProjector::PROPAGATED_LINK_INHERITED_PROPERTY_CLASSES as $property => $carrierClass ) {
+            if ( 'inherit' === (string) ($linkAttrs[$property] ?? '') ) {
+                $replacementAttrs['className'] = SourceDom::mergeClassNames(
+                    (string) ($replacementAttrs['className'] ?? ''),
+                    $carrierClass
+                );
+            }
         }
         if ( 'none' === (string) ($linkAttrs['textDecoration'] ?? '') ) {
             $replacementAttrs['className'] = SourceDom::mergeClassNames(

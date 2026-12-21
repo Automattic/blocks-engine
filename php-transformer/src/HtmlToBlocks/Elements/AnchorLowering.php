@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConv
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ImageUrlResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LinkUrlSanitizer;
@@ -126,6 +127,19 @@ final class AnchorLowering implements ButtonLinkLeftovers
                             $host = $host->parentNode;
                         }
                         if ( $host instanceof DOMElement && null !== SourceDom::imageOnlyCustomElement($host) ) {
+                            // A link without identity of its own scopes no
+                            // author rule, so core/image owns its destination
+                            // as it does for a link straight around the host.
+                            if ( '' !== $href && '' === trim(SourceDom::attr($anchor, 'class') . SourceDom::attr($anchor, 'id')) ) {
+                                $boxes = array();
+                                for ( $node = $host->parentNode; $node instanceof DOMElement && ! $node->isSameNode($anchor); $node = $node->parentNode ) {
+                                    array_unshift($boxes, $node);
+                                }
+                                $media = $this->customImageHosts->linkedNativeImageThroughBoxes($boxes, $host, $image, $anchor);
+                                if ( null !== $media ) {
+                                    return $media;
+                                }
+                            }
                             $media = $this->customImageHosts->nativeImageIn($host, $image);
                             if ( null !== $media ) {
                                 // The custom-host block already retains the host and
@@ -375,20 +389,28 @@ final class AnchorLowering implements ButtonLinkLeftovers
     }
 
     /**
-     * Editorial cards and headingless media cards can expose their destination
-     * on native RichText. Media-led heading cards need a separate visual
-     * container; direct-image listings keep their specialized lowering paths.
+     * Heading-only links, editorial cards and headingless media cards can
+     * expose their destination on native RichText. Media-led heading cards
+     * need a separate visual region; direct-image listings keep their
+     * specialized lowering paths.
      */
     private function isStretchedLinkCard(DOMElement $anchor): bool
     {
         if ( '' === LinkUrlSanitizer::sanitize(SourceDom::attr($anchor, 'href'))
             || ! $this->sourceElementClassifier->isFlowContentAnchor($anchor)
-            || str_contains(strtolower(SourceDom::attr($anchor, 'style')), 'text-decoration') ) {
+            || $this->declaresInlineTextDecoration($anchor)
+            // Per-post media painted on the link box itself is projected by
+            // listing recognition from the retained wrapper.
+            || '' !== CssValueInspector::declared(SourceDeclarations::inline($anchor), 'background-image') ) {
             return false;
         }
+        // Microdata cards keep their source anchor for commerce and listing
+        // recognition, but a heading-only link is just the item's title link
+        // (a Blogger post title), which a native heading link preserves.
+        $headingOnly = null !== SourceDom::onlyChildHeading($anchor);
         for ( $parent = $anchor; $parent instanceof DOMElement; $parent = $parent->parentNode ) {
             if ( in_array(strtolower($parent->tagName), array('header', 'nav', 'footer'), true)
-                || $parent->hasAttribute('itemscope') || $parent->hasAttribute('itemtype') ) {
+                || ( ! $headingOnly && ( $parent->hasAttribute('itemscope') || $parent->hasAttribute('itemtype') ) ) ) {
                 return false;
             }
         }
@@ -403,17 +425,20 @@ final class AnchorLowering implements ButtonLinkLeftovers
             }
         }
         if ( $hasImage && $hasHeading ) {
-            // A separate visual region distinguishes an editorial card from
-            // direct-image listing/featured-image links. Those must retain
-            // their source anchor for site-wide post and query recognition.
+            // Media must sit in its own visual region, apart from the text
+            // that carries the destination. A direct-child image is its own
+            // region; a wrapper that also holds text is not.
             foreach ( $anchor->getElementsByTagName('img') as $image ) {
+                if ( $image->parentNode === $anchor ) {
+                    continue;
+                }
                 $visual = $image->parentNode;
                 if ( $visual instanceof DOMElement && 'picture' === strtolower($visual->tagName) ) {
                     $visual = $visual->parentNode;
                 }
-                // A span that holds only the image (an aspect or hover-scale
-                // frame) is part of the same visual region, not phrasing.
-                if ( $visual instanceof DOMElement && 'span' === strtolower($visual->tagName)
+                // Image-only frames and gallery figures belong to the visual
+                // region. Captioned figures still carry content of their own.
+                if ( $visual instanceof DOMElement && in_array(strtolower($visual->tagName), array('span', 'figure'), true)
                     && $this->wrapsOnlyMedia($visual) ) {
                     $visual = $visual->parentNode;
                 }
@@ -439,25 +464,118 @@ final class AnchorLowering implements ButtonLinkLeftovers
                 }
             }
         }
-        foreach ( $anchor->childNodes as $child ) {
-            if ( $child instanceof DOMElement && ! in_array(strtolower($child->tagName), array('div', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'img', 'picture'), true)
-                && ! ($hasHeading && $this->isTextCueSpan($child)) ) {
-                return false;
-            }
-        }
         $hasSummary = false;
         foreach ( $anchor->getElementsByTagName('*') as $descendant ) {
-            if ( $descendant->hasAttribute('role') && in_array(strtolower($descendant->getAttribute('role')), array('button', 'link', 'checkbox', 'textbox', 'combobox'), true) ) {
+            // A control role names a separate hitbox only on an element the
+            // keyboard can reach. Without tabindex it is a label inside the
+            // card link (a "Continue Reading" span), which the link owns.
+            if ( ( $descendant->hasAttribute('tabindex') || $descendant->hasAttribute('contenteditable') )
+                && in_array(strtolower($descendant->getAttribute('role')), array('button', 'link', 'checkbox', 'textbox', 'combobox'), true) ) {
+                return false;
+            }
+            // A layer stacked above the card would cover the stretched hitbox.
+            if ( $this->stacksAboveCard($descendant) ) {
                 return false;
             }
             if ( 'p' === strtolower($descendant->tagName)
                 && ! str_contains(SourceDom::attr($descendant, 'class'), 'blocks-engine-synthetic-paragraph') ) {
                 $hasSummary = true;
             }
+            // Beside a heading, a text-only div is the card's summary line.
+            if ( $hasHeading && 'div' === strtolower($descendant->tagName)
+                && 0 === $descendant->childElementCount && '' !== trim($descendant->textContent) ) {
+                $hasSummary = true;
+            }
         }
-        return $hasSummary && ($hasHeading || $hasImage
+        if ( ! $hasSummary ) {
+            // A single heading is already a complete link label. Leave other
+            // summary-less shapes to their existing lowering paths.
+            return $hasHeading && null !== SourceDom::onlyChildHeading($anchor);
+        }
+        foreach ( $anchor->childNodes as $child ) {
+            if ( $child instanceof DOMElement && ! in_array(strtolower($child->tagName), array('div', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'img', 'picture'), true)
+                && ! ($hasHeading && $this->isTextCueSpan($child)) ) {
+                return false;
+            }
+        }
+        return $hasHeading || $hasImage
             || (null !== SourceDom::firstChildElement($anchor, 'div')
-                && null !== SourceDom::firstChildElement($anchor, 'p')));
+                && null !== SourceDom::firstChildElement($anchor, 'p'))
+            || $this->wrapsSingleLabel($anchor);
+    }
+
+    /**
+     * Whether a card descendant declares a positive z-index. It paints over
+     * the carrier link's stretched hitbox, which stacks at z-index auto.
+     */
+    private function stacksAboveCard(DOMElement $descendant): bool
+    {
+        $values = $this->styleResolver->authorDeclaredPropertyValues($descendant, array('z-index'))['z-index'] ?? array();
+        $values[] = (string) CssValueInspector::declared(SourceDeclarations::inline($descendant), 'z-index');
+        foreach ( $values as $value ) {
+            if ( 1 === preg_match('/^\+?\d+$/', trim($value)) && 0 < (int) $value ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the anchor's inline style decorates its text. `none` is carried
+     * onto the stretched carrier link (see linkPropagationAttributes()), so
+     * only a visible inline decoration keeps the source wrapper.
+     */
+    private function declaresInlineTextDecoration(DOMElement $anchor): bool
+    {
+        foreach ( explode(';', strtolower(SourceDom::attr($anchor, 'style'))) as $declaration ) {
+            [$property, $value] = array_map('trim', explode(':', $declaration, 2) + array('', ''));
+            if ( str_starts_with($property, 'text-decoration')
+                && 'none' !== trim(str_replace('!important', '', $value)) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether an identity-less anchor holds one label paragraph inside a chain
+     * of plain div wrappers (a text link laid out by block boxes). The
+     * paragraph is the whole link label, so it can carry the destination.
+     * An anchor with a class or id keeps its source wrapper: author rules and
+     * route-state neutralization key on that identity (a current-item class
+     * in shared chrome, paint inherited from the wrapper's class). Without
+     * one, only its inline style and type rules apply, which the stretched
+     * group carries. A carrier link would not keep aria-current.
+     */
+    private function wrapsSingleLabel(DOMElement $anchor): bool
+    {
+        if ( $anchor->hasAttribute('class') || $anchor->hasAttribute('id') || $anchor->hasAttribute('aria-current') ) {
+            return false;
+        }
+        for ( $node = $anchor; ; ) {
+            $only = null;
+            foreach ( $node->childNodes as $child ) {
+                if ( $child instanceof DOMElement ) {
+                    if ( null !== $only ) {
+                        return false;
+                    }
+                    $only = $child;
+                } elseif ( '' !== trim($child->textContent) ) {
+                    return false;
+                }
+            }
+            if ( ! $only instanceof DOMElement ) {
+                return false;
+            }
+            $tag = strtolower($only->tagName);
+            if ( 'p' === $tag ) {
+                return '' !== trim($only->textContent);
+            }
+            if ( 'div' !== $tag ) {
+                return false;
+            }
+            $node = $only;
+        }
     }
 
     /**
@@ -474,7 +592,7 @@ final class AnchorLowering implements ButtonLinkLeftovers
     }
 
     /**
-     * Whether a phrasing frame contains nothing but one image or picture.
+     * Whether a visual frame contains nothing but one image or picture.
      */
     private function wrapsOnlyMedia(DOMElement $frame): bool
     {

@@ -9,7 +9,22 @@ Unsupported selectors describe stylesheet limitations, not individual elements.
 provenance or variant limits), never unsupported-selector reports. Graph
 validators require unique diagnostic strings; the element validator rejects
 stylesheet diagnostics. Existing presentation graph diagnostic bounds still
-apply. Styles, provenance, variants and compiled blocks are unchanged.
+apply. Diagnostic deduplication does not change styles, provenance, variants
+or compiled blocks.
+
+## Native button chrome
+
+For a native `<button>` or `<input type="button|submit|reset">` with no author
+fill, the base `control.styles` can carry `background_color: buttonface` and
+the user-agent paint for the author-unstated border, radius and text
+properties also guarded on standalone buttons: `border_style: outset`,
+`border_width: 2px`, `border_color: buttonborder`, `border_radius: 0px` and
+`color: buttontext`. These are values, never `revert`: a provider can save the
+control as a `<button>` on the front end and as a RichText `<div>` in the
+editor, and `revert` resolves to the saved element's own user-agent rule (no
+border and an inherited color on a `<div>`). They are browser defaults, not
+author provenance or responsive variants. The graph does not add chrome when the author controls
+the fill, including at a breakpoint or in a projected interaction state.
 
 ## Companion layout graph: direct child counts
 
@@ -36,7 +51,7 @@ Submit control metadata optionally exports `control_carrier_classes`, an ordered
 
 Control metadata in `generic/forms/v1` also carries source presentation hooks outside this graph. `description` is the resolved field helper text. When exactly one description element resolves, `description_classes` is its ordered list of class tokens (bounded to 16), for example `["sub", "hidden-util"]`; a resolved element without classes yields `[]`. With no resolved description or ambiguous candidates, the key is absent. Consumers can use these tokens to preserve visually hidden helper copy instead of rendering it visibly. Existing label hooks (`label_class` and button `label_classes`) are unchanged; unlike those space-separated strings, `description_classes` is a token array. This additive metadata does not change block output.
 
-A button control's `text` is its accessible name: `aria-label`, then `title`, then its content. When an author names the button apart from what it paints (`<button aria-label="Request email updates">↗</button>`), the metadata also carries `visible_text`, the caption the source renders (text of `aria-hidden` glyphs included; hidden, visually hidden and nested-control subtrees excluded), and `accessible_name`, equal to `text`. Consumers render `visible_text` as the caption and keep `accessible_name` for assistive technology (`aria-label`). Both keys are absent when the caption is the name or the button paints no text, so consumers fall back to `text`. `label_classes` and `label_parts` describe the rendered caption.
+A button control's `text` is its accessible name: `aria-label`, then `title`, then its content. When an author names the button apart from what it paints (`<button aria-label="Request email updates">↗</button>`), the metadata also carries `visible_text`, the caption the source renders (text of `aria-hidden` glyphs included; hidden, visually hidden and nested-control subtrees excluded), and `accessible_name`, equal to `text`. Consumers render `visible_text` as the caption and keep `accessible_name` for assistive technology (`aria-label`). A `<button>` whose children paint no text (`<button aria-label="Join newsletter"><svg aria-hidden="true">…</svg></button>`) publishes `visible_text: ""`: consumers render the icon alone, not the name. Both keys are absent when the caption is the name, and on an `<input>` button, which paints its value; consumers then fall back to `text`. `label_classes` and `label_parts` describe the rendered caption.
 
 ```php
 array{
@@ -56,7 +71,9 @@ array{
 
 `visual_parts` contains only drawable SVG descendants that pass `SourceDom::isSafeInlineSvgMarkup()`. `source_selector` identifies the source descendant and `index` links it to the source control order. `label_side` records whether the SVG precedes or follows the control's first non-whitespace text node in document order, defaulting to `'before'` when there is no text. `source_css.state: 'unknown'` means no unconditional source-CSS facts were matched. Responsive facts can still be present in `variants`; consumers evaluate those conditions rather than treating an unknown base as missing presentation. Consumers must not infer a role or layout from SVG shape or order.
 
-A radio or checkbox control role (and its `control` variants) may also report the paint-visibility facts of the input's own element: `opacity`, `visibility`, `clip`, and `clip_path`. A source that hides the native dot or box this way and lets its label paint the choice (a star rating, a styled consent box) is reported as such, next to the label role's carried typography and the group's `control_rows` entry. No other role or control type carries these facts.
+A radio or checkbox control role (and its `control` variants) may also report the paint-visibility facts of the input's own element: `opacity`, `visibility`, `clip`, and `clip_path`. A source that hides the native dot or box this way and lets its label paint the choice (a star rating, a styled consent box) is reported as such, next to the label role's carried typography and the group's `control_rows` entry. No other role or control type carries these facts, except `visibility` below.
+
+A label or required-marker role (and its variants) may also report `visibility`. A source can keep a field's label in the layout but hide it (`height:0; visibility:hidden`) when the control is named by its placeholder or `aria-label`; the marker inside that label inherits the hidden paint unless it declares its own `visibility`. A provider that carries the fact keeps the label and its marker unpainted and out of the accessibility tree, as in the source, without changing the label's box.
 
 When such a choice input hides its own paint and its next element sibling is a text-free visual proxy with a size (`width`, `height`, `min-width` or `min-height`), the row also carries a `control_proxy` role. That role holds the resolved box the proxy draws in the input's place: size, border, radius, background, margin, `flex`, `box-sizing` and `color`, with provenance. A provider can draw its own native input as that box (for example with `appearance: none`) and needs no source CSS.
 

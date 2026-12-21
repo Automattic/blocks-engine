@@ -45,6 +45,13 @@ final class NavigationResponsiveProjection
     /** Marks responsive navigation whose items are direct anchor children. */
     public const ANCHOR_ITEMS_NAVIGATION_CLASS = 'blocks-engine-anchor-items-navigation';
 
+    /**
+     * Marks responsive navigation whose root is a wrapper around the source
+     * list (a collapse panel the toggle targets): Core's inner container is
+     * that list's own box, so it keeps the list's authored display.
+     */
+    public const LIST_WRAPPER_NAVIGATION_CLASS = 'blocks-engine-list-wrapper-navigation';
+
     /** The navigation that took over an absorbed menu dialog. */
     private const MENU_FOLD_NAVIGATION_CLASS = 'blocks-engine-menu-fold-navigation';
 
@@ -357,10 +364,13 @@ final class NavigationResponsiveProjection
     {
         $top = 0;
         $bottom = 0;
+        // Wrappers that render again as boxes around Core's anchor keep their
+        // author classes, margins included; restating them would count twice.
+        $retained = $navigationContext->retainsAnchorBoxes($anchor, $item);
         for ( $node = $item; $node instanceof DOMElement && ! $node->isSameNode($anchor); ) {
             // Native list items survive as core/navigation-item hosts. Their
             // margins are projected there, not discarded with the wrappers.
-            $margins = 'li' === strtolower($node->tagName)
+            $margins = 'li' === strtolower($node->tagName) || ( $retained && ! $node->isSameNode($item) )
                 ? array('top' => 0, 'bottom' => 0)
                 : self::blockAxisMargins($navigationContext->resolvedStyle($node));
             if ( null === $margins ) {
@@ -511,6 +521,45 @@ final class NavigationResponsiveProjection
                 ? array( 'type' => 'flex', 'orientation' => 'vertical', 'flexWrap' => 'nowrap' )
                 : array( 'type' => 'default' );
         }
+
+        return $attrs;
+    }
+
+    /**
+     * A labeled section (a heading over its links) stacks its links under the
+     * label, so it renders as core's vertical flex column. A section whose
+     * items stack as block boxes in a block host keeps that stack instead
+     * ({@see self::withStackedBlockListLayout()}): in core's column the items
+     * shrink to their content. A `<nav>` holding its `<li>` items directly is
+     * its own list (the HTML parser keeps them there), and its box stays on
+     * the group the label sits in, so no authored display is projected onto
+     * core's root: it renders as core flow, where the items' margins collapse
+     * with their wrappers' and the label's as they do in the source.
+     *
+     * @param array<string, mixed> $attrs
+     * @return array<string, mixed>
+     */
+    public function withLabeledNavigationLayout(array $attrs, DOMElement $element, ?DOMElement $list, NavigationPatternContext $navigationContext): array
+    {
+        unset($attrs['layout']);
+        if ( 'never' === ( $attrs['overlayMenu'] ?? '' ) ) {
+            if ( ! $list instanceof DOMElement ) {
+                foreach ( $element->childNodes as $child ) {
+                    if ( $child instanceof DOMElement && 'li' === strtolower($child->tagName) ) {
+                        $list = $element;
+                        break;
+                    }
+                }
+            }
+            $stacked = $this->withStackedBlockListLayout($attrs, $element, $list, $navigationContext);
+            if ( is_array($stacked['layout'] ?? null) ) {
+                if ( $list instanceof DOMElement && $list->isSameNode($element) ) {
+                    $stacked['layout'] = array( 'type' => 'default' );
+                }
+                return $this->withClassName($stacked, self::LIST_NAVIGATION_CLASS);
+            }
+        }
+        $attrs['layout'] = array( 'type' => 'flex', 'orientation' => 'vertical' );
 
         return $attrs;
     }
@@ -709,6 +758,79 @@ final class NavigationResponsiveProjection
         }
 
         return $attrs;
+    }
+
+    /**
+     * Preserve the source's inline formatting context instead of approximating
+     * a collapsible space with a fixed gap. The browser sizes and wraps the
+     * space using the list's own typography, including at breakpoints.
+     *
+     * @param array<string, mixed> $attrs
+     * @param list<array<string, mixed>> $links
+     * @param list<DOMElement> $items
+     */
+    public function projectInlineListFlow(array &$attrs, array &$links, DOMElement $list, array $items, NavigationPatternContext $context): bool
+    {
+        if ( 'default' !== ($attrs['layout']['type'] ?? 'default')
+            || ! in_array($context->cascadeDisplay($list, true), array( 'block', 'flow-root' ), true)
+            || count($links) !== count($items) || count($items) < 2 ) {
+            return false;
+        }
+
+        $styles = $context->styleResolver();
+        $typography = $styles->typography();
+        if ( 'center' !== strtolower($typography->authoredInheritedPropertyWinner($list, 'text-align')) ) {
+            return false;
+        }
+        // Only collapse a text run when the list itself would do so.
+        foreach ( array_merge(array( array() ), $styles->conditionalStyle()->inheritedBoxMediaConditions($list)) as $conditions ) {
+            $whitespace = $typography->conditionedInheritedPropertyOrigin($list, 'white-space', $conditions)['value'];
+            $collapse = $typography->conditionedInheritedPropertyOrigin($list, 'white-space-collapse', $conditions)['value'];
+            if ( ! in_array(strtolower($whitespace), array( '', 'normal', 'nowrap' ), true)
+                || ! in_array(strtolower($collapse), array( '', 'collapse' ), true) ) {
+                return false;
+            }
+        }
+        $conditional = $styles->conditionalStyle();
+        foreach ( $conditional->authorDeclaredValuesAtAnyViewport($list, array( 'display' ))['display'] ?? array() as $display ) {
+            if ( ! in_array(CssValueInspector::withoutImportant($display), array( 'block', 'flow-root', 'none' ), true) ) {
+                return false;
+            }
+        }
+        $boundaries = array();
+        foreach ( $items as $index => $item ) {
+            if ( ! $item->parentNode?->isSameNode($list) || 'li' !== strtolower($item->tagName)
+                || ! in_array($links[$index]['blockName'] ?? '', array( 'core/navigation-link', 'core/navigation-submenu' ), true)
+                || ! in_array($conditional->resolvedConditionalDisplay($item), array( 'inline-block', 'none' ), true)
+                || $context->isFloated($item) || $context->isOutOfFlow($item) ) {
+                return false;
+            }
+            foreach ( $conditional->authorDeclaredValuesAtAnyViewport($item, array( 'display' ))['display'] ?? array() as $display ) {
+                if ( ! in_array(CssValueInspector::withoutImportant($display), array( 'inline-block', 'none' ), true) ) {
+                    return false;
+                }
+            }
+            if ( ! isset($items[$index + 1]) ) {
+                break;
+            }
+            for ( $node = $item->nextSibling; null !== $node && ! $node->isSameNode($items[$index + 1]); $node = $node->nextSibling ) {
+                if ( XML_TEXT_NODE === $node->nodeType && 1 === preg_match('/^[\x09\x0a\x0c\x0d\x20]+$/D', $node->textContent ?? '') ) {
+                    $boundaries[] = $index;
+                    break;
+                }
+            }
+        }
+        if ( array() === $boundaries ) {
+            return false;
+        }
+
+        foreach ( $boundaries as $index ) {
+            $links[$index]['attrs'] = $this->withClassName($links[$index]['attrs'] ?? array(), 'blocks-engine-navigation-space-after');
+        }
+        $attrs = $this->withClassName($attrs, 'blocks-engine-navigation-inline-flow');
+        $context->session()->authorSelectorProjectionState()->markInlineFlowNavigationList($list->getNodePath() ?? '');
+        $context->inheritedListPackingAlignment($list, $attrs, true);
+        return true;
     }
 
     private function listPackingJustification(string $style): string

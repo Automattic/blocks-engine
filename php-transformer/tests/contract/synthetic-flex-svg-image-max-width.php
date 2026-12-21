@@ -46,16 +46,15 @@ if (1 !== preg_match('/<figure class="[^"]*\btrace\b[^"]*blocks-engine-synthetic
 $css = implode("\n", array_column(array_filter($result['assets'], static fn (array $a): bool => 'css' === ($a['kind'] ?? '')), 'content'));
 $dir = sys_get_temp_dir() . '/synthetic-flex-svg-max-width-' . bin2hex(random_bytes(6));
 mkdir($dir);
-$chrome = getenv('CHROME_PATH') ?: trim((string) shell_exec('command -v google-chrome || command -v chromium'));
-if ('' === $chrome) throw new RuntimeException('Browser required for synthetic flex SVG image max-width contract.');
+$chrome = HeadlessChrome::find(true);
 try {
     // Core's block-library image reset loads after theme styles.
     file_put_contents($dir . '/test.html', '<!doctype html><style>' . $css . '</style>'
         . '<style>.wp-block-image img{max-width:100%;height:auto}</style>' . $markup
         . '<script>document.body.dataset.maxWidth=getComputedStyle(document.querySelector("figure.trace>img")).maxWidth</script>');
     foreach (array(1440 => 'none', 768 => 'none', 500 => '192px') as $width => $expected) {
-        $output = shell_exec(HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome)
-            . ' --headless --no-sandbox --disable-gpu --user-data-dir=' . escapeshellarg($dir . '/profile')
+        $output = shell_exec(HeadlessChrome::command($chrome)
+            . ' --user-data-dir=' . escapeshellarg($dir . '/profile')
             . ' --window-size=' . $width . ',800 --dump-dom --virtual-time-budget=1000 '
             . escapeshellarg('file://' . $dir . '/test.html') . ' 2>/dev/null');
         if (1 !== preg_match('/data-max-width="([^"]*)"/', (string) $output, $match) || $expected !== $match[1]) {

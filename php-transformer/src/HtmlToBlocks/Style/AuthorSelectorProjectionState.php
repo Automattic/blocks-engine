@@ -5,6 +5,8 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
 use Closure;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSyntaxScanner;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
@@ -71,6 +73,9 @@ final class AuthorSelectorProjectionState
 
     /** @var array<string, string> Source link paths whose colour, keyed to the declared value, a container block owns. */
     private array $containerOwnedLinkColors = array();
+
+    /** @var array<string, string> Compiled resting arm => original selector ({@see RuleMatchSelectorCompilation}). */
+    private array $compiledSelectorSources = array();
 
     /** @var array<string, true> */
     private array $buttonLabelPaths = array();
@@ -195,6 +200,19 @@ final class AuthorSelectorProjectionState
      */
     private array $navigationSourcePaths = array();
 
+    /** @var array<string, true> */
+    private array $inlineFlowNavigationLists = array();
+
+    public function markInlineFlowNavigationList(string $path): void
+    {
+        $this->inlineFlowNavigationLists[$path] = true;
+    }
+
+    public function isInlineFlowNavigationList(string $path): bool
+    {
+        return isset($this->inlineFlowNavigationLists[$path]);
+    }
+
     /** @var array<string, true> Source menus whose navigation absorbed an equivalent device copy. */
     private array $mergedDeviceNavigationPaths = array();
 
@@ -275,6 +293,22 @@ final class AuthorSelectorProjectionState
         if ( $authorPrecedence && '' === $pseudoElement && 1 === preg_match('/^:where\(\.([\w-]+)\)$/', $selector, $marker) ) {
             $this->selfAddressedInnerSubjects[$marker[1]] = true;
         }
+    }
+
+    /** @var array<string, array{element:DOMElement, host:string, part:string}> Native parts that replace direct children of a lowered host. */
+    private array $innerHostChildren = array();
+
+    public function installInnerHostChild(DOMElement $element, string $host, string $part): void
+    {
+        $path = $element->getNodePath() ?? '';
+        $this->installInnerSubject($path, $host . ' ' . $part);
+        $this->innerHostChildren[$path] = array( 'element' => $element, 'host' => $host, 'part' => $part );
+    }
+
+    /** @return array<string, array{element:DOMElement, host:string, part:string}> */
+    public function innerHostChildren(): array
+    {
+        return $this->innerHostChildren;
     }
 
     /** @return array{selector:string, pseudo_element:string, author_precedence:bool, universal_reached:bool}|null */
@@ -463,12 +497,26 @@ final class AuthorSelectorProjectionState
 
     /**
      * A navigation subject while its item is the served route. Shared menus
-     * render every item on every route; WordPress marks the current one with
-     * aria-current, so a source current-state rule follows that hook rather
-     * than the item the source snapshot happened to select.
+     * render every item on every route; a source current-state rule follows
+     * WordPress's current-item markers rather than the item the source
+     * snapshot happened to select.
      */
     public static function currentNavigationSubject(string $subject): string
     {
+        // A shared subject can be a group of structural paths. Rewrite each
+        // path before rejoining it; a guard on the last item in the string
+        // would leave every earlier alternative unconditional.
+        if (str_starts_with($subject, ':is(')) {
+            $close = CssSyntaxScanner::matchingClose($subject, 3);
+            if (null !== $close) {
+                $arms = CssStylesheetTransformer::splitSelectorList(substr($subject, 4, $close - 4));
+                if (null !== $arms && array() !== $arms) {
+                    $suffix = substr($subject, $close + 1);
+                    $current = array_values(array_unique(array_map(static fn(string $arm): string => self::currentNavigationSubject(trim($arm) . $suffix), $arms)));
+                    return 1 === count($current) ? $current[0] : ':is(' . implode(',', $current) . ')';
+                }
+            }
+        }
         // The captured item's marker is not a runtime constraint: another
         // item must receive this paint when Core renders another route.
         // Source boxes restored around the anchor are not necessarily direct
@@ -489,7 +537,7 @@ final class AuthorSelectorProjectionState
         // Every route's served item reaches here with its own position; the
         // runtime current link already names the item, so no position stays.
         $subject = (string) preg_replace('/(\.wp-block-navigation-item)(?![\w-]):nth-child\(\d+\)/', '$1', $subject);
-        return (string) preg_replace('/\.wp-block-navigation-item(?![\w-])(?!.*\.wp-block-navigation-item(?![\w-]))/', '.wp-block-navigation-item:has(>.wp-block-navigation-item__content[aria-current="page"],>:not(.wp-block-navigation__submenu-container) .wp-block-navigation-item__content[aria-current="page"])', $subject, 1);
+        return (string) preg_replace('/\.wp-block-navigation-item(?![\w-])(?!.*\.wp-block-navigation-item(?![\w-]))/', '.wp-block-navigation-item:is(.current-menu-item,:has(>.wp-block-navigation-item__content[aria-current="page"],>:not(.wp-block-navigation__submenu-container) .wp-block-navigation-item__content[aria-current="page"]))', $subject, 1);
     }
 
     /**
@@ -535,6 +583,31 @@ final class AuthorSelectorProjectionState
         return array_keys($this->restatedSelectorArms[self::restatedSelectorKey($selector)] ?? array());
     }
 
+    /**
+     * Declarations a restated wrapper fold keeps off the folded child: the
+     * child carries `$marker`, and every rule with the authored `$selector`
+     * applies `$properties` to elements without it only. Keyed like
+     * {@see self::$restatedSelectorArms}.
+     *
+     * @var array<string, array<string, array<string, true>>> selector => property => marker
+     */
+    private array $restatedSelectorExclusions = array();
+
+    /** @param list<string> $properties */
+    public function addRestatedSelectorExclusion(string $selector, array $properties, string $marker): void
+    {
+        foreach ($properties as $property) $this->restatedSelectorExclusions[self::restatedSelectorKey($selector)][strtolower($property)][$marker] = true;
+    }
+
+    /** @return array<string, list<string>> property => markers of the elements the selector's rules must spare */
+    public function restatedSelectorExclusions(string $selector): array
+    {
+        if ( array() === $this->restatedSelectorExclusions ) {
+            return array();
+        }
+        return array_map(static fn (array $markers): array => array_keys($markers), $this->restatedSelectorExclusions[self::restatedSelectorKey($selector)] ?? array());
+    }
+
     private static function restatedSelectorKey(string $selector): string
     {
         return (string) preg_replace('/\s+/', ' ', trim($selector));
@@ -558,6 +631,22 @@ final class AuthorSelectorProjectionState
         if ( '' !== $path ) {
             $this->containerOwnedLinkColors[$path] = $value;
         }
+    }
+
+    /** @param array<string, string> $sources Compiled resting arm => original selector, for this transform. */
+    public function installCompiledSelectorSources(array $sources): void
+    {
+        $this->compiledSelectorSources = $sources;
+    }
+
+    /**
+     * The source selector behind a selector arm {@see RuleMatchSelectorCompilation}
+     * wrote as an engine class, so its structure (`.article-body a`) can be
+     * read; any other selector as is.
+     */
+    public function sourceSelector(string $selector): string
+    {
+        return $this->compiledSelectorSources[$selector] ?? $selector;
     }
 
     /** The declared colour a container block owns for the link at `$path`; '' when none. */

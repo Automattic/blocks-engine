@@ -184,6 +184,20 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
             && array() === SourceDom::safeDataAttributes($element);
     }
 
+    /**
+     * An empty `div`/`section`/`article`/`aside` with no rendered content
+     * that the empty-visual policy drops: it converts to no block, so it is
+     * no sibling of a wrapper's other child in the saved tree.
+     */
+    public function isDroppedEmptyFlowElement(DOMElement $element): bool
+    {
+        return in_array(strtolower($element->tagName), array( 'div', 'section', 'article', 'aside' ), true)
+            && 0 === SourceDom::childElementCount($element)
+            && '' === trim($element->textContent ?? '')
+            && ! $this->runtimeIslands->isRuntimeDomTarget($element)
+            && ! $this->shouldPreserveEmptyVisualElement($element);
+    }
+
     public function shouldPreserveWrapper(DOMElement $element, ?string $asTag = null): bool
     {
         return $this->wrapperDisposition($element, $asTag)->isPreserve();
@@ -382,9 +396,13 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
         return WrapperDecision::scriptState($this, $element, true)->isPreserve();
     }
 
-    /** Whether, and why, a wrapper holds script-observed state: {@see WrapperDecision::scriptState()} (#7471). */
-    public function scriptStateDisposition(DOMElement $element): WrapperDisposition
+    /**
+     * Whether, and why, a wrapper holds script-observed state: {@see WrapperDecision::scriptState()} (#7471).
+     * With `$coreCarriesDevice`, a folded device variant's tag alone is not
+     * such state, because the Core block built for the wrapper carries it.
+     */
+    public function scriptStateDisposition(DOMElement $element, bool $coreCarriesDevice = false): WrapperDisposition
     {
-        return WrapperDecision::scriptState($this, $element);
+        return WrapperDecision::scriptState($this, $element, false, $coreCarriesDevice);
     }
 }

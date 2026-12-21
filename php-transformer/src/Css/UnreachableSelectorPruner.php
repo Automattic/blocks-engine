@@ -47,6 +47,10 @@ final class UnreachableSelectorPruner
     /** @var list<string> */
     private array $livePrefixes = array();
     private string $evidenceText;
+    /** @var list<string> Every non-stylesheet text, kept for the lazily built chunk index. */
+    private array $evidenceTexts;
+    /** Each distinct whitespace- and quote-delimited chunk of the evidence, one per line; shared by page clones. */
+    private \stdClass $evidenceChunks;
     /** @var array<string, bool> */
     private array $typeNamed = array();
     /** @var array<string, bool> */
@@ -61,6 +65,8 @@ final class UnreachableSelectorPruner
     public function __construct(array $texts, private bool $pruneTypes = false, ?array $stylesheets = null)
     {
         $this->evidenceText = implode("\n", $texts);
+        $this->evidenceTexts = $texts;
+        $this->evidenceChunks = new \stdClass();
         // Source documents that are not WordPress output never receive
         // WordPress's runtime state classes before conversion.
         if ($pruneTypes && 1 === preg_match('/<html\b/i', $this->evidenceText)) $this->wordPressStates = 1 === preg_match(self::WORDPRESS_OUTPUT, $this->evidenceText);
@@ -83,6 +89,23 @@ final class UnreachableSelectorPruner
         // otherwise keep every reset token (and its registration) alive.
         // Readers are judged with the most conservative arm pruning (IDs kept).
         if (null !== $stylesheets) $this->propertyPruner = new UnusedCustomPropertyPruner(array_map(fn (string $css): string => $this->withoutUnreachableArms($css, true), $stylesheets), $texts);
+    }
+
+    /**
+     * Keep the site-wide selector evidence while adding page-owned property readers.
+     * Pruned output belongs to the page, not the shared evidence cache.
+     *
+     * @param list<string> $stylesheets
+     */
+    public function forPageStylesheets(array $stylesheets): self
+    {
+        $pruner = clone $this;
+        if (array() !== $stylesheets) {
+            $reachable = array_map(fn (string $css): string => $pruner->withoutUnreachableArms($css, true), $stylesheets);
+            $pruner->propertyPruner = $this->propertyPruner?->withAdditionalStylesheets($reachable);
+        }
+        $pruner->prunedStylesheets = array();
+        return $pruner;
     }
 
     /**
@@ -245,10 +268,26 @@ final class UnreachableSelectorPruner
     /**
      * Whether any evidence contains a substring. Memoized: evidence can be
      * many megabytes and the same keys recur across thousands of arms.
+     *
+     * A needle without whitespace or a double quote can only occur inside one
+     * whitespace- and quote-delimited chunk, so it is searched in the distinct
+     * chunks alone. Evidence repeats the same class lists, attribute values
+     * and identifiers across every document and box tree: tens of megabytes
+     * reduce to a few hundred kilobytes, and each distinct escaped utility no
+     * longer scans the whole site.
      */
     private function evidenceContains(string $needle): bool
     {
-        return $this->evidenceContains[$needle] ??= str_contains($this->evidenceText, $needle);
+        if (isset($this->evidenceContains[$needle])) return $this->evidenceContains[$needle];
+        if (1 === preg_match('/[\s"]/', $needle)) return $this->evidenceContains[$needle] = str_contains($this->evidenceText, $needle);
+        if (!isset($this->evidenceChunks->text)) {
+            $chunks = array();
+            foreach ($this->evidenceTexts as $text) {
+                $chunks += array_flip(preg_split('/[\s"]++/', $text, -1, PREG_SPLIT_NO_EMPTY) ?: array());
+            }
+            $this->evidenceChunks->text = implode("\n", array_keys($chunks));
+        }
+        return $this->evidenceContains[$needle] = str_contains($this->evidenceChunks->text, $needle);
     }
 
     /** @param bool $classOrId Whether the token must name a class or id rather than an attribute. */

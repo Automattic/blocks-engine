@@ -1,0 +1,1 @@
+{"schema":"blocks-engine-capture/capture-receipt/v1","websiteRoot":"website","routes":[{"url":"https://example.test/","path":"website/index.html"},{"url":"https://example.test/about","path":"website/about/index.html"},{"url":"https://example.test/contact","path":"website/contact/index.html"}]}

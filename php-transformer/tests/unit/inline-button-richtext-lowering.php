@@ -147,6 +147,29 @@ $paintedMarkup = (string) ($paintedInline['serialized_blocks'] ?? '');
 $assert(str_contains($paintedMarkup, '<mark') && str_contains($paintedMarkup, 'background:#b9276b'), 'inline-shorthand-preserved');
 $assert(! str_contains($paintedMarkup, 'background-color:transparent'), 'inline-shorthand-not-overridden');
 
+// A button the source hides at rest (an `sr-only` rule gated on
+// `:not(:focus):not(:active)`, the usual focus-revealed control) paints
+// nothing and takes no space beside its text. The lowered mark has no
+// behavior and cannot reveal itself on focus, so it stays a visually hidden
+// carrier: no painted box, no line of its own, and no invisible tab stop.
+$hiddenPage = (string) file_get_contents(dirname(__DIR__) . '/fixtures/focus-revealed-inline-button.html');
+$hiddenResult = $transform($hiddenPage);
+$hiddenMarkup = (string) ($hiddenResult['serialized_blocks'] ?? '');
+$assert('passed' === $editabilityStatus($hiddenResult), 'focus-revealed-button-editable', $hiddenMarkup);
+$assert(str_contains($hiddenMarkup, 'NEWS • WEATHER • SPORTS'), 'focus-revealed-button-text-kept', $hiddenMarkup);
+$assert(! str_contains($hiddenMarkup, '<button') && ! str_contains($hiddenMarkup, 'wp:html'), 'focus-revealed-button-lowered-inline', $hiddenMarkup);
+preg_match_all('/<mark\b[^>]*>/', $hiddenMarkup, $hiddenMarks);
+$hiddenCarrier = array_values(array_filter($hiddenMarks[0], static fn (string $mark): bool => ! str_contains($mark, 'ticker-text')));
+$assert(1 === count($hiddenCarrier), 'focus-revealed-button-one-carrier', $hiddenMarkup);
+$carrier = (string) ($hiddenCarrier[0] ?? '');
+$assert(str_contains($carrier, 'position:absolute') && str_contains($carrier, 'clip:rect(0,0,0,0)') && str_contains($carrier, 'overflow:hidden'), 'focus-revealed-button-carrier-is-visually-hidden', $carrier);
+$assert(! str_contains($carrier, 'display:flex') && ! str_contains($carrier, 'width:24px') && ! str_contains($carrier, 'background-color:#fff'), 'focus-revealed-button-carrier-paints-no-box', $carrier);
+$assert(! str_contains($carrier, 'tabindex'), 'focus-revealed-button-carrier-is-no-invisible-tab-stop', $carrier);
+// The same button painted at rest keeps its painted, reachable mark.
+$shownMarkup = (string) ($transform(str_replace(' sr-only"', '"', $hiddenPage))['serialized_blocks'] ?? '');
+$assert(str_contains($shownMarkup, 'role="button"') && str_contains($shownMarkup, 'tabindex="0"') && str_contains($shownMarkup, 'width:24px'), 'painted-inline-button-keeps-its-mark', $shownMarkup);
+$assert(! str_contains($shownMarkup, 'clip:rect(0,0,0,0)'), 'painted-inline-button-is-not-hidden', $shownMarkup);
+
 // Inline wrappers must use the same lowering as paragraph rich text, including
 // when a button contains an icon and a formatted label.
 foreach ( array(

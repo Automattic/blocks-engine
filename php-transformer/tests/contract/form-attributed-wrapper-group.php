@@ -72,7 +72,9 @@ foreach (array('first', 'mail') as $id) {
     $assert($id === ($box['attrs']['anchor'] ?? null), $id . ' field box keeps its id as the anchor.');
     $assert(str_contains($box['innerContent'][0] ?? '', 'id="' . $id . '"') && str_contains($box['innerContent'][0] ?? '', 'field ' . $id), $id . ' field box saves its id and class.');
     $assert($id === ($box['attrs']['metadata']['blocksEngineRuntimeAttributes']['data-blocks-engine-capture-responsive-fragment'] ?? null), $id . ' field box renders its capture hook.');
-    $assert(isset($box['innerBlocks'][0]['innerBlocks'][0]['form_control_index']), $id . ' field box retains the SSI control index.');
+    // The caption beside the control's frame keeps its source position.
+    $assert(str_ends_with((string) ($box['innerBlocks'][0]['blockName'] ?? ''), '/authored-label'), $id . ' field box keeps its caption before the control frame.');
+    $assert(isset($box['innerBlocks'][1]['innerBlocks'][0]['form_control_index']), $id . ' field box retains the SSI control index.');
 }
 
 $submit = $byClass['submit-box'] ?? array();

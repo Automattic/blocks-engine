@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorCompoundInspector;
 use Automattic\BlocksEngine\PhpTransformer\Css\ClassAttributeSelectorProjection;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatchCache;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\WordPress\SourceClassIdentity;
 use DOMElement;
@@ -45,6 +46,8 @@ final class AuthorStyleAnalysis
     private array $styleRules = array();
     /** @var list<array{selector: string, parsed: array<string, mixed>, names: list<string>}>|null */
     private ?array $dataAttributeSelectorCompounds = null;
+    /** @var array<string, list<array{rule: array<string, mixed>, families: list<string>}>> */
+    private array $propertyFamilyRules = array();
     /** @var array<string, mixed>|null */
     private ?array $styleRuleCandidateIndex = null;
     /** @var array<string, mixed>|null */
@@ -210,6 +213,7 @@ final class AuthorStyleAnalysis
         $this->styleRules = $rules;
         $this->journalSelectorIndex = null;
         $this->dataAttributeSelectorCompounds = null;
+        $this->propertyFamilyRules = array();
         $this->styleRuleCandidateIndex = null;
         $this->subjectRuleCandidateIndex = null;
         $this->subjectRuleCandidateCollection = null;
@@ -226,6 +230,35 @@ final class AuthorStyleAnalysis
     public function styleRules(): array
     {
         return $this->styleRules;
+    }
+
+    /**
+     * Rules in source order that declare a property of a family, with the
+     * families they declare in first-declaration order. Derived once per
+     * installation and family map: a declaration's family never depends on
+     * the element asking.
+     *
+     * @param array<string, string> $propertyFamilies Family name => property pattern.
+     * @return list<array{rule: array<string, mixed>, families: list<string>}>
+     */
+    public function propertyFamilyRules(array $propertyFamilies): array
+    {
+        $key = serialize($propertyFamilies);
+        if ( isset($this->propertyFamilyRules[ $key ]) ) return $this->propertyFamilyRules[ $key ];
+        $entries = array();
+        foreach ( $this->styleRules as $rule ) {
+            $set = array();
+            foreach ( array_keys(ArrayField::array($rule, 'declarations')) as $property ) {
+                $property = strtolower((string) $property);
+                foreach ( $propertyFamilies as $family => $pattern ) {
+                    if ( 1 === preg_match($pattern, $property) ) {
+                        $set[ $family ] = true;
+                    }
+                }
+            }
+            if ( array() !== $set ) $entries[] = array('rule' => $rule, 'families' => array_keys($set));
+        }
+        return $this->propertyFamilyRules[ $key ] = $entries;
     }
 
     /**

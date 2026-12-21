@@ -533,6 +533,26 @@ final class RichTextMaterializer implements RichTextMaterialization
     }
 
     /**
+     * Carry the colour of plain format runs into a structural clone before
+     * it is detached and edited for RichText. A contextual rule or inherited
+     * custom property may no longer resolve after that point. Keep the
+     * format element itself so its layout and selector hooks are unchanged.
+     */
+    public function carryFormatRunColors(DOMElement $source, DOMElement $copy): void
+    {
+        $targets = iterator_to_array($copy->getElementsByTagName('*'));
+        foreach ( $source->getElementsByTagName('*') as $index => $element ) {
+            if ( ! isset(self::FORMAT_TAG_DEFAULTS[strtolower($element->tagName)]) || 0 !== $element->childElementCount ) {
+                continue;
+            }
+            $target = $targets[$index] ?? null;
+            if ( $target instanceof DOMElement && null !== ( $color = $this->ownedTextColor($element) ) ) {
+                $this->colorTarget($target, $color);
+            }
+        }
+    }
+
+    /**
      * The static text colour author rules paint on an element with text, or
      * null when none does or when it is not the element's alone to freeze
      * inline: an inline source colour, a state or breakpoint variant, or a
@@ -549,7 +569,7 @@ final class RichTextMaterializer implements RichTextMaterialization
             return null;
         }
         $color = $this->styleResolver->conditionalStyle()->stripResponsiveClassOwnedDeclarations($source, array( 'color' => $color ), true)['color'] ?? null;
-        if ( ! is_string($color) || in_array(strtolower(trim($color)), array( 'inherit', 'unset', 'initial', 'currentcolor' ), true) ) {
+        if ( ! is_string($color) || CssValueInspector::isImportant($color) || in_array(strtolower(trim($color)), array( 'inherit', 'unset', 'initial', 'revert', 'revert-layer', 'currentcolor' ), true) ) {
             return null;
         }
         if ( ! str_contains($color, 'var(') ) {
@@ -742,18 +762,29 @@ final class RichTextMaterializer implements RichTextMaterialization
             return;
         }
 
-        $declarations = $this->inlineVisualDeclarations($sourceButton);
-        if ( ! isset($declarations['background-color']) && ! isset($declarations['background']) ) {
-            $declarations['background-color'] = 'transparent';
-        }
-        if ( ! isset($declarations['color']) ) {
-            $declarations['color'] = 'inherit';
-        }
-
         $mark = $document->createElement('mark');
-        $mark->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
-        $mark->setAttribute('role', 'button');
-        $mark->setAttribute('tabindex', '0');
+        if ( $this->styleResolver->hiddenState()->isVisuallyHiddenAtRest($sourceButton) ) {
+            // The source paints nothing here at rest (a focus-revealed control
+            // such as an `sr-only` pause button). The mark has no behavior and
+            // an inline style cannot reveal it on focus, so it stays a visually
+            // hidden carrier: its resolved box (the source's focused look)
+            // would paint and take a line, and a tab stop would be invisible.
+            // `role="none"` keeps it from reading as highlighted text, as on
+            // every other mechanical carrier.
+            $mark->setAttribute('style', SourceDom::VISUALLY_HIDDEN_STYLE);
+            $mark->setAttribute('role', 'none');
+        } else {
+            $declarations = $this->inlineVisualDeclarations($sourceButton);
+            if ( ! isset($declarations['background-color']) && ! isset($declarations['background']) ) {
+                $declarations['background-color'] = 'transparent';
+            }
+            if ( ! isset($declarations['color']) ) {
+                $declarations['color'] = 'inherit';
+            }
+            $mark->setAttribute('style', $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
+            $mark->setAttribute('role', 'button');
+            $mark->setAttribute('tabindex', '0');
+        }
 
         while ( null !== $targetButton->firstChild ) {
             $mark->appendChild($targetButton->firstChild);

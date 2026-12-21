@@ -1400,7 +1400,7 @@ final class NavigationToggleSuppressor
     /** @return array{?NavigationToggleRecognition, ?NavigationToggleRecognition} Inline and mirror opener. */
     public function associatedToggles(DOMElement $navigation): array
     {
-        if ( ! $this->navigationToggles->contains($navigation) ) {
+        if ( ! $this->navigationToggles->offsetExists($navigation) ) {
             $this->navigationToggles[$navigation] = $this->scanAssociatedToggles($navigation);
         }
         return $this->navigationToggles[$navigation];
@@ -1611,7 +1611,7 @@ final class NavigationToggleSuppressor
 
     private function equivalentSourceNavigationVariant(DOMElement $navigation): ?DOMElement
     {
-        if ( ! $this->equivalentNavigationVariants->contains($navigation) ) {
+        if ( ! $this->equivalentNavigationVariants->offsetExists($navigation) ) {
             ++$this->navigationVariantEvaluations;
             $this->equivalentNavigationVariants[$navigation] = $this->findEquivalentSourceNavigationVariant($navigation);
         }
@@ -1629,7 +1629,9 @@ final class NavigationToggleSuppressor
         // A native details disclosure owns its summary and panel navigation.
         // It remains an independent mobile surface, rather than evidence that a
         // sibling desktop navigation should be replaced by Core's overlay toggle.
-        if ( $this->isInsideNativeDisclosure($navigationRoot) ) {
+        // So does an adopted resting dialog panel: its trigger survives and
+        // opens that copy, so the inline menu collapses where the source does.
+        if ( $this->isInsideNativeDisclosure($navigationRoot) || $this->isInsideAdoptedRestingPanel($navigationRoot) ) {
             return null;
         }
         $signature = $this->sourceNavigationSignature($navigationRoot);
@@ -1647,6 +1649,7 @@ final class NavigationToggleSuppressor
                 || SourceDom::documentVariantRoot($candidate) !== $variantRoot
                 || $this->isInsideProjectedNavigationSuppressed($candidate)
                 || $this->isInsideNativeDisclosure($candidate)
+                || $this->isInsideAdoptedRestingPanel($candidate)
                 || SourceDom::elementContains($navigationRoot, $candidate)
                 || SourceDom::elementContains($candidate, $navigationRoot)
                 || ! $this->isEquivalentNavigationVariantCandidate($candidate)
@@ -1753,7 +1756,7 @@ final class NavigationToggleSuppressor
 
     private function hasMobileNavigationSignal(DOMElement $element): bool
     {
-        if ( ! $this->mobileNavigationSignals->contains($element) ) {
+        if ( ! $this->mobileNavigationSignals->offsetExists($element) ) {
             ++$this->mobileNavigationSignalEvaluations;
             $this->mobileNavigationSignals[$element] = $this->computeMobileNavigationSignal($element);
         }
@@ -1783,7 +1786,7 @@ final class NavigationToggleSuppressor
 
     private function hasMenuVisibilityEvidence(DOMElement $element): bool
     {
-        if ( ! $this->menuVisibilityEvidence->contains($element) ) {
+        if ( ! $this->menuVisibilityEvidence->offsetExists($element) ) {
             ++$this->menuVisibilityEvidenceEvaluations;
             $this->menuVisibilityEvidence[$element] = $this->computeMenuVisibilityEvidence($element);
         }
@@ -1852,7 +1855,7 @@ final class NavigationToggleSuppressor
     public function collapseBoundary(DOMElement $navigation, DOMElement $toggle): ?float
     {
         $boundaries = $this->collapseBoundaries[$navigation] ?? new SplObjectStorage();
-        if ( ! $boundaries->contains($toggle) ) {
+        if ( ! $boundaries->offsetExists($toggle) ) {
             $boundaries[$toggle] = $this->measureCollapseBoundary($navigation, $toggle);
             $this->collapseBoundaries[$navigation] = $boundaries;
         }

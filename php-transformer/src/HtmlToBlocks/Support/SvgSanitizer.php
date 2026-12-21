@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support;
 
 use Automattic\BlocksEngine\PhpTransformer\Support\CarriedAsset;
+use Automattic\BlocksEngine\PhpTransformer\Support\SvgDocument;
 use DOMDocument;
 use DOMElement;
 
@@ -20,27 +21,10 @@ final class SvgSanitizer
 
     public static function parse(string $bytes): ?DOMDocument
     {
-        if ( '' === trim($bytes) ) {
-            return null;
-        }
-        $document = new DOMDocument();
-        $previous = libxml_use_internal_errors(true);
-        libxml_clear_errors();
-        try {
-            $loaded = $document->loadXML($bytes, LIBXML_NONET | LIBXML_COMPACT);
-            foreach ( libxml_get_errors() as $error ) {
-                if ( LIBXML_ERR_ERROR <= $error->level ) {
-                    return null;
-                }
-            }
-        } finally {
-            libxml_clear_errors();
-            libxml_use_internal_errors($previous);
-        }
-        return $loaded && null === $document->doctype && $document->documentElement instanceof DOMElement && 'svg' === strtolower($document->documentElement->localName) ? $document : null;
+        return SvgDocument::parse($bytes);
     }
 
-    /** Validate retained bytes (e.g. digest-addressed files or a read-only contract). */
+    /** Validate a parsed SVG (e.g. to retain digest-addressed source bytes). */
     public static function accepts(DOMDocument $document, bool $standalone = true, bool $localReferencesOnly = false): bool
     {
         if ( null !== $document->doctype || ! $document->documentElement instanceof DOMElement ) {

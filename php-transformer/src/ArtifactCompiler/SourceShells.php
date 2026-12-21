@@ -127,6 +127,104 @@ final class SourceShells
         return $count;
     }
 
+    /**
+     * Identities of the landmark with each captured panel put back at rest.
+     *
+     * The capture may open a panel on one route and not on another: that
+     * route's trigger carries the opened state, and its panel holds the opened
+     * content with its resting class, style and `hidden` recorded. Without the
+     * capture evidence and at its recorded resting presentation, the panel
+     * either keeps its content (authored at rest) or is empty (filled by the
+     * page script on open), so both readings are returned. An empty list means
+     * no captured panel, or one whose resting presentation was not recorded.
+     *
+     * The panel may also arrive already adopted in place as a captured dialog
+     * (the interaction report was projected first): it then rests at its
+     * recorded closed presentation and carries dialog bindings, and its
+     * triggers carry the capture's trigger evidence and generated ids.
+     *
+     * @return list<string>
+     */
+    public static function restingDialogIdentities(string $markup): array
+    {
+        $dom = HtmlSerialization::parseDocument('<body>' . $markup . '</body>');
+        $xpath = new \DOMXPath($dom);
+        $panels = self::restAdoptedDialogs($xpath);
+        if (null === $panels) return array();
+        foreach ($xpath->query('//*[@' . CaptureEvidence::DIALOG_PANEL . ']') ?: array() as $panel) {
+            if (!$panel instanceof \DOMElement) continue;
+            $resting = json_decode($panel->getAttribute(CaptureEvidence::EXISTING_PANEL), true)['resting'] ?? null;
+            if (!is_array($resting)) return array();
+            foreach (array('class', 'style') as $name) {
+                $value = $resting[$name] ?? null;
+                if ('class' === $name && is_string($value)) $value = implode(' ', array_diff(SourceDom::tokens($value), array(CaptureEvidence::DIALOG_CLASS, CaptureEvidence::DROPDOWN_CLASS)));
+                if (!is_string($value) || '' === trim($value)) $panel->removeAttribute($name); else $panel->setAttribute($name, $value);
+            }
+            if (true === ($resting['hidden'] ?? null)) $panel->setAttribute('hidden', ''); else $panel->removeAttribute('hidden');
+            foreach (array(CaptureEvidence::DIALOG_PANEL, CaptureEvidence::EXISTING_PANEL, CaptureEvidence::RESTING_PANEL, CaptureEvidence::OBSERVED_PLACEMENT) as $attribute) $panel->removeAttribute($attribute);
+            $panels[] = $panel;
+        }
+        if (array() === $panels) return array();
+        foreach ($xpath->query('//*[@' . CaptureEvidence::DIALOG_TRIGGER . ']') ?: array() as $trigger) {
+            if (!$trigger instanceof \DOMElement) continue;
+            foreach (array(CaptureEvidence::DIALOG_TRIGGER, CaptureEvidence::DIALOG_TRIGGER_STATE, CaptureEvidence::DIALOG_PANEL_STATE, CaptureEvidence::DIALOG_ANCESTOR_STATE, CaptureEvidence::DIALOG_ANCESTOR_UNVERIFIED, CaptureEvidence::DISCLOSURE_LABEL) as $attribute) $trigger->removeAttribute($attribute);
+        }
+        $body = $dom->getElementsByTagName('body')->item(0);
+        $root = $body instanceof \DOMElement ? $body->firstElementChild : null;
+        if (!$root instanceof \DOMElement) return array();
+        $withContent = (string) $dom->saveHTML($root);
+        foreach ($panels as $panel) while ($panel->firstChild) $panel->removeChild($panel->firstChild);
+        return array_values(array_unique(array(self::identity($withContent), self::identity((string) $dom->saveHTML($root)))));
+    }
+
+    private const ADOPTED_DIALOG_XPATH = '//*[@data-blocks-engine-captured-dialog="true"][@data-blocks-engine-placement="in-place"]';
+
+    /** Whether the landmark holds a captured panel adopted in place as a dialog. */
+    public static function hasAdoptedDialog(string $markup): bool
+    {
+        $xpath = new \DOMXPath(HtmlSerialization::parseDocument('<body>' . $markup . '</body>'));
+        return 0 < ($xpath->query(self::ADOPTED_DIALOG_XPATH)?->length ?? 0);
+    }
+
+    private const PROJECTED_DIALOG_ID_PREFIX = 'blocks-engine-dialog-';
+
+    /** Dialog bindings a captured panel adopted in place carries. */
+    private const ADOPTED_DIALOG_ATTRIBUTES = array('data-blocks-engine-captured-dialog', 'data-blocks-engine-triggers', 'data-blocks-engine-closers', 'data-blocks-engine-presentation', 'data-blocks-engine-placement', 'data-blocks-engine-resting', 'data-blocks-engine-resting-state', 'data-blocks-engine-ancestor-state', 'data-blocks-engine-captured-menu');
+
+    /**
+     * Strip the dialog bindings from each captured panel adopted in place,
+     * leaving it at its recorded closed presentation. Null when one does not
+     * record that presentation.
+     *
+     * @return list<\DOMElement>|null
+     */
+    private static function restAdoptedDialogs(\DOMXPath $xpath): ?array
+    {
+        $panels = array();
+        foreach ($xpath->query(self::ADOPTED_DIALOG_XPATH) ?: array() as $panel) {
+            if (!$panel instanceof \DOMElement) continue;
+            $closed = json_decode($panel->getAttribute('data-blocks-engine-resting-state'), true)['closed'] ?? null;
+            if (!is_array($closed)) return null;
+            foreach (array('class', 'style') as $name) {
+                $value = $closed[$name] ?? null;
+                if (!is_string($value) || '' === trim($value)) $panel->removeAttribute($name); else $panel->setAttribute($name, $value);
+            }
+            if ('hidden' === $panel->getAttribute('data-blocks-engine-resting')) $panel->setAttribute('hidden', '');
+            if (str_starts_with($panel->getAttribute('id'), self::PROJECTED_DIALOG_ID_PREFIX)) $panel->removeAttribute('id');
+            foreach (SourceDom::tokens($panel->getAttribute('data-blocks-engine-triggers')) as $triggerId) {
+                $trigger = $xpath->query('//*[@id="' . str_replace('"', '', $triggerId) . '"]')?->item(0);
+                if (!$trigger instanceof \DOMElement) continue;
+                // The trigger controls its panel by the capture key again,
+                // without the id the projection generated for its bindings.
+                if ($trigger->hasAttribute('aria-controls') && $trigger->hasAttribute(CaptureEvidence::DIALOG_TRIGGER)) $trigger->setAttribute('aria-controls', $trigger->getAttribute(CaptureEvidence::DIALOG_TRIGGER));
+                if (str_starts_with($triggerId, self::PROJECTED_DIALOG_ID_PREFIX)) $trigger->removeAttribute('id');
+            }
+            foreach (self::ADOPTED_DIALOG_ATTRIBUTES as $attribute) $panel->removeAttribute($attribute);
+            $panels[] = $panel;
+        }
+        return $panels;
+    }
+
     public static function identity(string $markup, bool $ignoreViewportEntrance = true): string
     {
         $dom = HtmlSerialization::parseDocument('<body>' . $markup . '</body>');

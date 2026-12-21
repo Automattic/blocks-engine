@@ -29,7 +29,11 @@ use DOMElement;
  * When the source links are the items of a grid or flex host, Core's `<li>`
  * becomes the item instead and the link is a content-sized flex item inside
  * it; the link fills its `<li>` the way it filled the source track, so its
- * own alignment of the label has the track's free space to use.
+ * own alignment of the label has the track's free space to use. A link whose
+ * own class rules make it a flex or grid box is the exception: Core moves
+ * those classes onto its `<li>`, so the `<li>` is the link's box and aligns
+ * the anchor as the source link aligned its label; filling the `<li>` would
+ * override that alignment and pin the label to the box's start.
  * Display, alignment of the items and visibility are left to the author rules.
  */
 final class NavigationContainerHostScope
@@ -108,8 +112,9 @@ final class NavigationContainerHostScope
      *
      * @param list<list<string>> $hosts
      * @param null|callable(string): list<DOMElement> $sourceElements Source elements matching a class compound.
+     * @param null|callable(DOMElement): list<array<string, mixed>> $sourceRules Author rules matching a source element.
      */
-    public function neutralizingRules(string $css, array $hosts, ?callable $sourceElements = null): string
+    public function neutralizingRules(string $css, array $hosts, ?callable $sourceElements = null, ?callable $sourceRules = null): string
     {
         if ( '' === $css || array() === $hosts ) {
             return '';
@@ -149,7 +154,7 @@ final class NavigationContainerHostScope
             if ( in_array(self::GRID_HOST, $properties, true) ) {
                 $rules .= ':root .wp-block-navigation' . $compound . ':not(.' . self::CONTAINER_CLASS . '){' . self::GRID_ROOT_RESET . '}';
             }
-            if ( in_array(self::ITEM_HOST, $properties, true) && null !== $sourceElements && self::linksAreItems($hosts[ $index ], $sourceElements) ) {
+            if ( in_array(self::ITEM_HOST, $properties, true) && null !== $sourceElements && self::linksFillItems($hosts[ $index ], $sourceElements, $sourceRules) ) {
                 $rules .= ':where(.' . self::CONTAINER_CLASS . '>.wp-block-navigation-item):where(.wp-block-navigation' . $compound . ' *)>.wp-block-navigation-item__content{' . self::LINK_ITEM_FILL . '}';
             }
         }
@@ -192,17 +197,47 @@ final class NavigationContainerHostScope
 
     /**
      * Whether the host's source links are its own children, the items of
-     * its grid or flex layout.
+     * its grid or flex layout, and some link is laid out as Core's anchor
+     * rather than as Core's `<li>` (see {@see linkBoxIsItem()}).
      *
      * @param list<string> $classes
      * @param callable(string): list<DOMElement> $sourceElements
+     * @param null|callable(DOMElement): list<array<string, mixed>> $sourceRules
      */
-    private static function linksAreItems(array $classes, callable $sourceElements): bool
+    private static function linksFillItems(array $classes, callable $sourceElements, ?callable $sourceRules): bool
     {
         $compound = '.' . implode('.', array_map(static fn (string $class): string => addcslashes($class, '\\.:#[]()'), $classes));
         foreach ( $sourceElements($compound) as $host ) {
             foreach ( $host->childNodes as $child ) {
-                if ( $child instanceof DOMElement && 'a' === strtolower($child->tagName) && $child->hasAttribute('href') ) {
+                if ( $child instanceof DOMElement && 'a' === strtolower($child->tagName) && $child->hasAttribute('href')
+                    && ( null === $sourceRules || ! self::linkBoxIsItem($child, $sourceRules) )
+                ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether a class-only author rule makes the link a flex or grid box.
+     * Core renders the link's classes on its `<li>`, so that rule lays out
+     * the `<li>` and the `<li>` aligns the anchor as the source link aligned
+     * its label.
+     *
+     * @param callable(DOMElement): list<array<string, mixed>> $sourceRules
+     */
+    private static function linkBoxIsItem(DOMElement $link, callable $sourceRules): bool
+    {
+        $linkClasses = SourceDom::tokens($link->getAttribute('class'));
+        foreach ( $sourceRules($link) as $rule ) {
+            $display = strtolower(trim((string) preg_replace('/!\s*important$/i', '', (string) ( $rule['declarations']['display'] ?? '' ))));
+            if ( ! in_array($display, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true) ) {
+                continue;
+            }
+            foreach ( CssStylesheetTransformer::splitSelectorList((string) ( $rule['selector'] ?? '' )) ?? array() as $selector ) {
+                $subject = self::subjectClasses(trim($selector));
+                if ( array() !== $subject && array() === array_diff($subject, $linkClasses) ) {
                     return true;
                 }
             }

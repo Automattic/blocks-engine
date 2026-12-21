@@ -79,7 +79,10 @@ final class ButtonElementConverter implements ElementConverter
         }
 
         if ( $this->hasAccessibleIconOnlyContent($element) ) {
-            return ConversionOutcome::handled($this->context->runtimeButton($element));
+            // Artwork composed inside a painted box (a switch track holding
+            // its icons and knob) is a tree of core boxes and images inside
+            // the native control, not an opaque contentParts companion.
+            return ConversionOutcome::handled($this->context->runtimeButton($element, $this->hasPaintedArtworkBox($element)));
         }
 
         // Block content must not reach core/button's phrasing RichText, which
@@ -87,7 +90,7 @@ final class ButtonElementConverter implements ElementConverter
         // nor a plain group, which drops the control. Keep one real button
         // around the editable inner blocks whatever artwork sits beside the
         // label (#7952); a plain-text button still lowers to core/button below.
-        if ( '' !== trim($element->textContent) && $this->sourceElementClassifier->hasBlockLevelDescendant($element) ) {
+        if ( '' !== trim($element->textContent) && ( $this->sourceElementClassifier->hasBlockLevelDescendant($element) || $this->hasPaintedInnerBox($element) ) ) {
             $container = $this->context->convertButtonWrapperGroup($element, $fallbacks);
             if ( null !== $container ) {
                 return ConversionOutcome::handled($container);
@@ -113,6 +116,56 @@ final class ButtonElementConverter implements ElementConverter
         // Decide before pattern recognition projects author selectors onto
         // core/button's synthetic wrapper and link.
         return ConversionOutcome::handled($this->createBlock->percentageSizedFormButton($element) ?? $this->context->convertButton($element));
+    }
+
+    /**
+     * Whether a generic box inside a labelled control paints its own surface
+     * around content, such as a filled tile holding an icon above the label.
+     * core/button's phrasing label unwraps every div, and only an empty
+     * painted box can move onto the link's pseudo-elements, so that tile
+     * would vanish with its fill and size.
+     */
+    private function hasPaintedInnerBox(DOMElement $element): bool
+    {
+        $hasVisibleLabel = false;
+        foreach ( $element->childNodes as $child ) {
+            if ( $child instanceof DOMElement
+                ? '' !== trim($child->textContent) && ! $this->presentationResolver->conditionalStyle()->isDisplayNoneAtEveryViewport($child)
+                : XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent ?? '') ) {
+                $hasVisibleLabel = true;
+                break;
+            }
+        }
+        if ( ! $hasVisibleLabel ) {
+            return false;
+        }
+
+        foreach ( $element->getElementsByTagName('div') as $box ) {
+            if ( null !== $box->firstElementChild && WrapperDecision::buttonLabelWrapper($this->context->resolvedStyle($box))->isPreserve() ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether an icon-only control composes its artwork inside a box that
+     * paints its own surface (fill, border, shadow or outline), such as a
+     * switch track around its icons and knob. A lone or merely wrapped icon
+     * paints nothing of its own.
+     */
+    private function hasPaintedArtworkBox(DOMElement $element): bool
+    {
+        foreach ( $element->getElementsByTagName('*') as $box ) {
+            if ( in_array(strtolower($box->tagName), array( 'div', 'span', 'i', 'b', 'em', 'strong', 'small' ), true)
+                && null !== $box->firstElementChild
+                && WrapperDecision::buttonLabelWrapper($this->context->resolvedStyle($box))->isPreserve() ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

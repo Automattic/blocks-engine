@@ -37,6 +37,7 @@ body{margin:0}
 // The same square WebP as positioned-carousel-stage.php keeps the page self-contained.
 $image = base64_decode('UklGRtoAAABXRUJQVlA4IM4AAACQFgCdASosASwBPm02mUmkIyKhICgAgA2JaW7hd2EbQAnsA99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtWAA/v/rAAAAAAAAAAAAAAAAAA==');
 $definition = (new AuthoredCarouselBlockGenerator())->definition('custom');
+$chrome = HeadlessChrome::find(true);
 $directory = '/tmp/sized-track-fill-slide-carousel-' . bin2hex(random_bytes(6));
 mkdir($directory);
 try {
@@ -58,8 +59,7 @@ try {
     document.body.innerHTML = "<pre id=measurement>" + JSON.stringify({track:box(track),slide:box(track.children[0]),image:box(track.querySelector("img")),caption:box(caption)}) + "</pre>";
     </script>';
             file_put_contents($directory . '/fixture.html', $document);
-            $chrome = getenv('CHROME_PATH') ?: '/usr/bin/google-chrome';
-            $command = HeadlessChrome::tmpdirPrefix() . escapeshellarg($chrome) . ' --headless --no-sandbox --disable-gpu --no-proxy-server --user-data-dir=' . escapeshellarg($directory . '/profile')
+            $command = HeadlessChrome::command($chrome) . ' --no-proxy-server --user-data-dir=' . escapeshellarg($directory . '/profile')
                 . ' --window-size=' . $width . ',800 --dump-dom ' . escapeshellarg('file://' . $directory . '/fixture.html') . ' 2>/dev/null';
             $lines = array();
             exec($command, $lines, $exitCode);

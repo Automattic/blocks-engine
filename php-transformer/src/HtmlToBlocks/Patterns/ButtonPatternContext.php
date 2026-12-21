@@ -6,6 +6,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\NativeButtonChrome;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\RuntimeIslandAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AccessibleLinkBlockGenerator;
@@ -14,6 +15,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerS
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 use Automattic\BlocksEngine\PhpTransformer\Support\UrlSafety;
 use DOMElement;
 
@@ -97,6 +99,11 @@ final class ButtonPatternContext
         return SourceDeclarations::parse($this->resolvedStyle($element));
     }
 
+    public function hostFloat(DOMElement $element): string
+    {
+        return CssValueInspector::declared($this->styleResolver?->authorViewport->reference($element, array( 'float' )) ?? array(), 'float');
+    }
+
     /**
      * Whether the element is a statically positioned `display:flex` box at
      * every breakpoint the source declares, so a core/buttons flex root can
@@ -131,11 +138,11 @@ final class ButtonPatternContext
         );
     }
 
-    /** Whether the source control paints the browser's own button chrome. */
+    /** Whether the source control paints the browser's own `buttonface` fill. */
     public function paintsUserAgentChrome(DOMElement $element): bool
     {
         return $this->styleResolver instanceof StyleResolver
-            && NativeButtonChrome::userAgentPainted($element, $this->styleResolver);
+            && NativeButtonChrome::userAgentBackground($element, $this->styleResolver);
     }
 
     /** Native supports must leave conditional families on their projected author selectors. */
@@ -160,18 +167,26 @@ final class ButtonPatternContext
             )))) {
             $declarations['padding'] = '0px';
         }
+        // A native button keeps the user-agent padding (`1px 6px`) on each side its
+        // author leaves unstated. The native attribute fills those sides with
+        // zero, so a `py-*`-only button would lose its 6px inline padding, and
+        // a button with no padding at all would take the theme's button padding.
+        $paddingKeys = array_filter(array_keys($declarations), static fn (string $property): bool => str_starts_with($property, 'padding'));
+        if ( FormControlClassifier::isNativeButton($element) && ! in_array('padding', $paddingKeys, true) ) {
+            $declarations = array( 'padding' => '1px 6px' ) + $declarations;
+        }
         // Source buttons without authored corners are square. Core/button instead
         // supplies a pill radius, so materialize the source default as native style.
         // Check before class-owned declarations are removed: those radii still
         // belong to the projected stylesheet, including individual corners.
         // A button painting the user-agent chrome reverts its corners in
         // generated support instead: an author radius drops the native frame.
-        if ( 'button' === strtolower($element->tagName)
+        if ( FormControlClassifier::isNativeButton($element)
             && array() === array_intersect_key($declarations, array_flip(array(
                 'border-radius', 'border-top-left-radius', 'border-top-right-radius',
                 'border-bottom-left-radius', 'border-bottom-right-radius',
             )))
-            && ! NativeButtonChrome::userAgentPainted($element, $this->styleResolver) ) {
+            && ! NativeButtonChrome::userAgentFaceAndRadius($element, $this->styleResolver) ) {
             $declarations['border-radius'] = '0px';
         }
 
@@ -449,6 +464,25 @@ final class ButtonPatternContext
         $markup = $generator->markup($attrs);
 
         return new PatternRecognitionResult(BlockFactory::leaf($namespace . '/' . AccessibleLinkBlockGenerator::LOCAL_NAME, $attrs, $markup));
+    }
+
+    /**
+     * The companion for a link whose artwork must stay inline source SVG: its
+     * sanitized children become the link's raw-source content.
+     */
+    public function sourceArtworkCompanion(DOMElement $anchor, MarkupPatternContext $markup): ?PatternRecognitionResult
+    {
+        $content = '';
+        foreach ( $anchor->childNodes as $child ) {
+            if ( $child instanceof DOMElement ) {
+                $content .= $markup->safeArtworkHtml($child);
+            } elseif ( $child instanceof \DOMText ) {
+                $content .= htmlspecialchars($child->textContent, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            }
+        }
+        $safeAnchor = HtmlSerialization::parseDocument($markup->safeFallbackHtml($anchor))->getElementsByTagName('a')->item(0);
+
+        return $safeAnchor instanceof DOMElement ? $this->accessibleNameCompanion($safeAnchor, $content, null, true, $anchor) : null;
     }
 
     /** @return array<string, string> */

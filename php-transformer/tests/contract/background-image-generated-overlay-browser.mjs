@@ -1,3 +1,4 @@
+import { launchHeadlessChrome } from '../Support/headless-chrome.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 
@@ -14,7 +15,7 @@ const result = JSON.parse(execFileSync('php', ['-r', `require $argv[1].'/vendor/
 const compiledCss = result.assets.filter(asset => asset.path.endsWith('.css')).map(asset => asset.content).join('\n');
 assert.match(result.serialized_blocks, /<figure class="wp-block-image blocks-engine-background-image /, 'the background is lowered to an editable image');
 
-const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
+const browser = await launchHeadlessChrome(chromium);
 try {
     const page = await browser.newPage({ viewport: { width: 600, height: 400 } });
     await page.route('http://fixture.test/**', route => route.fulfill({ body: green, contentType: 'image/png' }));

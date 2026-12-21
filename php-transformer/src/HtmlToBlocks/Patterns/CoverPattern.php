@@ -50,6 +50,16 @@ final class CoverPattern implements PatternRecognizerInterface
      * its own: core's default cover min-height must not floor it.
      */
     public const SOURCE_SIZED_CLASS = 'blocks-engine-cover-source-sized';
+    /**
+     * A hero that declares no colour of its own at any viewport inherits its
+     * text colour: core's default white cover text must not replace it.
+     */
+    public const INHERIT_COLOR_CLASS = 'blocks-engine-cover-inherit-color';
+    /**
+     * A hero whose source generates a ::before/::after box: its background
+     * media (image, video, overlay) must paint beneath that generated content.
+     */
+    public const UNDER_GENERATED_CONTENT_CLASS = 'blocks-engine-cover-under-generated-content';
 
     private CoverStyleResolver $styleResolver;
     private BackgroundImageExtractor $backgroundImageExtractor;
@@ -125,7 +135,7 @@ final class CoverPattern implements PatternRecognizerInterface
             if ( null !== $this->styleRejectionGate($style, $backgroundUrl) ) {
                 return null;
             }
-            if ( null !== $this->columnsRejectionGate($element, $style) ) {
+            if ( null !== $this->columnsRejectionGate($element, $style, $presentationDeclarations) ) {
                 return null;
             }
         } catch ( Throwable ) {
@@ -183,7 +193,7 @@ final class CoverPattern implements PatternRecognizerInterface
             $attrs['className'] = trim((string) ($attrs['className'] ?? '') . ' ' . self::CONSUMED_BACKGROUND_CLASS);
         }
         $this->removeConsumedDimensions($attrs);
-        $declarations = $this->styleResolver->declarations($style);
+        $declarations = $this->layoutDeclarations($element, $style, $presentationDeclarations);
         $display = CssValueInspector::declared($declarations, 'display');
         $ownsLayout = in_array($display, array( 'flex', 'grid' ), true);
         // A block-level hero whose sole child fills it (height:100%) and is
@@ -383,9 +393,12 @@ final class CoverPattern implements PatternRecognizerInterface
         return null;
     }
 
-    private function columnsRejectionGate(DOMElement $element, string $style): ?string
+    /**
+     * @param (callable(DOMElement): array<string, string>)|null $presentationDeclarations
+     */
+    private function columnsRejectionGate(DOMElement $element, string $style, ?callable $presentationDeclarations = null): ?string
     {
-        $declarations = $this->styleResolver->declarations($style);
+        $declarations = $this->layoutDeclarations($element, $style, $presentationDeclarations);
         $display      = CssValueInspector::declared($declarations, 'display');
         if ( in_array($display, array( 'grid', 'flex' ), true) ) {
             foreach ( array( 'align-items', 'justify-content' ) as $property ) {
@@ -410,6 +423,39 @@ final class CoverPattern implements PatternRecognizerInterface
             return 'columns_layout';
         }
         return null;
+    }
+
+    /**
+     * The cover's declarations with its layout properties computed: a
+     * `display:var(--display)` style token decides whether the hero lays out
+     * its children as a flex/grid box just as a literal value does.
+     *
+     * @param (callable(DOMElement): array<string, string>)|null $presentationDeclarations
+     * @return array<string, string>
+     */
+    private function layoutDeclarations(DOMElement $element, string $style, ?callable $presentationDeclarations): array
+    {
+        $declarations = $this->styleResolver->declarations($style);
+        if ( null === $presentationDeclarations ) {
+            return $declarations;
+        }
+        $resolved = null;
+        foreach ( array( 'display', 'flex-direction', 'align-items', 'justify-content' ) as $property ) {
+            if ( ! str_contains((string) ($declarations[$property] ?? ''), 'var(') ) {
+                continue;
+            }
+            try {
+                $resolved ??= $presentationDeclarations($element);
+            } catch ( Throwable ) {
+                return $declarations;
+            }
+            $value = (string) ($resolved[$property] ?? '');
+            if ( '' !== $value && ! str_contains($value, 'var(') ) {
+                $declarations[$property] = $value;
+            }
+        }
+
+        return $declarations;
     }
 
     /**

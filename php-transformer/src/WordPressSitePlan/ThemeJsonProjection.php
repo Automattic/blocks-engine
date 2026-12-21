@@ -802,6 +802,7 @@ final class ThemeJsonProjection
         foreach ($system->fontFamilies as $family) { $presets['font-family'][$family['fontFamily']] = $family['slug']; $presets['names']['font-family|' . $family['slug']] = $family['name']; }
         foreach ($system->fontSizes as $size) { $presets['font-size'][$size['size']] = $size['slug']; $presets['names']['font-size|' . $size['slug']] = $size['name']; }
         foreach ($system->spacing as $step) { $presets['spacing'][$step['size']] = $step['slug']; $presets['names']['spacing|' . $step['slug']] = $step['name']; }
+        foreach ($system->gradients as $gradient) { $presets['gradient'][$gradient['gradient']] = $gradient['slug']; $presets['names']['gradient|' . $gradient['slug']] = $gradient['name']; }
         return $presets;
     }
 
@@ -1081,6 +1082,7 @@ final class ThemeJsonProjection
         $settings = array();
         $names = $presets['names'] ?? array();
         if (array() !== $presets['color']) $settings['color']['palette'] = array_map(static fn(string $value, string $slug): array => array('slug' => $slug, 'name' => $names['color|' . $slug] ?? $slug, 'color' => $value), array_keys($presets['color']), $presets['color']);
+        if (array() !== ($presets['gradient'] ?? array())) $settings['color']['gradients'] = array_map(static fn(string $value, string $slug): array => array('slug' => $slug, 'name' => $names['gradient|' . $slug] ?? $slug, 'gradient' => $value), array_keys($presets['gradient']), $presets['gradient']);
         if (array() !== $presets['font-family']) {
             $families = array_map(static fn(string $value, string $slug): array => array('slug' => $slug, 'name' => $names['font-family|' . $slug] ?? $slug, 'fontFamily' => $value), array_keys($presets['font-family']), $presets['font-family']);
             foreach ($families as $index => $family) {
@@ -1088,7 +1090,7 @@ final class ThemeJsonProjection
                 foreach (CssFontFamily::names($stack) as $token) {
                     if (!isset($names['font-family|' . $family['slug']]) && 1 === preg_match('/^[A-Za-z][A-Za-z0-9 _.\'-]*$/', $token)) { $families[$index]['name'] = $token; break; }
                 }
-                $familyFaces = array_values(array_filter($faces, static fn(array $face): bool => self::stackReferencesFamily($stack, (string) ($face['family'] ?? ''))));
+                $familyFaces = array_values(array_filter($faces, static fn(array $face): bool => self::stackLeadsWithFamily($stack, (string) ($face['family'] ?? ''))));
                 // Supplemental block-only families already load through their
                 // source stylesheets. Do not register a second global copy of
                 // those faces merely to expose the stack as an editable token.
@@ -1179,14 +1181,14 @@ final class ThemeJsonProjection
 
     /** @param array<string,string> $presets */
     private function presetValue(array $presets, string $value, string $type): string { return isset($presets[$value]) ? 'var:preset|' . $type . '|' . $presets[$value] : $value; }
-    /** Whether a font-family stack names a typeface, quote- and case-insensitively. */
-    private static function stackReferencesFamily(string $stack, string $family): bool
+    /**
+     * Whether a font-family stack leads with a typeface, quote- and
+     * case-insensitively. WordPress registers every fontFace of a preset under
+     * its stack's first family, so only that family's faces may attach.
+     */
+    private static function stackLeadsWithFamily(string $stack, string $family): bool
     {
-        if ('' === $family) return false;
-        foreach (CssFontFamily::names($stack) as $token) {
-            if (0 === strcasecmp($token, $family)) return true;
-        }
-        return false;
+        return '' !== $family && 0 === strcasecmp(CssFontFamily::names($stack)[0] ?? '', $family);
     }
     private function hashedPresetSlug(string $group, string $value): string
     {

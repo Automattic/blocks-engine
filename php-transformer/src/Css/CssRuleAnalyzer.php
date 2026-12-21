@@ -211,6 +211,7 @@ final class CssRuleAnalyzer
      * Name/value pairs of a declaration list (a rule body or a `style`
      * attribute) in source order. `;` splits only at top level, outside
      * strings, comments and functions; a segment without `:` is skipped.
+     * Rules nested in the body are not its declarations and are skipped.
      * Names are trimmed and lowercased, except case-sensitive custom
      * properties; values are trimmed.
      *
@@ -218,6 +219,12 @@ final class CssRuleAnalyzer
      */
     public static function declarationList(string $css): array
     {
+        if ( str_contains($css, '{') ) {
+            $tree = CssRuleTreeCache::parse($css);
+            if ( $tree->recoverable ) {
+                $css = $tree->declarationText();
+            }
+        }
         $declarations = array();
         foreach ( CssValueSplitter::splitTopLevel($css, array( ';' )) as $declaration ) {
             $colon = strpos($declaration, ':');

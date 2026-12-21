@@ -109,8 +109,10 @@ final class ReadableFormControlBlockConverter
                 && array() === FormControlClassifier::controlElements($externalLabel)) {
                 $forceNative = true;
             }
-            // Types without a dedicated prose degradation remain native inputs.
-            $inputBlock = $this->authoredBlockConverter->input($element, $label, false, $forceNative || ! FormControlClassifier::hasProseSummary($element));
+            // Button inputs that cannot use core/button, and types without a
+            // dedicated prose degradation, remain native inputs.
+            $inputBlock = $this->authoredBlockConverter->input($element, $label, false, $forceNative
+                || FormControlClassifier::isNativeButton($element) || ! FormControlClassifier::hasProseSummary($element));
             if ( null !== $inputBlock ) {
                 return $inputBlock;
             }

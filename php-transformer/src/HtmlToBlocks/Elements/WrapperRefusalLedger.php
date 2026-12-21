@@ -48,7 +48,7 @@ final class WrapperRefusalLedger
      */
     public function record(DOMElement $wrapper, string $path, WrapperDisposition $refusal, array $refusing = array()): void
     {
-        $entries = $this->refusals->contains($wrapper) ? $this->refusals[$wrapper] : array();
+        $entries = $this->refusals->offsetExists($wrapper) ? $this->refusals[$wrapper] : array();
         $entries[$path] = array_filter(
             array('reason' => $refusal->reason, 'stage' => $refusal->stage, 'detail' => $refusal->detail),
             static fn (?string $value): bool => null !== $value && '' !== $value
@@ -63,7 +63,7 @@ final class WrapperRefusalLedger
      */
     public function refusalsOf(DOMElement $wrapper): array
     {
-        return $this->refusals->contains($wrapper) ? $this->refusals[$wrapper] : array();
+        return $this->refusals->offsetExists($wrapper) ? $this->refusals[$wrapper] : array();
     }
 
     /**
@@ -96,7 +96,7 @@ final class WrapperRefusalLedger
             $innerBlocks = is_array($block['innerBlocks'] ?? null) ? $block['innerBlocks'] : array();
             $id = $block['_source_provenance_id'] ?? null;
             $wrapper = is_int($id) && 1 === count($innerBlocks) ? $provenance->sourceElement($id) : null;
-            if ($wrapper instanceof DOMElement && $this->refusals->contains($wrapper)) {
+            if ($wrapper instanceof DOMElement && $this->refusals->offsetExists($wrapper)) {
                 $refusals = array();
                 foreach ($this->refusals[$wrapper] as $decisionPath => $refusal) {
                     $refusals[] = array('path' => $decisionPath) + $refusal;

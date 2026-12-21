@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan;
 
+use Automattic\BlocksEngine\PhpTransformer\Path\ArtifactPath;
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlSerialization;
 
 /** Source-local links and exact heading names shared by native archive proofs. */
@@ -15,7 +16,7 @@ final class ReciprocalArchiveProof
         foreach ($routes as $route) {
             if ('/' !== ($route['target_path'] ?? null) || !is_string($route['source_path'] ?? null)) continue;
             $source = str_replace('\\', '/', $route['source_path']);
-            if ('index.html' === $source || str_ends_with($source, '/index.html')) $sourceRoot = dirname($source);
+            if ('index.html' === $source || str_ends_with($source, '/index.html')) $sourceRoot = ArtifactPath::directory($source);
             break;
         }
         $targetsByLink = array();
@@ -37,7 +38,7 @@ final class ReciprocalArchiveProof
             if ('' === $relativeSource) continue;
             $targetsByLink[self::pathKey('/' . ltrim($relativeSource, '/'))][$target] = true;
             // The captured directory spells the URL that served it.
-            if (str_ends_with($relativeSource, '/index.html')) $targetsByLink[self::pathKey('/' . dirname(ltrim($relativeSource, '/')))][$target] = true;
+            if (str_ends_with($relativeSource, '/index.html')) $targetsByLink[self::pathKey('/' . ArtifactPath::directory(ltrim($relativeSource, '/')))][$target] = true;
         }
         $aliases = array();
         foreach ($targetsByLink as $link => $targets) if (1 === count($targets)) $aliases[$link] = (string) array_key_first($targets);
@@ -46,6 +47,21 @@ final class ReciprocalArchiveProof
 
     /** @return array<int,array{href:string,label:string}> */
     public static function links(string $html, string $sourceOrigin): array
+    {
+        return array_map(static fn(array $link): array => array('href' => $link['href'], 'label' => $link['label']), self::slottedLinks($html, $sourceOrigin));
+    }
+
+    /**
+     * The same links, each with the structural slot its anchor occupies: the
+     * element path from the document root, spelled by tag name and any
+     * authored id. Generated ids (any id carrying a digit, such as `post-12`
+     * or `recent-posts-2`) vary per entry or per instance and are left out, so
+     * every entry of one repeated listing, and every capture of one widget,
+     * shares a slot.
+     *
+     * @return array<int,array{href:string,label:string,slot:string}>
+     */
+    public static function slottedLinks(string $html, string $sourceOrigin): array
     {
         if ('' === $html || !class_exists(\DOMDocument::class)) return array();
         $document = HtmlSerialization::parseDocument($html);
@@ -56,9 +72,19 @@ final class ReciprocalArchiveProof
             if (null !== parse_url($href, PHP_URL_QUERY)) continue;
             $path = self::localLinkPath($href, $sourceOrigin);
             $label = trim(preg_replace('/\s+/u', ' ', $anchor->textContent) ?? '');
-            if (null !== $path && '' !== $label) $links[] = array('href' => self::pathKey(rtrim($path, '/') ?: '/'), 'label' => $label);
+            if (null !== $path && '' !== $label) $links[] = array('href' => self::pathKey(rtrim($path, '/') ?: '/'), 'label' => $label, 'slot' => self::slot($anchor));
         }
         return $links;
+    }
+
+    private static function slot(\DOMElement $anchor): string
+    {
+        $path = array();
+        for ($node = $anchor->parentNode; $node instanceof \DOMElement && 'html' !== strtolower($node->tagName); $node = $node->parentNode) {
+            $id = trim($node->getAttribute('id'));
+            $path[] = strtolower($node->tagName) . ('' !== $id && 1 !== preg_match('/[0-9]/', $id) ? '#' . $id : '');
+        }
+        return implode('>', array_reverse($path));
     }
 
     /** Only source-local root-relative or same-origin HTTP(S) links prove structure. */

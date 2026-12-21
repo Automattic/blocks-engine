@@ -192,14 +192,86 @@ final class ChromeIdentity
         return hash('sha256', (string) json_encode($decoded));
     }
 
+    private const RULE_MATCH_CLASS = '/(?<![\w-])' . BoxTree::RULE_MATCH_CLASS_PREFIX . '[a-f0-9]{10,}(?![\w-])/';
+
+    /**
+     * Rule-match classes ({@see BoxTree::RULE_MATCH_CLASS_PREFIX}) are a
+     * per-route compilation of author selectors. A route captured without a
+     * box tree, or whose capture refused a selector, keeps the authored
+     * selector instead, so the same chrome carries a different set of these
+     * classes on each route. The authored classes stay beside them. Chrome
+     * that differs only by them is the same chrome.
+     */
+    public static function withoutRuleMatchClasses(string $markup): string
+    {
+        if (!str_contains($markup, BoxTree::RULE_MATCH_CLASS_PREFIX)) return $markup;
+        // A subject class restating a rule-match class
+        // ({@see EngineMarker::subjectClassClass()}) goes with it, also on a
+        // wrapper that carries it for the element wearing the class.
+        preg_match_all(self::RULE_MATCH_CLASS, $markup, $matches);
+        $subjects = array_fill_keys(array_map(static fn(string $class): string => EngineMarker::subjectClassClass($class), array_unique($matches[0])), true);
+        $classes = static fn(string $value): string => implode(' ', array_filter(preg_split('/\s+/', trim((string) preg_replace(self::RULE_MATCH_CLASS, '', $value)), -1, PREG_SPLIT_NO_EMPTY) ?: array(), static fn(string $class): bool => !isset($subjects[$class])));
+        $named = static fn(string $value): bool => str_contains($value, BoxTree::RULE_MATCH_CLASS_PREFIX) || array() !== array_intersect_key($subjects, array_flip(preg_split('/[\s"]+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: array()));
+        // An attribute map left holding only empty values once its compiled
+        // classes are gone was written for those classes alone.
+        $walk = static function (array $attrs) use (&$walk, $classes): ?array {
+            $stripped = false;
+            foreach ($attrs as $key => $value) {
+                if ('className' === $key && is_string($value) && $value !== $classes($value)) {
+                    $stripped = true;
+                    if ('' === $classes($value)) unset($attrs[$key]); else $attrs[$key] = $classes($value);
+                } elseif (is_array($value)) {
+                    $walked = $walk($value);
+                    if (null === $walked || (array() === $walked && array() !== $value)) { unset($attrs[$key]); $stripped = true; } else $attrs[$key] = $walked;
+                }
+            }
+            return $stripped && array() === array_filter($attrs, static fn(mixed $value): bool => '' !== $value) ? null : $attrs;
+        };
+        $markup = preg_replace_callback('/<!--\s*wp:(\S+)\s+(\{.*?\})\s*(\/?)-->/s', static function (array $match) use ($walk, $named): string {
+            $attrs = json_decode($match[2], true);
+            if (!is_array($attrs) || !$named($match[2])) return $match[0];
+            $attrs = $walk($attrs) ?? array();
+            $encoded = array() === $attrs ? '' : BlockAttributes::encode($attrs);
+            return '<!-- wp:' . $match[1] . ('' === $encoded ? '' : ' ' . $encoded) . ' ' . ($match[3] ? '/' : '') . '-->';
+        }, $markup) ?? $markup;
+        return preg_replace_callback('/\sclass="([^"]*)"/', static fn(array $match): string => !$named($match[1]) ? $match[0] : ('' === $classes($match[1]) ? '' : ' class="' . $classes($match[1]) . '"'), $markup) ?? $markup;
+    }
+
+    /**
+     * Keys of the copies of one chrome that carry its most common set of
+     * rule-match classes, in input order. A set with classes wins over none:
+     * a route without them renders the classed copy through its authored
+     * classes, while a route whose stylesheet uses them loses that styling
+     * on a copy without them.
+     *
+     * @param array<array-key,string> $markups
+     * @return list<array-key>
+     */
+    public static function commonRuleMatchCopies(array $markups): array
+    {
+        $sets = array();
+        foreach ($markups as $key => $markup) {
+            preg_match_all(self::RULE_MATCH_CLASS, $markup, $matches);
+            $classes = array_count_values($matches[0]);
+            ksort($classes, SORT_STRING);
+            $sets[$key] = http_build_query($classes);
+        }
+        $counts = array_count_values($sets);
+        uksort($counts, static fn(string $left, string $right): int => ('' === $left) <=> ('' === $right) ?: $counts[$right] <=> $counts[$left]);
+        return array_keys($sets, (string) array_key_first($counts), true);
+    }
+
     public static function markup(string $markup): string
     {
-        $markup = self::runtimeStateIdentity($markup);
         $markup = self::dialogPanelStateIdentity($markup);
         $markup = self::nativeWrapperEncoding($markup);
         // Emission-only landmark transport must not prevent producer/capture matching.
         $markup = str_replace(array(',"className":"blocks-engine-shell-landmark"', ' blocks-engine-shell-landmark'), '', $markup);
         $markup = RestingNavigation::markup($markup, true);
+        // After the resting rewrite: a current item takes its peers' classes
+        // but keeps the runtime-state evidence it carries. Read before, the
+        // evidence is gone and the peers' classes it names come back.
+        $markup = self::runtimeStateIdentity($markup);
         $markup = self::capturedPanelStructureIdentity($markup);
         $markup = self::normalizeRenderIds($markup);
         $markup = self::withoutScrollStateCarrierIdentity($markup);
@@ -444,7 +516,18 @@ final class ChromeIdentity
 
     private static function normalizeRenderIds(string $markup): string
     {
-        $html = static fn(string $value): string => preg_replace_callback('/\\b(id|for|aria-controls|aria-labelledby|aria-describedby|data-element-id)=("|\')([^"\']*)\\2/i', static fn(array $m): string => $m[1] . '=' . $m[2] . self::normalizePerRenderIdTokens($m[3]) . $m[2], $value) ?? $value;
+        // A per-render id is noise wherever it is named: on the element, and
+        // where markup points back at it (an SVG paint server's `url(#id)`,
+        // a `<use href="#id">`), or the pair no longer matches across routes.
+        $html = static fn(string $value): string => preg_replace_callback(
+            '/\\b(id|for|aria-controls|aria-labelledby|aria-describedby|data-element-id)=("|\')([^"\']*)\\2|\\b((?:xlink:)?href=("|\')#)([^"\']*)\\5|(url\\(\\s*(?:["\']|&quot;)?#)([^)"\'&\\s]+)/i',
+            static fn(array $m): string => match (true) {
+                '' !== ($m[7] ?? '') => $m[7] . self::normalizePerRenderIdTokens($m[8]),
+                '' !== ($m[4] ?? '') => $m[4] . self::normalizePerRenderIdTokens($m[6]) . $m[5],
+                default => $m[1] . '=' . $m[2] . self::normalizePerRenderIdTokens($m[3]) . $m[2],
+            },
+            $value
+        ) ?? $value;
         $normalize = static function (array $attrs) use (&$normalize, $html): array {
             foreach ($attrs as $key => $value) {
                 if (is_array($value)) $attrs[$key] = $normalize($value);

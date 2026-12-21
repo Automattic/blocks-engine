@@ -125,20 +125,13 @@ final class SvgMaterializer implements SvgElementMaterializer
             return $this->createBlock->createBlock('core/html', array('content' => $html), array(), $element);
         }
 
-        // Paint addressed through a retained interaction host must stay in
-        // the page cascade, rather than being frozen in an isolated image.
-        if ($this->hasInteractionHost($element)) {
-            $image = $this->inlineSvgImageBlockFromMarkup($element, $this->materializeSanitizedSvgMarkup($html, $element));
-            if (null !== $image) {
-                // The attachment is Core's editable image. Keep its original
-                // document-context rendering only until that image is replaced.
-                $image['attrs']['metadata']['blocksEngineInlineSvg'] = array(
-                    'svg' => $html,
-                    'src' => $image['attrs']['url'],
-                );
-                return $image;
-            }
-            return $this->svgArtworkBlock($element, $html);
+        // Paint addressed through a retained interaction host, and page CSS
+        // animating the SVG's descendants, must stay in the page cascade rather
+        // than being frozen in an isolated image document. Core's image keeps
+        // the editable surface; the front end renders the vector inline.
+        $animated = $this->hasPageCssAnimatedDescendant($element);
+        if ($this->hasInteractionHost($element) || ($animated && self::inlineSvgImageRuntimeKeeps($element))) {
+            return $this->inPageSvgImageBlock($element, $html) ?? $this->svgArtworkBlock($element, $html);
         }
 
         // Standalone images need intrinsic dimensions; inline artwork must
@@ -153,11 +146,22 @@ final class SvgMaterializer implements SvgElementMaterializer
         // Links and author web fonts only work in the parent document, not an
         // image document. Reuse the typed artwork companion, but only when they
         // are the sole reason this SVG fails the native image compatibility checks.
-        if ( ( $this->hasSvgRegionLink($element) || $this->usesAuthorFontFace($html) ) && $this->isNativeImageCompatibleSvg($element, $html, true) ) {
+        // Author web-font text needs no companion when the in-page image
+        // runtime renders the SVG: the front end keeps the page document and
+        // its @font-face, and the asset is the editor's replaceable frame.
+        $regionLink = $this->hasSvgRegionLink($element);
+        $authorFont = $this->usesAuthorFontFace($html);
+        if ( $authorFont && ! $regionLink && self::inlineSvgImageRuntimeKeeps($element) ) {
+            $image = $this->inPageSvgImageBlock($element, $inlineHtml);
+            if ( null !== $image ) {
+                return $image;
+            }
+        }
+        if ( ( $regionLink || $authorFont ) && $this->isNativeImageCompatibleSvg($element, $html, true) ) {
             return $this->svgArtworkBlock($element, $inlineHtml);
         }
 
-        if ( $this->hasPageCssAnimatedDescendant($element) ) {
+        if ( $animated ) {
             return $this->svgArtworkBlock($element, $inlineHtml);
         }
 
@@ -245,11 +249,46 @@ final class SvgMaterializer implements SvgElementMaterializer
     }
 
     /**
+     * Core's editable image whose front end renders the source SVG inline, in
+     * the page document, until the image is replaced (InlineSvgImageRuntime).
+     *
      * @return array<string, mixed>|null
      */
-    private function inlineSvgImageBlockFromMarkup(DOMElement $element, string $html): ?array
+    private function inPageSvgImageBlock(DOMElement $element, string $html): ?array
     {
-        $attrs = $this->inlineSvgImageAttributesFromMarkup($element, $html);
+        $image = $this->inlineSvgImageBlockFromMarkup($element, $this->materializeSanitizedSvgMarkup($html, $element), true);
+        if ( null === $image ) {
+            return null;
+        }
+        $image['attrs']['metadata']['blocksEngineInlineSvg'] = array(
+            'svg' => $html,
+            'src' => $image['attrs']['url'],
+        );
+
+        return $image;
+    }
+
+    /**
+     * The inline SVG image runtime (InlineSvgImageRuntime) renders only plain
+     * shape and text markup; artwork using any other element keeps the typed
+     * artwork.
+     */
+    private static function inlineSvgImageRuntimeKeeps(DOMElement $element): bool
+    {
+        $allowed = array( 'svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'text', 'tspan', 'title', 'desc' );
+        foreach ( $element->getElementsByTagName('*') as $descendant ) {
+            if ( ! in_array(strtolower($descendant->localName ?? ''), $allowed, true) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function inlineSvgImageBlockFromMarkup(DOMElement $element, string $html, bool $animatedInPage = false): ?array
+    {
+        $assetPath = null;
+        $attrs = $this->inlineSvgImageAttributesFromMarkup($element, $html, false, $assetPath, $animatedInPage);
         if ( null === $attrs ) {
             return null;
         }
@@ -302,9 +341,9 @@ final class SvgMaterializer implements SvgElementMaterializer
      *
      * @return array<string, mixed>|null
      */
-    private function inlineSvgImageAttributesFromMarkup(DOMElement $element, string $html, bool $richTextImage = false, ?string &$assetPath = null): ?array
+    private function inlineSvgImageAttributesFromMarkup(DOMElement $element, string $html, bool $richTextImage = false, ?string &$assetPath = null, bool $animatedInPage = false): ?array
     {
-        if ( ! $this->isNativeImageCompatibleSvg($element, $html) ) {
+        if ( ! $this->isNativeImageCompatibleSvg($element, $html, false, $animatedInPage) ) {
             return null;
         }
         $html = $this->withStandaloneDescendantPaint($element, $html);
@@ -676,6 +715,43 @@ final class SvgMaterializer implements SvgElementMaterializer
         }
 
         return $markup;
+    }
+
+    /**
+     * Carry sprite artwork in a native control tree without relying on the
+     * front-end inline SVG filter, which cannot keep its symbol references.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function controlSpriteImageBlock(DOMElement $element): ?array
+    {
+        $html = $this->sanitizeInlineSvgMarkup($element);
+        if (!SourceDom::isSafeSvgContent($html)) return null;
+        return $this->inlineSvgImageBlockFromMarkup($element, $this->materializeSanitizedSvgMarkup($html, $element));
+    }
+
+    /** Materialize referenced artwork before serializing a retained control's content. */
+    public function materializeControlSpriteImages(DOMElement $source, DOMElement $clone): void
+    {
+        // Snapshot the copies before replacing any of them. Resolve CSS and
+        // sprite definitions on the attached source node, not its detached copy.
+        $copies = iterator_to_array($clone->getElementsByTagName('svg'), false);
+        foreach ($source->getElementsByTagName('svg') as $index => $svg) {
+            $copy = $copies[$index] ?? null;
+            if (!$copy instanceof DOMElement || !$clone->contains($copy) || 0 === $svg->getElementsByTagName('use')->length) continue;
+            $markup = $this->inlineSvgRichTextImageMarkup($svg, false);
+            if (null === $markup || '' === $markup) continue;
+            $image = HtmlSerialization::parseFragment($markup)->getElementsByTagName('img')->item(0);
+            if (!$image instanceof DOMElement) continue;
+            $replacement = $clone->ownerDocument->importNode($image, true);
+            foreach ($copy->attributes as $attribute) {
+                $name = $attribute->nodeName;
+                if (preg_match('/^(?:id|role|title|aria-[\w-]+|data-[\w:-]+)$/i', $name)) {
+                    $replacement->setAttribute($name, $attribute->nodeValue ?? '');
+                }
+            }
+            $copy->parentNode->replaceChild($replacement, $copy);
+        }
     }
 
     private function collapsedRestingRichTextPresentation(DOMElement $element): bool
@@ -1889,13 +1965,15 @@ final class SvgMaterializer implements SvgElementMaterializer
      * instead: region links and author `@font-face` families then work, and
      * every other image check still applies.
      */
-    private function isNativeImageCompatibleSvg(DOMElement $element, string $html, bool $inPageDocument = false): bool
+    private function isNativeImageCompatibleSvg(DOMElement $element, string $html, bool $inPageDocument = false, bool $animatedInPage = false): bool
     {
         if ( ! $this->isPassiveSvgMarkup($element, $inPageDocument) ) {
             return false;
         }
 
-        if ( $this->hasPageCssAnimatedDescendant($element) ) {
+        // An image the front end renders inline keeps page animations and
+        // author web fonts; its asset is only the editor's replaceable frame.
+        if ( ! $animatedInPage && $this->hasPageCssAnimatedDescendant($element) ) {
             return false;
         }
 
@@ -1929,7 +2007,7 @@ final class SvgMaterializer implements SvgElementMaterializer
                 }
             }
         }
-        if ( ! $inPageDocument && $this->usesAuthorFontFace($html) ) {
+        if ( ! $inPageDocument && ! $animatedInPage && $this->usesAuthorFontFace($html) ) {
             return false;
         }
 
@@ -1968,12 +2046,15 @@ final class SvgMaterializer implements SvgElementMaterializer
             if ( ! $descendant instanceof DOMElement ) {
                 continue;
             }
-            $declarations = $this->styleResolver->cascade->declarations($descendant);
-            foreach ( array( 'animation', 'animation-name' ) as $property ) {
-                $value = strtolower(trim((string) ($declarations[$property] ?? '')));
-                $value = trim((string) preg_replace('/\s*!important\s*$/i', '', $value));
-                if ( '' !== $value && 1 !== preg_match('/^(?:none|initial|inherit|unset|revert)(?:\s|$)/', $value) ) {
-                    return true;
+            // This is a document-context check, not a reference viewport
+            // calculation: motion preferences and width queries remain live.
+            $animations = $this->styleResolver->conditionalStyle()->authorDeclaredValuesAtAnyViewport($descendant, array( 'animation', 'animation-name' ));
+            foreach ( $animations as $values ) {
+                foreach ( $values as $declaration ) {
+                    $value = CssValueInspector::comparable($declaration);
+                    if ( '' !== $value && 1 !== preg_match('/^(?:none|initial|inherit|unset|revert)(?:\s|$)/', $value) ) {
+                        return true;
+                    }
                 }
             }
         }
@@ -2395,7 +2476,7 @@ final class SvgMaterializer implements SvgElementMaterializer
             'lighting-color', 'limitingconeangle', 'markerheight', 'markerunits', 'markerwidth', 'mask',
             'mask-type', 'maskcontentunits', 'maskunits', 'mode',
             'numoctaves', 'offset', 'opacity', 'operator', 'order', 'orient', 'overflow', 'paint-order',
-            'href', 'patterncontentunits', 'patterntransform', 'patternunits', 'pathlength', 'points',
+            'href', 'patterncontentunits', 'patterntransform', 'patternunits', 'pathlength', 'pointer-events', 'points',
             'pointsatx', 'pointsaty', 'pointsatz',
             'preservealpha', 'preserveaspectratio', 'primitiveunits', 'r', 'radius', 'refx', 'refy',
             'result', 'role', 'rotate', 'rx', 'ry', 'scale', 'seed', 'shape-rendering', 'slope',
