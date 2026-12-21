@@ -479,9 +479,9 @@ final class ProjectedNavigationConverter implements ElementConverter
         // A projected menu replaces the toggle as a grid/flex item, not only
         // as a DOM occurrence. Carry its authored row slot on the host; putting
         // this on Core's leaf opener would place it inside the nav instead.
-        // Its collapsed margins also belong to that outer item box.
+        // Its collapsed margins and float also belong to that outer item box.
         $slotDeclarations = array();
-        foreach ( $this->styleResolver->authorViewport->collapsed($toggle, array('grid-area', 'grid-column', 'grid-row', 'grid-column-start', 'grid-column-end', 'grid-row-start', 'grid-row-end', 'order', 'align-self', 'justify-self', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left')) as $property => $value ) {
+        foreach ( $this->styleResolver->authorViewport->collapsed($toggle, array('grid-area', 'grid-column', 'grid-row', 'grid-column-start', 'grid-column-end', 'grid-row-start', 'grid-row-end', 'order', 'align-self', 'justify-self', 'float', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left')) as $property => $value ) {
             $value = $this->styleResolver->customProperties->resolve(CssValueInspector::withoutImportant(trim($value)), $toggle);
             if ( '' !== $value && ! preg_match('/[{}<>;]|var\(/i', $value) ) {
                 $slotDeclarations[] = $property . ':' . $value . '!important';
