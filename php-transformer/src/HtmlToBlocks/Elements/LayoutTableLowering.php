@@ -691,14 +691,30 @@ final class LayoutTableLowering
             }
         }
 
+        // A layout table's caption has no column to live in. It stays as a
+        // group that keeps the caption's own class and presentation (a
+        // visually hidden caption stays hidden), on the side it renders.
+        $captionBlocks = array();
+        $captionAfterRows = false;
+        foreach ($table->childNodes as $child) {
+            if ($child instanceof DOMElement && 'caption' === strtolower($child->tagName)) {
+                $children = $this->tree->children($child, $fallbacks, true);
+                if (array() !== $children) {
+                    $captionBlocks[] = $this->blocks->createBlock('core/group', $this->styleResolver->presentationAttributes($child), $children, $child);
+                    $captionAfterRows = $this->styleResolver->captionRendersBelow($child);
+                }
+                break;
+            }
+        }
+
         $tableAttributes = $this->layoutTablePaintHints($table, $this->styleResolver->presentationAttributes($table));
         if ($this->layoutTableUsesAutoTracks($table)) {
             $tableAttributes = $this->layoutTablePresentationCarrier($table, $tableAttributes, 'table');
         }
-        if (1 === count($rows) && array() === $tableAttributes) {
+        if (1 === count($rows) && array() === $tableAttributes && array() === $captionBlocks) {
             return $rows[0];
         }
 
-        return $this->blocks->createBlock('core/group', $this->layoutTableRootAttributes($tableAttributes), $rows, $table);
+        return $this->blocks->createBlock('core/group', $this->layoutTableRootAttributes($tableAttributes), $captionAfterRows ? array_merge($rows, $captionBlocks) : array_merge($captionBlocks, $rows), $table);
     }
 }

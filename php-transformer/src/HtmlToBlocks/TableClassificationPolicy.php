@@ -190,6 +190,7 @@ final class TableClassificationPolicy
     public function lowersToColumns(DOMElement $table): bool
     {
         return $this->isNestedLayoutTableMember($table)
+            || $this->isTableHostLayoutTable($table)
             || $this->isMediaLayoutTable($table)
             || $this->isStructuredLayoutTable($table)
             || $this->isMetadataLayoutTable($table)
@@ -233,6 +234,34 @@ final class TableClassificationPolicy
         }
 
         return false;
+    }
+
+    /**
+     * A headerless multi-cell table that holds another table in a cell. A
+     * core/table cell is RichText and cannot hold a table, so the only other
+     * outcome is a core/html block for the whole region. The cells lower to
+     * columns and each nested table converts on its own, so a nested data
+     * table still becomes core/table. A caption alone does not make the outer
+     * grid tabular: it has no header cells or row groups to name.
+     */
+    public function isTableHostLayoutTable(DOMElement $table): bool
+    {
+        if ( 'table' !== strtolower($table->tagName) || ! $this->hasDescendantTable($table) || $this->isNestedLayoutTable($table) ) {
+            return false;
+        }
+
+        $signals = $this->tableSignals($table);
+        if ( true === $signals['grid_signals'] || true === $signals['has_colspan'] || true === $signals['has_rowspan'] || 0 === $signals['row_count'] ) {
+            return false;
+        }
+
+        foreach ( $signals['column_counts'] as $columnCount ) {
+            if ( $columnCount < 2 ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private const STRUCTURED_CELL_CONTENT = array( 'ul', 'ol', 'dl', 'form', 'nav', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote' );
@@ -398,6 +427,9 @@ final class TableClassificationPolicy
         $rectangular = array() !== $nonEmptyColumnCounts && 1 === count(array_unique($nonEmptyColumnCounts));
         $hasCaption = null !== $this->firstDirectChild($table, 'caption');
         $hasSection = null !== $this->firstDirectChild($table, 'thead') || null !== $this->firstDirectChild($table, 'tfoot');
+        $gridSignals = $hasHeaderCell || $hasSection
+            || in_array(strtolower($table->getAttribute('role')), array('table', 'grid', 'treegrid'), true)
+            || $table->hasAttribute('summary') || $table->hasAttribute('aria-label') || $table->hasAttribute('aria-labelledby');
 
         return array(
             'has_descendant_table' => $this->hasDescendantTable($table),
@@ -406,9 +438,8 @@ final class TableClassificationPolicy
             'row_count'            => count($rows),
             'column_counts'        => $columnCounts,
             'rectangular'          => $rectangular,
-            'data_signals'         => $hasHeaderCell || $hasCaption || $hasSection
-                || in_array(strtolower($table->getAttribute('role')), array('table', 'grid', 'treegrid'), true)
-                || $table->hasAttribute('summary') || $table->hasAttribute('aria-label') || $table->hasAttribute('aria-labelledby'),
+            'grid_signals'         => $gridSignals,
+            'data_signals'         => $gridSignals || $hasCaption,
         );
     }
 
