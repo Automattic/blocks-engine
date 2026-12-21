@@ -261,7 +261,7 @@ final class PresetThemeStyles
                         $kept = 'font-family:' . $rawValue;
                         $selector .= ':where(' . implode(',', $keepers) . ')';
                     }
-                } elseif (null !== ($ownClass = self::soleClassArm(trim($selector)))) {
+                } elseif (null !== ($ownClass = $this->soleClassArm(trim($selector)))) {
                     $excluded = array();
                     foreach ($this->fontDefaults as $target => $font) {
                         if ('body' !== $target && $this->rendersDefaultFont($target, $rawValue) && !$this->hasCompetingFont($target, $ownClass)) $excluded[] = $target;
@@ -398,12 +398,21 @@ final class PresetThemeStyles
      * `:is()` beside its engine subject twin
      * (`:where(.blocks-engine-role-richtext.blocks-engine-subject.blocks-engine-subject-class-…)`).
      * Route variants and role projection spell a source class rule this way;
-     * every element it selects carries the class or stands for it.
+     * every element it selects carries the class or stands for it. A builder
+     * scoping utilities under the document (`.x .cls` with `x` on `<body>`,
+     * or `html`/`:root`/`body .cls`) and a repeated class restating that
+     * scope's specificity (`.cls.cls`) select the same elements.
      */
-    private static function soleClassArm(string $selector): ?string
+    private function soleClassArm(string $selector): ?string
     {
+        if (1 === preg_match('/^(html|:root|body)?((?:\.[a-zA-Z_][a-zA-Z0-9_-]*)*)\s+(?=\.)/i', $selector, $scope) && '' !== $scope[1] . $scope[2]) {
+            preg_match_all('/\.([a-zA-Z_][a-zA-Z0-9_-]*)/', $scope[2], $classes);
+            $bodyScope = '' === $scope[2] || (('' === $scope[1] || 'body' === strtolower($scope[1])) && array() === array_diff_key(array_flip($classes[1]), $this->bodyClasses));
+            if (!$bodyScope) return null;
+            $selector = substr($selector, strlen($scope[0]));
+        }
         $roles = '(?:' . implode('|', EngineMarker::ROLE_KINDS) . ')';
-        $class = '\.([a-zA-Z_][a-zA-Z0-9_-]*)(?::not\(:where\(\.blocks-engine-role-' . $roles . '(?:\s*,\s*\.blocks-engine-role-' . $roles . ')*\)\))?';
+        $class = '\.([a-zA-Z_][a-zA-Z0-9_-]*)(?:\.\1(?![\w-]))*(?::not\(:where\(\.blocks-engine-role-' . $roles . '(?:\s*,\s*\.blocks-engine-role-' . $roles . ')*\)\))?';
         $twin = ':where\(\.blocks-engine-role-' . $roles . '\.' . EngineMarker::SUBJECT_BASE_CLASS . '\.' . EngineMarker::SUBJECT_CLASS_PREFIX . '[0-9a-f]+\)(?::not\(\.be-c-\d+\))*';
         $gate = '(?:' . self::ROUTE_GATE . ')';
         if (1 === preg_match('/^' . $class . $gate . '?$/', $selector, $match)) return $match[1];
@@ -572,7 +581,7 @@ final class PresetThemeStyles
 
     /**
      * Whether a subject compound requires a class the documents render on
-     * some element but never on a heading (`.font-logo` on a brand span). Classes inside functional pseudo-classes (`:not()`, `:is()`)
+     * some element (or on `<body>`) but never on a heading (`.font-logo` on a brand span). Classes inside functional pseudo-classes (`:not()`, `:is()`)
      * and attribute selectors are not required. A class the markup never shows may still be
      * published later, so it proves nothing.
      */
@@ -580,7 +589,7 @@ final class PresetThemeStyles
     {
         if (null === $this->renderedClasses) return false;
         foreach (self::requiredSubjectClasses($subject) as $class) {
-            if (isset($this->renderedClasses['all'][$class]) && !isset($this->renderedClasses['headings'][$class])) return true;
+            if ((isset($this->renderedClasses['all'][$class]) || isset($this->bodyClasses[$class])) && !isset($this->renderedClasses['headings'][$class])) return true;
             // A compiled match class is put only on the captured elements its
             // selector matched: when no document renders it (their blocks
             // dropped it), it reaches nothing, and is never published later.
