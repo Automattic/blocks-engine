@@ -1047,14 +1047,20 @@ final class CapturedDialogProjector
         return array('triggers' => $adopted, 'count' => $count);
     }
 
-    /** Each document's generated bindings must have local, bounded native endpoints. */
+    /**
+     * Each document's generated bindings must have local, bounded native
+     * endpoints, and no script but the published capture runtimes may drive
+     * them. A page whose scripts were all removed before compilation (an
+     * inert client-script policy) keeps the wiring evidence with nothing
+     * left to drive it: its panels would ship in their captured opened
+     * state, so the native dialog replaces that wiring as it does when the
+     * published runtime is present.
+     */
     private function canReplaceScopedDisclosure(DOMDocument $document, DOMElement $scope): bool
     {
-        $known = false;
         foreach ($document->getElementsByTagName('script') as $script) {
             if ($script->hasAttribute(CaptureEvidence::DISCLOSURE_RUNTIME)) {
                 if (!self::isRecognizedRuntimeScript($script, CaptureEvidence::DISCLOSURE_RUNTIME)) return false;
-                $known = true;
             } elseif ($script->hasAttribute(CaptureEvidence::GALLERY_RUNTIME)) {
                 if (!self::isRecognizedRuntimeScript($script, CaptureEvidence::GALLERY_RUNTIME)) return false;
             } elseif (!$script->hasAttribute(CaptureEvidence::NATIVE_CONTROL_RUNTIME)
@@ -1063,7 +1069,6 @@ final class CapturedDialogProjector
                 return false;
             }
         }
-        if (!$known) return false;
         $xpath = new DOMXPath($document);
         $triggers = $xpath->query('.//*[@' . CaptureEvidence::DIALOG_TRIGGER . ']', $scope);
         if (!$triggers || $triggers->length > self::MAX_STATES_PER_PAGE) return false;
