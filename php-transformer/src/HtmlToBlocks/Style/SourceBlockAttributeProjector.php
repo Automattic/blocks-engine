@@ -40,6 +40,16 @@ final class SourceBlockAttributeProjector
     /** RichText content wrapped in a link propagated from an enclosing card anchor. */
     public const PROPAGATED_LINK_CLASS = 'blocks-engine-propagated-link';
     public const PROPAGATED_LINK_COLOR_CLASS = 'blocks-engine-propagated-link-color';
+    public const PROPAGATED_LINK_FONT_WEIGHT_CLASS = 'blocks-engine-propagated-link-font-weight';
+    /**
+     * The inherited text properties a link pushed into a RichText block must
+     * take from its host instead of from generic link rules, and the class that
+     * marks the host block for each.
+     */
+    public const PROPAGATED_LINK_INHERITED_PROPERTY_CLASSES = array(
+        'color'       => self::PROPAGATED_LINK_COLOR_CLASS,
+        'font-weight' => self::PROPAGATED_LINK_FONT_WEIGHT_CLASS,
+    );
     /**
      * Boxes a block writes onto the inner element its source control becomes
      * (core/button pads its link: `spacing.__experimentalSkipSerialization`),
@@ -127,12 +137,14 @@ final class SourceBlockAttributeProjector
             self::SYNTHETIC_BLOCKIFIED_ITEM_CLASS,
             self::PROPAGATED_LINK_CLASS,
             self::PROPAGATED_LINK_COLOR_CLASS,
+            self::PROPAGATED_LINK_FONT_WEIGHT_CLASS,
         ),
         'core/heading'   => array(
             'blocks-engine-stretched-link-carrier',
             self::SYNTHETIC_ANCHOR_UNDECORATED_CLASS,
             self::PROPAGATED_LINK_CLASS,
             self::PROPAGATED_LINK_COLOR_CLASS,
+            self::PROPAGATED_LINK_FONT_WEIGHT_CLASS,
         ),
         'core/accordion-heading' => array(self::SYNTHETIC_HEADING_CLASS),
         'core/video'     => array(self::SYNTHETIC_FILL_VIDEO_FIGURE_CLASS, self::SYNTHETIC_RATIO_VIDEO_FIGURE_CLASS),
@@ -810,10 +822,10 @@ final class SourceBlockAttributeProjector
 
     /**
      * An absolutely positioned image with a negative z-index (a decorative
-     * outline behind a page title) paints under its parent's later in-flow
-     * content on the front end. In the editor that content is a block whose
-     * box covers the image's centre, so every click on the image selects the
-     * text above it and the image can never be selected or replaced. Mark the
+     * outline behind a page title) paints under its parent's in-flow content
+     * on the front end, even when the image comes after that content in source
+     * order. In the editor, a foreground block can cover the image's centre
+     * and intercept clicks meant to select or replace the image. Mark the
      * image so the editor gives it its own place in flow; the front end keeps
      * the authored layer. Fill images and full-bleed layers (a backdrop that
      * covers its containing block) have their own editor handling.
@@ -838,8 +850,8 @@ final class SourceBlockAttributeProjector
         if ( 1 !== preg_match('/^-\d+$/', $zIndex) ) {
             return $attrs;
         }
-        for ( $sibling = $sourceElement->nextSibling; null !== $sibling; $sibling = $sibling->nextSibling ) {
-            if ( $sibling instanceof DOMElement
+        for ( $sibling = $sourceElement->parentNode?->firstChild; null !== $sibling; $sibling = $sibling->nextSibling ) {
+            if ( $sibling instanceof DOMElement && $sibling !== $sourceElement
                 && ! in_array($this->declaredPosition($sibling), array( 'absolute', 'fixed' ), true)
                 && 'none' !== $this->declaredStructuralValue($sibling, 'display') ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), self::BEHIND_CONTENT_IMAGE_FIGURE_CLASS);

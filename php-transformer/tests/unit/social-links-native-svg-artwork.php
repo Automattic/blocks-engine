@@ -54,10 +54,12 @@ $row = static fn(string $svg, string $anchorStyle = ''): string => '<div class="
 $captured = 'data-blocks-engine-capture-glyph-color="#ffffff"';
 $declined = array(
     'two paints' => $row('<svg viewBox="0 0 24 24" ' . $captured . '><path fill="#ff0000" d="M0 0h9v9z"/><path fill="#00ff00" d="M9 9h9v9z"/></svg>'),
-    'stroke' => $row('<svg viewBox="0 0 24 24" ' . $captured . '><path stroke="#fff" fill="none" d="M0 0h9v9z"/></svg>'),
+    'stroke and fill paints differ' => $row('<svg viewBox="0 0 24 24" ' . $captured . '><path stroke="#ff0000" fill="#00ff00" d="M0 0h9v9z"/></svg>'),
+    'stroke gradient' => $row('<svg viewBox="0 0 24 24" fill="none" ' . $captured . '><path stroke="url(#g)" d="M0 0h9v9z"/></svg>'),
     'gradient' => $row('<svg viewBox="0 0 24 24" ' . $captured . '><linearGradient id="g"/><path fill="url(#g)" d="M0 0h9v9z"/></svg>'),
     'image' => $row('<svg viewBox="0 0 24 24" ' . $captured . '><image href="x.png"/></svg>'),
-    'painted tile' => $row('<svg viewBox="0 0 24 24" ' . $captured . '><path d="M0 0h9v9z"/></svg>', ' style="background:#0b84c5;padding:8px"'),
+    // The mask is painted on the anchor's own svg; a wrapper would take it.
+    'wrapped glyph' => $row('<span><svg viewBox="0 0 24 24" ' . $captured . '><path d="M0 0h9v9z"/></svg></span>', ' style="background:#0b84c5;padding:8px"'),
     'visible text' => $row('<svg viewBox="0 0 24 24" ' . $captured . '><path d="M0 0h9v9z"/></svg>Follow'),
     'no capture evidence' => $row('<svg viewBox="0 0 24 24"><path d="M0 0h9v9z"/></svg>'),
 );
@@ -70,6 +72,40 @@ foreach ($declined as $name => $html) {
 // A fill="none" root with filled shapes is still visible artwork.
 $noneRoot = $css((new HtmlTransformer())->transform($row('<svg viewBox="0 0 24 24" fill="none" ' . $captured . '><path fill="#ffffff" d="M0 0h9v9z"/><path style="fill:#ffffff" d="M9 9h9v9z"/></svg>'))->toArray());
 $assert(str_contains(rawurldecode($noneRoot), 'd="M0 0h9v9z" fill="#000"') && str_contains(rawurldecode($noneRoot), 'd="M9 9h9v9z" fill="#000"'), 'Shape fills must survive a fill="none" root, or the mask paints nothing.');
+
+// Issue #8371: outlined (stroke="currentColor") artwork on links that paint
+// their own box (border, radius, hover background) becomes native Social
+// Icons, not generated accessible-link blocks with raw inline SVG. The box and
+// hover paint stay on the native anchor; the mask follows its currentColor.
+$outlined = (new HtmlTransformer())->transform(<<<'HTML'
+<!doctype html><html><head><style>
+body{background:#222}
+.social{display:flex;gap:12px}
+.social a{width:40px;height:40px;border-radius:8px;border:1px solid rgba(255,255,255,.15);display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.55);text-decoration:none}
+.social a:hover{color:#fff;border-color:#c00;background:#c00}
+</style></head><body><footer><p>Follow us</p><div class="social">
+<a href="#" aria-label="Instagram"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" data-blocks-engine-capture-glyph-color="#ffffff"><rect x="2" y="2" width="20" height="20" rx="5"></rect><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg></a>
+<a href="https://wa.me/15550100" aria-label="WhatsApp"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" data-blocks-engine-capture-glyph-color="#ffffff"><path d="M21 11.5a8.5 8.5 0 0 1-12.2 7.6L3 21l1.9-5.7A8.5 8.5 0 1 1 21 11.5z"></path></svg></a>
+<a href="https://example.com/portfolio" aria-label="Portfolio"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" data-blocks-engine-capture-glyph-color="#ffffff"><polyline points="4 4 20 12 4 20"></polyline></svg></a>
+</div></footer></body></html>
+HTML)->toArray();
+$outlinedBlocks = $outlined['serialized_blocks'];
+$outlinedStyles = rawurldecode($css($outlined));
+$assert(!str_contains($outlinedBlocks, 'accessible-link') && !str_contains($outlinedBlocks, 'wp:html'), 'Outlined boxed icons must not become accessible-link or Custom HTML blocks.');
+$assert(1 === substr_count($outlinedBlocks, '<!-- wp:social-links ') && 3 === substr_count($outlinedBlocks, 'wp:social-link '), 'Every outlined icon becomes one core/social-link.');
+$assert(str_contains($outlinedBlocks, '"service":"instagram","label":"Instagram"') && str_contains($outlinedBlocks, '"service":"whatsapp","label":"WhatsApp"'), 'Services come from the label or URL and accessible names survive.');
+$assert(str_contains($outlinedBlocks, '"url":"https://example.com/portfolio","service":"chain","label":"Portfolio"'), 'An unknown destination keeps core\'s generic service and its source label.');
+$assert(!str_contains($outlinedBlocks, '<svg'), 'No inline SVG remains in the block markup.');
+$assert('pass' === $outlined['source_reports']['wp_block_validity']['status'], 'Outlined icons stay WordPress-valid.');
+$assert(str_contains($outlinedStyles, 'fill="none" stroke="#000" stroke-width="2"'), 'The mask draws the outline at its source weight.');
+$assert(str_contains($outlinedStyles, '<line x1="17.5" y1="6.5" x2="17.51" y2="6.5">') && str_contains($outlinedStyles, '<polyline points="4 4 20 12 4 20">'), 'Line and polyline geometry survive in the mask.');
+$assert(3 === preg_match_all('/:is\(\.[-a-z0-9]+>a,button\.[-a-z0-9]+\)>svg\{background-color:currentColor/', $outlinedStyles), 'Each outline paints the anchor colour, so hover paint stays live.');
+$assert(1 === preg_match('/\.social a:hover\.wp-block-social-link-anchor[^{]*\{color:#fff;border-color:#c00;background:#c00\}/', $outlinedStyles), 'The hover colour and box paint stay on the native anchor.');
+$assert(1 === preg_match('/\.social a\.wp-block-social-link-anchor[^{]*\{width:40px;height:40px;border-radius:8px;border:1px solid[^}]*color:rgba\(255,255,255,\.55\)/', $outlinedStyles), 'The source box and resting colour stay on the native anchor.');
+// Core paints the native anchor with the item's icon colour above a group's
+// link colour control, so the row's group must not claim the anchor colour.
+$assert(str_contains($outlinedBlocks, 'blocks-engine-social-source-row') && !str_contains($outlinedBlocks, '"elements":{"link"'), 'The resting link colour is not hoisted to a link control core would override.');
+$assert(!str_contains($outlinedStyles, 'color:inherit!important'), 'The anchor colour is not overridden.');
 
 // Unsafe source markup never reaches the stylesheet.
 $unsafe = (new HtmlTransformer())->transform($row('<svg viewBox="0 0 24 24" onload="alert(1)" ' . $captured . '><path onclick="alert(1)" d="M0 0h9v9z"/></svg>'))->toArray();

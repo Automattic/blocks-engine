@@ -22,6 +22,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceBlockAttributeProjector;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ResponsivePropertyFamily;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CarouselLoopCopies;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\GallerySequence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\BackgroundImageExtractor;
@@ -497,7 +498,10 @@ JS;
         // a width the source runtime set inline and the rebuilt track does not
         // carry. A source track rule (`display:block` on its class) must not
         // replace the engine row with a block that wraps the floats into rows.
-        $style .= '.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track{display:grid}';
+        // The grid needs no float clearing: the source's generated clearfix
+        // boxes would otherwise take grid slots ahead of the first slide.
+        $style .= '.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track{display:grid}'
+            . '.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track::before,.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track::after{content:none}';
         $style .= '.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track{display:flex!important}.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track>*{display:none!important}.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track>.blocks-engine-authored-carousel__slide--active{display:block!important;position:relative!important;flex:0 0 calc(100% / var(--blocks-engine-carousel-visible));width:calc(100% / var(--blocks-engine-carousel-visible))}';
         $style .= '[data-carousel-arrows="false"]>.blocks-engine-authored-carousel__controls{display:none!important}';
         $style .= '.blocks-engine-authored-carousel--show-status>.blocks-engine-authored-carousel__status{position:static;width:auto;height:auto;margin:0;clip:auto;overflow:visible;white-space:normal}';
@@ -956,6 +960,11 @@ JS;
             return null;
         }
 
+        // A looping slider's copies of its own slides are not slides. The
+        // source window and its state are still measured over the full list.
+        $sourceItems = $items;
+        [$items, $firstOriginal] = CarouselLoopCopies::originals(array_values($items));
+
         $slides = array();
         $capturedGallery = $list->hasAttribute(CaptureEvidence::GALLERY_INITIAL);
         if ($capturedGallery) foreach ($items as $item) {
@@ -967,59 +976,66 @@ JS;
                 $item->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
             }
         }
-        foreach ( $items as $sourceItem ) {
-            [$item, $temporary] = $this->carouselItemInRoot($sourceItem, $element, $localList);
-            // Only simple image slides can use caption conversion. Rich slides
-            // retain their media, links and authored text through child conversion.
-            $image = $this->sourceElementClassifier->isSingleMediaSlide($item, 'img') && ! $this->ownsAuthoredSlideBox($item, $styleResolver) ? $item->getElementsByTagName('img')->item(0) : null;
-            if ( $image instanceof DOMElement ) {
-                // A slide image wrapped in its own link keeps that link.
-                $link = $image->parentNode instanceof DOMElement && 'a' === strtolower($image->parentNode->tagName) && $image->parentNode !== $item ? $image->parentNode : null;
-                $slide = $convertImage($image, $link);
-                if ( null === $slide || 'core/image' !== ($slide['blockName'] ?? null) ) {
-                    if ( $temporary ) {
-                        $item->parentNode?->removeChild($item);
-                    }
-                    return null;
-                }
-                $caption = $this->carouselItemCaption($item, $runtime);
-                if ( '' !== $caption ) {
-                    $slide['attrs']['caption'] = $caption;
-                    $slide = $blockFactory->create('core/image', $slide['attrs'], array());
-                }
-                $slide = $this->imageSlideContainers($slide, $image, $item, $styleResolver, $createBlock);
-            } else {
-                $geometryStyles = $this->carrySourceGeometryIntoBlockTree($item, $styleResolver);
-                try {
-                    $slideFallbacks = array();
-                    if ( $this->hasBackgroundImage($item) ) {
-                        // Convert the painted owner itself: child-only conversion
-                        // loses its background, including entirely empty slides.
-                        $item->setAttribute('style', $styleResolver->specificityResolvedPresentationStyle($item));
-                        $slide = $tree->element($item, $slideFallbacks, true);
-                        $children = null === $slide ? array() : array($slide);
-                    } else {
-                        $children = $tree->children($item, $slideFallbacks, true);
-                        $slide = $createBlock->createBlock('core/group', $styleResolver->presentationAttributes($item), $children, $item);
-                    }
-                    if ( array() === $children || array() !== $slideFallbacks ) {
+        $trackShareWidths = $this->withoutTrackShareWidths($items, $styleResolver);
+        try {
+            foreach ( $items as $sourceItem ) {
+                [$item, $temporary] = $this->carouselItemInRoot($sourceItem, $element, $localList);
+                // Only simple image slides can use caption conversion. Rich slides
+                // retain their media, links and authored text through child conversion.
+                $image = $this->sourceElementClassifier->isSingleMediaSlide($item, 'img') && ! $this->ownsAuthoredSlideBox($item, $styleResolver) ? $item->getElementsByTagName('img')->item(0) : null;
+                if ( $image instanceof DOMElement ) {
+                    // A slide image wrapped in its own link keeps that link.
+                    $link = $image->parentNode instanceof DOMElement && 'a' === strtolower($image->parentNode->tagName) && $image->parentNode !== $item ? $image->parentNode : null;
+                    $slide = $convertImage($image, $link);
+                    if ( null === $slide || 'core/image' !== ($slide['blockName'] ?? null) ) {
                         if ( $temporary ) {
                             $item->parentNode?->removeChild($item);
                         }
                         return null;
                     }
-                } finally {
-                    $this->restoreInlineStyles($geometryStyles);
+                    $caption = $this->carouselItemCaption($item, $runtime);
+                    if ( '' !== $caption ) {
+                        $slide['attrs']['caption'] = $caption;
+                        $slide = $blockFactory->create('core/image', $slide['attrs'], array());
+                    }
+                    $slide = $this->imageSlideContainers($slide, $image, $item, $styleResolver, $createBlock);
+                } else {
+                    $geometryStyles = $this->carrySourceGeometryIntoBlockTree($item, $styleResolver);
+                    try {
+                        $slideFallbacks = array();
+                        if ( $this->hasBackgroundImage($item) ) {
+                            // Convert the painted owner itself: child-only conversion
+                            // loses its background, including entirely empty slides.
+                            $item->setAttribute('style', $styleResolver->specificityResolvedPresentationStyle($item));
+                            $slide = $tree->element($item, $slideFallbacks, true);
+                            $children = null === $slide ? array() : array($slide);
+                        } else {
+                            $children = $tree->children($item, $slideFallbacks, true);
+                            $slide = $createBlock->createBlock('core/group', $styleResolver->presentationAttributes($item), $children, $item);
+                        }
+                        if ( array() === $children || array() !== $slideFallbacks ) {
+                            if ( $temporary ) {
+                                $item->parentNode?->removeChild($item);
+                            }
+                            return null;
+                        }
+                    } finally {
+                        $this->restoreInlineStyles($geometryStyles);
+                    }
+                }
+                $slide = $this->carrySourceSlideLayout($slide, $item, $styleResolver);
+                $slides[] = $slide;
+                if ( $temporary ) {
+                    $item->parentNode?->removeChild($item);
                 }
             }
-            $slide = $this->carrySourceSlideLayout($slide, $item, $styleResolver);
-            $slides[] = $slide;
-            if ( $temporary ) {
-                $item->parentNode?->removeChild($item);
-            }
+        } finally {
+            $this->restoreInlineStyles($trackShareWidths);
         }
 
-        [$presentation, $initialSlide, $visibleSlides] = $this->slidePresentation($element, $list, $items, $pagerItems, $capturedGallery, $styleResolver);
+        [$presentation, $initialSlide, $visibleSlides] = $this->slidePresentation($element, $list, $sourceItems, $pagerItems, $capturedGallery, $styleResolver, $firstOriginal);
+        // A copy shown first stands for its original.
+        $initialSlide = (($initialSlide - $firstOriginal) % count($items) + count($items)) % count($items);
 
         $bullets = $this->bulletControls($element, $list, count($slides));
         $showDots = $paginationCount >= 2 || $this->hasSlideIndexControl($element) || count($this->paginationControls($element)) >= 2 || array() !== $bullets;
@@ -1406,9 +1422,10 @@ JS;
      *
      * @param array<int, DOMElement> $items
      * @param array<int, DOMElement> $pagerItems
+     * @param int $firstSlide The item shown first when no source state says otherwise.
      * @return array{0: string, 1: int, 2: int} Presentation, initial slide and the source's visible track slide count (0 when unknown).
      */
-    private function slidePresentation(DOMElement $element, DOMElement $list, array $items, array $pagerItems, bool $capturedGallery, StyleResolver $styleResolver): array
+    private function slidePresentation(DOMElement $element, DOMElement $list, array $items, array $pagerItems, bool $capturedGallery, StyleResolver $styleResolver, int $firstSlide): array
     {
         $listIdentity = strtolower(implode(' ', array($list->tagName, SourceDom::attr($list, 'class'), SourceDom::attr($list, 'role'))));
         $rootIdentity = strtolower((string) preg_replace('/([a-z0-9])([A-Z])/', '$1 $2', implode(' ', array($element->tagName, SourceDom::attr($element, 'id'), SourceDom::attr($element, 'class')))));
@@ -1448,7 +1465,7 @@ JS;
         if ( 1 < count($pagerItems) ) {
             $presentation = 'slideshow';
         }
-        $initialSlide = 0;
+        $initialSlide = $firstSlide;
         // Cross-faded frames (FlexSlider's fade animation): every frame
         // declares its opacity and exactly one of them is opaque.
         $opaque = array();
@@ -3316,6 +3333,34 @@ JS;
             if (array() !== $declarations) {
                 $element->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations) . ';' . (string) $oldStyle);
             }
+        }
+        return $snapshot;
+    }
+
+    /**
+     * Floated slides line up in a track the source runtime sized inline, and
+     * an inline percentage width on a slide is a share of that track. The
+     * rebuilt track is a grid that does not carry the runtime width: each
+     * column is already one slide's slot, so the share would shrink the slide
+     * to a sliver of its column. Its width is the column's.
+     *
+     * @param array<int, DOMElement> $items
+     * @return array<int, array{element: DOMElement, style: ?string}> Snapshot for restoreInlineStyles().
+     */
+    private function withoutTrackShareWidths(array $items, StyleResolver $styleResolver): array
+    {
+        if ( ! $this->hasFloatedSlides($items, $styleResolver) ) {
+            return array();
+        }
+        $snapshot = array();
+        foreach ( $items as $item ) {
+            $declarations = SourceDeclarations::parse(SourceDom::attr($item, 'style'));
+            if ( ! str_ends_with(CssValueInspector::withoutImportant($declarations['width'] ?? ''), '%') ) {
+                continue;
+            }
+            $snapshot[] = array('element' => $item, 'style' => $item->getAttribute('style'));
+            unset($declarations['width']);
+            $item->setAttribute('style', $styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($declarations));
         }
         return $snapshot;
     }

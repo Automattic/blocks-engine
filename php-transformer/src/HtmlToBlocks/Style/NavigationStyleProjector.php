@@ -286,8 +286,11 @@ final class NavigationStyleProjector
             // controls at the top of the document. Withhold that picker, and
             // reserve no height for it: the source layer is painted out of
             // normal flow, so any reserved height displaces every block after
-            // it and moves the composition down the canvas.
-            $engineRules[] = $selector . '{min-height:0!important;overflow:hidden!important}'
+            // it and moves the composition down the canvas. Leave its overflow
+            // to the source: a hidden overflow makes the box a new formatting
+            // context, and an empty clearfix group then clears only its own
+            // floats, so the blocks after it slide up under a floated column.
+            $engineRules[] = $selector . '{min-height:0!important}'
                 . $selector . '>*{display:none!important}'
                 // Core's large empty-group placeholder has a more specific
                 // display declaration than the generic child selector.

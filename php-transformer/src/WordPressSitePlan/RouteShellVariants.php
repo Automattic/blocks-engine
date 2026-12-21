@@ -138,6 +138,7 @@ final class RouteShellVariants
             $partLandmark = 1 === count($partRows) ? $partRows[0]['markup'] : $part['canonical_block_markup'];
             $partCopy = self::chromeCopy($partLandmark);
             $partNavigationClasses = self::navigationClasses($partLandmark);
+            $entryTie = 1 === count($part['provenance']['sources'] ?? array());
             foreach ($pages as $index => $page) {
                 // Do not promote a second occurrence on a route that already
                 // contributed its shell, or one retained for unsafe placement.
@@ -171,8 +172,11 @@ final class RouteShellVariants
                 // it moves to its own variant part rather than staying content.
                 $copy = self::chromeCopy($row['markup']);
                 // A bracketed route edge is proven chrome by the repeated
-                // blocks around it {@see bracketedEdgeLength()}.
-                $pageChrome = $edgeRow || !empty($row['document_level']) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? '')) && array() !== array_intersect(self::chromeReferences($row['markup']), self::chromeReferences($partLandmark));
+                // blocks around it {@see bracketedEdgeLength()}. A page
+                // landmark is when it shares what the site part shows, or when
+                // the site part is the entry route's alone: the two page
+                // landmarks tied, so each is its route's chrome by declaration.
+                $pageChrome = $edgeRow || (!empty($row['document_level']) || !empty($row['page_landmark'])) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? '')) && ($entryTie || array() !== array_intersect(self::chromeReferences($row['markup']), self::chromeReferences($partLandmark)));
                 if (!$anchorVariant && !$pageChrome && (array() === $copy || $copy !== $partCopy)) continue;
                 $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array($row));
                 if ($bindings['blocked']) continue;
@@ -283,15 +287,24 @@ final class RouteShellVariants
         }
         // A bound part applies to every route override it does not exclude.
         $otherOverrides = array();
-        foreach ($pages as $other) {
+        // The route's generic template (page.html for the front page) also
+        // renders this shell when it serves no other captured route and no
+        // part binds that area there: otherwise the pages authored later,
+        // which it renders, get no site header or footer at all.
+        $generic = TemplateSlugs::genericForPage($page, array());
+        $templateSlugs = array($templateSlug);
+        foreach ($pages as $otherIndex => $other) {
             if (!empty($other['synthetic'])) continue;
             $otherSlug = TemplateSlugs::forPage($other);
             if ($otherSlug !== $templateSlug && 1 === preg_match('/^(?:page|single)-[a-z0-9_-]+$/', $otherSlug)) $otherOverrides[$otherSlug] = true;
+            if ($otherIndex !== $index && $generic === TemplateSlugs::genericForPage($other, array())) $generic = null;
         }
+        foreach ($parts as $part) if (null !== $generic && $area === $part['area'] && TemplateSlugs::partBindsTemplate($part, $generic)) $generic = null;
+        if (null !== $generic && $generic !== $templateSlug) $templateSlugs[] = $generic;
         $slug = $area . '-' . substr(hash('sha256', $page['source_path']), 0, 12);
         $sourcePath = 'wordpress-site-plan/shared/' . $slug;
         $title = self::routeVariantTitle($area, $page, count($parts) + 1);
-        $parts[] = array('source_path' => $sourcePath . '#' . $area, 'slug' => $slug, 'title' => $title, 'post_type' => 'wp_template_part', 'parent_source_path' => '', 'entrypoint' => false, 'area' => $area, 'tag_name' => 'div', 'placement' => array('kind' => 'shared_shell', 'source_path' => $sourcePath, 'template_slugs' => array($templateSlug), 'excluded_template_slugs' => array_keys($otherOverrides)), 'canonical_block_markup' => $markup, 'metadata' => array(), 'document_metadata' => array('source_context' => array('source_path' => $sourcePath . '#' . $area, 'kind' => 'template_part'), 'title' => $title, 'title_declaration' => array('order' => 0, 'placement' => 'head'), 'meta' => array(), 'links' => array(), 'scripts' => array()), 'provenance' => ShellExtraction::shellProvenance($area, 'extracted', 'route_device_bundle', array(array($candidate)), hash('sha256', (string) $candidate['identity_markup'])), 'reconciliation_identity' => WordPressSitePlan::identity('template-part', $sourcePath . '#' . $area, 'parts/' . $slug . '.html'), 'content_hash' => WordPressSitePlan::contentHash($markup)) + (is_array($candidate['ancestor_context'] ?? null) ? array('ancestor_context' => self::bundleAncestorContext($pages, $area, $candidate['ancestor_context'])) : array());
+        $parts[] = array('source_path' => $sourcePath . '#' . $area, 'slug' => $slug, 'title' => $title, 'post_type' => 'wp_template_part', 'parent_source_path' => '', 'entrypoint' => false, 'area' => $area, 'tag_name' => 'div', 'placement' => array('kind' => 'shared_shell', 'source_path' => $sourcePath, 'template_slugs' => $templateSlugs, 'excluded_template_slugs' => array_keys($otherOverrides)), 'canonical_block_markup' => $markup, 'metadata' => array(), 'document_metadata' => array('source_context' => array('source_path' => $sourcePath . '#' . $area, 'kind' => 'template_part'), 'title' => $title, 'title_declaration' => array('order' => 0, 'placement' => 'head'), 'meta' => array(), 'links' => array(), 'scripts' => array()), 'provenance' => ShellExtraction::shellProvenance($area, 'extracted', 'route_device_bundle', array(array($candidate)), hash('sha256', (string) $candidate['identity_markup'])), 'reconciliation_identity' => WordPressSitePlan::identity('template-part', $sourcePath . '#' . $area, 'parts/' . $slug . '.html'), 'content_hash' => WordPressSitePlan::contentHash($markup)) + (is_array($candidate['ancestor_context'] ?? null) ? array('ancestor_context' => self::bundleAncestorContext($pages, $area, $candidate['ancestor_context'])) : array());
         $runtimeDeclarations = null === $hoist ? $runtimeDeclarations : ShellRuntimeBindings::applySharedShellBindingHoist($runtimeDeclarations, $hoist, $sourcePath . '#' . $area);
         return array($pages, $parts, array('code' => 'wordpress_site_plan_shell_route_variant_extracted', 'severity' => 'info', 'message' => "Extracted a route's device {$area} copies as an editable template part.", 'area' => $area, 'slug' => $slug, 'page_count' => 1, 'source_paths' => array($page['source_path'])), $runtimeDeclarations);
     }
@@ -392,7 +405,7 @@ final class RouteShellVariants
      *
      * @return list<string>
      */
-    private static function menuItemReferences(string $markup): array
+    public static function menuItemReferences(string $markup): array
     {
         preg_match_all('/<!--\s*wp:navigation-(?:link|submenu)\s+(\{.*?\})\s*\/?-->/s', $markup, $items);
         $references = array();
@@ -639,11 +652,16 @@ final class RouteShellVariants
                 $ranges[$index] = self::edgeRange($edges[$index], $group['length']);
                 if (array() !== $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $pages[$index], array($ranges[$index]))['refs']) continue 2;
             }
-            $first = $group['indexes'][0];
-            $sourceMarkup = substr((string) $pages[$first]['canonical_block_markup'], $ranges[$first]['offset'], $ranges[$first]['length']);
+            // Edge identity ignores rule-match classes; take the copy that
+            // carries the group's most common set of them.
+            $copies = array();
+            foreach ($ranges as $index => $range) $copies[$index] = substr((string) $pages[$index]['canonical_block_markup'], $range['offset'], $range['length']);
+            $copy = ChromeIdentity::commonRuleMatchCopies($copies)[0];
+            $sourceMarkup = $copies[$copy];
             // A route-local landmark is already compiled in its resting page
             // context. Edge normalization would strip its authored paint.
-            $markup = null !== $routeSlug || 1 === count($group['indexes']) ? $sourceMarkup : ShellCandidateDiscovery::landmarkPartMarkup(self::withoutEdgeCurrentState($sourceMarkup, $pages[$first]), $area);
+            $markup = null !== $routeSlug || 1 === count($group['indexes']) ? $sourceMarkup : ShellCandidateDiscovery::landmarkPartMarkup(self::withoutEdgeCurrentState($sourceMarkup, $pages[$copy]), $area);
+            $first = $group['indexes'][0];
             $reference = '<!-- wp:template-part {"slug":"' . $slug . '","area":"' . $area . '","tagName":"div","className":"blocks-engine-shell-transport"} /-->';
             // Replace from the end of each page so earlier offsets stay valid.
             foreach ($group['indexes'] as $index) {
@@ -725,7 +743,19 @@ final class RouteShellVariants
         $position = 'header' === $area ? 0 : count($ranges) - 1;
         $outer = $ranges[$position];
         $block = substr($markup, $base + $outer['offset'], $outer['length']);
-        if ('header' === $area && ShellCandidateDiscovery::isGroupBlock($block) && preg_match('/"tagName":"header"/', $block) && str_contains($block, '<!-- wp:heading')) {
+        // A banner wrapper can hold that landmark after a backdrop of its own
+        // (a background slider, an overlay), behind leading blocks with no
+        // heading or navigation (a skip link). When every heading of the
+        // wrapper is in the landmark, the landmark's children are the edge:
+        // the backdrop and the lead stay with the route's hero.
+        $landmark = 'header' === $area ? self::wrappedHeaderLandmark($index, $ranges) : null;
+        if (null !== $landmark) {
+            $children = $index->children($landmark['range']);
+            if (count($children) > 1) {
+                array_splice($ranges, 0, $landmark['position'] + 1, $children);
+                $depth += $landmark['levels'] + 1;
+            }
+        } elseif ('header' === $area && ShellCandidateDiscovery::isGroupBlock($block) && preg_match('/"tagName":"header"/', $block) && str_contains($block, '<!-- wp:heading')) {
             $children = $index->children($outer);
             if (count($children) > 1) {
                 array_splice($ranges, $position, 1, $children);
@@ -763,6 +793,36 @@ final class RouteShellVariants
         // page end follows the edge, its innermost block is the content.
         if (!$contentFollows) array_pop($edge);
         return $edge;
+    }
+
+    /**
+     * The header landmark a route opens with when it is not the first block
+     * itself: the first block that holds it comes after leads with no heading
+     * or navigation, or wraps it as the last child at each level after a
+     * backdrop. The wrapper has no heading or navigation outside it.
+     *
+     * @param list<array{offset:int,length:int}> $ranges
+     * @return array{position:int,range:array{offset:int,length:int},levels:int}|null
+     */
+    private static function wrappedHeaderLandmark(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $ranges): ?array
+    {
+        $block = static fn(array $range): string => substr($index->markup, $range['offset'], $range['length']);
+        $chrome = static fn(string $markup): array => array(substr_count($markup, '<!-- wp:heading'), preg_match_all('/<!--\s*wp:navigation\b/', $markup));
+        $position = 0;
+        while (isset($ranges[$position + 1]) && !preg_match('/"tagName":"header"/', $block($ranges[$position]))) {
+            if (array(0, 0) !== $chrome($block($ranges[$position]))) return null;
+            ++$position;
+        }
+        $outer = $ranges[$position]; $levels = 0;
+        while (1 !== preg_match('/^<!--\s*wp:group\s+\{[^}]*"tagName":"header"/', $block($outer))) {
+            $children = $index->children($outer);
+            $last = end($children);
+            if (false === $last || !ShellCandidateDiscovery::isGroupBlock($block($last)) || !preg_match('/"tagName":"header"/', $block($last))) return null;
+            $outer = $last;
+            ++$levels;
+        }
+        if ((0 === $position && 0 === $levels) || 0 === $chrome($block($outer))[0] || $chrome($block($ranges[$position])) !== $chrome($block($outer))) return null;
+        return array('position' => $position, 'range' => $outer, 'levels' => $levels);
     }
 
     /**
@@ -878,7 +938,7 @@ final class RouteShellVariants
 
     private static function deriveEdgeBlockIdentity(string $block): string
     {
-        $markup = ChromeIdentity::markup(RestingNavigation::markup($block, true));
+        $markup = ChromeIdentity::withoutRuleMatchClasses(ChromeIdentity::markup(RestingNavigation::markup($block, true)));
         $markup = preg_replace('/\b(?:id|anchor)="[^"]*"/i', '', $markup) ?? $markup;
         $markup = preg_replace('/"anchor":"[^"]*"/', '', $markup) ?? $markup;
         // A class list is a set: removing a route's current-state class can
@@ -1232,8 +1292,9 @@ final class RouteShellVariants
         $names = static fn (array $attrs, string $route): bool => $urlPath($attrs) === $route;
         $namesAncestor = static fn (array $attrs, string $route): bool => !in_array($urlPath($attrs), array(null, '/'), true) && str_starts_with($route, $urlPath($attrs) . '/');
         // An item's attributes as the shell identity sees them, without
-        // generated markers (a label's per-document semantic class).
-        $asIdentity = static fn (array $attrs): array => json_decode(preg_replace('/^<!-- wp:navigation-submenu (.*) -->$/s', '$1', ChromeIdentity::markup('<!-- wp:navigation-submenu ' . BlockAttributes::encode($attrs) . ' -->')) ?? '', true) ?: array();
+        // generated markers (a label's per-document semantic class) or the
+        // rule-match classes only some routes compiled.
+        $asIdentity = static fn (array $attrs): array => json_decode(preg_replace('/^<!-- wp:navigation-submenu (.*) -->$/s', '$1', ChromeIdentity::withoutRuleMatchClasses(ChromeIdentity::markup('<!-- wp:navigation-submenu ' . BlockAttributes::encode($attrs) . ' -->'))) ?? '', true) ?: array();
         // Each menu item of a candidate, in order: its key, attributes, comment
         // range, and whether it names the route or (a submenu) holds one that does.
         $items = static function (string $markup, string $area, string $route) use ($item, $names, $asIdentity): array {

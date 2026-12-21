@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\ImageLowering;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\CapturedDialogConverter;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\CapturedMenuDialogFold;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LoweredLinkHost;
@@ -194,8 +195,10 @@ final class NavigationPattern implements PatternRecognizerInterface
         // belong to the buttons pattern, which preserves their pill geometry and
         // styling. Defer so navigation does not flatten them into menu items.
         // A current-page link run is site navigation even when its padded
-        // items look like buttons: the route selection proves the menu.
-        if ( 'nav' !== strtolower($element->tagName) && ! $this->discovery->hasDirectListNavigationSignal($element) && ! MenuVocabulary::isCurrentPageLinkRun($element) && $this->discovery->hasButtonStyledLinkChildren($element, $navigationContext) ) {
+        // items look like buttons: the route selection proves the menu. So is
+        // a menu panel a toggle opens, adopted in place as the dialog: the
+        // phone menu pads its links as tap targets, not as calls to action.
+        if ( 'nav' !== strtolower($element->tagName) && ! $this->discovery->hasDirectListNavigationSignal($element) && ! MenuVocabulary::isCurrentPageLinkRun($element) && ! CapturedDialogConverter::isAdoptedPanel($element) && $this->discovery->hasButtonStyledLinkChildren($element, $navigationContext) ) {
             return null;
         }
 
@@ -288,6 +291,15 @@ final class NavigationPattern implements PatternRecognizerInterface
         }
         if ( 'mobile' === $navigationAttrs['overlayMenu'] ) {
             $navigationAttrs = $this->responsive->withClassName($navigationAttrs, 'blocks-engine-native-responsive-navigation');
+            // The root is a wrapper around an inline-level source list (a
+            // centred collapse panel): Core's container is the list's own
+            // box, laid out by the list's rules rather than a flex row.
+            if ( $listSource instanceof DOMElement && $listSource !== $navigationSource
+                && in_array(strtolower($listSource->tagName), array( 'ul', 'ol' ), true)
+                && ! in_array(strtolower($navigationSource->tagName), array( 'ul', 'ol', 'menu' ), true)
+                && in_array(CssValueInspector::comparable(CssValueInspector::withoutImportant($navigationContext->styleResolver()->authorViewport->reference($listSource, array( 'display' ))['display'] ?? '')), array( 'inline-block', 'inline' ), true) ) {
+                $navigationAttrs = $this->responsive->withClassName($navigationAttrs, NavigationResponsiveProjection::LIST_WRAPPER_NAVIGATION_CLASS);
+            }
         }
         $navigationAttrs = $this->responsive->withClassName($navigationAttrs, $navigationContext->mergedDeviceNavigationMarker($element, $navigationSource));
         if ( 'mobile' === $navigationAttrs['overlayMenu'] ) {

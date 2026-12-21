@@ -112,7 +112,7 @@ foreach (array(
 // #8378: the UA's 8px body margin collapses with `.content{margin:35px auto}`
 // in the source (h1 at y=35). Core's `.wp-block-post-content{display:flow-root}`
 // stopped that collapse after import (h1 at y=43), so the page's post content
-// goes back to block wherever the source body shares a block-axis margin.
+// goes back to block.
 $collapse = static function (string $bodyCss, bool $isDocument = true): string {
     $html = '<!DOCTYPE html><html><head><title>Reduced</title><style>html{background:#edeff0}.content{max-width:600px;margin:35px auto}' . $bodyCss . '</style></head><body><div class="content"><h1>Listing</h1></div></body></html>';
     if (! $isDocument) {
@@ -129,20 +129,30 @@ $postContentDisplay = static function (string $css, string $wrapper = ''): strin
     return (new StaticCssCascade($document, '.wp-block-post-content{display:flow-root}' . $css))->resolve($postContent, array('display'), array())['display'] ?? '';
 };
 $reduced = $collapse('');
-$assert(str_contains($reduced, EditorCanvasBodyBackground::COLLAPSING_POST_CONTENT_RULE), 'a UA body margin over a margined first block emits the post-content collapse rule');
+$assert(str_contains($reduced, EditorCanvasBodyBackground::POST_CONTENT_FLOW_RULE), 'a UA body margin over a margined first block emits the post-content collapse rule');
 $assert('block' === $postContentDisplay($reduced), 'the page post content renders as block, so body 8px and .content 35px collapse to y=35 (got ' . $postContentDisplay($reduced) . ')');
 $assert('flow-root' === $postContentDisplay($reduced, '<ul class="wp-block-post-template"><li class="wp-block-post">'), 'post content inside a query loop card keeps core\'s flow-root');
-$assert(str_contains($collapse('body{margin:20px 0 0}'), EditorCanvasBodyBackground::COLLAPSING_POST_CONTENT_RULE), 'an authored nonzero top margin collapses too');
-$assert(str_contains($collapse('body{padding:0;border:none}'), EditorCanvasBodyBackground::COLLAPSING_POST_CONTENT_RULE), 'zero padding and no border leave the margins collapsing');
+$assert(str_contains($collapse('body{margin:20px 0 0}'), EditorCanvasBodyBackground::POST_CONTENT_FLOW_RULE), 'an authored nonzero top margin collapses too');
+$assert(str_contains($collapse('body{padding:0;border:none}'), EditorCanvasBodyBackground::POST_CONTENT_FLOW_RULE), 'zero padding and no border leave the margins collapsing');
 foreach (array(
-    'body{margin:0}' => 'a zero body margin has nothing to collapse',
-    'body{padding:10px}' => 'body padding separates the margins',
-    'body{border-top:1px solid #000;border-bottom:1px solid #000}' => 'body borders separate the margins',
-    'body{display:flex}' => 'a flex body never collapses with its items',
+    'body{margin:0}' => 'a zero body margin',
+    'body{padding:10px}' => 'body padding',
+    'body{border-top:1px solid #000;border-bottom:1px solid #000}' => 'body borders',
+    'body{display:flex}' => 'a flex body',
 ) as $bodyCss => $reason) {
-    $assert(! str_contains($collapse($bodyCss), EditorCanvasBodyBackground::COLLAPSING_POST_CONTENT_RULE), $reason . ': core\'s flow-root stays');
+    $assert(str_contains($collapse($bodyCss), EditorCanvasBodyBackground::POST_CONTENT_FLOW_RULE), $reason . ' still has no post-content wrapper in the source');
 }
-$assert(! str_contains($collapse('', false), EditorCanvasBodyBackground::COLLAPSING_POST_CONTENT_RULE), 'a fragment leaves the host post content alone');
+$assert(! str_contains($collapse('', false), EditorCanvasBodyBackground::POST_CONTENT_FLOW_RULE), 'a fragment leaves the host post content alone');
+
+// A header whose floated full-width column overhangs it by 1px leaves that
+// float in the root flow. The source content flows under it (h1 at x=150);
+// core's flow-root post content is a new formatting context that must not
+// overlap the float, so it sat beside it in the 150px right gutter (x=1290).
+// The source never has the post-content wrapper, whatever its body margin.
+$overhang = (new HtmlTransformer())->transform('<!DOCTYPE html><html><head><title>Reduced</title><style>body{margin:0}.container{width:600px;margin:0 auto}.container:after{content:"";display:table;clear:both}.col{float:left;width:100%}.header{height:100px}.header .col{height:101px}</style></head><body><header class="header"><div class="container"><div class="col">Example Shop</div></div></header><div class="container"><h1>Welcome</h1></div></body></html>')->toArray();
+$overhangCss = implode("\n", array_map(static fn (array $asset): string => (string) ($asset['content'] ?? ''), array_filter($overhang['assets'] ?? array(), static fn (array $asset): bool => 'css' === ($asset['kind'] ?? ''))));
+$assert('block' === $postContentDisplay($overhangCss), 'with body{margin:0} the page post content still renders as block, so it flows under a header float as the source content does (got ' . $postContentDisplay($overhangCss) . ')');
+$assert('flow-root' === $postContentDisplay($overhangCss, '<ul class="wp-block-post-template"><li class="wp-block-post">'), 'a query loop card keeps core\'s flow-root with body{margin:0}');
 
 if ($failures > 0) {
     fwrite(STDERR, "editor-canvas-body-background: {$failures} failure(s), {$passes} passed\n");

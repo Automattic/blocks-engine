@@ -35,4 +35,31 @@ foreach (array('section', 'div') as $tag) {
         }
     }
 }
+// A band led by its region, section > padding div > container div, around
+// nested content columns that each hold a sibling paragraph. Compressing that
+// run would fold the region itself into a generated shell, so it uses the
+// document budget like a plain div chain: every box stays a native Group.
+$depth = static function (array $blocks) use (&$depth): int {
+    $max = 0;
+    foreach ($blocks as $block) $max = max($max, 1 + $depth($block['innerBlocks'] ?? array()));
+    return $max;
+};
+foreach (array('section', 'main', 'aside') as $tag) {
+    foreach (array(5, 7) as $levels) {
+        $inner = '<p>Leaf</p>';
+        for ($i = 0; $i < $levels; ++$i) {
+            $inner = '<div id="level-' . $i . '"><p>Sibling</p>' . $inner . '</div>';
+        }
+        $result = (new HtmlTransformer())->transform('<' . $tag . ' id="band"><div id="pad"><div id="container">' . $inner . '</div></div></' . $tag . '>')->toArray();
+        $band = $result['blocks'][0] ?? array();
+        if ('core/group' !== ($band['blockName'] ?? '')
+            || $tag !== ($band['attrs']['tagName'] ?? '')
+            || 'pad' !== ($band['innerBlocks'][0]['attrs']['anchor'] ?? '')
+            || 'container' !== ($band['innerBlocks'][0]['innerBlocks'][0]['attrs']['anchor'] ?? '')
+            || str_contains($result['serialized_blocks'], 'layout-shell')
+            || $levels + 4 !== $depth($result['blocks'])) {
+            throw new RuntimeException('A ' . $tag . ' band of depth ' . ($levels + 4) . ' must keep native band and container Groups.');
+        }
+    }
+}
 echo "Mixed region wrapper depth passed\n";

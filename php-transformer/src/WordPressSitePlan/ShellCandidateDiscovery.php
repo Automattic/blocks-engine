@@ -395,6 +395,7 @@ final class ShellCandidateDiscovery
             if ($markup === $candidate['markup']) continue;
             $candidate['identity_markup'] = ChromeIdentity::markup($markup);
             $candidate['template_part_markup'] = $normalize($candidate['template_part_markup']);
+            if (isset($candidate['inline_template_part_markup'])) $candidate['inline_template_part_markup'] = $normalize($candidate['inline_template_part_markup']);
         }
         unset($candidate);
         return $candidates;
@@ -520,23 +521,28 @@ final class ShellCandidateDiscovery
                     'offset' => $extra['offset'],
                     'length' => $extra['length'],
                     'markup' => $extra['markup'],
-                );
+                ) + (isset($extra['leading_spacers']) ? array('leading_spacers' => $extra['leading_spacers']) : array());
             }
-            $partMarkup = self::landmarkPartMarkup(RestingNavigation::markup($row['markup']), $area);
+            $partMarkups = array();
+            foreach (array(true, false) as $withSpacers) $partMarkups[] = self::chromePartMarkup($row, $area, $withSpacers);
             $identity = $row['identity_markup'];
             if (1 < count(array_unique($identities)) || (1 < count($scoped) && !isset($scoped['']))) {
                 if (isset($scoped[''])) continue;
                 // Labelled landmarks (including leading chrome) already have
                 // a responsive absorption path; do not preempt that ownership.
                 if (array() !== $this->nestedLandmarkCandidates($index, $sourcePath, $area)) continue;
-                $pieces = array();
-                foreach ($scoped as $scopeRows) {
-                    $variant = $scopeRows[0];
-                    $pieces[] = self::variantVisibilityGroup($variant['capture_scope'], self::landmarkPartMarkup(RestingNavigation::markup($variant['markup']), $area), $variant['capture_scope_shell'] ?? null);
+                $partMarkups = array();
+                foreach (array(true, false) as $withSpacers) {
+                    $pieces = array();
+                    foreach ($scoped as $scopeRows) {
+                        $variant = $scopeRows[0];
+                        $pieces[] = self::variantVisibilityGroup($variant['capture_scope'], self::chromePartMarkup($variant, $area, $withSpacers), $variant['capture_scope_shell'] ?? null);
+                    }
+                    $partMarkups[] = implode("\n", $pieces);
                 }
-                $partMarkup = implode("\n", $pieces);
                 $identity = json_encode($identities, JSON_THROW_ON_ERROR);
             }
+            [$partMarkup, $inlinePartMarkup] = $partMarkups;
             $candidates[] = array(
                 'area' => $area,
                 'markup' => $row['markup'],
@@ -549,7 +555,10 @@ final class ShellCandidateDiscovery
                 'offset' => $row['offset'],
                 'length' => $row['length'],
                 'additional_ranges' => $additional,
-            );
+            ) + (!empty($row['device_copies']) ? array('device_copies' => true) : array())
+                + (isset($row['leading_spacers']) ? array('leading_spacers' => $row['leading_spacers']) : array())
+                // A part referenced in place leaves the spacers where they are.
+                + ($inlinePartMarkup !== $partMarkup ? array('inline_template_part_markup' => $inlinePartMarkup) : array());
         }
         return $candidates;
     }
@@ -557,8 +566,9 @@ final class ShellCandidateDiscovery
     /**
      * @param array<int,array<string,mixed>> $headers
      * @param array<int,array<string,mixed>> $footers
+     * @param array<int,array{offset:int,length:int}>|null $leading The empty blocks that precede `$ranges` in document order within their capture document, or null once content precedes them.
      */
-    public function collectNestedChrome(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $ranges, array &$headers, array &$footers, string $captureScope = '', ?array $captureShell = null): void
+    public function collectNestedChrome(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $ranges, array &$headers, array &$footers, string $captureScope = '', ?array $captureShell = null, ?array $leading = array()): void
     {
         $markup = $index->markup;
         if (array() === $ranges) return;
@@ -573,6 +583,12 @@ final class ShellCandidateDiscovery
         $leadsDocument = self::leadsMainDocument($index, $ranges[$lead]['offset']) || in_array($ranges[$lead], $index->topLevel(), true);
         while ($leadsDocument && $navAt < $lead + 2 && $navAt < count($ranges) - 1 && self::isLeadingAnnouncement(substr($markup, $ranges[$navAt]['offset'], $ranges[$navAt]['length']))) ++$navAt;
         if (!self::containsNavigation(substr($markup, $ranges[$navAt]['offset'], $ranges[$navAt]['length']))) $navAt = $lead;
+        // A sibling bar that repeats the same menu is another device's copy
+        // of the masthead (a desktop bar and a mobile bar, each shown by its
+        // own media query), so the header runs through it as well.
+        $menuAt = $navAt;
+        $menu = self::menuItems(substr($markup, $ranges[$navAt]['offset'], $ranges[$navAt]['length']));
+        while (array() !== $menu && $navAt + 2 < count($ranges) && $menu === self::menuItems(substr($markup, $ranges[$navAt + 1]['offset'], $ranges[$navAt + 1]['length']))) ++$navAt;
         if (2 <= count($ranges) - $navAt) {
             $head = $ranges[$navAt];
             $start = $ranges[$lead]['offset'];
@@ -596,7 +612,7 @@ final class ShellCandidateDiscovery
                 }
                 if (!$restInFlow && 1 === preg_match('/<h1\b/i', $first)) $restHasContent = false;
                 if ($restHasContent) {
-                    $headers[] = $this->nestedChromeRow($first, $start, strlen($first)) + array('capture_scope' => $captureScope, 'capture_scope_shell' => $captureShell);
+                    $headers[] = self::withLeadingSpacers($markup, $this->nestedChromeRow($first, $start, strlen($first)), null === $leading ? null : array_merge($leading, array_slice($ranges, 0, $lead))) + array('capture_scope' => $captureScope, 'capture_scope_shell' => $captureShell) + ($navAt > $menuAt ? array('device_copies' => true) : array());
                     // A projected modal dialog mounts at the end of its document;
                     // it renders in the top layer, so the footer is the last
                     // sibling before it.
@@ -611,8 +627,15 @@ final class ShellCandidateDiscovery
                 }
             }
         }
-        foreach ($ranges as $range) {
+        foreach ($ranges as $position => $range) {
             $block = substr($markup, $range['offset'], $range['length']);
+            // The empty blocks before this one still lead whatever it holds.
+            $childLeading = $leading;
+            if (null !== $childLeading && 0 < $position) {
+                $previous = $ranges[$position - 1];
+                $childLeading = self::hasEmptyContent(substr($markup, $previous['offset'], $previous['length'])) ? array_merge($childLeading, array($previous)) : null;
+            }
+            $leading = $childLeading;
             // Modal content is not document chrome, even when its editable
             // owner serializes as a Group. Never mine its children for parts.
             if (self::isCapturedModalDialogBlock($block)) continue;
@@ -628,6 +651,8 @@ final class ShellCandidateDiscovery
             $opening = substr($markup, $range['offset'], $children[0]['offset'] - $range['offset']);
             $scope = $captureScope;
             $shell = $captureShell;
+            // A capture document starts its own document order.
+            if (str_contains($opening, CaptureEvidence::DOCUMENT_SCOPE)) $childLeading = array();
             if (str_contains($opening, CaptureEvidence::DOCUMENT_SCOPE) && preg_match('/\bclass="([^"]*)"/', $opening, $match)) {
                 $classes = array_values(array_unique(preg_split('/\s+/', trim($match[1])) ?: array()));
                 sort($classes, SORT_STRING);
@@ -640,8 +665,50 @@ final class ShellCandidateDiscovery
                     }
                 }
             }
-            $this->collectNestedChrome($index, $children, $headers, $footers, $scope, $shell);
+            $this->collectNestedChrome($index, $children, $headers, $footers, $scope, $shell, $childLeading);
         }
+    }
+
+    /**
+     * An empty block that only reserves height (a spacer, or a box with a
+     * minimum height) and comes before the header in document order holds
+     * the header down from the top of its document. A header that leaves the
+     * page renders before all page content, so those blocks leave with it and
+     * keep their place above it. Only a run with nothing but empty blocks
+     * before the header counts.
+     *
+     * @param array<string,mixed> $row
+     * @param array<int,array{offset:int,length:int}>|null $leading
+     * @return array<string,mixed>
+     */
+    private static function withLeadingSpacers(string $markup, array $row, ?array $leading): array
+    {
+        $spacers = array();
+        foreach ($leading ?? array() as $range) {
+            $block = substr($markup, $range['offset'], $range['length']);
+            if (self::hasEmptyContent($block) && self::reservesHeight($block)) $spacers[] = array('offset' => $range['offset'], 'length' => $range['length'], 'markup' => $block);
+        }
+        if (array() === $spacers) return $row;
+        $row['leading_spacers'] = $spacers;
+        $row['identity_markup'] .= "\n" . ChromeIdentity::markup(implode('', array_column($spacers, 'markup')));
+        return $row;
+    }
+
+    private static function reservesHeight(string $block): bool
+    {
+        return 1 === preg_match('/<!--\s*wp:spacer\b|"dimensions":\{[^{}]*"minHeight":/', $block);
+    }
+
+    /**
+     * The template part markup for chrome rows, with each row's leading
+     * spacers ahead of its landmark when the part leaves the page.
+     *
+     * @param array<string,mixed> $row
+     */
+    private static function chromePartMarkup(array $row, string $area, bool $withSpacers): string
+    {
+        $spacers = $withSpacers ? implode('', array_column($row['leading_spacers'] ?? array(), 'markup')) : '';
+        return $spacers . self::landmarkPartMarkup(RestingNavigation::markup($row['markup']), $area);
     }
 
     /** @return array<string,mixed> */
@@ -726,6 +793,19 @@ final class ShellCandidateDiscovery
         $attrs = isset($match[1]) && '' !== $match[1] ? json_decode($match[1], true) : array();
         $tag = is_array($attrs) ? strtolower((string) ($attrs['tagName'] ?? 'div')) : 'div';
         return !in_array($tag, array('header', 'footer', 'main', 'nav'), true);
+    }
+
+    /**
+     * The sorted labels and destinations of the menu items a block holds.
+     *
+     * @return list<string>
+     */
+    private static function menuItems(string $markup): array
+    {
+        if (!self::containsNavigation($markup) || self::containsMainLandmark($markup)) return array();
+        $items = RouteShellVariants::menuItemReferences($markup);
+        sort($items, SORT_STRING);
+        return $items;
     }
 
     public static function containsNavigation(string $markup): bool
@@ -851,10 +931,13 @@ final class ShellCandidateDiscovery
      * whose own element is the nav landmark counts, so capture-variant
      * documents and site wrappers never qualify as that earlier chrome, and a
      * header that opens its own wrapper ahead of a main landmark never matches.
+     *
+     * A body-level header after that <nav> is the page's banner (a hero)
+     * when it holds the page heading and no navigation of its own.
      */
     private static function followsDocumentNavigation(\Automattic\BlocksEngine\PhpTransformer\Support\BlockMarkupIndex $index, array $row): bool
     {
-        if (!empty($row['document_level'])) return false;
+        if (!empty($row['document_level']) && (self::containsNavigation($row['markup']) || 1 !== preg_match('/<h1\b/i', $row['markup']))) return false;
         $navBefore = false;
         foreach ($index->topLevel() as $range) {
             if ($range['offset'] + $range['length'] <= $row['offset']) {
@@ -1019,6 +1102,17 @@ final class ShellCandidateDiscovery
             // identity normalization (route-numbered and document-stamped ids)
             // reads it like any other shell.
             $identity = $bundle ? implode("\n", array_map(static fn(string $scope, string $markup): string => '<!-- device-scope ' . $scope . " -->\n" . $markup, array_keys($scopeIdentities), $scopeIdentities)) : $row['identity_markup'];
+            // A device copy with nothing to render (a bare or frame-only
+            // landmark) does not distinguish the shell: one capture keeps
+            // the empty desktop frame, another drops it. When one device copy
+            // holds all the content, it alone is the shell's identity, read
+            // the same as a route whose only copy it is.
+            if ($bundle) {
+                $shown = array_filter($scoped, static fn(array $variants): bool => !self::isContentFreeLandmark((string) $variants[0]['markup']));
+                if (1 === count($shown)) $identity = self::withoutDeviceCopyIdentity($scopeIdentities[array_key_first($shown)]);
+            } elseif (1 === count($scoped)) {
+                $identity = self::withoutDeviceCopyIdentity($identity);
+            }
             if ('' === $identity) continue;
             $partMarkup = $bundle ? implode("\n", $pieces) : self::landmarkPartMarkup(RestingNavigation::markup($row['markup']), $area);
             $additional = array();
@@ -1026,9 +1120,41 @@ final class ShellCandidateDiscovery
             // The candidate's own block-tree offset is carried forward so removal
             // never needs to re-derive its position by searching for its bytes.
             $documentShell = $bundle ? null : self::singleCopyDocumentShell($row, $scoped);
-            $candidates[] = array('document_edge' => $row['document_edge'] ?? false, 'area' => $area, 'markup' => $row['markup'], 'template_part_markup' => $partMarkup, 'identity_markup' => $identity, 'source_path' => $sourcePath, 'source_hash' => $row['source_hash'], 'nested_shell' => true, 'device_document_bundle' => $bundle, 'shared_only' => !empty($row['document_level']), 'wrapper_contract_shell' => !empty($row['wrapper_contract_shell']), 'offset' => $row['offset'], 'length' => $row['length'], 'additional_ranges' => $additional, 'ancestor_context' => $row['ancestor_context'] ?? null) + (isset($row['shared_leading']) ? array('shared_leading' => $row['shared_leading']) : array()) + (null !== $documentShell ? array('document_shell' => $documentShell) : array());
+            $candidates[] = array('document_edge' => $row['document_edge'] ?? false, 'area' => $area, 'markup' => $row['markup'], 'template_part_markup' => $partMarkup, 'identity_markup' => $identity, 'source_path' => $sourcePath, 'source_hash' => $row['source_hash'], 'nested_shell' => true, 'device_document_bundle' => $bundle, 'shared_only' => !empty($row['document_level']), 'page_landmark' => !$bundle && 1 === count($rows) && !empty($row['page_landmark']), 'wrapper_contract_shell' => !empty($row['wrapper_contract_shell']), 'offset' => $row['offset'], 'length' => $row['length'], 'additional_ranges' => $additional, 'ancestor_context' => $row['ancestor_context'] ?? null) + (isset($row['shared_leading']) ? array('shared_leading' => $row['shared_leading']) : array()) + (null !== $documentShell ? array('document_shell' => $documentShell) : array());
         }
         return $candidates;
+    }
+
+    /**
+     * Landmark markup that renders nothing a visitor reads or uses: no text,
+     * media, link, control, or inline style. Its wrappers are frame only,
+     * including empty columns lowered from a float or layout-table frame. A
+     * column whose only inline style is its width (`flex-basis`) stays frame.
+     */
+    private static function isContentFreeLandmark(string $markup): bool
+    {
+        if (array() !== RouteShellVariants::textRuns($markup)) return false;
+        $markup = (string) preg_replace('/(<div\b[^>]*?\bclass="wp-block-column\b[^"]*") style="flex-basis:[^";]+;?"/', '$1', $markup);
+        if (preg_match('/<(?:a|img|svg|picture|video|audio|iframe|canvas|object|embed|input|button|select|textarea|form)\b|\sstyle="|"style":|<!--\s*wp:(?!group\b|html\b|columns?\b)[a-z]/i', $markup)) return false;
+        return true;
+    }
+
+    /**
+     * Shell identity without the marks a capture adds to a device copy: the
+     * variant id suffix (`footer-1--data-blocks-engine-capture-mobile`) and
+     * the responsive fragment attribute that pairs it with its counterpart.
+     * A route captured without the counterpart carries neither.
+     */
+    private static function withoutDeviceCopyIdentity(string $identity): string
+    {
+        // Block attributes JSON-escape the suffix's hyphens (`\u002d\u002d`).
+        $suffix = '(?:--|\\\\u002d\\\\u002d)' . preg_quote(substr(CaptureEvidence::VARIANT_ID_SUFFIX_PREFIX, 2), '/');
+        $identity = preg_replace('/' . $suffix . '[a-z0-9]+(?![\w-])/', '', $identity) ?? $identity;
+        $identity = preg_replace('/\s' . preg_quote(CaptureEvidence::RESPONSIVE_FRAGMENT, '/') . '="[^"]*"/', '', $identity) ?? $identity;
+        $identity = preg_replace('/"' . preg_quote(CaptureEvidence::RESPONSIVE_FRAGMENT, '/') . '":"[^"]*",?/', '', $identity) ?? $identity;
+        $identity = str_replace(array(',}', '"blocksEngineRuntimeAttributes":{}'), array('}', ''), $identity);
+        $identity = preg_replace('/,?"metadata":\{,?\}/', '', $identity) ?? $identity;
+        return str_replace(array('{,', ',}'), array('{', '}'), $identity);
     }
 
     /**
@@ -1145,7 +1271,7 @@ final class ShellCandidateDiscovery
                 // own responsive copy does (checked once every row is known).
                 $tailStart = $offset + strlen($token['token']);
                 $followed = !empty($open['named_footer']) && 1 === preg_match('/<!--\s*wp:/', substr($markup, $tailStart, $open['document_end'] - $tailStart));
-                $rows[] = ($followed ? array('followed_tail' => array($tailStart, $open['document_end'])) : array()) + array('document_edge' => $open['document_edge'], 'main_ancestors' => $open['main_ancestors'], 'document_scope' => $open['document_scope'], 'area' => $area, 'markup' => $candidateMarkup, 'identity_markup' => ChromeIdentity::markup($candidateMarkup), 'source_path' => $sourcePath, 'source_hash' => hash('sha256', $candidateMarkup), 'offset' => $open['offset'], 'length' => $length, 'document_level' => empty($stack), 'wrapper_contract_shell' => !empty($open['wrapper_contract_shell']), 'ancestor_context' => self::ancestorContext($stack) + array('preceded' => !empty($open['preceded'])) + (array() !== ($open['backdrop_ids'] ?? array()) ? array('backdrop_ids' => $open['backdrop_ids']) : array()) + array('static_start_ids' => $open['static_start_ids'] ?? array()));
+                $rows[] = ($followed ? array('followed_tail' => array($tailStart, $open['document_end'])) : array()) + array('document_edge' => $open['document_edge'], 'main_ancestors' => $open['main_ancestors'], 'document_scope' => $open['document_scope'], 'area' => $area, 'markup' => $candidateMarkup, 'identity_markup' => ChromeIdentity::markup($candidateMarkup), 'source_path' => $sourcePath, 'source_hash' => hash('sha256', $candidateMarkup), 'offset' => $open['offset'], 'length' => $length, 'document_level' => empty($stack), 'page_landmark' => !empty($open['page_landmark']), 'wrapper_contract_shell' => !empty($open['wrapper_contract_shell']), 'ancestor_context' => self::ancestorContext($stack) + array('preceded' => !empty($open['preceded'])) + (array() !== ($open['backdrop_ids'] ?? array()) ? array('backdrop_ids' => $open['backdrop_ids']) : array()) + array('static_start_ids' => $open['static_start_ids'] ?? array()));
                 continue;
             }
             $name = $token['name']; $attributes = $token['attributes']; $attrs = '' === $attributes ? array() : json_decode($attributes, true);
@@ -1239,7 +1365,10 @@ final class ShellCandidateDiscovery
                 $preceded = preg_match_all('/<!--\s*wp:/', $between) > count($stack) || 0 < preg_match_all('/<!--\s*\/wp:/', $between);
                 if ($preceded) $backdropIds = self::backdropAncestorIds($markup, $stack, $offset);
             }
-            if (!$selfClosing) $stack[] = array('document_edge' => $edgeLandmark && (array() !== $mainAncestors || $disallowedAncestor), 'offset' => $offset, 'inner_offset' => $offset + strlen($token['token']), 'tag_name' => $tagName, 'candidate' => $candidate, 'named_footer' => $candidate && $namedFooter, 'document_end' => $stack[0]['document_end'] ?? $documentEnds[$offset] ?? strlen($markup), 'main_ancestors' => $edgeLandmark ? array() : $mainAncestors, 'capture_document' => str_contains($attributes, CaptureEvidence::DOCUMENT_SCOPE), 'document_scope' => $documentScope, 'wrapper_contract_shell' => $candidate && $hasShellWrapperContract && 'footer' === $area && 'footer' === $footerClass, 'preceded' => $preceded, 'backdrop_ids' => $backdropIds, 'static_start_ids' => $candidate ? self::precedingStaticStartIds($index, $stack, $offset) : array(), 'anchor' => $anchor, 'class_name' => $className, 'variant_scope_classes' => $variantScopeClasses, 'variant_scope_shells' => $variantScopeShells);
+            // Inside app layout wrappers but outside any content region or
+            // capture device document, a header or footer is still the page's
+            // banner or contentinfo, as a body-level one is (#7863, #8746).
+            if (!$selfClosing) $stack[] = array('document_edge' => $edgeLandmark && (array() !== $mainAncestors || $disallowedAncestor), 'page_landmark' => $candidate && !$disallowedAncestor && array() === $mainAncestors && -1 === $documentScope && 'footer' !== $footerClass && !$namedFooter, 'offset' => $offset, 'inner_offset' => $offset + strlen($token['token']), 'tag_name' => $tagName, 'candidate' => $candidate, 'named_footer' => $candidate && $namedFooter, 'document_end' => $stack[0]['document_end'] ?? $documentEnds[$offset] ?? strlen($markup), 'main_ancestors' => $edgeLandmark ? array() : $mainAncestors, 'capture_document' => str_contains($attributes, CaptureEvidence::DOCUMENT_SCOPE), 'document_scope' => $documentScope, 'wrapper_contract_shell' => $candidate && $hasShellWrapperContract && 'footer' === $area && 'footer' === $footerClass, 'preceded' => $preceded, 'backdrop_ids' => $backdropIds, 'static_start_ids' => $candidate ? self::precedingStaticStartIds($index, $stack, $offset) : array(), 'anchor' => $anchor, 'class_name' => $className, 'variant_scope_classes' => $variantScopeClasses, 'variant_scope_shells' => $variantScopeShells);
         }
         $rows = array_values(array_filter($rows, static fn(array $row): bool => array() === array_diff($row['main_ancestors'], $shellMains[$row['document_scope']] ?? array())));
         $rows = array_values(array_filter($rows, static fn(array $row): bool => !isset($row['followed_tail']) || self::endsWithOwnCopies($index, $row, $rows)));

@@ -16,8 +16,8 @@ use DOMElement;
  * colour only when that rule is what paints every plain link in it, at rest
  * and at every screen width: same arm, same value, no inline or `!important`
  * colour, no viewport variant, no nearer container the arm also names. Links
- * that are lowered to controls (buttons) are not painted by the control and
- * keep their own paint. The author declaration then yields to the control
+ * that are lowered to controls (buttons) or native social links are not
+ * painted by the control and keep their own paint. The author declaration then yields to the control
  * ({@see AuthorStylesheetProjector}), so an editor's link colour wins.
  */
 final class ContainerLinkColorOwnership
@@ -42,7 +42,9 @@ final class ContainerLinkColorOwnership
                 continue;
             }
             $path = $anchor->getNodePath() ?? '';
-            if ( '' === $path || $this->projections->isButtonPresentationPath($path) ) {
+            // Core paints a native social link's anchor with its item's icon
+            // colour above the link control, so neither kind is painted by it.
+            if ( '' === $path || $this->projections->isButtonPresentationPath($path) || '' !== $this->projections->socialAnchorMarker($path) ) {
                 continue;
             }
             if ( isset(SourceDeclarations::inline($anchor)['color']) ) {
