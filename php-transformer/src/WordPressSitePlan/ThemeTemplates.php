@@ -682,10 +682,15 @@ final class ThemeTemplates
         );
     }
 
-    /** A captured archive restores extracted chrome, not the generic archive's fallback. */
+    /**
+     * A captured archive restores extracted chrome, not the generic archive's
+     * fallback. A route population's part binds its member routes' override
+     * templates; a member that projects onto an archive renders through its
+     * archive template instead, which restores the population's part.
+     */
     private static function archiveOwnsBoundShell(string $sourcePath, array $part): bool
     {
-        return in_array('archive', $part['placement']['template_slugs'] ?? array(), true)
+        return (in_array('archive', $part['placement']['template_slugs'] ?? array(), true) || 'route_population' === ($part['provenance']['reason'] ?? null))
             && 'native_template_fallback' !== ($part['provenance']['reason'] ?? null)
             && isset($part['provenance']['sources'][$sourcePath]);
     }
