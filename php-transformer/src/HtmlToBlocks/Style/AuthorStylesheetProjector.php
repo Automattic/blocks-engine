@@ -3776,14 +3776,18 @@ final class AuthorStylesheetProjector
     /**
      * The root's display for an authored list display. Hiding transfers; any
      * shown value becomes the list's native shown box (a flex row, or a block
-     * for a list laid out in columns), keeping the authored importance.
+     * for a list laid out in columns), keeping the authored importance. An
+     * inline-level list keeps that outer display (`inline-flex`).
      */
     private function navigationListBoxDisplay(?string $display, string $shownDisplay): string
     {
         if (!is_string($display)) return '';
         $importance = preg_match('/!\s*important\s*$/i', $display) ? ' !important' : '';
-        if ('none' === strtolower(trim(preg_replace('/!\s*important\s*$/i', '', $display) ?? ''))) return $display;
-        return $shownDisplay . $importance;
+        $authored = strtolower(trim(preg_replace('/!\s*important\s*$/i', '', $display) ?? ''));
+        if ('none' === $authored) return $display;
+        // An inline-level list is a shrink-to-fit box placed by its
+        // container's text-align (a centred menu).
+        return (in_array($authored, array('inline', 'inline-block'), true) ? 'inline-' . $shownDisplay : $shownDisplay) . $importance;
     }
 
     /**
