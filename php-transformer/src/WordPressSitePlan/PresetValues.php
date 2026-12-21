@@ -340,4 +340,10 @@ final class PresetValues
     {
         return 1 === preg_match('/!\s*important\s*$/i', $value);
     }
+
+    /** The value without a trailing `!important`: the size or colour it names. */
+    public static function withoutImportant(string $value): string
+    {
+        return trim((string) preg_replace('/\s*!\s*important\s*$/i', '', $value));
+    }
 }
