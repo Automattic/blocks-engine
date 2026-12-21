@@ -412,27 +412,28 @@ final class AnchorLowering implements ButtonLinkLeftovers
             return null;
         }
 
-        return $this->blocks->createBlock('core/group', $this->linkBoxGroupAttributes($anchor), $children, $anchor);
+        $attrs = $this->styleResolver->presentationAttributes($anchor);
+        $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), ...$this->linkBoxCarrierClasses($anchor));
+
+        return $this->blocks->createBlock('core/group', $attrs, $children, $anchor);
     }
 
     /**
-     * Presentation for the core/group that keeps a link's box once the link
-     * itself lives on the group's children. An author rule that selects the
-     * anchor (a card link laid out as a flex column) follows it onto the group
-     * via a semantic marker.
+     * The link now lives on the group's children, so the group is the
+     * anchor's box. An author rule that selects the anchor (a card link laid
+     * out as a flex column) must follow it onto the group via a semantic marker.
      *
-     * @return array<string, mixed>
+     * @return list<string>
      */
-    private function linkBoxGroupAttributes(DOMElement $anchor): array
+    private function linkBoxCarrierClasses(DOMElement $anchor): array
     {
-        $attrs = $this->styleResolver->presentationAttributes($anchor);
         $path = $anchor->getNodePath() ?? '';
         $projections = $this->session->authorSelectorProjectionState();
-        if ( '' !== $path && $projections->isControlPath($path) ) {
-            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), ...$projections->semanticCarrierClasses($projections->ensureSemanticMarker($path), $path));
+        if ( '' === $path || ! $projections->isControlPath($path) ) {
+            return array();
         }
 
-        return $attrs;
+        return $projections->semanticCarrierClasses($projections->ensureSemanticMarker($path), $path);
     }
 
     /**
@@ -761,14 +762,17 @@ final class AnchorLowering implements ButtonLinkLeftovers
         if ( 'link_wrapper_dropped' === $propagation?->reason ) {
             $this->recordDroppedLinkWrapper($anchor);
         }
-        // The link now lives on the children, so the group is the anchor's box.
-        $attrs = $this->linkBoxGroupAttributes($anchor);
+        $attrs = $this->styleResolver->presentationAttributes($anchor);
         if ( $stretched ) {
             $id = SourceDom::safeAnchor(SourceDom::attr($anchor, 'id'));
             if ( '' !== $id ) {
                 $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), EngineMarker::editorAnchorClass($id));
             }
             $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), LinkWrapperPropagator::STRETCHED_LINK_GROUP_CLASS);
+        }
+        $carriers = $this->linkBoxCarrierClasses($anchor);
+        if ( array() !== $carriers ) {
+            $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), ...$carriers);
         }
 
         return $this->blocks->createBlock('core/group', $attrs, $children, $anchor);
