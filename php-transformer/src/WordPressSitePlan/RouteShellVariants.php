@@ -138,6 +138,7 @@ final class RouteShellVariants
             $partLandmark = 1 === count($partRows) ? $partRows[0]['markup'] : $part['canonical_block_markup'];
             $partCopy = self::chromeCopy($partLandmark);
             $partNavigationClasses = self::navigationClasses($partLandmark);
+            $entryTie = 1 === count($part['provenance']['sources'] ?? array());
             foreach ($pages as $index => $page) {
                 // Do not promote a second occurrence on a route that already
                 // contributed its shell, or one retained for unsafe placement.
@@ -171,8 +172,11 @@ final class RouteShellVariants
                 // it moves to its own variant part rather than staying content.
                 $copy = self::chromeCopy($row['markup']);
                 // A bracketed route edge is proven chrome by the repeated
-                // blocks around it {@see bracketedEdgeLength()}.
-                $pageChrome = $edgeRow || !empty($row['document_level']) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? '')) && array() !== array_intersect(self::chromeReferences($row['markup']), self::chromeReferences($partLandmark));
+                // blocks around it {@see bracketedEdgeLength()}. A page
+                // landmark is when it shares what the site part shows, or when
+                // the site part is the entry route's alone: the two page
+                // landmarks tied, so each is its route's chrome by declaration.
+                $pageChrome = $edgeRow || (!empty($row['document_level']) || !empty($row['page_landmark'])) && $area === ShellLandmarkPolicy::landmarkKind((string) ($attrs['tagName'] ?? '')) && ($entryTie || array() !== array_intersect(self::chromeReferences($row['markup']), self::chromeReferences($partLandmark)));
                 if (!$anchorVariant && !$pageChrome && (array() === $copy || $copy !== $partCopy)) continue;
                 $bindings = $this->bindings->runtimeBindingsInRanges($runtimeDeclarations, $page, array($row));
                 if ($bindings['blocked']) continue;
