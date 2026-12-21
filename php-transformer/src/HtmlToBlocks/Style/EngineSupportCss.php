@@ -48,8 +48,6 @@ final class EngineSupportCss
 
     private const SLIDESHOW_GALLERY_CLASS = 'blocks-engine-slideshow-gallery';
 
-    private const PROPAGATED_LINK_COLOR_CARRIER_CLASS = SourceBlockAttributeProjector::PROPAGATED_LINK_COLOR_CLASS;
-
     private const CSS_OWNED_LAYOUT_CLASS = AuthorLayoutOwnership::CSS_OWNED_LAYOUT_CLASS;
 
     private const CSS_OWNED_FLOW_CLASS = AuthorLayoutOwnership::CSS_OWNED_FLOW_CLASS;
@@ -955,12 +953,14 @@ final class EngineSupportCss
             // would also roll back an unlayered author margin.
             $parts[] = 'body :where(.wp-block-jetpack-contact-form.is-layout-flex)>div.wp-block-group{margin:revert-layer}';
         }
-        if ( str_contains($serializedBlocks, self::PROPAGATED_LINK_COLOR_CARRIER_CLASS) ) {
-            // The source painted this text; the anchor around it only exists
-            // because a content-wrapping link was pushed into the block. It
-            // follows the author cascade so a later authored rule can still
-            // repaint the link deliberately.
-            $parts[] = ':root :where(.' . self::PROPAGATED_LINK_COLOR_CARRIER_CLASS . ')>a{color:inherit}';
+        foreach ( SourceBlockAttributeProjector::PROPAGATED_LINK_INHERITED_PROPERTY_CLASSES as $property => $carrierClass ) {
+            if ( str_contains($serializedBlocks, $carrierClass) ) {
+                // The source styled this text; the anchor around it only exists
+                // because a content-wrapping link was pushed into the block. It
+                // follows the author cascade so a later authored rule can still
+                // restyle the link deliberately.
+                $parts[] = ':root :where(.' . $carrierClass . ')>a{' . $property . ':inherit}';
+            }
         }
 
         return array_map(
