@@ -12,6 +12,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConv
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ImageUrlResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\LinkUrlSanitizer;
@@ -397,7 +398,10 @@ final class AnchorLowering implements ButtonLinkLeftovers
     {
         if ( '' === LinkUrlSanitizer::sanitize(SourceDom::attr($anchor, 'href'))
             || ! $this->sourceElementClassifier->isFlowContentAnchor($anchor)
-            || $this->declaresInlineTextDecoration($anchor) ) {
+            || $this->declaresInlineTextDecoration($anchor)
+            // Per-post media painted on the link box itself is projected by
+            // listing recognition from the retained wrapper.
+            || '' !== CssValueInspector::declared(SourceDeclarations::inline($anchor), 'background-image') ) {
             return false;
         }
         // Microdata cards keep their source anchor for commerce and listing
@@ -421,10 +425,13 @@ final class AnchorLowering implements ButtonLinkLeftovers
             }
         }
         if ( $hasImage && $hasHeading ) {
-            // A separate visual region distinguishes an editorial card from
-            // direct-image listing/featured-image links. Those must retain
-            // their source anchor for site-wide post and query recognition.
+            // Media must sit in its own visual region, apart from the text
+            // that carries the destination. A direct-child image is its own
+            // region; a wrapper that also holds text is not.
             foreach ( $anchor->getElementsByTagName('img') as $image ) {
+                if ( $image->parentNode === $anchor ) {
+                    continue;
+                }
                 $visual = $image->parentNode;
                 if ( $visual instanceof DOMElement && 'picture' === strtolower($visual->tagName) ) {
                     $visual = $visual->parentNode;
@@ -466,8 +473,17 @@ final class AnchorLowering implements ButtonLinkLeftovers
                 && in_array(strtolower($descendant->getAttribute('role')), array('button', 'link', 'checkbox', 'textbox', 'combobox'), true) ) {
                 return false;
             }
+            // A layer stacked above the card would cover the stretched hitbox.
+            if ( $this->stacksAboveCard($descendant) ) {
+                return false;
+            }
             if ( 'p' === strtolower($descendant->tagName)
                 && ! str_contains(SourceDom::attr($descendant, 'class'), 'blocks-engine-synthetic-paragraph') ) {
+                $hasSummary = true;
+            }
+            // Beside a heading, a text-only div is the card's summary line.
+            if ( $hasHeading && 'div' === strtolower($descendant->tagName)
+                && 0 === $descendant->childElementCount && '' !== trim($descendant->textContent) ) {
                 $hasSummary = true;
             }
         }
@@ -486,6 +502,22 @@ final class AnchorLowering implements ButtonLinkLeftovers
             || (null !== SourceDom::firstChildElement($anchor, 'div')
                 && null !== SourceDom::firstChildElement($anchor, 'p'))
             || $this->wrapsSingleLabel($anchor);
+    }
+
+    /**
+     * Whether a card descendant declares a positive z-index. It paints over
+     * the carrier link's stretched hitbox, which stacks at z-index auto.
+     */
+    private function stacksAboveCard(DOMElement $descendant): bool
+    {
+        $values = $this->styleResolver->authorDeclaredPropertyValues($descendant, array('z-index'))['z-index'] ?? array();
+        $values[] = (string) CssValueInspector::declared(SourceDeclarations::inline($descendant), 'z-index');
+        foreach ( $values as $value ) {
+            if ( 1 === preg_match('/^\+?\d+$/', trim($value)) && 0 < (int) $value ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

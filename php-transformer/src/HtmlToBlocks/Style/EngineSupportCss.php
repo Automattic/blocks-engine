@@ -919,7 +919,7 @@ final class EngineSupportCss
             $frontEnd = ':where(body:not(.editor-styles-wrapper):not(.wp-admin)) ';
             $link = '.' . LinkWrapperPropagator::STRETCHED_LINK_CARRIER_CLASS . '>a';
             $parts[] = ':where(.' . LinkWrapperPropagator::STRETCHED_LINK_GROUP_CLASS . '){position:relative}'
-                . $link . '{color:inherit;text-decoration:inherit}'
+                . $link . '{color:inherit;text-decoration:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit}'
                 . $frontEnd . $link . '::after{content:"";position:absolute;inset:0}';
         }
         if ( str_contains($serializedBlocks, LinkWrapperPropagator::PROPAGATED_LINK_CARRIER_CLASS) ) {

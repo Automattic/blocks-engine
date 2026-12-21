@@ -303,7 +303,7 @@ final class ListingQueryLoops
         foreach ($index->ranges() as $leaf) {
             $slice = substr($markup, $leaf['offset'], $leaf['length']);
             if (array() === $index->children($leaf) && null !== $this->cardImageSlot($index, $leaf, $route)) return $slice;
-            if ('featured-image' !== $this->classifyCardBlock($slice, $post, $route, $postIndex) && !('image' === PostBlocks::sourceBlockName($slice) && str_contains($markup, '"wrappers"'))) continue;
+            if ('featured-image' !== $this->classifyCardBlock($slice, $post, $route, $postIndex) && !('image' === PostBlocks::sourceBlockName($slice) && (str_contains($markup, '"wrappers"') || self::isStretchedLinkCard((string) (PostBlocks::sourceAttributes($markup)['className'] ?? ''))))) continue;
             return $slice;
         }
         return null;
@@ -1201,6 +1201,9 @@ final class ListingQueryLoops
                 if ('a' === ($wrapper['tagName'] ?? '') && self::hrefMatchesRoute((string) ($wrapper['attributes']['href'] ?? ''), $route)) $linkedContainer = true;
             }
         }
+        // A stretched-link group is the source card link's box: its carrier
+        // link to this post makes the whole card the link, as a wrapper does.
+        if (self::isStretchedLinkCard($className) && array() !== array_filter($this->anchors($slice), static fn(array $anchor): bool => self::hrefMatchesRoute($anchor['href'], $route))) $linkedContainer = true;
         if (array() === $children) {
             if ('paragraph' === PostBlocks::sourceBlockName($slice) && '' === ListingExcerptProjection::text($slice)) {
                 foreach (HtmlMarkupParser::htmlMarkupNodes($slice) as $node) {
@@ -1334,6 +1337,12 @@ final class ListingQueryLoops
     }
 
     /** The card's summary leaf as a post-excerpt slot that keeps its presentation. */
+    /** Whether a card group carries a stretched link over its whole box. */
+    private static function isStretchedLinkCard(string $className): bool
+    {
+        return in_array('blocks-engine-stretched-link', preg_split('/\s+/', $className) ?: array(), true);
+    }
+
     private static function excerptBlock(string $slice, int $excerptLength): string
     {
         $attrs = PostBlocks::sourceAttributes($slice);
