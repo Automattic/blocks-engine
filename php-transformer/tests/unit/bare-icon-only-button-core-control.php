@@ -89,4 +89,16 @@ $decrease = $published['Decrease quantity'] ?? null;
 $assert($decrease instanceof DOMElement && $decrease->hasAttribute('disabled') && 'button' === $decrease->getAttribute('type'), 'publishes the disabled stepper as a disabled native button', json_encode(array_keys($published)));
 $assert(isset($published['Increase quantity']), 'publishes the increase stepper as a native button', json_encode(array_keys($published)));
 
-echo "Bare icon-only button core control: 11 assertions passed\n";
+// A card link around the control is restated on the card's own content, never
+// on the control's icon: that would publish a link nested inside the button.
+$play = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5v14l12-7z"/></svg>';
+$linked = (new HtmlTransformer())->transform('<style>.card{display:block;position:relative;padding:10px}.play{display:flex;width:40px;height:40px;border-radius:50%;background:red}</style>'
+    . '<main><a class="card" href="/episode" aria-label="Listen"><div><span>Episode 14</span><span>72:14</span></div>'
+    . '<button class="play" type="button" aria-label="Play latest episode">' . $play . '</button></a></main>')->toArray();
+$markup = (string) $linked['serialized_blocks'];
+$control = strstr($markup, '"aria-label":"Play latest episode"');
+$assert(false !== $control && str_contains($control, 'blocksEngineInlineSvg'), 'the control inside a card link stays a core control box with its icon', $markup);
+$assert(!str_contains((string) $control, '<a ') && !str_contains((string) $control, 'blocks-engine-propagated-link'), 'the card link is not nested inside the control', $markup);
+$assert(1 === substr_count($markup, '<a href="/episode"'), 'the card content keeps the link', $markup);
+
+echo "Bare icon-only button core control: 14 assertions passed\n";
