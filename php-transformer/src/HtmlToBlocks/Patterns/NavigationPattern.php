@@ -291,6 +291,15 @@ final class NavigationPattern implements PatternRecognizerInterface
         }
         if ( 'mobile' === $navigationAttrs['overlayMenu'] ) {
             $navigationAttrs = $this->responsive->withClassName($navigationAttrs, 'blocks-engine-native-responsive-navigation');
+            // The root is a wrapper around an inline-level source list (a
+            // centred collapse panel): Core's container is the list's own
+            // box, laid out by the list's rules rather than a flex row.
+            if ( $listSource instanceof DOMElement && $listSource !== $navigationSource
+                && in_array(strtolower($listSource->tagName), array( 'ul', 'ol' ), true)
+                && ! in_array(strtolower($navigationSource->tagName), array( 'ul', 'ol', 'menu' ), true)
+                && in_array(CssValueInspector::comparable(CssValueInspector::withoutImportant($navigationContext->styleResolver()->authorViewport->reference($listSource, array( 'display' ))['display'] ?? '')), array( 'inline-block', 'inline' ), true) ) {
+                $navigationAttrs = $this->responsive->withClassName($navigationAttrs, NavigationResponsiveProjection::LIST_WRAPPER_NAVIGATION_CLASS);
+            }
         }
         $navigationAttrs = $this->responsive->withClassName($navigationAttrs, $navigationContext->mergedDeviceNavigationMarker($element, $navigationSource));
         if ( 'mobile' === $navigationAttrs['overlayMenu'] ) {
