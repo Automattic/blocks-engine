@@ -459,7 +459,11 @@ final class AnchorLowering implements ButtonLinkLeftovers
         }
         $hasSummary = false;
         foreach ( $anchor->getElementsByTagName('*') as $descendant ) {
-            if ( $descendant->hasAttribute('role') && in_array(strtolower($descendant->getAttribute('role')), array('button', 'link', 'checkbox', 'textbox', 'combobox'), true) ) {
+            // A control role names a separate hitbox only on an element the
+            // keyboard can reach. Without tabindex it is a label inside the
+            // card link (a "Continue Reading" span), which the link owns.
+            if ( ( $descendant->hasAttribute('tabindex') || $descendant->hasAttribute('contenteditable') )
+                && in_array(strtolower($descendant->getAttribute('role')), array('button', 'link', 'checkbox', 'textbox', 'combobox'), true) ) {
                 return false;
             }
             if ( 'p' === strtolower($descendant->tagName)
