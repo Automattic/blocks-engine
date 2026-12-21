@@ -826,7 +826,7 @@ final class ImageLowering
         if ( null !== $observedWidths ) {
             $attrs['className'] = SourceDom::mergeClassNames(
                 (string) ($attrs['className'] ?? ''),
-                $this->observedSourceSizeClassName($observedWidths)
+                $this->observedSourceSizeClassName($image, $observedWidths)
             );
         } elseif ( null === $picture
             && ($sharedFileWidthFamily || $this->sourceElementClassifier->hasSameResourceWidthFamily($image))
@@ -838,7 +838,7 @@ final class ImageLowering
             $attrs['className'] = SourceDom::mergeClassNames(
                 (string) ($attrs['className'] ?? ''),
                 self::RESPONSIVE_IMAGE_SOURCE_SIZE_CLASS,
-                $sharedFileWidthFamily ? '' : $this->observedSourceSizeClassName($this->session->boxTreeWrapperEvidence()->borderBoxWidths($image))
+                $sharedFileWidthFamily ? '' : $this->observedSourceSizeClassName(null, $this->session->boxTreeWrapperEvidence()->borderBoxWidths($image))
             );
         }
 
@@ -1290,13 +1290,20 @@ final class ImageLowering
      * image as a share of each captured viewport, narrowest first. Viewports
      * whose observation the previous share already reproduces add no rule.
      *
+     * The observations say nothing about viewports narrower than the first
+     * one. There an image whose candidates are distinct resources keeps the
+     * width its authored `sizes` slot gives it, as in the source. The first
+     * share covers them for a same-resource family (whose first fetch fixes
+     * its density) or when `sizes` cannot be restated as CSS.
+     *
      * @param list<array{viewport: float, width: float, height: float}>|null $observations
      */
-    private function observedSourceSizeClassName(?array $observations): string
+    private function observedSourceSizeClassName(?DOMElement $slotSizedImage, ?array $observations): string
     {
-        if ( null === $observations ) {
+        if ( null === $observations || array() === $observations ) {
             return '';
         }
+        $slots = null === $slotSizedImage ? null : $this->sizesSlots(SourceDom::attr($slotSizedImage, 'sizes'));
         $ranges = array();
         $share = null;
         foreach ( $observations as $observation ) {
@@ -1304,11 +1311,15 @@ final class ImageLowering
                 continue;
             }
             $share = round($observation['width'] / $observation['viewport'] * 100, 4);
-            $ranges[] = array( array() === $ranges ? 0.0 : $observation['viewport'], $share );
+            $ranges[] = array( array() === $ranges && null === $slots ? 0.0 : $observation['viewport'], $share );
         }
         $geometry = $this->session->layoutGeometryState();
-        $carrier = $geometry->allocateCarrier('responsive-image-source-size' . "\n" . json_encode($ranges));
+        $carrier = $geometry->allocateCarrier('responsive-image-source-size' . "\n" . json_encode(array( $ranges, $slots )));
         $rules = array();
+        $below = '(max-width:' . $this->cssPixelValue($observations[0]['viewport'] - 0.02) . ')';
+        foreach ( $slots ?? array() as [ $condition, $value ] ) {
+            $rules[] = '@media ' . $below . ('' === $condition ? '' : ' and ' . $condition) . '{:root figure.' . $carrier . ' img{width:' . $value . '}}';
+        }
         foreach ( $ranges as [ $minWidth, $value ] ) {
             $rule = ':root figure.' . $carrier . ' img{width:' . rtrim(rtrim(sprintf('%.4F', $value), '0'), '.') . 'vw}';
             $rules[] = 0.0 === $minWidth ? $rule : '@media (min-width:' . $this->cssPixelValue($minWidth) . '){' . $rule . '}';
@@ -1316,6 +1327,33 @@ final class ImageLowering
         $geometry->registerRule($carrier, implode("\n", $rules));
 
         return $carrier;
+    }
+
+    /**
+     * An image `sizes` list as CSS width rules in cascade order: the default
+     * slot first and the first listed condition last, so it wins. Without
+     * `sizes` a width-descriptor family's slot is 100vw. Null when an entry
+     * is not a px or vw length under an `and`-joined media feature condition.
+     *
+     * @return list<array{0: string, 1: string}>|null
+     */
+    private function sizesSlots(string $sizes): ?array
+    {
+        $slots = array();
+        $default = '100vw';
+        foreach ( '' === trim($sizes) ? array() : explode(',', $sizes) as $entry ) {
+            $feature = '\([a-z-]+\s*:\s*\d*\.?\d+(?:px|em|rem)\)';
+            if ( 1 !== preg_match('/^\s*(?:(' . $feature . '(?:\s+and\s+' . $feature . ')*)\s+)?(\d*\.?\d+(?:px|vw))\s*$/i', $entry, $match) ) {
+                return null;
+            }
+            if ( '' === $match[1] ) {
+                $default = $match[2];
+                break;
+            }
+            $slots[] = array( trim($match[1]), $match[2] );
+        }
+
+        return array_merge(array( array( '', $default ) ), array_reverse($slots));
     }
 
     private function cssPixelValue(float $pixels): string
