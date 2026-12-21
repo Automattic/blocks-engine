@@ -152,7 +152,7 @@ final class FormFallbackFindingBuilder
             carryLabelStrut: $purchase ? null : function (int $index, DOMElement $label, array $font, float $size, float $height) use (&$finding): void {
                 $this->projectLabelStrut($finding['controls'][$index], $label, $font, $size, $height);
             }
-        ))->build($element, $this->session->authorStyleAnalysis()->stylesheetAssets(true), $this->session->sourceStyleResolutionState()->formLayoutCss());
+        ))->build($element, $this->session->authorStyleAnalysis()->stylesheetAssets(true), $this->session->sourceStyleResolutionState()->formLayoutCss(), $this->context->styleResolver);
         if ( null !== $readableFormBlock ) {
             $graph = $finding['presentation_graph'];
             $labelColors = $purchase ? array() : $this->fieldBoxLabelColors($graph, $controls);

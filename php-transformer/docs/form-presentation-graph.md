@@ -9,7 +9,17 @@ Unsupported selectors describe stylesheet limitations, not individual elements.
 provenance or variant limits), never unsupported-selector reports. Graph
 validators require unique diagnostic strings; the element validator rejects
 stylesheet diagnostics. Existing presentation graph diagnostic bounds still
-apply. Styles, provenance, variants and compiled blocks are unchanged.
+apply. Diagnostic deduplication does not change styles, provenance, variants
+or compiled blocks.
+
+## Native button chrome
+
+For a native `<button>` or `<input type="button|submit|reset">` with no author
+fill, the base `control.styles` can carry `background_color: buttonface` and
+revert the author-unstated border, radius and text properties also guarded on
+standalone buttons. These are browser defaults, not author provenance or
+responsive variants. The graph does not add chrome when the author controls
+the fill, including at a breakpoint or in a projected interaction state.
 
 ## Companion layout graph: direct child counts
 

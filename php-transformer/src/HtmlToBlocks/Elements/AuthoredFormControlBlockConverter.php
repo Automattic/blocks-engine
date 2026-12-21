@@ -7,6 +7,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\BlockFactory;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ElementPresentationResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
+use Automattic\BlocksEngine\PhpTransformer\Contract\BoxTree;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Generators\AuthoredButtonBlockGenerator;
@@ -40,6 +41,7 @@ final class AuthoredFormControlBlockConverter
      * @param (Closure(DOMElement): ?array<string, mixed>)|null                                              $materializeControlSprite
      * @param Closure(DOMElement): string|null                                                                $richTextLabelContent
      * @param Closure(DOMElement): string|null                                                                $editableLabelContent
+     * @param (Closure(DOMElement): ?array<string, mixed>)|null                                              $lowerNativeButton
      */
     public function __construct(
         private readonly FormControlMetadataBuilder $metadataBuilder,
@@ -54,7 +56,8 @@ final class AuthoredFormControlBlockConverter
         private readonly ?WrapperCoalescer $wrapperCoalescer = null,
         private readonly ?Closure $controlTextColor = null,
         private readonly ?Closure $projectRuntimeControlContent = null,
-        private readonly ?Closure $materializeControlSprite = null
+        private readonly ?Closure $materializeControlSprite = null,
+        private readonly ?Closure $lowerNativeButton = null
     ) {
         $this->richTextLabelContent = $richTextLabelContent ?? static fn (DOMElement $label): string => '';
         $this->editableLabelContent = $editableLabelContent ?? $this->richTextLabelContent;
@@ -350,9 +353,16 @@ final class AuthoredFormControlBlockConverter
     public function input(DOMElement $input, ?DOMElement $label = null, bool $preserveDataAttributes = false, bool $forceNative = false): ?array
     {
         $state = NativeControlState::attributes($input);
-        $forceNative = $forceNative || null !== $state;
-        if ( ! $forceNative && array() === ($this->authoredPresentationDeclarations)($input) ) {
-            return null;
+        // Keep input-specific semantics and runtime ownership on authored inputs.
+        $canLowerButton = null !== $this->lowerNativeButton && null === $state && null === $label && ! $preserveDataAttributes
+            && FormControlClassifier::isNativeButton($input);
+        if ( $canLowerButton || (!$forceNative && null === $state) ) {
+            $hasPresentation = array() !== ($this->authoredPresentationDeclarations)($input);
+            if ( ! $hasPresentation && ! $forceNative ) return null;
+            if ( $hasPresentation && $canLowerButton && $this->canLowerInputButton($input) ) {
+                $button = ($this->lowerNativeButton)($input);
+                if ( null !== $button ) return $button;
+            }
         }
 
         $isImage = 'image' === FormControlClassifier::controlType($input);
@@ -416,6 +426,25 @@ final class AuthoredFormControlBlockConverter
             'innerContent' => array( $markup ),
             '_source_anchor_selector' => SourceDom::elementSelector($input),
         );
+    }
+
+    private function canLowerInputButton(DOMElement $input): bool
+    {
+        // An omitted/empty value can trigger a localized UA label which a
+        // RichText button cannot reproduce.
+        if ( '' === trim($input->getAttribute('value')) ) return false;
+        foreach ( $input->attributes as $attribute ) {
+            if ( ! in_array(strtolower($attribute->nodeName), array( 'type', 'value', 'id', 'class', 'style', BoxTree::NODE_ATTRIBUTE ), true) ) return false;
+        }
+        $form = SourceDom::ancestorElement($input, 'form');
+        // Unresolved choice forms disable their authored controls as a group.
+        return null === $this->metadataBuilder->associatedLabel($input)
+            && (null === $form || 'choice_submission' !== FormBuildScope::remember(
+                $form,
+                'input_button_form_intent',
+                array(),
+                static fn (): string => FormRuntimeRequirementAnalyzer::formIntent($form)
+            ));
     }
 
     /**

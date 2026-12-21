@@ -10,6 +10,7 @@ use Automattic\BlocksEngine\PhpTransformer\Css\MediaCondition;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Closure;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use DOMElement;
 
 /**
@@ -1015,7 +1016,7 @@ final class TypographyResolver implements TypographyPresentation
      */
     public function buttonUserAgentLineHeight(DOMElement $element, array $declarations): ?string
     {
-        if ( 'button' !== strtolower($element->tagName) || isset($declarations['line-height'])
+        if ( ! FormControlClassifier::isNativeButton($element) || isset($declarations['line-height'])
             || in_array('wp-block-accordion-heading__toggle', preg_split('/\s+/', $element->getAttribute('class')) ?: array(), true) ) {
             return null;
         }

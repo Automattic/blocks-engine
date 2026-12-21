@@ -19,6 +19,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\AssetMaterializa
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\AddressableInlineLayoutLeaf;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use DOMElement;
 use WeakMap;
 
@@ -1811,7 +1812,7 @@ final class AuthorSelectorProjector
         $rewritten = array();
         $spelled = array_flip(SelectorNameRuns::spelled($selector));
         foreach ( $context->authorStyles->sourceBody()->getElementsByTagName('*') as $element ) {
-            if ( ! $element instanceof DOMElement || ! in_array(strtolower($element->tagName), array( 'a', 'button' ), true) ) {
+            if ( ! $element instanceof DOMElement || ('a' !== strtolower($element->tagName) && ! FormControlClassifier::isNativeButton($element)) ) {
                 continue;
             }
             // Ask for the control's path only when the selector can name it.

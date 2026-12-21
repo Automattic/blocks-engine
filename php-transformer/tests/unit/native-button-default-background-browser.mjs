@@ -69,7 +69,7 @@ try {
 		);
 		// An authored radius, border or colour leaves the other families,
 		// including the `buttonface` fill, to the user-agent stylesheet.
-		const sourceStack = await sourcePage.locator('.stack button').evaluateAll(elements => elements.map(element => {
+		const sourceStack = await sourcePage.locator('.stack button, .stack input[type="button"]').evaluateAll(elements => elements.map(element => {
 			const style = getComputedStyle(element);
 			return [style.backgroundColor, style.color, style.borderTopStyle, style.borderTopWidth, style.borderTopLeftRadius];
 		}));

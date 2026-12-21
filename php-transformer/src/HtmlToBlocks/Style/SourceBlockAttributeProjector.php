@@ -8,6 +8,7 @@ use Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Elements\FormDispatcher;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\RichText\RichTextLanguageDirection;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use DOMElement;
 
 /** Projects source identities and structural carriers onto canonical block attributes. */
@@ -1117,7 +1118,7 @@ final class SourceBlockAttributeProjector
         $nativeButtonTextAlignment = '';
         $hasNativeButtonColor = false;
         $hasNativeButtonStyle = false;
-        if ( 'core/button' === $name && in_array(strtolower($logicalControl->tagName), array( 'a', 'button' ), true) ) {
+        if ( 'core/button' === $name && ('a' === strtolower($logicalControl->tagName) || FormControlClassifier::isNativeButton($logicalControl)) ) {
             $nativeButtonProjection = $this->generatedStyleProjector->projectNativeButtonInheritedStyle(
                 $logicalControl,
                 $attrs,
@@ -1270,10 +1271,9 @@ final class SourceBlockAttributeProjector
         if ( 'core/button' === $name
             && (
                 1 === preg_match('/(?:^|\s)(blocks-engine-native-button-alignment-(?:start|end|left|center|right))(?:\s|$)/', (string) ($attrs['className'] ?? ''), $alignmentMarker)
-                // A user-agent painted <button> needs its chrome guard even
-                // when no other generated rule addresses it.
+                // A user-agent painted button needs its chrome guard even
+                // without an author selector projection.
                 || ( '' === $context->selectorProjections->controlMarker($logicalControlPath)
-                    && 0 === preg_match('/(?:^|\s)blocks-engine-native-button-/', (string) ($attrs['className'] ?? ''))
                     && $this->generatedStyleProjector->savesAnyUserAgentChrome($logicalControl, $attrs) )
             )
         ) {
