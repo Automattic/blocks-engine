@@ -1835,15 +1835,28 @@ final class SharedChromeStylesheets
             // the source ancestor arm, which can match content on other routes.
             // Limit that copy to the source routes. Route-owned controls use
             // a separate fallback copy, gated away from the source routes.
+            $hasDetachedRouteHooks = array() !== $detachedRouteHooks['class'] || array() !== $detachedRouteHooks['id'];
             $assetReanchor = $reanchor;
-            if (null !== $assetRoutes && (array() !== $detachedRouteHooks['class'] || array() !== $detachedRouteHooks['id'])) {
+            if (null !== $assetRoutes) {
                 sort($assetRoutes, SORT_STRING);
                 $gate = ':where(:root:is(.' . implode(',.', $assetRoutes) . '))';
-                $assetReanchor = static fn (string $selector): string => $targetsChrome($selector) || self::routeGated($selector) ? $reanchor($selector) : $reanchor($gate . ' ' . trim($selector));
+                $assetReanchor = static function (string $selector) use ($targetsChrome, $reanchor, $gate, $hasDetachedRouteHooks): string {
+                    $selector = trim($selector);
+                    // A native item's position does not carry the source class
+                    // that selected it. Another route can share the menu but
+                    // project that class onto different positions.
+                    if (CssSelectorCompoundInspector::targetsPositionalNavigationItem($selector)) {
+                        return CssStylesheetTransformer::withRouteScope($reanchor($selector), $gate);
+                    }
+                    if ($hasDetachedRouteHooks && !$targetsChrome($selector) && !self::routeGated($selector)) {
+                        $selector = $gate . ' ' . $selector;
+                    }
+                    return $reanchor($selector);
+                };
             }
-            $inPlace = array() === $detachedRouteHooks['class'] && array() === $detachedRouteHooks['id']
-                ? array()
-                : self::inPlaceDetachedCopies($asset['content'], $liftsToChrome, $targetsChrome, $classMatcher);
+            $inPlace = $hasDetachedRouteHooks
+                ? self::inPlaceDetachedCopies($asset['content'], $liftsToChrome, $targetsChrome, $classMatcher)
+                : array();
             $shared = self::sharedChromeRules($asset['content'], $liftsToChrome, $assetReanchor, $assetInheritedContexts, $liveElementMarkers, $classMatcher, $liftsGated($asset), $subjectRoots, $inPlace);
             if (null === $shared && array() === $inPlace) {
                 $keep($asset);

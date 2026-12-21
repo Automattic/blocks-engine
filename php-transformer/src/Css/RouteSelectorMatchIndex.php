@@ -396,6 +396,10 @@ final class RouteSelectorMatchIndex
         // shared parts absent from an individual route's serialized content.
         // Their absence cannot prove a flattened projection inert elsewhere.
         if (preg_match('/\[\s*(?:aria-current|data-status|data-state|' . preg_quote(\Automattic\BlocksEngine\PhpTransformer\Support\EngineMarker::DEVICE_SCOPE_ATTRIBUTE, '/') . '|' . preg_quote(\Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence::DEVICE_DOCUMENT, '/') . ')\b/i', $arm)) return true;
+        // Native navigation items are rendered from the shared menu, not
+        // from the route's serialized block markup. That markup cannot prove
+        // a projected positional subject inert on another route.
+        if (CssSelectorCompoundInspector::targetsPositionalNavigationItem($arm)) return true;
         // Escapes cannot safely be interpreted by this lightweight proof.
         if (str_contains($arm, '\\')) return true;
         preg_match_all('/\.([A-Za-z0-9_-]+)/', $arm, $classes);
