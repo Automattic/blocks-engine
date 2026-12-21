@@ -2430,9 +2430,11 @@ final class ShellExtraction
             }
             $from = isset($positions['header']) ? $positions['header'] + 1 : 0;
             $to = isset($positions['footer']) ? $positions['footer'] - 1 : count($siblings) - 1;
-            // A footer at the end of a sole-child wrapper chain also has an
-            // unambiguous content gap, provided other routes prove that frame.
-            $chain = $allowInvariantChain && isset($positions['footer']) && !isset($positions['header']) && $positions['footer'] === count($siblings) - 1 && null !== $parent;
+            // A footer at the end of a sole-child wrapper chain, or a header
+            // leading one, also has an unambiguous content gap, provided
+            // other routes prove that frame.
+            $chain = $allowInvariantChain && null !== $parent && 1 === count($refs)
+                && (isset($positions['footer']) ? $positions['footer'] === count($siblings) - 1 : 0 === $positions['header']);
             // So does a header leading the page or such a chain, where allowed.
             $chain = $chain || ($allowLeadingHeader && isset($positions['header']) && !isset($positions['footer']) && 0 === $positions['header']);
             for ($up = $parent; $chain && null !== $up; $up = $nodes[$up]['parent']) {

@@ -21,8 +21,11 @@ reference; differing chains, ambiguous references and runtime-bound frames keep
 in-place transport. The existing frame-content marker removes Core's extra
 post-content element at render time, so the sections remain direct flex/grid
 items rather than acquiring another layout box. This addresses #5213 without
-reviving slug-based template-part unwrapping. The public compiler contract is
-`route-invariant-footer-frame.php`.
+reviving slug-based template-part unwrapping. A headingless, header-only page
+whose header leads such a chain (a page-wide records wrapper holding the header
+and every content section) moves the chain the same way, so every template
+references the header and post content keeps only the sections. The public
+compiler contract is `route-invariant-shell-frame.php`.
 
 A shared header and footer nested in a site wrapper beside `main` (Squarespace's
 `#siteWrapper`) move with that wrapper to the templates. Chrome that precedes

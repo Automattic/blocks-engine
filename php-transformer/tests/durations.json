@@ -498,7 +498,7 @@
     "tests/contract/route-edge-varying-links.php": 0.2,
     "tests/contract/route-footer-moves-into-frame-template.php": 0.2,
     "tests/contract/route-fragment-link-identity.php": 0.27,
-    "tests/contract/route-invariant-footer-frame.php": 0.37,
+    "tests/contract/route-invariant-shell-frame.php": 0.37,
     "tests/contract/route-local-frozen-height.php": 0.1,
     "tests/contract/route-numbered-shell-ids.php": 1.6,
     "tests/contract/route-population-footer-template-bound.php": 0.57,
