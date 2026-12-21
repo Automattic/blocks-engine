@@ -86,6 +86,12 @@ final class NavigationPattern implements PatternRecognizerInterface
                 return null;
             }
         }
+        // A table of contents in the page's own content is part of the post:
+        // its list of same-document anchor links stays editable content
+        // instead of a saved navigation entity per post (#8841).
+        if ( $this->discovery->isInContentFragmentIndex($element) ) {
+            return null;
+        }
         $presentationAttributes = $context->presentationAttributes(...);
         $innerHtml = SourceDom::innerHtml(...);
         $createBlock = $this->createBlock->createBlock(...);
@@ -308,7 +314,7 @@ final class NavigationPattern implements PatternRecognizerInterface
             $navigationAttrs = $this->responsive->withInlineNavigationDisplay($navigationAttrs, $element, $navigationContext);
         }
         if ( $label instanceof DOMElement ) {
-            $navigationAttrs['layout'] = array( 'type' => 'flex', 'orientation' => 'vertical' );
+            $navigationAttrs = $this->responsive->withLabeledNavigationLayout($navigationAttrs, $element, $listSource, $navigationContext);
         }
         if ( $listSource instanceof DOMElement && 'never' === $navigationAttrs['overlayMenu']
             && $this->responsive->projectInlineListFlow($navigationAttrs, $links, $listSource, $listItems, $navigationContext) ) {
@@ -832,17 +838,18 @@ final class NavigationPattern implements PatternRecognizerInterface
             $navigationAttrs['layout'] = array( 'type' => 'flex', 'orientation' => 'vertical' );
         }
         $navigationAttrs = $this->responsive->withNoWrapNavigationRow($navigationAttrs, $cluster, $listSource, $navigationContext);
+        $clusterSpacing = $this->responsive->resolvedNavigationSpacing($navigationContext->resolvedStyle($cluster));
+        $blockGap = trim((string) ($clusterSpacing['blockGap'] ?? ''));
+        if ( '' !== $blockGap ) {
+            // A two-axis authored gap is valid CSS but cannot be inferred
+            // from core/navigation's one-axis default. Keep the exact
+            // cascade winner from the source cluster, whether it is a list
+            // or a row of bare anchors: core renders the gap on its own
+            // item container, which author rules on the cluster never reach.
+            $navigationAttrs['style']['spacing']['blockGap'] = $blockGap;
+            $navigationAttrs = $navigationContext->withBreakpointNavigationGap($navigationAttrs, $cluster, $listSource);
+        }
         if ( $listSource instanceof DOMElement ) {
-            $clusterSpacing = $this->responsive->resolvedNavigationSpacing($navigationContext->resolvedStyle($cluster));
-            $blockGap = trim((string) ($clusterSpacing['blockGap'] ?? ''));
-            if ( '' !== $blockGap ) {
-                // A two-axis authored gap is valid CSS but cannot be inferred
-                // from core/navigation's one-axis default. Keep the exact
-                // cascade winner from the source list.
-                $navigationAttrs['style']['spacing']['blockGap'] = $blockGap;
-                $navigationAttrs = $navigationContext->withBreakpointNavigationGap($navigationAttrs, $cluster, $listSource);
-            }
-
             if ( $this->responsive->resolvedStyleDeclaresFamily($navigationContext->resolvedStyle($element), 'padding') ) {
                 $padding = ArrayField::array($clusterSpacing, 'padding');
                 if ( array() !== $padding ) {

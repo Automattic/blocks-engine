@@ -149,6 +149,17 @@ final class MenuVocabulary
     }
 
     /**
+     * A listless source element that becomes the core/navigation root itself:
+     * a `<nav>` of bare links or a current-page link run. Its author rules reach
+     * that root, whose Core baseline they restate with `.wp-block-navigation`.
+     */
+    public static function isDirectNavigationHost(DOMElement $element): bool
+    {
+        return ( 'nav' === strtolower($element->tagName) && 0 === $element->getElementsByTagName('ul')->length && 0 === $element->getElementsByTagName('ol')->length )
+            || self::isCurrentPageLinkRun($element);
+    }
+
+    /**
      * A current-page attribute or class identifies a short, listless internal menu at
      * the document's leading edge. Keep the signal structural, not vocabulary-
      * based. Link-bearing children must each be one simple label link; controls

@@ -287,6 +287,40 @@ $assert(
     (string) ( $variableProjection['assets'][0]['content'] ?? '' )
 );
 
+// 7j. WordPress registers every fontFace of a preset under the preset stack's
+//     first family. A fallback family's face on that preset would load its file
+//     as the primary family: a weight the primary family's faces do not cover
+//     (900 beyond a 500-800 face) then renders in the fallback typeface. Only
+//     the primary family's faces attach; a fallback face no preset leads stays
+//     in the stylesheet under its own family name.
+$fallbackProjection = $project( array(
+    $cssAsset(
+        '@font-face{font-family:Display;font-style:normal;font-weight:500 800;src:url(fonts/display.woff2) format("woff2")}'
+        . '@font-face{font-family:Text;font-style:normal;font-weight:300 900;src:url(fonts/text.woff2) format("woff2")}'
+        . '@font-face{font-family:Spare;font-style:normal;font-weight:400;src:url(fonts/spare.woff2) format("woff2")}'
+        . 'body{font-family:Text,sans-serif}h1{font-family:Display,Text,sans-serif}h2{font-family:Accent,Spare,serif}'
+    ),
+    array( 'kind' => 'font', 'source_path' => 'assets/fonts/display.woff2', 'target_path' => 'assets/fonts/display.woff2', 'mime_type' => 'font/woff2' ),
+    array( 'kind' => 'font', 'source_path' => 'assets/fonts/text.woff2', 'target_path' => 'assets/fonts/text.woff2', 'mime_type' => 'font/woff2' ),
+    array( 'kind' => 'font', 'source_path' => 'assets/fonts/spare.woff2', 'target_path' => 'assets/fonts/spare.woff2', 'mime_type' => 'font/woff2' ),
+) );
+$facesByPreset = array();
+foreach ( $fallbackProjection['theme']['settings']['typography']['fontFamilies'] ?? array() as $family ) {
+    $facesByPreset[ (string) $family['fontFamily'] ] = array_column( $family['fontFace'] ?? array(), 'src' );
+}
+$assert(
+    array( 'file:./assets/fonts/display.woff2' ) === ( $facesByPreset['Display,Text,sans-serif'] ?? null )
+        && array( 'file:./assets/fonts/text.woff2' ) === ( $facesByPreset['Text,sans-serif'] ?? null )
+        && array() === ( $facesByPreset['Accent,Spare,serif'] ?? null ),
+    '7j: a preset registers only the faces of its stack\'s first family, never a fallback family\'s',
+    json_encode( $facesByPreset )
+);
+$assert(
+    str_contains( (string) ( $fallbackProjection['assets'][0]['content'] ?? '' ), '@font-face{font-family:Spare;' ),
+    '7k: a fallback face no preset registers stays in the delivered stylesheet',
+    (string) ( $fallbackProjection['assets'][0]['content'] ?? '' )
+);
+
 // ---------------------------------------------------------------------------
 // 8. Class-scoped typography never projects as Global Styles. The used stack
 //    still registers as an editor-facing family so it is selectable.

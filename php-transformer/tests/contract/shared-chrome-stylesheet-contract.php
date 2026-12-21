@@ -373,9 +373,12 @@ $cases['device-specific shared stylesheet slices'] = array(
             if (preg_match_all('/width:(\d+)px/', str_contains($asset['target_path'] ?? '', '/shared-chrome-') ? $asset['content'] : '', $match)) $widths[$asset['target_path']] = array_unique($match[1]);
         }
         $bootstrap = BootstrapStyles::expand(array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data']);
-        preg_match_all("/\\['(assets\\/css\\/shared-chrome-[a-f0-9]+\\.css)','not all',\\[[^\\]]*'data-blocks-engine-capture-device-style'=>'([a-z ]+)'/", $bootstrap, $links, PREG_SET_ORDER);
+        preg_match_all("/\\['(assets\\/css\\/shared-chrome-[a-f0-9]+\\.css)','([^']*)',\\[[^\\]]*'data-blocks-engine-capture-device-style'=>'([a-z ]+)'/", $bootstrap, $links, PREG_SET_ORDER);
         $devices = array();
-        foreach ($links as $link) $devices[$link[1]][$link[2]] = true;
+        foreach ($links as [, $path, $media, $device]) {
+            if (('desktop' === $device ? 'all' : 'not all') !== $media) throw new RuntimeException('Wrong initial media for the ' . $device . ' chrome slice: ' . $media);
+            $devices[$path][$device] = true;
+        }
         $expected = array('desktop' => array('980'), 'mobile' => array('320'));
         $actual = array();
         foreach ($widths as $path => $values) $actual[implode(' ', array_keys($devices[$path] ?? array()))] = array_values($values);
@@ -1067,11 +1070,14 @@ $cases['coalesced stylesheets keep one resource and last-link placement'] = arra
         $assert(1 === count($splitWrites) && 1 === preg_match('/background-image:url\(\{\{wordpress-site-plan:asset:asset-[a-f0-9]{16}\}\}\)/', (string) ($splitWrites[0]['payload']['data'] ?? '')) && !str_contains((string) ($splitWrites[0]['payload']['data'] ?? ''), 'mark.png'), 'The single shared stylesheet still tokenizes url() against a contributing reference origin.');
 
         // Both links carry the coalesced rules, so on every route they take effect at
-        // the later contributing link: the shared stylesheet follows it.
+        // the later contributing link: the shared stylesheet follows it. A route
+        // loads a source sheet's remainder only when it renders that remainder's
+        // class: the team page renders neither page-owned heading.
         $splitPublished = $enqueues($splitPlan);
         $assert(3 === count($splitPublished['routes']), 'Each split-fixture document has one route block.');
         foreach ($splitPublished['routes'] as $condition => $files) {
-            $assert(array('assets/css/home.css', 'assets/css/about.css', $splitAsset['target_path']) === $files, 'A coalesced shared projection follows its last contributing link on ' . $condition . ': ' . json_encode($files));
+            $own = str_contains($condition, 'is_front_page()') ? array('assets/css/home.css') : (str_contains($condition, "'about'") ? array('assets/css/about.css') : array());
+            $assert(array_merge($own, array($splitAsset['target_path'])) === $files, 'A coalesced shared projection follows its last contributing link on ' . $condition . ': ' . json_encode($files));
         }
         $positions = array();
         foreach ($splitPlan['assets'] as $asset) foreach ($asset['stylesheet_instances'] ?? array() as $instance) $positions[] = $instance['source_path'] . "\0" . $instance['order'];

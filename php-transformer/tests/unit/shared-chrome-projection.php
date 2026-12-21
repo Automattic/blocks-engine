@@ -4,6 +4,8 @@ declare(strict_types=1);
 require getenv('BLOCKS_ENGINE_AUTOLOAD') ?: dirname(__DIR__, 2) . '/vendor/autoload.php';
 
 use Automattic\BlocksEngine\PhpTransformer\Contract\TransformerResult;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
 use Automattic\BlocksEngine\PhpTransformer\Tests\Support\SharedChromeCases;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\AssetReferenceCanonicalizer;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DeadElementMarkers;
@@ -412,6 +414,52 @@ $cases['corpus CLI distinguishes route-owned language menus from edge residue'] 
         $lang = $report['results'][0] ?? array();
         $assert(array(4) === array_map(static fn (array $part): int => count($part['routes']), $lang['parts'] ?? array()), 'The header below the utility bar is shared by every route: ' . json_encode($lang['parts'] ?? null));
         $assert(0 === ($lang['routes_with_repeated_edge_residue'] ?? null), 'Utility bars naming different language menus are not repeated residue: ' . json_encode($lang['route_residue'] ?? null));
+    },
+);
+
+// Each page loads its own framework stylesheet, which repeats one menu link
+// rule, and then the header stylesheet, whose id-scoped link colour wins on
+// equal specificity by loading later. Lifting both into one shared-chrome
+// asset must keep the header's colour after the framework's on every page.
+$framework = '.menu__item a,#page .menu__item a{text-decoration:none;color:#000}'
+    . '.menu{display:flex;gap:30px;list-style:none;margin:0;padding:0}@media screen and (max-width:960px){.menu{flex-direction:column}}';
+$menuPage = static fn(string $title, string $sheet): string => '<!doctype html><html><head><title>' . $title . '</title>'
+    . '<link rel="stylesheet" href="' . $sheet . '"><link rel="stylesheet" href="header.css"></head><body><div id="page">'
+    . '<header id="header"><nav><ul class="menu"><li class="menu__item"><a class="menu__link" href="index.html">Home</a></li>'
+    . '<li class="menu__item"><a class="menu__link" href="about.html">About</a></li></ul></nav></header>'
+    . '<main><h1>' . $title . '</h1><p>Body of ' . $title . '</p></main></div></body></html>';
+$cases['header link colour outranks the page stylesheets loaded before it'] = array(
+    'input' => array(
+        'entrypoint' => 'index.html',
+        'files' => array(
+            'index.html' => $menuPage('Home', 'home.css'),
+            'about.html' => $menuPage('About', 'about.css'),
+            'home.css' => $framework . '.home-intro{margin:0}',
+            'about.css' => $framework . '.about-intro{margin:0}',
+            'header.css' => '#header a.menu__link{font-weight:600;color:#fff}#header{background:#701030;padding:20px}',
+        ),
+    ),
+    'expected' => static function (TransformerResult $result, Closure $assert): void {
+        $plan = $result->toWordPressSitePlanView()['wordpress_site_plan'];
+        $contents = array_column($plan['assets'], 'content', 'target_path');
+        foreach (array('index.html', 'about.html') as $document) {
+            // The unconditional link colour rules this page applies, ranked
+            // by specificity and then load order: the last one wins.
+            $winner = null;
+            $order = 0;
+            foreach (ThemeBootstrap::documentStylesheets($plan, $document) as $row) {
+                if ('editor' === $row['stylesheet_target']) continue;
+                (new CssStylesheetTransformer())->visitStyleRules((string) ($contents[$row['target_path']] ?? ''), static function (string $prelude, string $body, array $ancestors) use (&$winner, &$order): void {
+                    ++$order;
+                    if (array() !== $ancestors || !str_contains($prelude, 'wp-block-navigation-item__content') || !preg_match('/(?:^|;)color:/', $body)) return;
+                    foreach (CssStylesheetTransformer::splitSelectorList($prelude) ?? array() as $selector) {
+                        $rank = array_merge(CssSelectorMatcher::specificityCounts(CssSelectorMatcher::parse($selector)), array($order));
+                        if (null === $winner || $rank > $winner[0]) $winner = array($rank, $body);
+                    }
+                });
+            }
+            $assert(null !== $winner && str_contains($winner[1], 'font-weight:600'), 'The header link colour wins on ' . $document . ', got ' . ($winner[1] ?? 'none'));
+        }
     },
 );
 

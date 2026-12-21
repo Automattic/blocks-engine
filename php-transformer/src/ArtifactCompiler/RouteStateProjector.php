@@ -384,13 +384,15 @@ final class RouteStateProjector
      * The capture document and chrome region (header, footer or body) a
      * navigation sits in. Menus are counted within it, so a header menu is
      * the same menu on every route wherever the page's own navigations fall
-     * in source order.
+     * in source order. An app that renders the whole route inside one
+     * `<main>` root still places its header and footer there, so only an
+     * article's own header or footer is content.
      */
     private static function navigationRegion(DOMXPath $xpath, DOMElement $navigation): string
     {
         $scope = $xpath->query('ancestor::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '][1]', $navigation)?->item(0);
         $scope = $scope instanceof DOMElement ? (int) $xpath->evaluate('count(preceding::*[@' . CaptureEvidence::DOCUMENT_SCOPE . '])', $scope) : -1;
-        $chrome = $xpath->query('ancestor::*[self::header or self::footer or @role="banner" or @role="contentinfo"][not(ancestor::main or ancestor::article)][1]', $navigation)?->item(0);
+        $chrome = $xpath->query('ancestor::*[self::header or self::footer or @role="banner" or @role="contentinfo"][not(ancestor::article)][1]', $navigation)?->item(0);
         return $scope . ':' . (!$chrome instanceof DOMElement ? 'body' : ('footer' === strtolower($chrome->tagName) || 'contentinfo' === SourceDom::role($chrome) ? 'footer' : 'header'));
     }
 

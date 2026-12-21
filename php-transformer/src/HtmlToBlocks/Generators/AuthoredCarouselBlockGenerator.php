@@ -453,7 +453,7 @@ JS;
         // Contain absolute source tracks inside the viewport so their grid-area
         // cannot resolve against the carousel's outer control grid. Carry the
         // sized stage through the inserted boxes for percentage-height tracks.
-        $style = '.blocks-engine-authored-carousel{--blocks-engine-carousel-gap:1rem;position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:var(--blocks-engine-carousel-gap);align-items:center;max-width:100%;min-width:0}.blocks-engine-authored-carousel__viewport{position:relative;min-width:0;overflow:hidden;scroll-behavior:smooth}.blocks-engine-authored-carousel__track{display:grid;grid-auto-flow:column;grid-auto-columns:calc((100% - 3rem)/4);gap:var(--blocks-engine-carousel-gap)}.blocks-engine-authored-carousel--items-1 .blocks-engine-authored-carousel__track{grid-auto-columns:100%}.blocks-engine-authored-carousel--items-2 .blocks-engine-authored-carousel__track{grid-auto-columns:calc((100% - 1rem)/2)}.blocks-engine-authored-carousel--items-3 .blocks-engine-authored-carousel__track{grid-auto-columns:calc((100% - 2rem)/3)}.blocks-engine-authored-carousel--items-5 .blocks-engine-authored-carousel__track{grid-auto-columns:calc((100% - 4rem)/5)}.blocks-engine-authored-carousel--items-6 .blocks-engine-authored-carousel__track{grid-auto-columns:calc((100% - 5rem)/6)}.blocks-engine-authored-carousel__track>*{box-sizing:border-box;min-width:0;margin:0}.blocks-engine-authored-carousel__track>.wp-block-image img{display:block;width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:inherit}.blocks-engine-authored-carousel__previous,.blocks-engine-authored-carousel__next{cursor:pointer}.blocks-engine-authored-carousel__previous:disabled,.blocks-engine-authored-carousel__next:disabled{cursor:default;opacity:.45}.blocks-engine-authored-carousel__status{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.blocks-engine-authored-carousel--src-swap .blocks-engine-authored-carousel__sequence{position:absolute!important;width:1px!important;height:1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;clip-path:inset(50%)!important}@media(max-width:900px){.blocks-engine-authored-carousel .blocks-engine-authored-carousel__track{grid-auto-columns:calc((100% - 1rem)/2)}}@media(max-width:600px){.blocks-engine-authored-carousel .blocks-engine-authored-carousel__track{grid-auto-columns:100%}}@media(prefers-reduced-motion:reduce){.blocks-engine-authored-carousel__viewport{scroll-behavior:auto}}';
+        $style = '.blocks-engine-authored-carousel{--blocks-engine-carousel-gap:1rem;position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:var(--blocks-engine-carousel-gap);align-items:center;max-width:100%;min-width:0}.blocks-engine-authored-carousel__viewport{position:relative;min-width:0;overflow:hidden;scroll-behavior:smooth}.blocks-engine-authored-carousel__track{display:grid;grid-auto-flow:column;grid-auto-columns:calc((100% - 3*var(--blocks-engine-carousel-gap))/4);gap:var(--blocks-engine-carousel-gap)}.blocks-engine-authored-carousel--items-1 .blocks-engine-authored-carousel__track{grid-auto-columns:100%}.blocks-engine-authored-carousel--items-2 .blocks-engine-authored-carousel__track{grid-auto-columns:calc((100% - var(--blocks-engine-carousel-gap))/2)}.blocks-engine-authored-carousel--items-3 .blocks-engine-authored-carousel__track{grid-auto-columns:calc((100% - 2*var(--blocks-engine-carousel-gap))/3)}.blocks-engine-authored-carousel--items-5 .blocks-engine-authored-carousel__track{grid-auto-columns:calc((100% - 4*var(--blocks-engine-carousel-gap))/5)}.blocks-engine-authored-carousel--items-6 .blocks-engine-authored-carousel__track{grid-auto-columns:calc((100% - 5*var(--blocks-engine-carousel-gap))/6)}.blocks-engine-authored-carousel__track>*{box-sizing:border-box;min-width:0;margin:0}.blocks-engine-authored-carousel__track>.wp-block-image img{display:block;width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:inherit}.blocks-engine-authored-carousel__previous,.blocks-engine-authored-carousel__next{cursor:pointer}.blocks-engine-authored-carousel__previous:disabled,.blocks-engine-authored-carousel__next:disabled{cursor:default;opacity:.45}.blocks-engine-authored-carousel__status{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.blocks-engine-authored-carousel--src-swap .blocks-engine-authored-carousel__sequence{position:absolute!important;width:1px!important;height:1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;clip-path:inset(50%)!important}@media(max-width:900px){.blocks-engine-authored-carousel .blocks-engine-authored-carousel__track{grid-auto-columns:calc((100% - var(--blocks-engine-carousel-gap))/2)}}@media(max-width:600px){.blocks-engine-authored-carousel .blocks-engine-authored-carousel__track{grid-auto-columns:100%}}@media(prefers-reduced-motion:reduce){.blocks-engine-authored-carousel__viewport{scroll-behavior:auto}}';
         // Only positioned percentage-height tracks need a definite containing
         // block through the inserted wrappers. Min-height slideshows must keep
         // auto-height wrappers so their controls do not inflate normal flow.
@@ -500,8 +500,16 @@ JS;
         // replace the engine row with a block that wraps the floats into rows.
         // The grid needs no float clearing: the source's generated clearfix
         // boxes would otherwise take grid slots ahead of the first slide.
+        // The grid owns the sizes the runtime measured: the track fills its
+        // window and each slide fills its column, so the window shows the
+        // slides per view the source showed. A runtime width a capture froze
+        // into an id-weighted or important rule (the whole track, or one
+        // slide's measured box) would otherwise leave one wide column in the
+        // window or slides overflowing their columns, so the reset carries id
+        // weight through a reserved engine id no element has.
         $style .= '.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track{display:grid}'
-            . '.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track::before,.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track::after{content:none}';
+            . '.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track::before,.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track::after{content:none}'
+            . '.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track:not(#blocks-engine-authored-carousel-track),.' . self::FLOATED_SLIDES_CLASS . ' .blocks-engine-authored-carousel__viewport>.blocks-engine-authored-carousel__track>:not(#blocks-engine-authored-carousel-slide){width:auto!important}';
         $style .= '.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track{display:flex!important}.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track>*{display:none!important}.blocks-engine-authored-carousel--multiple .blocks-engine-authored-carousel__track>.blocks-engine-authored-carousel__slide--active{display:block!important;position:relative!important;flex:0 0 calc(100% / var(--blocks-engine-carousel-visible));width:calc(100% / var(--blocks-engine-carousel-visible))}';
         $style .= '[data-carousel-arrows="false"]>.blocks-engine-authored-carousel__controls{display:none!important}';
         $style .= '.blocks-engine-authored-carousel--show-status>.blocks-engine-authored-carousel__status{position:static;width:auto;height:auto;margin:0;clip:auto;overflow:visible;white-space:normal}';
@@ -964,7 +972,6 @@ JS;
         // source window and its state are still measured over the full list.
         $sourceItems = $items;
         [$items, $firstOriginal] = CarouselLoopCopies::originals(array_values($items));
-
         $slides = array();
         $capturedGallery = $list->hasAttribute(CaptureEvidence::GALLERY_INITIAL);
         if ($capturedGallery) foreach ($items as $item) {
@@ -1036,6 +1043,15 @@ JS;
         [$presentation, $initialSlide, $visibleSlides] = $this->slidePresentation($element, $list, $sourceItems, $pagerItems, $capturedGallery, $styleResolver, $firstOriginal);
         // A copy shown first stands for its original.
         $initialSlide = (($initialSlide - $firstOriginal) % count($items) + count($items)) % count($items);
+        // A centred looping track rests on a window that opens on a copy (the
+        // last slide before the first). Rotate the slides so the saved track
+        // opens on the slide the source window opens on.
+        $windowStart = 'track' === $presentation && count($items) < count($sourceItems) ? $this->loopWindowStart($sourceItems, $firstOriginal, count($items)) : 0;
+        if ( 0 < $windowStart ) {
+            $slides = array_merge(array_slice($slides, $windowStart), array_slice($slides, 0, $windowStart));
+            $items = array_merge(array_slice($items, $windowStart), array_slice($items, 0, $windowStart));
+            $initialSlide = 0;
+        }
 
         $bullets = $this->bulletControls($element, $list, count($slides));
         $showDots = $paginationCount >= 2 || $this->hasSlideIndexControl($element) || count($this->paginationControls($element)) >= 2 || array() !== $bullets;
@@ -1511,6 +1527,23 @@ JS;
             $initialSlide = min(count($items) - 1, max(0, (int) $list->getAttribute(CaptureEvidence::GALLERY_INITIAL)));
         }
         return array($presentation, $initialSlide, 'track' === $presentation ? $visibleCount : 0);
+    }
+
+    /**
+     * The original slide a looping track's resting window opens on: its first
+     * slide not hidden from assistive technology, a copy standing for its
+     * original.
+     *
+     * @param array<DOMElement> $sourceItems Slides and their copies, in source order.
+     */
+    private function loopWindowStart(array $sourceItems, int $firstOriginal, int $originalCount): int
+    {
+        foreach ( array_values($sourceItems) as $index => $item ) {
+            if ( 'false' === strtolower(trim(SourceDom::attr($item, 'aria-hidden'))) ) {
+                return (($index - $firstOriginal) % $originalCount + $originalCount) % $originalCount;
+            }
+        }
+        return 0;
     }
 
     /**

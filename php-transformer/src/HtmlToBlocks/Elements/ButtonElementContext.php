@@ -55,9 +55,9 @@ final class ButtonElementContext
     }
 
     /** @return array<string, mixed>|null */
-    public function runtimeButton(DOMElement $element): ?array
+    public function runtimeButton(DOMElement $element, bool $composedArtwork = false): ?array
     {
-        return $this->runtimeButton instanceof Closure ? ($this->runtimeButton)($element) : null;
+        return $this->runtimeButton instanceof Closure ? ($this->runtimeButton)($element, $composedArtwork) : null;
     }
 
     /**

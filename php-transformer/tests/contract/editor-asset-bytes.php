@@ -58,7 +58,7 @@ $cases = array(
         (new AuthoredCarouselBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-input' => array(
-        '18a832f9c626e30203ce3f68fb45e2de1ee865d90429da158edf11eb83e044fb',
+        '3981fab517081ba80a40bc21f96f8f749ce8bbd14232bbdeef4cd09a48672b18',
         (new AuthoredInputBlockGenerator())->definition($namespace)['assets'],
     ),
     'authored-label' => array(

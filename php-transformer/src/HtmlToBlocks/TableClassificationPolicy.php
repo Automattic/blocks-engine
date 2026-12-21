@@ -58,12 +58,14 @@ final class TableClassificationPolicy
      * null when it cannot; that value is what must round-trip.
      *
      * @param (Closure(DOMElement, string): ?string)|null $richTextContent
+     * @param (Closure(DOMElement, DOMElement): void)|null $prepareCell Prepares the clone before materialization.
      */
-    public function cellsRoundTripRichText(DOMElement $table, ?Closure $richTextContent = null): bool
+    public function cellsRoundTripRichText(DOMElement $table, ?Closure $richTextContent = null, ?Closure $prepareCell = null): bool
     {
         foreach ( $this->rowsForTable($table) as $row ) {
             foreach ( $this->cellsForRow($row) as $cell ) {
                 $clone = SourceDom::canonicalizedSerializationClone($cell);
+                $prepareCell?->__invoke($cell, $clone);
                 if ( null !== $richTextContent && $clone->getElementsByTagName('svg')->length > 0 ) {
                     $content = $richTextContent($cell, SourceDom::innerHtml($clone));
                     $clone = null === $content ? null : HtmlSerialization::parseFragment('<div>' . $content . '</div>')->getElementsByTagName('div')->item(0);

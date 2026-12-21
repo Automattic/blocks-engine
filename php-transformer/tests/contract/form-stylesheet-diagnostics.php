@@ -66,7 +66,9 @@ $hash = hash('sha256', json_encode($withoutDiagnostics($result), JSON_THROW_ON_E
 // Includes form intent metadata, native Groups, single-page selector compaction
 // and the generated layout-shell editor script (its anchors cancel canvas
 // navigation, its inner-blocks carrier is marked) with its carrier rule.
-// Also includes the shared helpers in the input, textarea and button scripts.
-$assert('152fd8514e24672fac77c501a63cf7b903707c3bee95c0cd0e2faf2619ea969f' === $hash, 'non-diagnostic transform output retains the control-row presentation baseline: ' . $hash);
+// Also includes the shared helpers in the input, textarea and button scripts,
+// the native submit's UA chrome in the presentation graph (stated as paint
+// values, not reverts), and the input script's size attribute.
+$assert('48f9497c10d2f6c0566600ac20ea684a45d7c8114a756153f7481156b8133498' === $hash, 'non-diagnostic transform output retains the control-row presentation baseline: ' . $hash);
 fwrite(STDOUT, 'fixture layout graph bytes: ' . strlen(json_encode($layout, JSON_THROW_ON_ERROR)) . PHP_EOL);
 exit($failures ? 1 : 0);

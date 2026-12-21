@@ -12,6 +12,8 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceStyleResolut
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\NavigationToggleSuppressor;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
+use Automattic\BlocksEngine\PhpTransformer\WordPress\RichTextRoundTrip;
+use Closure;
 use DOMElement;
 
 /**
@@ -38,6 +40,64 @@ final class TableAttributesBuilder
     {
         $this->sourceStyles()->invalidateSelectorMatches();
         $this->navigationToggleSuppressor->forgetCoreNavigationRecognitions();
+    }
+
+    /**
+     * A cell element with no text that RichText cannot keep (an empty `<div>`
+     * or `<span>`) would make core/table save different markup from what was
+     * stored. When every such element renders nothing, removing it keeps the
+     * table native instead of falling back to core/html. Probe the cleaned
+     * clones first so a table that still fails keeps all its original markup.
+     *
+     * @param Closure(DOMElement): bool $keepsElement
+     * @param Closure(DOMElement, Closure(DOMElement, DOMElement): void): bool $cellsRoundTrip
+     */
+    public function dropRenderlessCellElements(DOMElement $table, Closure $keepsElement, Closure $cellsRoundTrip): bool
+    {
+        // A detached core/html island fragment has no author styles that
+        // could prove an element renders nothing.
+        if ( $this->session->usesFallbackReductionMode() ) {
+            return false;
+        }
+
+        $drops = array();
+        $prepare = static function (DOMElement $cell, DOMElement $clone) use ($keepsElement, &$drops): void {
+            // The canonical clone keeps source element order until we prune it.
+            $sourceElements = SourceDom::subtreeElements($cell);
+            $savedElements = SourceDom::subtreeElements($clone);
+            foreach ( RichTextRoundTrip::lossyElements($clone) as $lossy ) {
+                $index = array_search($lossy, $savedElements, true);
+                if ( false === $index ) {
+                    continue;
+                }
+                $element = $sourceElements[$index];
+                if ( null !== SourceDom::ancestorElement($element, 'svg') || $keepsElement($element) ) {
+                    continue;
+                }
+                self::removeRenderlessElement($lossy);
+                $drops[] = $element;
+            }
+        };
+        if ( ! $cellsRoundTrip($table, $prepare) || array() === $drops ) {
+            return false;
+        }
+
+        foreach ( $drops as $element ) {
+            self::removeRenderlessElement($element);
+        }
+        $this->onSourceMarkupMutated();
+
+        return true;
+    }
+
+    private static function removeRenderlessElement(DOMElement $element): void
+    {
+        // Whitespace inside the element may be the only space between text runs.
+        if ( '' !== $element->textContent && $element->ownerDocument instanceof \DOMDocument ) {
+            $element->parentNode?->replaceChild($element->ownerDocument->createTextNode(' '), $element);
+        } else {
+            $element->parentNode?->removeChild($element);
+        }
     }
 
     /**

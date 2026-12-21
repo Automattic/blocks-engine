@@ -19,6 +19,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\AssetMaterializa
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\AddressableInlineLayoutLeaf;
 use Automattic\BlocksEngine\PhpTransformer\Support\ShellLandmarkPolicy;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\FormControlClassifier;
 use DOMElement;
 use WeakMap;
 
@@ -1811,7 +1812,7 @@ final class AuthorSelectorProjector
         $rewritten = array();
         $spelled = array_flip(SelectorNameRuns::spelled($selector));
         foreach ( $context->authorStyles->sourceBody()->getElementsByTagName('*') as $element ) {
-            if ( ! $element instanceof DOMElement || ! in_array(strtolower($element->tagName), array( 'a', 'button' ), true) ) {
+            if ( ! $element instanceof DOMElement || ('a' !== strtolower($element->tagName) && ! FormControlClassifier::isNativeButton($element)) ) {
                 continue;
             }
             // Ask for the control's path only when the selector can name it.
@@ -2025,7 +2026,13 @@ final class AuthorSelectorProjector
                 $projected[] = $base . '> :where(.wp-block-button)' . $this->buttonLinkTarget($context);
                 continue;
             }
-            $projected[] = $scope . ':where(' . $target . ('#' === $target[0] ? '' : $wrapperGuard) . ')' . $shims;
+            // A listless navigation root keeps the Core baseline its live arm
+            // and its other author rules restate (directNavigationHostRule),
+            // or a class rule this selector beat in the source would win.
+            $host = '#' !== $target[0] && \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary::isDirectNavigationHost($element)
+                ? '.wp-block-navigation.wp-block-navigation'
+                : '';
+            $projected[] = $scope . ':where(' . $target . ('#' === $target[0] ? '' : $wrapperGuard) . ')' . $host . $shims;
         }
         return array_values(array_unique($projected));
     }
