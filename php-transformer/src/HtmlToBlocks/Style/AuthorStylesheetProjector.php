@@ -98,7 +98,12 @@ final class AuthorStylesheetProjector
             }
         );
         $projected .= implode('', array_keys($bridges));
-        $projected .= $this->navigationContainerScope->neutralizingRules($projected, $navigationHosts, $this->sourceElementMatcher($context));
+        $projected .= $this->navigationContainerScope->neutralizingRules(
+            $projected,
+            $navigationHosts,
+            $this->sourceElementMatcher($context),
+            fn (\DOMElement $element): array => $context->sourceStyles->matchingRules($element, 'static-conditional')
+        );
         $projected = $this->buttonLinkWidthRules($projected, $context);
         if ( str_contains($context->emittedMarkup, ImageLowering::BACKGROUND_IMAGE_CLASS) ) {
             // A materialized background is paint, not another author subject.
