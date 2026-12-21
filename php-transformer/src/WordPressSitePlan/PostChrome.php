@@ -318,15 +318,27 @@ final class PostChrome
         foreach ($this->taxonomyEntities as $entity) {
             if ('author' === ($entity['kind'] ?? null)) $bylined += array_fill_keys($entity['membership_source_paths'] ?? array(), true);
         }
+        // A document renders through its route template, else through the
+        // per-slug override ThemeTemplates::build gave it, else the generic
+        // hierarchy template.
+        $implicit = array();
+        $effective = static function (array $page) use ($bySlug, &$implicit): string {
+            if (isset($page['route_template'])) return $page['route_template'];
+            if (empty($page['entrypoint']) && isset($page['slug']) && isset($bySlug[$override = TemplateSlugs::forPage($page)])) {
+                $implicit[$override] = true;
+                return $override;
+            }
+            return 'post' === $page['post_type'] ? 'single' : 'page';
+        };
         $bound = array();
         $users = array();
         foreach ($pages as $index => $page) {
             if (in_array($page['post_type'] ?? null, array('post', 'page'), true)) {
-                $used = $page['route_template'] ?? ('post' === $page['post_type'] ? 'single' : 'page');
+                $used = $effective($page);
                 $users[$used] = ($users[$used] ?? 0) + 1;
             }
             if (!('post' === ($page['post_type'] ?? null) || ('page' === ($page['post_type'] ?? null) && isset($bylined[$page['source_path'] ?? '']))) || !empty($page['synthetic']) || !empty($page['entrypoint'])) continue;
-            $slug = $page['route_template'] ?? ('post' === $page['post_type'] ? 'single' : 'page');
+            $slug = $effective($page);
             if (!isset($bySlug[$slug]) || isset($bySlug[$slug]['source_path']) || str_contains($bySlug[$slug]['canonical_block_markup'], '<!-- wp:post-title')) continue;
             $bound[$slug][$index] = $page;
         }
@@ -570,7 +582,7 @@ final class PostChrome
                 $original = $bySlug[$hierarchy];
                 $bySlug[$hierarchy] = $bySlug[$design];
                 unset($bySlug[$design]);
-                if (array_filter($pages, static fn(array $page): bool => $type === ($page['post_type'] ?? null) && $hierarchy === ($page['route_template'] ?? $hierarchy))) $bySlug[$fallback] = $original;
+                if (array_filter($pages, static fn(array $page): bool => $type === ($page['post_type'] ?? null) && $hierarchy === $effective($page))) $bySlug[$fallback] = $original;
                 foreach (array($hierarchy, $fallback) as $target) {
                     if (!isset($bySlug[$target])) continue;
                     $bySlug[$target]['slug'] = $target;
@@ -598,12 +610,29 @@ final class PostChrome
             }
             foreach ($pages as &$page) {
                 if ($type !== ($page['post_type'] ?? null)) continue;
-                $target = $remap[$page['route_template'] ?? $hierarchy] ?? ($page['route_template'] ?? $hierarchy);
+                // A document on its per-slug override keeps that override.
+                $current = $effective($page);
+                if (isset($implicit[$current]) && !isset($page['route_template'])) continue;
+                $target = $remap[$current] ?? $current;
                 $page['route_template'] = $target;
                 if ($hierarchy === $target) unset($page['metadata']['post_meta']['_wp_page_template']);
                 else $page['metadata']['post_meta']['_wp_page_template'] = $target;
             }
             unset($page);
+        }
+        // An article routed out of its per-slug override leaves that override
+        // to no document; its derived template already took its shell
+        // placement, so retire the override instead of binding it unrouted.
+        $live = array_fill_keys(array_map(TemplateSlugs::forPage(...), array_filter($pages, static fn(array $page): bool => isset($page['route_template']) || !empty($page['entrypoint']) || isset($page['slug']))), true);
+        foreach (array_keys(array_diff_key($implicit, $live)) as $retired) {
+            unset($bySlug[$retired]);
+            foreach ($parts as &$part) {
+                foreach (array('template_slugs', 'excluded_template_slugs') as $field) {
+                    if (isset($part['placement'][$field])) $part['placement'][$field] = array_values(array_diff($part['placement'][$field], array($retired)));
+                }
+                unset($part['placement']['template_wrappers'][$retired]);
+            }
+            unset($part);
         }
         foreach ($pages as $index => $page) {
             $source = $page['source_path'] ?? '';
