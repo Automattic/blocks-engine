@@ -1090,7 +1090,7 @@ final class ThemeJsonProjection
                 foreach (CssFontFamily::names($stack) as $token) {
                     if (!isset($names['font-family|' . $family['slug']]) && 1 === preg_match('/^[A-Za-z][A-Za-z0-9 _.\'-]*$/', $token)) { $families[$index]['name'] = $token; break; }
                 }
-                $familyFaces = array_values(array_filter($faces, static fn(array $face): bool => self::stackReferencesFamily($stack, (string) ($face['family'] ?? ''))));
+                $familyFaces = array_values(array_filter($faces, static fn(array $face): bool => self::stackLeadsWithFamily($stack, (string) ($face['family'] ?? ''))));
                 // Supplemental block-only families already load through their
                 // source stylesheets. Do not register a second global copy of
                 // those faces merely to expose the stack as an editable token.
@@ -1181,14 +1181,14 @@ final class ThemeJsonProjection
 
     /** @param array<string,string> $presets */
     private function presetValue(array $presets, string $value, string $type): string { return isset($presets[$value]) ? 'var:preset|' . $type . '|' . $presets[$value] : $value; }
-    /** Whether a font-family stack names a typeface, quote- and case-insensitively. */
-    private static function stackReferencesFamily(string $stack, string $family): bool
+    /**
+     * Whether a font-family stack leads with a typeface, quote- and
+     * case-insensitively. WordPress registers every fontFace of a preset under
+     * its stack's first family, so only that family's faces may attach.
+     */
+    private static function stackLeadsWithFamily(string $stack, string $family): bool
     {
-        if ('' === $family) return false;
-        foreach (CssFontFamily::names($stack) as $token) {
-            if (0 === strcasecmp($token, $family)) return true;
-        }
-        return false;
+        return '' !== $family && 0 === strcasecmp(CssFontFamily::names($stack)[0] ?? '', $family);
     }
     private function hashedPresetSlug(string $group, string $value): string
     {
