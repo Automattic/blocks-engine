@@ -561,16 +561,34 @@ final class ButtonsPattern
         return '' !== $this->buttonAccessibleTitle($element) ? '' : '&#8203;';
     }
 
-    /** Keep an icon's authored layout boxes in the inline-only button label. */
+    /**
+     * Keep authored layout boxes in the inline-only button label, restated
+     * as spans with the same attributes so their author rules keep a
+     * subject: a text-free box that holds an icon, and a styled text box
+     * that lays out part of the label (a wordmark row beside an icon) or
+     * arranges several label runs (a name stacked over a tagline). A box
+     * around the whole label alone still folds: the link absorbs it.
+     */
     private function inlineDecorationWrappers(string $html): string
     {
         $document = HtmlSerialization::parseFragment('<body>' . $html . '</body>');
         $body = $document->getElementsByTagName('body')->item(0);
         if ( ! $body instanceof DOMElement ) return $html;
+        $label = trim($body->textContent ?? '');
+        $runs = static function (DOMElement $node): int {
+            $count = 0;
+            foreach ( $node->childNodes as $child ) {
+                $count += '' !== trim($child->textContent ?? '') && ( $child instanceof DOMElement || $child instanceof \DOMText ) ? 1 : 0;
+            }
+            return $count;
+        };
         $wrappers = array();
         foreach ( $body->getElementsByTagName('*') as $node ) {
-            if ( 1 === preg_match('/^(?:' . self::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $node->tagName)
-                && '' === trim($node->textContent ?? '') && $node->getElementsByTagName('img')->length > 0 ) {
+            if ( 1 !== preg_match('/^(?:' . self::BLOCK_LEVEL_LABEL_TAGS . ')$/i', $node->tagName) ) continue;
+            $text = trim($node->textContent ?? '');
+            $styled = $node->hasAttribute('class') || $node->hasAttribute('style');
+            if ( ( '' === $text && $node->getElementsByTagName('img')->length > 0 )
+                || ( '' !== $text && $styled && ( $text !== $label || $runs($node) > 1 ) ) ) {
                 $wrappers[] = $node;
             }
         }
