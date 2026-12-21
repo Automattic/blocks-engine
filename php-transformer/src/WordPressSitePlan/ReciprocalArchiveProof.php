@@ -48,6 +48,21 @@ final class ReciprocalArchiveProof
     /** @return array<int,array{href:string,label:string}> */
     public static function links(string $html, string $sourceOrigin): array
     {
+        return array_map(static fn(array $link): array => array('href' => $link['href'], 'label' => $link['label']), self::slottedLinks($html, $sourceOrigin));
+    }
+
+    /**
+     * The same links, each with the structural slot its anchor occupies: the
+     * element path from the document root, spelled by tag name and any
+     * authored id. Generated ids (any id carrying a digit, such as `post-12`
+     * or `recent-posts-2`) vary per entry or per instance and are left out, so
+     * every entry of one repeated listing, and every capture of one widget,
+     * shares a slot.
+     *
+     * @return array<int,array{href:string,label:string,slot:string}>
+     */
+    public static function slottedLinks(string $html, string $sourceOrigin): array
+    {
         if ('' === $html || !class_exists(\DOMDocument::class)) return array();
         $document = HtmlSerialization::parseDocument($html);
         $links = array();
@@ -57,9 +72,19 @@ final class ReciprocalArchiveProof
             if (null !== parse_url($href, PHP_URL_QUERY)) continue;
             $path = self::localLinkPath($href, $sourceOrigin);
             $label = trim(preg_replace('/\s+/u', ' ', $anchor->textContent) ?? '');
-            if (null !== $path && '' !== $label) $links[] = array('href' => self::pathKey(rtrim($path, '/') ?: '/'), 'label' => $label);
+            if (null !== $path && '' !== $label) $links[] = array('href' => self::pathKey(rtrim($path, '/') ?: '/'), 'label' => $label, 'slot' => self::slot($anchor));
         }
         return $links;
+    }
+
+    private static function slot(\DOMElement $anchor): string
+    {
+        $path = array();
+        for ($node = $anchor->parentNode; $node instanceof \DOMElement && 'html' !== strtolower($node->tagName); $node = $node->parentNode) {
+            $id = trim($node->getAttribute('id'));
+            $path[] = strtolower($node->tagName) . ('' !== $id && 1 !== preg_match('/[0-9]/', $id) ? '#' . $id : '');
+        }
+        return implode('>', array_reverse($path));
     }
 
     /** Only source-local root-relative or same-origin HTTP(S) links prove structure. */
