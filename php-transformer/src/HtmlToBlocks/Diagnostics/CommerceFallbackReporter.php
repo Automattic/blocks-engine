@@ -1483,7 +1483,8 @@ final class CommerceFallbackReporter
             ))->build(
                 $element,
                 $this->session->authorStyleAnalysis()->stylesheetAssets(true),
-                $this->session->sourceStyleResolutionState()->formLayoutCss()
+                $this->session->sourceStyleResolutionState()->formLayoutCss(),
+                $this->formFallbackContext->styleResolver
             );
             $fallbacks[] = FallbackDiagnostic::build(array(
                 'type' => 'html',

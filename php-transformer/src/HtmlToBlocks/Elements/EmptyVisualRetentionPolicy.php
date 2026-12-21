@@ -184,6 +184,20 @@ final class EmptyVisualRetentionPolicy implements EmptyVisualRetention
             && array() === SourceDom::safeDataAttributes($element);
     }
 
+    /**
+     * An empty `div`/`section`/`article`/`aside` with no rendered content
+     * that the empty-visual policy drops: it converts to no block, so it is
+     * no sibling of a wrapper's other child in the saved tree.
+     */
+    public function isDroppedEmptyFlowElement(DOMElement $element): bool
+    {
+        return in_array(strtolower($element->tagName), array( 'div', 'section', 'article', 'aside' ), true)
+            && 0 === SourceDom::childElementCount($element)
+            && '' === trim($element->textContent ?? '')
+            && ! $this->runtimeIslands->isRuntimeDomTarget($element)
+            && ! $this->shouldPreserveEmptyVisualElement($element);
+    }
+
     public function shouldPreserveWrapper(DOMElement $element, ?string $asTag = null): bool
     {
         return $this->wrapperDisposition($element, $asTag)->isPreserve();

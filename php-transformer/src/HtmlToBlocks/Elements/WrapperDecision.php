@@ -946,9 +946,9 @@ final class WrapperDecision
      * nothing (`restates_nothing`), so it folds into a child that cannot take
      * a class or that a binding replaces, which comes back unchanged.
      *
-     * @param Closure(DOMElement, DOMElement, string, array<string, string>, array<string, string>, array{elements: list<DOMElement>, classes: list<string>, anchor: string}, bool): array{failure: ?string, detail: string, arms: array<string, list<string>>} $prove
+     * @param Closure(DOMElement, DOMElement, string, array<string, string>, array<string, string>, array{elements: list<DOMElement>, classes: list<string>, anchor: string}, bool): array{failure: ?string, detail: string, arms: array<string, list<string>>, exclusions: array<string, list<string>>} $prove
      * @param Closure(DOMElement): bool $isDocumentEdge
-     * @return array{disposition: WrapperDisposition, source_child: ?DOMElement, moved_id: string, moved_attributes: array<string, string>, projected_attributes: array<string, string>, folded_chain: list<DOMElement>, attrs: array<string, mixed>, arms: array<string, list<string>>, restates_nothing: bool}
+     * @return array{disposition: WrapperDisposition, source_child: ?DOMElement, moved_id: string, moved_attributes: array<string, string>, projected_attributes: array<string, string>, folded_chain: list<DOMElement>, attrs: array<string, mixed>, arms: array<string, list<string>>, exclusions: array<string, list<string>>, restates_nothing: bool}
      */
     public function restatedWrapperFold(DOMElement $wrapper, array $childBlock, BoxTreeWrapperEvidence $evidence, RestatedWrapperIdentity $identity, Closure $prove, Closure $isDocumentEdge): array
     {
@@ -1136,7 +1136,7 @@ final class WrapperDecision
             $guards[] = array(self::STAGE_RESTATEMENT, $failure, fn (): bool => $proofFails($failure), self::UNTIL_FIRST_REFUSAL);
         }
         $kept = function (WrapperDisposition $disposition, array $refusing = array()) use ($wrapper, &$sourceChild, &$attrs): array {
-            return array('disposition' => $this->refuse(self::PATH_RESTATED_WRAPPER_FOLD, $wrapper, $disposition, $refusing), 'source_child' => $sourceChild, 'moved_id' => '', 'moved_attributes' => array(), 'projected_attributes' => array(), 'folded_chain' => array(), 'attrs' => $attrs, 'arms' => array(), 'restates_nothing' => false);
+            return array('disposition' => $this->refuse(self::PATH_RESTATED_WRAPPER_FOLD, $wrapper, $disposition, $refusing), 'source_child' => $sourceChild, 'moved_id' => '', 'moved_attributes' => array(), 'projected_attributes' => array(), 'folded_chain' => array(), 'attrs' => $attrs, 'arms' => array(), 'exclusions' => array(), 'restates_nothing' => false);
         };
         // The first refusal decides; the guards after it run for the ledger
         // only (#8254), as in firstRefusal(), and what the decision returns
@@ -1174,8 +1174,8 @@ final class WrapperDecision
         }
         // Restating nothing leaves no carrier for wrapper geometry or for the
         // selector arms that would name the child.
-        if ($restatesNothing && (isset($attrs['style']) || array() !== $proven()['arms'])) {
-            return $kept(WrapperDisposition::preserve('child_block_cannot_take_class', self::STAGE_RESTATEMENT)->withDetail(isset($attrs['style']) ? 'style' : 'selector_arms'));
+        if ($restatesNothing && (isset($attrs['style']) || array() !== $proven()['arms'] || array() !== $proven()['exclusions'])) {
+            return $kept(WrapperDisposition::preserve('child_block_cannot_take_class', self::STAGE_RESTATEMENT)->withDetail(isset($attrs['style']) ? 'style' : (array() !== $proven()['arms'] ? 'selector_arms' : 'declaration_exclusions')));
         }
 
         return array(
@@ -1187,6 +1187,7 @@ final class WrapperDecision
             'folded_chain' => $chain['elements'],
             'attrs' => $attrs,
             'arms' => $proven()['arms'],
+            'exclusions' => $proven()['exclusions'],
             'restates_nothing' => $restatesNothing,
         );
     }
@@ -1272,15 +1273,25 @@ final class WrapperDecision
         // or a labelled control pad the script reveals) ride
         // with `hidden` in the Group's runtime metadata (BlockMaterializer).
         $runtimeTarget = $signals->isRuntimeDomTarget($element);
-        $coreCarried = $coreCarriesHidden
+        // A Core block carries a native `inert` too, with the `role` and
+        // `aria-*` beside it, and treats its `style` and data attributes as
+        // on any other wrapper: a carousel slide its script left inert needs
+        // no layout shell.
+        $inert = $element->hasAttribute('inert');
+        $coreCarriedAttribute = static fn (string $name): bool => ! $runtimeTarget && (
+            BlockMaterializer::isHiddenCarriedAriaAttribute($name)
+            || ( $inert && ( 'role' === $name || 'style' === $name || str_starts_with($name, 'data-') ) )
+            || ( str_starts_with($name, 'data-') && ! str_starts_with($name, 'data-blocks-engine-') )
+        );
+        $coreCarried = $coreCarriesHidden && ! ( $inert && $runtimeTarget )
             && array() === array_filter(
-                array_diff(array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes ?? array(), false)), array_merge(array( 'hidden', 'id', 'class' ), $coreCarriesDevice ? array( CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE ) : array())),
-                static fn (string $name): bool => $runtimeTarget || ! ( ( str_starts_with($name, 'data-') && ! str_starts_with($name, 'data-blocks-engine-') ) || BlockMaterializer::isHiddenCarriedAriaAttribute($name) )
+                array_diff(array_map(static fn (\DOMAttr $attribute): string => strtolower($attribute->nodeName), iterator_to_array($element->attributes ?? array(), false)), array_merge(BlockMaterializer::CORE_CARRIED_STATE_ATTRIBUTES, array( 'id', 'class' ), $coreCarriesDevice ? array( CaptureEvidence::DEVICE_ONLY, CaptureEvidence::DEVICE_HIDE ) : array())),
+                static fn (string $name): bool => ! $coreCarriedAttribute($name)
             );
         foreach ( $element->attributes ?? array() as $attribute ) {
             $name = strtolower($attribute->nodeName);
             $preserve = self::firstMatch(array(
-                array(self::STAGE_IDENTITY, 'boolean_state_attribute', fn (): bool => LayoutShellBlockGenerator::isBooleanAttribute($name) && ! ( $coreCarried && 'hidden' === $name )),
+                array(self::STAGE_IDENTITY, 'boolean_state_attribute', fn (): bool => LayoutShellBlockGenerator::isBooleanAttribute($name) && ! ( $coreCarried && in_array($name, BlockMaterializer::CORE_CARRIED_STATE_ATTRIBUTES, true) )),
                 array(self::STAGE_IDENTITY, 'runtime_target_state_attribute', fn (): bool => $signals->isRuntimeDomTarget($element) && ( str_starts_with($name, 'data-') || str_starts_with($name, 'aria-') || 'role' === $name )),
             ), WrapperDisposition::preserve(...));
             if (null !== $preserve) {
@@ -1315,6 +1326,10 @@ final class WrapperDecision
             array(self::STAGE_IDENTITY, 'source_comment', fn (): bool => XML_COMMENT_NODE === $node->nodeType),
             array(self::STAGE_GEOMETRY, 'inert_hidden_empty_element', fn (): bool => $node instanceof DOMElement && $signals->isInertHiddenEmptyElement($node)),
             array(self::STAGE_GEOMETRY, 'display_none_empty_element', fn (): bool => $node instanceof DOMElement && $signals->isExplicitlyDisplayNoneEmptyElement($node)),
+            // An empty flow box the empty-visual policy drops emits no block
+            // (an app's unused toast live region beside its root, #8742): the
+            // wrapper already holds only its other child in WordPress.
+            array(self::STAGE_GEOMETRY, 'dropped_empty_flow_element', fn (): bool => $node instanceof DOMElement && $signals->isDroppedEmptyFlowElement($node)),
         ), WrapperDisposition::drop(...))?->reason;
     }
 
@@ -1471,6 +1486,7 @@ final class WrapperDecision
                 'source_comment' => self::STAGE_IDENTITY,
                 'inert_hidden_empty_element' => self::STAGE_GEOMETRY,
                 'display_none_empty_element' => self::STAGE_GEOMETRY,
+                'dropped_empty_flow_element' => self::STAGE_GEOMETRY,
             ),
         );
     }

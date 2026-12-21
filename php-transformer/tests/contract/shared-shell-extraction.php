@@ -27,7 +27,7 @@ $pages = static function (array $plan) use ($rawPages): array {
     $templates = ThemeTemplates::rendered($plan);
     $rows = $rawPages($plan);
     foreach ($rows as $source => $page) {
-        $template = !empty($page['entrypoint']) ? 'front-page' : (isset($templates['page-' . $page['slug']]) ? 'page-' . $page['slug'] : 'page');
+        $template = !empty($page['entrypoint']) ? 'front-page' : ($page['route_template'] ?? (isset($templates['page-' . $page['slug']]) ? 'page-' . $page['slug'] : 'page'));
         if (!isset($templates[$template]) || !str_contains($templates[$template], 'blocks-engine-frame-content')) continue;
         $rows[$source]['canonical_block_markup'] = preg_replace('/<!-- wp:post-content \{"className":"blocks-engine-frame-content"\} \/-->/', addcslashes($page['canonical_block_markup'], '\\$'), $templates[$template], 1);
     }
@@ -112,7 +112,36 @@ $cases += array(
             foreach ($plan['pages'] as $page) $assert(!preg_match('/"tagName":"(?:header|footer)"/', $page['canonical_block_markup']), "{$page['source_path']} keeps no header or footer landmark in content.");
         },
     ),
+
+    // The same 1:1 tie beside a route with no shell at all (a sign-in card),
+    // with the chrome directly in the body or inside an app root's layout
+    // wrappers: the bare route casts no vote, and a header or footer outside
+    // any content region is still the page's banner or contentinfo.
 );
+
+foreach (array('in the body' => array('', ''), 'inside app layout wrappers' => array('<div id="root"><div class="app">', '</div></div>')) as $placement => [$open, $close]) {
+    $cases["distinct shells on two routes beside a bare route, {$placement}"] = array(
+        array('files' => array(
+            'website/index.html' => '<!DOCTYPE html><html><head><title>Brand</title><link rel="stylesheet" href="/styles.css"></head><body>' . $open . '<header class="masthead"><a href="/" class="brand">BRAND</a><nav><a href="/#one">One</a><a href="/#two">Two</a></nav></header><main><h1>Home</h1><p>Welcome home.</p><a href="/story/">Read the story</a></main><footer class="footer"><a href="/" class="brand">BRAND</a><nav><a href="/#one">One</a></nav><small>© 2026 Brand</small></footer>' . $close . '</body></html>',
+            'website/story/index.html' => '<!DOCTYPE html><html><head><title>Story · Brand</title><link rel="stylesheet" href="/styles.css"></head><body>' . $open . '<header class="masthead"><a href="/" class="brand">BRAND</a><a href="/#explore">Explore</a></header><main><h1>Story</h1><p>A story.</p></main><footer class="footer"><a href="/">Brand</a><a href="mailto:a@example.com">Write to us</a></footer>' . $close . '</body></html>',
+            'website/sign-in/index.html' => '<!DOCTYPE html><html><head><title>Sign in · Brand</title><link rel="stylesheet" href="/styles.css"></head><body>' . $open . '<main class="card"><h1>Sign in</h1><form><label>Email <input type="email" name="email"></label><button type="submit">Continue</button></form></main>' . $close . '</body></html>',
+            'website/styles.css' => '.masthead{display:flex;justify-content:space-between;border-bottom:1px solid #ccc}.footer{display:flex;background:#111;color:#fff}.card{max-width:20rem;margin:4rem auto}.app{min-height:100vh}',
+        )),
+        static function (TransformerResult $result, Closure $assert): void {
+            $plan = $result->toArray()['source_reports']['wordpress_site_plan'];
+            $templates = ThemeTemplates::rendered($plan);
+            foreach (array('header', 'footer') as $area) {
+                $parts = array_column(array_filter($plan['template_parts'], static fn(array $part): bool => $area === $part['area']), null, 'slug');
+                $sources = array_map(static fn(array $part): array => array_keys($part['provenance']['sources'] ?? array()), $parts);
+                $variant = (string) array_key_last($parts);
+                $assert(2 === count($parts) && array('website/index.html') === ($sources[$area] ?? null) && array('website/story/index.html') === $sources[$variant], "The entry {$area} is the site {$area} and the story route has its own variant.", array('sources' => $sources, 'codes' => array_column($plan['diagnostics'], 'code')));
+                $assert(str_contains($templates['page'], '"slug":"' . $area . '"') && str_contains($templates['page-story'] ?? '', '"slug":"' . $variant . '"') && !str_contains($templates['page-story'] ?? '', '"slug":"' . $area . '"'), "Generic templates bind the site {$area}; the story template binds its variant.", array_map(static fn(string $t): array => preg_match_all('/"slug":"([^"]+)"/', $t, $m) ? $m[1] : array(), $templates));
+                $assert(isset($templates['page-sign-in']) && !preg_match('/"slug":"' . $area . '(?:-[^"]*)?"/', $templates['page-sign-in']), "The bare route renders without a {$area} part.", array_keys($templates));
+            }
+            foreach ($plan['pages'] as $page) $assert(!preg_match('/"tagName":"(?:header|footer)"/', $page['canonical_block_markup']), "{$page['source_path']} keeps no header or footer landmark in content.");
+        },
+    );
+}
 
 $variantHeader = static fn(string $appearance, string $title): string => '<header class="site-header ' . $appearance . '"><p>Company brand</p><nav><a href="/">Home</a><a href="/about">About</a></nav></header><main><h1>' . $title . '</h1></main>';
 
@@ -918,7 +947,10 @@ $cases += array(
         },
     ),
 
-    'divergent nested theme header stays inline' => array(
+    // Nested in a layout wrapper, a header outside any content region is
+    // still the page banner: two different ones tie 1:1 as body-level
+    // headers do, so the entry header is the site header (#8059).
+    'divergent nested theme headers on two routes' => array(
         $homeAndAbout,
         static function (TransformerResult $result, Closure $assert) use ($nestedThemeHeader, $pages): void {
             $nestedThemeDivergentResult = $result->toArray();
@@ -927,7 +959,9 @@ $cases += array(
             }
             unset($divergentPage);
             $nestedThemeDivergent = (new WordPressSitePlan())->fromResult($nestedThemeDivergentResult);
-            $assert(array() === array_values(array_filter($nestedThemeDivergent['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null))) && str_contains($pages($nestedThemeDivergent)['index.html']['canonical_block_markup'] ?? '', 'Brand') && str_contains($pages($nestedThemeDivergent)['about.html']['canonical_block_markup'] ?? '', 'Other brand'), 'Nested headers that differ in authored content remain page-owned.');
+            $headers = array_column(array_filter($nestedThemeDivergent['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)), 'canonical_block_markup', 'slug');
+            $about = $pages($nestedThemeDivergent)['about.html']['canonical_block_markup'] ?? '';
+            $assert(str_contains($headers['header'] ?? '', 'Brand') && !str_contains($headers['header'], 'Other brand') && 1 === substr_count($about . implode('', $headers), 'Other brand'), 'The entry header is the site header and About keeps its own exactly once.', array_keys($headers));
         },
     ),
 );
@@ -1585,7 +1619,25 @@ $cases += array(
                 $assert(!str_contains($markup, 'wp:navigation') && !str_contains($markup, 'Open Menu') && str_contains($markup, '>' . $title . '</h1>'), "{$source} keeps its content and does not duplicate the shared header navigation.");
             }
             $aboutHeader = array_values(array_filter($equivalentPlan['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null) && array('about.html') === ($part['placement']['source_paths'] ?? null)))[0] ?? array();
-            $assert(array() === $aboutHeader && str_contains($equivalentPages['about.html']['canonical_block_markup'] ?? '', 'Other brand') && !str_contains($equivalentWrites['templates/page-about.html']['payload']['data'] ?? '', 'wp:navigation'), 'A unique header stays content without a single-use part or the shared navigation.');
+            // A header outside any content region is the page banner even
+            // inside the site wrapper (#8746), so it is judged as a body-level
+            // banner is: an anchored copy with the site header's layout that
+            // differs only in what it shows stays route content; one whose
+            // layout differs renders from its own variant part. Which member's
+            // presentation the shared part adopts follows source-level shell
+            // grouping, which differs across libxml versions, so either outcome
+            // is valid here — but About's brand renders exactly once, and never
+            // through the shared part.
+            $aboutMarkup = (string) ($aboutHeader['canonical_block_markup'] ?? '');
+            $aboutContent = (string) ($equivalentPages['about.html']['canonical_block_markup'] ?? '');
+            $aboutTemplate = (string) ($equivalentWrites['templates/page-about.html']['payload']['data'] ?? '');
+            $aboutDetail = array('header_parts' => array_map(static fn(array $part): array => array('slug' => $part['slug'] ?? null, 'sources' => $part['placement']['source_paths'] ?? null, 'reason' => $part['provenance']['reason'] ?? null), array_values(array_filter($equivalentPlan['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)))));
+            if (array() === $aboutHeader) {
+                $assert(str_contains($aboutContent, 'Other brand') && !str_contains($aboutTemplate, 'wp:navigation'), 'A unique header with the site header\'s layout stays content without a single-use part or the shared navigation.', $aboutDetail);
+            } else {
+                $assert(str_contains($aboutMarkup, 'Other brand') && !str_contains($aboutMarkup, 'Acme') && str_contains($aboutMarkup, '{{wordpress-site-plan:navigation:' . ($equivalentMenus[0]['token'] ?? '') . '}}'), 'A unique header in another layout becomes the route\'s own variant part, rendering the shared navigation.', $aboutDetail);
+                $assert(!str_contains($aboutContent, 'Other brand') && str_contains($aboutTemplate, '"slug":"' . ($aboutHeader['slug'] ?? '') . '"'), 'The About template binds its header variant and its content keeps no header.', $aboutDetail);
+            }
             $assert(1 === substr_count(ThemeTemplates::rendered($equivalentPlan)['front-page'] ?? '', '"slug":"header"') && 1 === substr_count($equivalentWrites['templates/page.html']['payload']['data'] ?? '', '"slug":"header"') && !isset($equivalentWrites['templates/page-services.html']) && 1 === substr_count($equivalentWrites['templates/page-about.html']['payload']['data'] ?? '', '"slug":"footer"') && !str_contains($equivalentWrites['templates/page-about.html']['payload']['data'] ?? '', '"slug":"header"') && 1 === substr_count($equivalentWrites['templates/page.html']['payload']['data'] ?? '', '"slug":"footer"'), 'The generic page template holds the shared chrome once for the routes that share it. The route with its own header gets its own template with its header variant and the shared footer.');
             $assert(!str_contains(ThemeTemplates::rendered($equivalentPlan)['front-page'] ?? '', 'data-blocks-engine-capture-desktop-document'), 'Equivalent-document extraction does not invent a responsive-variant partition.');
         },
