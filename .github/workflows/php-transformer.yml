@@ -306,6 +306,8 @@ jobs:
           php tests/unit/captured-dialog-panels.php
           PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-dialog-dropdown-panel-browser.mjs
           PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/captured-dialog-resting-content-browser.mjs
+          php tests/unit/scriptless-device-overlay-resting.php
+          PLAYWRIGHT_MODULE="$PWD/tools/visual-parity/node_modules/playwright/index.mjs" node tests/unit/scriptless-device-overlay-resting-browser.mjs
 
       - name: Verify viewport entrances settle visible when their CSS binding is lost
         working-directory: php-transformer
