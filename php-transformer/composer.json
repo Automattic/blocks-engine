@@ -89,6 +89,7 @@
     "test:scoped-zero-reset-browser": "node tests/unit/scoped-zero-reset-browser.mjs",
     "test:image-caption-margins-browser": "node tests/unit/image-caption-margins-browser.mjs",
     "test:cover-default-padding-browser": "node tests/unit/cover-default-padding-browser.mjs",
+    "test:cover-responsive-height-browser": "node tests/unit/cover-responsive-height-browser.mjs",
     "test:carousel-authored-slide-track-browser": "node tests/unit/carousel-authored-slide-track-browser.mjs",
     "test:carousel-inline-block-image-slides-browser": "node tests/unit/carousel-inline-block-image-slides-browser.mjs",
     "test:background-image-linked-browser": "node tests/background-image-linked-browser.mjs",
