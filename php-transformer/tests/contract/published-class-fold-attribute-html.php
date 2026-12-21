@@ -30,8 +30,10 @@ $plan = (new ArtifactCompiler())->compile(array(
     'files' => array('site.css' => $css, 'index.html' => $html, 'post.html' => $html, 'thumb.png' => $png, 'avatar.png' => $png),
 ))->toWordPressSitePlanView()['wordpress_site_plan'];
 $map = $plan[ClassPublisher::MAP_KEY] ?? array();
-$inline = 'blocks-engine-synthetic-image-figure-inline';
-$assert(isset($map[$inline], $map['blocks-engine-role-semantic']), 'The fixture publishes the inline figure and the semantic role class.');
+// The centred image's synthetic figure is published as the inline figure
+// or the plain synthetic figure, depending on how its paragraph unwraps.
+$inline = isset($map['blocks-engine-synthetic-image-figure-inline']) ? 'blocks-engine-synthetic-image-figure-inline' : 'blocks-engine-synthetic-image-figure';
+$assert(isset($map[$inline], $map['blocks-engine-role-semantic']), 'The fixture publishes a synthetic image figure and the semantic role class.');
 
 $label = null;
 foreach ($plan['menus'] as $menu) {
