@@ -1620,15 +1620,24 @@ $cases += array(
             }
             $aboutHeader = array_values(array_filter($equivalentPlan['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null) && array('about.html') === ($part['placement']['source_paths'] ?? null)))[0] ?? array();
             // A header outside any content region is the page banner even
-            // inside the site wrapper, so a unique one is route chrome as a
-            // body-level banner is (#8746): its own variant part, which renders
-            // the same shared menu, instead of page content.
+            // inside the site wrapper (#8746), so it is judged as a body-level
+            // banner is: an anchored copy with the site header's layout that
+            // differs only in what it shows stays route content; one whose
+            // layout differs renders from its own variant part. Which member's
+            // presentation the shared part adopts follows source-level shell
+            // grouping, which differs across libxml versions, so either outcome
+            // is valid here — but About's brand renders exactly once, and never
+            // through the shared part.
             $aboutMarkup = (string) ($aboutHeader['canonical_block_markup'] ?? '');
-            $aboutDetail = array('header_parts' => array_map(static fn(array $part): array => array('slug' => $part['slug'] ?? null, 'sources' => $part['placement']['source_paths'] ?? null, 'reason' => $part['provenance']['reason'] ?? null), array_values(array_filter($equivalentPlan['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)))), 'codes' => array_values(array_unique(array_column($equivalentPlan['diagnostics'], 'code'))));
-            $assert(str_contains($aboutMarkup, 'Other brand') && !str_contains($aboutMarkup, 'Acme'), 'A unique header becomes the route\'s own variant part.', $aboutDetail);
-            $assert(str_contains($aboutMarkup, '{{wordpress-site-plan:navigation:' . ($equivalentMenus[0]['token'] ?? '') . '}}'), 'The variant renders the shared navigation entity.', $aboutMarkup);
-            $assert(!str_contains($equivalentPages['about.html']['canonical_block_markup'] ?? '', 'Other brand'), 'About content keeps no header.');
-            $assert(str_contains($equivalentWrites['templates/page-about.html']['payload']['data'] ?? '', '"slug":"' . ($aboutHeader['slug'] ?? '') . '"'), 'The About template binds its header variant.', array_keys($equivalentWrites));
+            $aboutContent = (string) ($equivalentPages['about.html']['canonical_block_markup'] ?? '');
+            $aboutTemplate = (string) ($equivalentWrites['templates/page-about.html']['payload']['data'] ?? '');
+            $aboutDetail = array('header_parts' => array_map(static fn(array $part): array => array('slug' => $part['slug'] ?? null, 'sources' => $part['placement']['source_paths'] ?? null, 'reason' => $part['provenance']['reason'] ?? null), array_values(array_filter($equivalentPlan['template_parts'], static fn(array $part): bool => 'header' === ($part['area'] ?? null)))));
+            if (array() === $aboutHeader) {
+                $assert(str_contains($aboutContent, 'Other brand') && !str_contains($aboutTemplate, 'wp:navigation'), 'A unique header with the site header\'s layout stays content without a single-use part or the shared navigation.', $aboutDetail);
+            } else {
+                $assert(str_contains($aboutMarkup, 'Other brand') && !str_contains($aboutMarkup, 'Acme') && str_contains($aboutMarkup, '{{wordpress-site-plan:navigation:' . ($equivalentMenus[0]['token'] ?? '') . '}}'), 'A unique header in another layout becomes the route\'s own variant part, rendering the shared navigation.', $aboutDetail);
+                $assert(!str_contains($aboutContent, 'Other brand') && str_contains($aboutTemplate, '"slug":"' . ($aboutHeader['slug'] ?? '') . '"'), 'The About template binds its header variant and its content keeps no header.', $aboutDetail);
+            }
             $assert(1 === substr_count(ThemeTemplates::rendered($equivalentPlan)['front-page'] ?? '', '"slug":"header"') && 1 === substr_count($equivalentWrites['templates/page.html']['payload']['data'] ?? '', '"slug":"header"') && !isset($equivalentWrites['templates/page-services.html']) && 1 === substr_count($equivalentWrites['templates/page-about.html']['payload']['data'] ?? '', '"slug":"footer"') && !str_contains($equivalentWrites['templates/page-about.html']['payload']['data'] ?? '', '"slug":"header"') && 1 === substr_count($equivalentWrites['templates/page.html']['payload']['data'] ?? '', '"slug":"footer"'), 'The generic page template holds the shared chrome once for the routes that share it. The route with its own header gets its own template with its header variant and the shared footer.');
             $assert(!str_contains(ThemeTemplates::rendered($equivalentPlan)['front-page'] ?? '', 'data-blocks-engine-capture-desktop-document'), 'Equivalent-document extraction does not invent a responsive-variant partition.');
         },
