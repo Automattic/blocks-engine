@@ -392,7 +392,7 @@ final class RouteShellVariants
      *
      * @return list<string>
      */
-    private static function menuItemReferences(string $markup): array
+    public static function menuItemReferences(string $markup): array
     {
         preg_match_all('/<!--\s*wp:navigation-(?:link|submenu)\s+(\{.*?\})\s*\/?-->/s', $markup, $items);
         $references = array();

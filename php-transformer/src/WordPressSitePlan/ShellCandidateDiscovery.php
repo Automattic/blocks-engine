@@ -549,7 +549,7 @@ final class ShellCandidateDiscovery
                 'offset' => $row['offset'],
                 'length' => $row['length'],
                 'additional_ranges' => $additional,
-            );
+            ) + (!empty($row['device_copies']) ? array('device_copies' => true) : array());
         }
         return $candidates;
     }
@@ -573,6 +573,12 @@ final class ShellCandidateDiscovery
         $leadsDocument = self::leadsMainDocument($index, $ranges[$lead]['offset']) || in_array($ranges[$lead], $index->topLevel(), true);
         while ($leadsDocument && $navAt < $lead + 2 && $navAt < count($ranges) - 1 && self::isLeadingAnnouncement(substr($markup, $ranges[$navAt]['offset'], $ranges[$navAt]['length']))) ++$navAt;
         if (!self::containsNavigation(substr($markup, $ranges[$navAt]['offset'], $ranges[$navAt]['length']))) $navAt = $lead;
+        // A sibling bar that repeats the same menu is another device's copy
+        // of the masthead (a desktop bar and a mobile bar, each shown by its
+        // own media query), so the header runs through it as well.
+        $menuAt = $navAt;
+        $menu = self::menuItems(substr($markup, $ranges[$navAt]['offset'], $ranges[$navAt]['length']));
+        while (array() !== $menu && $navAt + 2 < count($ranges) && $menu === self::menuItems(substr($markup, $ranges[$navAt + 1]['offset'], $ranges[$navAt + 1]['length']))) ++$navAt;
         if (2 <= count($ranges) - $navAt) {
             $head = $ranges[$navAt];
             $start = $ranges[$lead]['offset'];
@@ -596,7 +602,7 @@ final class ShellCandidateDiscovery
                 }
                 if (!$restInFlow && 1 === preg_match('/<h1\b/i', $first)) $restHasContent = false;
                 if ($restHasContent) {
-                    $headers[] = $this->nestedChromeRow($first, $start, strlen($first)) + array('capture_scope' => $captureScope, 'capture_scope_shell' => $captureShell);
+                    $headers[] = $this->nestedChromeRow($first, $start, strlen($first)) + array('capture_scope' => $captureScope, 'capture_scope_shell' => $captureShell) + ($navAt > $menuAt ? array('device_copies' => true) : array());
                     // A projected modal dialog mounts at the end of its document;
                     // it renders in the top layer, so the footer is the last
                     // sibling before it.
@@ -726,6 +732,19 @@ final class ShellCandidateDiscovery
         $attrs = isset($match[1]) && '' !== $match[1] ? json_decode($match[1], true) : array();
         $tag = is_array($attrs) ? strtolower((string) ($attrs['tagName'] ?? 'div')) : 'div';
         return !in_array($tag, array('header', 'footer', 'main', 'nav'), true);
+    }
+
+    /**
+     * The sorted labels and destinations of the menu items a block holds.
+     *
+     * @return list<string>
+     */
+    private static function menuItems(string $markup): array
+    {
+        if (!self::containsNavigation($markup) || self::containsMainLandmark($markup)) return array();
+        $items = RouteShellVariants::menuItemReferences($markup);
+        sort($items, SORT_STRING);
+        return $items;
     }
 
     public static function containsNavigation(string $markup): bool
