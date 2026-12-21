@@ -22,6 +22,7 @@
     "tests/contract/background-image-author-sizing.php": 0.37,
     "tests/contract/background-image-min-height.php": 0.1,
     "tests/contract/background-image-position.php": 0.23,
+    "tests/contract/background-image-rounded-host.php": 0.1,
     "tests/contract/background-image-sized.php": 0.37,
     "tests/contract/badge-led-stretched-link-card.php": 0.1,
     "tests/contract/binding-anchor-shell-shift.php": 0.2,
