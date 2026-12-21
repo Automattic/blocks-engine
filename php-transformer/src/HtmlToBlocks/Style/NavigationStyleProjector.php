@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\NavigationDiscovery;
 use Automattic\BlocksEngine\PhpTransformer\Support\ArrayField;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
@@ -48,21 +49,38 @@ final class NavigationStyleProjector
             }
         }
         $result = array();
+        // A replaced menu panel often paints its sheet with a filled layer
+        // behind the links rather than on a box around them.
+        if ( $this->session->navigationProjectionState()->isInsideReplacedMenuPanel($navigation) ) {
+            foreach ( NavigationDiscovery::menuPanelBoxes($navigation) as $drawn ) {
+                $boxes[] = $drawn['box'];
+                foreach ( $drawn['layers'] as $layer ) {
+                    if ( $this->fillsItsBox($layer) ) {
+                        array_push($boxes, ...SourceDom::subtreeElements($layer));
+                    }
+                }
+            }
+        }
         foreach ($boxes as $box) {
             $result[] = $box;
             foreach ($box->childNodes as $child) {
                 if (!$child instanceof DOMElement || $child->childElementCount > 0 || '' !== trim($child->textContent ?? '')) continue;
-                $values = $this->styleResolver->cascade->collapsedViewportDeclarations($child, array('position', 'inset', 'top', 'right', 'bottom', 'left'));
-                if ('absolute' !== ($values['position'] ?? '')) continue;
-                $full = in_array($values['inset'] ?? '', array('0', '0px'), true);
-                if (!$full) {
-                    $full = true;
-                    foreach (array('top', 'right', 'bottom', 'left') as $side) $full = $full && in_array($values[$side] ?? '', array('0', '0px'), true);
-                }
-                if ($full) $result[] = $child;
+                if ($this->fillsItsBox($child)) $result[] = $child;
             }
         }
         return $result;
+    }
+
+    /** An out-of-flow layer pinned to every edge of its containing box. */
+    private function fillsItsBox(DOMElement $layer): bool
+    {
+        $values = $this->styleResolver->cascade->collapsedViewportDeclarations($layer, array('position', 'inset', 'top', 'right', 'bottom', 'left'));
+        if ('absolute' !== ($values['position'] ?? '')) return false;
+        if (in_array($values['inset'] ?? '', array('0', '0px'), true)) return true;
+        foreach (array('top', 'right', 'bottom', 'left') as $side) {
+            if (!in_array($values[$side] ?? '', array('0', '0px'), true)) return false;
+        }
+        return true;
     }
 
     /**

@@ -178,12 +178,18 @@ final class NavigationItemExtractor
             return array();
         }
 
+        $insideMenuPanel = $navigationContext?->session()->navigationProjectionState()->isInsideReplacedMenuPanel($element) ?? false;
         foreach ( $element->childNodes as $child ) {
             if ( XML_COMMENT_NODE === $child->nodeType ) {
                 continue;
             }
 
             if ( XML_TEXT_NODE === $child->nodeType && '' === trim($child->textContent ?? '') ) {
+                continue;
+            }
+
+            if ( $insideMenuPanel && $child instanceof DOMElement && NavigationDiscovery::isMenuPanelChrome($child)
+                && ! ($navigationContext?->runtimeIslands()?->isRuntimeDomTarget($child) ?? false) ) {
                 continue;
             }
 

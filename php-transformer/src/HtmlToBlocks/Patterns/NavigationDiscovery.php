@@ -1797,6 +1797,104 @@ final class NavigationDiscovery
         return false;
     }
 
+    /** Whether everything in a captured menu panel is a labelled link or the panel's own chrome. */
+    public static function holdsOnlyMenuLinks(DOMElement $panel): bool
+    {
+        foreach ( $panel->childNodes as $child ) {
+            if ( XML_TEXT_NODE === $child->nodeType && '' !== trim($child->textContent ?? '') ) {
+                return false;
+            }
+            if ( ! $child instanceof DOMElement ) {
+                continue;
+            }
+            if ( 'a' === strtolower($child->tagName) ) {
+                if ( '' === trim($child->textContent ?? '') || ! SourceDom::navigatesToDestination($child) ) {
+                    return false;
+                }
+                continue;
+            }
+            if ( ! self::isMenuPanelChrome($child)
+                && ( 0 === $child->getElementsByTagName('a')->length || ! self::holdsOnlyMenuLinks($child) ) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The boxes a replaced menu panel draws from this element down to its
+     * links, outer first, with the empty layers that paint each of them.
+     *
+     * @return list<array{box: DOMElement, layers: list<DOMElement>}>
+     */
+    public static function menuPanelBoxes(DOMElement $element): array
+    {
+        $boxes = array();
+        for ( $box = $element; $box instanceof DOMElement; $box = $next ) {
+            $next = null;
+            $content = 0;
+            $layers = array();
+            foreach ( $box->childNodes as $child ) {
+                if ( ! $child instanceof DOMElement ) {
+                    continue;
+                }
+                if ( ! self::isMenuPanelChrome($child) ) {
+                    ++$content;
+                    $next = 'a' === strtolower($child->tagName) ? null : $child;
+                } elseif ( 0 === $child->getElementsByTagName('button')->length ) {
+                    $layers[] = $child;
+                }
+            }
+            $boxes[] = array( 'box' => $box, 'layers' => $layers );
+            if ( 1 !== $content ) {
+                break;
+            }
+        }
+
+        return $boxes;
+    }
+
+    /**
+     * Whether a captured menu panel's child is the panel's own machinery: a
+     * scrim, a focus guard, a layer that paints the sheet, or an icon-only
+     * close button. Core's navigation overlay brings its own of each. Text,
+     * media, fields, links and any other control are content, not chrome.
+     */
+    public static function isMenuPanelChrome(DOMElement $element): bool
+    {
+        if ( '' !== trim($element->textContent ?? '') ) {
+            return false;
+        }
+        foreach ( SourceDom::subtreeElements($element) as $node ) {
+            $tagName = strtolower($node->tagName);
+            if ( $node->hasAttribute(CaptureEvidence::DIALOG_CLOSE) || $node->hasAttribute(CaptureEvidence::DIALOG_TRIGGER)
+                || array() !== SourceDom::eventMetadata($node) ) {
+                return false;
+            }
+            if ( 'button' === $tagName ) {
+                if ( $node->hasAttribute('aria-controls') || $node->hasAttribute('aria-haspopup')
+                    || ! MenuVocabulary::namesCloseAction(SourceDom::attr($node, 'aria-label') . ' ' . SourceDom::attr($node, 'title')) ) {
+                    return false;
+                }
+                continue;
+            }
+            if ( in_array($tagName, array( 'div', 'span' ), true) ) {
+                // A labelled or image-painted box shows the visitor something.
+                if ( '' !== trim(SourceDom::attr($node, 'aria-label')) || str_contains(strtolower(SourceDom::attr($node, 'style')), 'url(') ) {
+                    return false;
+                }
+                continue;
+            }
+            // Artwork is chrome only as the close button's icon.
+            if ( ! SourceDom::hasAncestorTag($node, array( 'button' )) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private function hasRepeatedLinkItems(DOMElement $element): bool
     {
         $items = 0;

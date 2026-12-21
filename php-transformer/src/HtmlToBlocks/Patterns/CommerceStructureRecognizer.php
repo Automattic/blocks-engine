@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns;
 
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\MenuVocabulary;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
 use Automattic\BlocksEngine\PhpTransformer\Contract\CaptureEvidence;
@@ -36,7 +37,7 @@ final class CommerceStructureRecognizer
         'checkout' => array( 'checkout' ),
         'order' => array( 'order' ),
         'compact' => array( 'addtocart', 'add-to-cart' ),
-        'close' => array( 'close', 'dismiss', 'cerrar', 'fechar', 'fermer', 'schließen', 'chiudi', 'sluiten', '×', '✕' ),
+        'close' => MenuVocabulary::CLOSE_WORDS,
     );
 
     /** @var SplObjectStorage<DOMElement, array<string, mixed>|null> Retains wrappers for stable native identity during this compilation. */
