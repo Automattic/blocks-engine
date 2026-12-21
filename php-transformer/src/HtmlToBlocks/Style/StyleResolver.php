@@ -2836,6 +2836,24 @@ final class StyleResolver implements ElementPresentationResolver
         return $declarations;
     }
 
+    /**
+     * Whether a table caption renders below its table. `caption-side`
+     * inherits and defaults to `top`, so the nearest declared value from the
+     * caption outward decides.
+     */
+    public function captionRendersBelow(DOMElement $caption): bool
+    {
+        for ( $node = $caption; $node instanceof DOMElement; $node = $node->parentNode ) {
+            $side = strtolower(trim((string) ($this->structuralPresentationDeclarations($node)['caption-side'] ?? '')));
+            $side = trim((string) preg_replace('/\s*!important$/', '', $side));
+            if ( '' === $side || 'inherit' === $side || 'unset' === $side ) {
+                continue;
+            }
+            return in_array($side, array( 'bottom', 'block-end' ), true);
+        }
+        return false;
+    }
+
     public function resolvedDeclaration(DOMElement $element, string $property): string
     {
         $declarations = $this->resolvedPresentationDeclarations($element);

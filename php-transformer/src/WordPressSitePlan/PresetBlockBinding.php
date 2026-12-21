@@ -384,7 +384,7 @@ final class PresetBlockBinding
             foreach ($supplemental as $preset) {
                 if (0 !== $preset['weight'] || !is_string($literal) || isset($attributes->{$attribute}) || isset($deviceOverridden[$property])) continue;
                 $value = 'fontSize' === $key ? $preset['size'] : $preset['fontFamily'];
-                if ($literal !== $value) continue;
+                if (PresetValues::withoutImportant($literal) !== $value) continue;
                 if ($this->cascade->safe($property, $tokens, array(), true) && $this->values->inlinePreset($style->typography, $key, $property, $preset['slug'], $d->declarations, $property, $literal)) ++$d->bound;
                 continue 2;
             }
@@ -433,7 +433,10 @@ final class PresetBlockBinding
                 if (null !== $inlineSlug && $this->cascade->safe($property, $tokens, array(), true, false, $inlineReason, true) && $this->values->inlinePreset($style->typography, $key, $property, $inlineSlug, $d->declarations, $property, $literal)) ++$d->bound;
                 continue;
             }
-            if (!$this->cascade->safe($property, $tokens, array(sprintf($presetClass, $slug)))) {
+            // An `!important` inline literal outranks every author rule; a
+            // preset class does not, so it keeps its inline slot.
+            $important = is_string($literal) && PresetValues::isImportant($literal);
+            if ($important || !$this->cascade->safe($property, $tokens, array(sprintf($presetClass, $slug)))) {
                 if (is_string($literal) && $this->cascade->safe($property, $tokens, array(), true, false, $inlineReason, true) && $this->values->inlinePreset($style->typography, $key, $property, $slug, $d->declarations, $property, $literal)) ++$d->bound;
                 continue;
             }

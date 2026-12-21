@@ -70,8 +70,21 @@ final class TabsPattern implements PatternRecognizerInterface
             if ( array() === $children ) {
                 return null;
             }
+            $panelPresentation = $context->presentationAttributes($panel);
+            // A source gap only spaces grid or flex items. On a tab panel left
+            // in core's flow layout, blockGap would become child margins added
+            // to the gap the source panel class still gives its grid.
+            if ( in_array((string) ( $panelPresentation['layout']['type'] ?? 'default' ), array( 'default', 'constrained' ), true) ) {
+                unset($panelPresentation['style']['spacing']['blockGap']);
+                if ( empty($panelPresentation['style']['spacing']) ) {
+                    unset($panelPresentation['style']['spacing']);
+                }
+                if ( empty($panelPresentation['style']) ) {
+                    unset($panelPresentation['style']);
+                }
+            }
             $panelBlocks[] = $this->createBlock->createBlock('core/tab-panel', array_filter(array_merge(
-                $context->presentationAttributes($panel),
+                $panelPresentation,
                 array(
                     'anchor' => $this->trimmedAttribute($panel, 'id'),
                     'label' => $labels[$index]['label'],
@@ -80,9 +93,18 @@ final class TabsPattern implements PatternRecognizerInterface
         }
 
         $tabListSource = $tabList ?? $element;
-        $tabListPresentation = $tabList instanceof DOMElement ? $context->presentationAttributes($tabList) : array();
-        unset($tabListPresentation['anchor']);
-        $tabListAttributes = array_merge($tabListPresentation, array( 'tabs' => $labels ));
+        $tabListAttributes = array( 'tabs' => $labels );
+        if ( $tabList instanceof DOMElement ) {
+            $tabListPresentation = $context->presentationAttributes($tabList);
+            unset($tabListPresentation['anchor']);
+            // core/tab-list saves bare buttons, so the source tab classes match
+            // nothing; their look travels as a class on the tab list.
+            $triggerClass = $context->tabTriggerClass(array_column($controls, 'element'), $activeIndex);
+            if ( '' !== $triggerClass ) {
+                $tabListPresentation['className'] = trim((string) ( $tabListPresentation['className'] ?? '' ) . ' ' . $triggerClass);
+            }
+            $tabListAttributes = array_merge($tabListPresentation, $tabListAttributes);
+        }
         $ariaLabel = $this->trimmedAttribute($tabListSource, 'aria-label');
         if ( '' !== $ariaLabel ) {
             $tabListAttributes['ariaLabel'] = $ariaLabel;
@@ -164,7 +186,7 @@ final class TabsPattern implements PatternRecognizerInterface
         return null;
     }
 
-    /** @return list<array{label: string, target: string, active: bool}> */
+    /** @return list<array{label: string, target: string, active: bool, element: DOMElement}> */
     private function ariaControls(DOMElement $tabList): array
     {
         $controls = array();
@@ -174,6 +196,7 @@ final class TabsPattern implements PatternRecognizerInterface
                     'label' => $this->labelHtml($candidate),
                     'target' => $this->trimmedAttribute($candidate, 'aria-controls') ?: $this->trimmedAttribute($candidate, 'data-tab'),
                     'active' => 'true' === strtolower($this->trimmedAttribute($candidate, 'aria-selected')),
+                    'element' => $candidate,
                 );
             }
         }
