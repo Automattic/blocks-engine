@@ -13,7 +13,7 @@ namespace Automattic\BlocksEngine\PhpTransformer\Contract;
 final class RichTextInlineTags
 {
     /** Inline tags a RichText attribute may carry. */
-    public const ALLOWED = array('a', 'abbr', 'b', 'br', 'cite', 'code', 'del', 'em', 'i', 'img', 'ins', 'kbd', 'mark', 's', 'samp', 'small', 'span', 'strong', 'sub', 'sup', 'time', 'u', 'var');
+    public const ALLOWED = array('a', 'abbr', 'b', 'bdi', 'bdo', 'br', 'cite', 'code', 'del', 'em', 'i', 'img', 'ins', 'kbd', 'mark', 's', 'samp', 'small', 'span', 'strong', 'sub', 'sup', 'time', 'u', 'var');
 
     /**
      * Standard HTML element names, including obsolete ones parsers still
