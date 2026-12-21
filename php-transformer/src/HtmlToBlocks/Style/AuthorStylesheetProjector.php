@@ -1565,8 +1565,10 @@ final class AuthorStylesheetProjector
         $motion = array_intersect_key(SourceDeclarations::parse($body), array_fill_keys(array('transform', 'translate', 'rotate', 'scale'), true));
         if (array() !== $motion && str_contains($context->emittedMarkup, 'blocks-engine-authored-carousel__track')) {
             $static = array_diff_key(SourceDeclarations::parse($body), $motion);
+            // Trim first: a prelude written as `.slide {` ends in whitespace, and
+            // a guard after it would be a descendant combinator, not the slide.
             $motionSelectors = array_map(
-                static fn (string $selector): string => $selector . ':not(.blocks-engine-authored-carousel__track)',
+                static fn (string $selector): string => rtrim($selector) . ':not(.blocks-engine-authored-carousel__track)',
                 CssStylesheetTransformer::splitSelectorList($projectedPrelude) ?? array()
             );
             return (array() === $static || '' === $projectedPrelude ? '' : $projectedPrelude . '{' . $this->styleResolver->stylesheetRuleAnalyzer()->cssDeclarationString($static) . '}')
