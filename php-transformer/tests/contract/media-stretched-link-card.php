@@ -30,8 +30,10 @@ foreach (array(
         throw new RuntimeException('Safe media/label cards need one native editable destination: ' . $markup);
     }
 }
-// A second hitbox cannot share the card's single native destination.
+// A second hitbox, or a layer stacked over the stretched hitbox, cannot
+// share the card's single native destination.
 foreach (array(
+    '<img src="story.jpg" alt=""><div><h3>Story</h3><div>Summary</div><div style="position:absolute;top:0;z-index:1">New</div></div>',
     '<img src="story.jpg" alt=""><div><h3>Story</h3><div>Summary</div><button>Save</button></div>',
     '<img src="story.jpg" alt=""><div><h3>Story</h3><div>Summary</div><span role="button" tabindex="0">Share</span></div>',
 ) as $content) {

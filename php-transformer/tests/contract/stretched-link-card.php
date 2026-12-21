@@ -18,7 +18,7 @@ $cases = array(
     'button' => array('<div><h3>Title</h3><button>Choose</button></div>', '', true),
     'no carrier' => array('<pre>Code</pre>', '', true),
     'single label' => array('<div><p>Label</p></div>', '', true),
-    'media card' => array('<img src="cover.png" alt=""><h3>Title</h3><p>Summary</p>', '', true),
+    'media card' => array('<img src="cover.png" alt=""><h3>Title</h3><p>Summary</p>', 'h3', false),
     'icon row' => array('<svg viewBox="0 0 24 24"></svg><h3>Title</h3><p>Summary</p>', '', true),
     'headingless cue' => array('<div class="visual"></div><p>Text</p><span>→</span>', '', true),
     'role control' => array('<h3>Title</h3><p>Summary</p><span role="button" tabindex="0">Choose</span>', '', true),
@@ -42,9 +42,9 @@ foreach ($cases as $name => [$content, $carrier, $shell]) {
     $saved = $stripComments($markup);
     $again = (new HtmlTransformer())->transform($saved)->toArray();
     // Gallery and image lowering can pick up their own save classes on a
-    // second pass. The gallery must keep the same HTML and heading link.
-    $stable = 'gallery card' === $name
-        ? str_contains($markup, '<!-- wp:gallery ') && $saved === $stripComments($again['serialized_blocks'])
+    // second pass. The saved HTML and heading link must stay the same.
+    $stable = in_array($name, array('gallery card', 'media card'), true)
+        ? ('media card' === $name || str_contains($markup, '<!-- wp:gallery ')) && $saved === $stripComments($again['serialized_blocks'])
         : $markup === $again['serialized_blocks'];
     if (!$stable) {
         throw new RuntimeException($name . ': saved stretched cards must be a fixed point' . "\n" . $markup . "\n" . $again['serialized_blocks']);
