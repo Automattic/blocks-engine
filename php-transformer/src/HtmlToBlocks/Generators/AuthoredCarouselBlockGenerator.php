@@ -972,7 +972,6 @@ JS;
         // source window and its state are still measured over the full list.
         $sourceItems = $items;
         [$items, $firstOriginal] = CarouselLoopCopies::originals(array_values($items));
-
         $slides = array();
         $capturedGallery = $list->hasAttribute(CaptureEvidence::GALLERY_INITIAL);
         if ($capturedGallery) foreach ($items as $item) {
@@ -1044,6 +1043,15 @@ JS;
         [$presentation, $initialSlide, $visibleSlides] = $this->slidePresentation($element, $list, $sourceItems, $pagerItems, $capturedGallery, $styleResolver, $firstOriginal);
         // A copy shown first stands for its original.
         $initialSlide = (($initialSlide - $firstOriginal) % count($items) + count($items)) % count($items);
+        // A centred looping track rests on a window that opens on a copy (the
+        // last slide before the first). Rotate the slides so the saved track
+        // opens on the slide the source window opens on.
+        $windowStart = 'track' === $presentation && count($items) < count($sourceItems) ? $this->loopWindowStart($sourceItems, $firstOriginal, count($items)) : 0;
+        if ( 0 < $windowStart ) {
+            $slides = array_merge(array_slice($slides, $windowStart), array_slice($slides, 0, $windowStart));
+            $items = array_merge(array_slice($items, $windowStart), array_slice($items, 0, $windowStart));
+            $initialSlide = 0;
+        }
 
         $bullets = $this->bulletControls($element, $list, count($slides));
         $showDots = $paginationCount >= 2 || $this->hasSlideIndexControl($element) || count($this->paginationControls($element)) >= 2 || array() !== $bullets;
@@ -1519,6 +1527,23 @@ JS;
             $initialSlide = min(count($items) - 1, max(0, (int) $list->getAttribute(CaptureEvidence::GALLERY_INITIAL)));
         }
         return array($presentation, $initialSlide, 'track' === $presentation ? $visibleCount : 0);
+    }
+
+    /**
+     * The original slide a looping track's resting window opens on: its first
+     * slide not hidden from assistive technology, a copy standing for its
+     * original.
+     *
+     * @param array<DOMElement> $sourceItems Slides and their copies, in source order.
+     */
+    private function loopWindowStart(array $sourceItems, int $firstOriginal, int $originalCount): int
+    {
+        foreach ( array_values($sourceItems) as $index => $item ) {
+            if ( 'false' === strtolower(trim(SourceDom::attr($item, 'aria-hidden'))) ) {
+                return (($index - $firstOriginal) % $originalCount + $originalCount) % $originalCount;
+            }
+        }
+        return 0;
     }
 
     /**
