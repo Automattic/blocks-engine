@@ -373,9 +373,12 @@ $cases['device-specific shared stylesheet slices'] = array(
             if (preg_match_all('/width:(\d+)px/', str_contains($asset['target_path'] ?? '', '/shared-chrome-') ? $asset['content'] : '', $match)) $widths[$asset['target_path']] = array_unique($match[1]);
         }
         $bootstrap = BootstrapStyles::expand(array_column($plan['writes'], null, 'target_path')['functions.php']['payload']['data']);
-        preg_match_all("/\\['(assets\\/css\\/shared-chrome-[a-f0-9]+\\.css)','not all',\\[[^\\]]*'data-blocks-engine-capture-device-style'=>'([a-z ]+)'/", $bootstrap, $links, PREG_SET_ORDER);
+        preg_match_all("/\\['(assets\\/css\\/shared-chrome-[a-f0-9]+\\.css)','([^']*)',\\[[^\\]]*'data-blocks-engine-capture-device-style'=>'([a-z ]+)'/", $bootstrap, $links, PREG_SET_ORDER);
         $devices = array();
-        foreach ($links as $link) $devices[$link[1]][$link[2]] = true;
+        foreach ($links as [, $path, $media, $device]) {
+            if (('desktop' === $device ? 'all' : 'not all') !== $media) throw new RuntimeException('Wrong initial media for the ' . $device . ' chrome slice: ' . $media);
+            $devices[$path][$device] = true;
+        }
         $expected = array('desktop' => array('980'), 'mobile' => array('320'));
         $actual = array();
         foreach ($widths as $path => $values) $actual[implode(' ', array_keys($devices[$path] ?? array()))] = array_values($values);
