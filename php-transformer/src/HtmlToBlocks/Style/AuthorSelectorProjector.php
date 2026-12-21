@@ -261,7 +261,10 @@ final class AuthorSelectorProjector
                 return null;
             }
         }
-        $span = CssSelectorTokenizer::tokenize($selector)['compound_spans'][$index] ?? null;
+        // Spans line up with the parsed compounds only when measured on the
+        // text parse() read; a wholly `:where()`-wrapped selector shifts them.
+        $argument = CssSelectorMatcher::whollyZeroedArgument($selector) ?? array( 'selector' => $selector, 'offset' => 0 );
+        $span = CssSelectorTokenizer::tokenize($argument['selector'])['compound_spans'][$index] ?? null;
         if ( ! is_array($span) ) {
             return null;
         }
@@ -275,7 +278,7 @@ final class AuthorSelectorProjector
         if ( ! CssSelectorMatcher::matches($parent, $prefix)['matches'] ) {
             return null;
         }
-        return array( 'start' => (int) $span['start'], 'end' => (int) $span['end'] );
+        return array( 'start' => $argument['offset'] + (int) $span['start'], 'end' => $argument['offset'] + (int) $span['end'] );
     }
 
     /** Keep ancestor states intact when only the image link's identity moved. */
@@ -931,13 +934,21 @@ final class AuthorSelectorProjector
         if ( array() === $children || '>' !== ($parsed['combinators'][$last - 1] ?? null) ) {
             return array();
         }
+        $shims = $this->selectorSpecificityShims($parsed, $context);
+        // parse() reads a wholly `:where()`-wrapped selector as its argument.
+        // Measure the edge on that same text; the prefix stays inside
+        // `:where()` below and $shims already score the source zero.
+        $argument = CssSelectorMatcher::whollyZeroedArgument($selector);
+        if ( null !== $argument ) {
+            $selector = $argument['selector'];
+            $parsed = $context->sourceStyles->parsedSelector($selector);
+        }
         $spans = CssSelectorTokenizer::tokenize($selector)['compound_spans'];
         $host = $spans[$last - 1];
         $local = $context->sourceStyles->parsedSelector(substr($selector, $host['start']));
         $prefix = substr($selector, 0, $host['end']);
         $prefix = $this->rewriteSourceTagTypes($prefix, $context->sourceStyles->parsedSelector($prefix), $context);
         $suffix = isset($parsed['pseudo_state_suffix_span']) ? substr($selector, $parsed['pseudo_state_suffix_span']['start']) : '';
-        $shims = $this->selectorSpecificityShims($parsed, $context);
         $arms = array();
         foreach ( $children as $path => $child ) {
             if ( CssSelectorMatcher::matches($child['element'], $local, true)['matches'] ) {
