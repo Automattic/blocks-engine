@@ -13,6 +13,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Patterns\PatternTreeConv
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Session\HtmlTransformerSession;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\SourceBlockCreator;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\CssValueInspector;
+use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\ResponsivePropertyFamily;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\SourceDeclarations;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Style\StyleResolver;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\ImageUrlResolver;
@@ -34,6 +35,19 @@ final class AnchorLowering implements ButtonLinkLeftovers
         'border', 'border-top', 'border-right', 'border-bottom', 'border-left',
         'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
         'box-shadow', 'outline', 'transform', 'rotate', 'scale', 'translate', 'filter',
+    );
+
+    /** Declarations an image mat may make without drawing anything around its image. */
+    private const IMAGE_MAT_FIT_PROPERTIES = array(
+        'display', 'width', 'aspect-ratio', 'position', 'box-sizing',
+        'overflow', 'overflow-x', 'overflow-y',
+        'place-items', 'align-items', 'justify-items', 'place-content', 'align-content', 'justify-content',
+    );
+
+    /** Image declarations that paint outside the image's own box. */
+    private const IMAGE_OUTSIDE_PAINT_PROPERTIES = array(
+        'transform', 'rotate', 'scale', 'translate', 'filter', 'box-shadow', 'outline',
+        'top', 'right', 'bottom', 'left', 'inset',
     );
 
     public function __construct(
@@ -392,23 +406,35 @@ final class AnchorLowering implements ButtonLinkLeftovers
     }
 
     /**
-     * Lower `a.frame > box > img` with the link's frame kept outside the box:
+     * Lower `a.frame > box > img` with the link's frame kept outside the box.
+     * A box that only mats the image adds nothing around it, so the frame is
+     * the core/image figure itself (`figure.frame > a.box > img`). Otherwise
      * the link's box becomes a core/group around the core/image whose figure
-     * is the image box, and the link moves onto the image. The image is then
-     * the link's whole content, so an unnamed image takes the link's name.
+     * is the image box. Either way the link moves onto the image, which is
+     * then the link's whole content, so an unnamed image takes its name.
      *
      * @return array<string, mixed>|null
      */
     private function framedLinkedImageBoxBlock(DOMElement $anchor, DOMElement $image, DOMElement $box): ?array
     {
-        $imageBlock = $this->imageLowering->convertImage($image, $box);
-        if ( null === $imageBlock ) {
-            return null;
-        }
-        $children = array( $imageBlock );
         $linkAttrs = $this->linkWrapperPropagator->linkPropagationAttributes($anchor);
         $linkAttrs['imageAlt'] = $this->imageLowering->imageLinkAccessibleName($anchor, $image);
-        if ( ! $this->linkWrapperPropagator->propagateLinkWrapper($children, $linkAttrs) ) {
+        $mat = $this->imageMatPaint($image, $box);
+        if ( null !== $mat ) {
+            // The figure is the link's frame. The mat's classes ride the
+            // box-less link inside it, so rules keyed on the mat
+            // (`.frame .mat img`) still select the image.
+            $children = array( $this->imageLowering->convertImage($image, $anchor, null, null, false, array_merge($this->linkBoxCarrierClasses($anchor), array( $mat ))) );
+            $matLink = $linkAttrs + array( 'linkClass' => SourceDom::mergeClassNames(
+                SourceDom::attr($box, 'class'),
+                ...$this->session->authorSelectorProjectionState()->sourceProjectionMarkersForPath($box->getNodePath() ?? '')
+            ) );
+            if ( null !== $children[0] && $this->linkWrapperPropagator->propagateLinkWrapper($children, $matLink) ) {
+                return $children[0];
+            }
+        }
+        $children = array( $this->imageLowering->convertImage($image, $box) );
+        if ( null === $children[0] || ! $this->linkWrapperPropagator->propagateLinkWrapper($children, $linkAttrs) ) {
             return null;
         }
 
@@ -416,6 +442,101 @@ final class AnchorLowering implements ButtonLinkLeftovers
         $attrs['className'] = SourceDom::mergeClassNames((string) ($attrs['className'] ?? ''), ...$this->linkBoxCarrierClasses($anchor));
 
         return $this->blocks->createBlock('core/group', $attrs, $children, $anchor);
+    }
+
+    /**
+     * When the box only mats the image, the figure carrier that keeps the
+     * mat-classed link box-less and paints the mat's background behind the
+     * image; null when the box draws anything else.
+     *
+     * A mat is a block-level box whose only content is an image filling it
+     * exactly: the image is 100% of its width, and the box's height is the
+     * image's (no ratio of its own, or the same ratio the image keeps). Its
+     * declarations are limited to that fit, its alignment and overflow (with
+     * nothing outside the image to align or clip) and paint behind the
+     * image. The image's box is then the mat's box, so core/image can be the
+     * link's frame around the image alone, with the mat's paint on the image.
+     */
+    private function imageMatPaint(DOMElement $image, DOMElement $box): ?string
+    {
+        if ( ! $image->parentNode?->isSameNode($box) || ! $box->parentNode instanceof DOMElement ) {
+            return null;
+        }
+        foreach ( array( $box, $box->parentNode ) as $parent ) {
+            foreach ( $parent->childNodes as $child ) {
+                if ( ( $child instanceof DOMElement && ! $child->isSameNode($image) && ! $child->isSameNode($box) )
+                    || ( $child instanceof \DOMText && '' !== trim($child->textContent) ) ) {
+                    return null;
+                }
+            }
+        }
+        $conditional = $this->styleResolver->conditionalStyle();
+        $values = static fn (array $declared, string $property): array => array_values(array_unique(array_map(
+            static fn (string $value): string => str_replace(' ', '', CssValueInspector::comparable($value)),
+            $declared[ $property ] ?? array()
+        )));
+        $within = static fn (array $declared, string $property, array $allowed): bool => array() === array_diff($values($declared, $property), $allowed);
+
+        $boxDeclared = $conditional->authorDeclaredValuesAtAnyViewport($box, null);
+        $imageDeclared = $conditional->authorDeclaredValuesAtAnyViewport($image, null);
+        $ratio = array_values(array_diff($values($boxDeclared, 'aspect-ratio'), array( 'auto' )));
+        $display = $values($boxDeclared, 'display');
+        $blockified = array() !== $display && array() === array_diff($display, array( 'grid', 'flex' ));
+        if ( ( array() === $display && 'div' !== strtolower($box->tagName) )
+            || ! $within($boxDeclared, 'display', array( 'block', 'flow-root', 'grid', 'flex' ))
+            || ( ! $blockified && array( 'block' ) !== $values($imageDeclared, 'display') )
+            || ! $within($boxDeclared, 'width', array( 'auto', '100%' ))
+            || ! $within($boxDeclared, 'position', array( 'static', 'relative' ))
+            || count($ratio) > 1
+            || array( '100%' ) !== $values($imageDeclared, 'width')
+            || $ratio !== array_values(array_diff($values($imageDeclared, 'aspect-ratio'), array( 'auto' )))
+            || ! $within($imageDeclared, 'height', array( 'auto' ))
+            || ! $within($imageDeclared, 'position', array( 'static', 'relative' )) ) {
+            return null;
+        }
+        // The box's overflow now clips at the frame's padding edge, so the
+        // image must not paint outside its own box, in any state; the box's
+        // own state rules would paint a box that no longer exists.
+        foreach ( $imageDeclared as $property => $declared ) {
+            if ( str_starts_with($property, 'margin') ? ! $within($imageDeclared, $property, array( '0', '0px', '0auto', 'auto' ))
+                : in_array($property, self::IMAGE_OUTSIDE_PAINT_PROPERTIES, true) && ! $within($imageDeclared, $property, array( 'none' )) ) {
+                return null;
+            }
+        }
+        $rules = $this->session->sourceStyleResolutionState();
+        if ( array() !== $rules->matchingRules($box, 'state-families') ) {
+            return null;
+        }
+        $outside = array_map(ResponsivePropertyFamily::of(...), array_merge(self::IMAGE_OUTSIDE_PAINT_PROPERTIES, array( 'margin', 'width', 'height', 'aspect-ratio' )));
+        foreach ( $rules->matchingRules($image, 'state-families') as $rule ) {
+            if ( array() !== array_intersect($outside, array_keys((array) ($rule['families'] ?? array()))) ) {
+                return null;
+            }
+        }
+        $paint = array();
+        foreach ( $boxDeclared as $property => $declared ) {
+            if ( str_starts_with($property, '--') || in_array($property, self::IMAGE_MAT_FIT_PROPERTIES, true) ) {
+                continue;
+            }
+            if ( ! str_starts_with($property, 'background') ) {
+                return null;
+            }
+            $value = $values($boxDeclared, $property);
+            if ( 1 !== count($value) ) {
+                return null;
+            }
+            $paint[ $property ] = $this->styleResolver->customProperties->resolve(trim(end($declared)), $box);
+        }
+        // The link carrying the mat's classes must not draw the mat again.
+        $geometry = $this->session->layoutGeometryState();
+        $carrier = $geometry->allocateCarrier('image-mat:' . serialize($paint));
+        $rule = ':root figure.' . $carrier . '>a{display:contents!important}';
+        if ( array() !== $paint ) {
+            $rule .= ':root figure.' . $carrier . '>a>img{' . implode(';', array_map(static fn (string $property, string $value): string => $property . ':' . $value, array_keys($paint), $paint)) . '}';
+        }
+        $geometry->registerRule($carrier, $rule);
+
+        return $carrier;
     }
 
     /**

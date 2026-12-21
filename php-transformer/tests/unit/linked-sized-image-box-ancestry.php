@@ -12,8 +12,10 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 // the link into core/image as `figure.art > a.act > img` inverts it, so
 // `.act .art` and `.act img` stop selecting the logo box.
 // Issue #8821: a box sized by a rule that reads only the box (`.wrap`, `.mat`)
-// folds into a plain linked core/image whatever the box is called, and a link
-// that draws its own frame keeps that frame outside the box as a core/group.
+// folds into a plain linked core/image whatever the box is called. A link that
+// draws its own frame around a box that only mats the image becomes that
+// image's figure; around a box that crops or paints beyond the image it stays
+// a core/group outside the box.
 
 $hasClass = static fn (string $class): string => 'contains(concat(" ",normalize-space(@class)," ")," ' . $class . ' ")';
 $cases = array(
@@ -37,7 +39,30 @@ $cases = array(
         'core_image' => true,
         'no_shell' => true,
     ),
+    // The real-shape hero link: the box only mats the image (the image fills
+    // it in the box's own ratio), so the link's frame is the image figure.
     'link framing the box' => array(
+        'html' => '<!doctype html><html><head><style>.hero-art{display:block;max-width:15.7rem;background:#fffbf2;border:1px solid #c5a6a3;padding:.5rem;transform:rotate(8deg);box-shadow:.65rem 1.15rem 2.1rem #44233323}.hero-mat,.hero-mat img{width:100%}.hero-mat{display:grid;place-items:center;aspect-ratio:1/1.12;overflow:hidden;background:#e7d5b8}.hero-art--type .hero-mat img{width:100%;aspect-ratio:1/1.12;object-fit:cover}</style></head>'
+            . '<body><main><a class="hero-art hero-art--type" href="/p/" aria-label="Project"><div class="hero-mat"><img src="a.png"></div></a></main></body></html>',
+        'present' => array(
+            '//body/div/figure[' . $hasClass('wp-block-image') . ' and ' . $hasClass('hero-art') . ' and ' . $hasClass('hero-art--type') . ']/a[@href="/p/" and ' . $hasClass('hero-mat') . ']/img[@src="a.png" and @alt="Project" and contains(@style,"aspect-ratio:1/1.12") and contains(@style,"object-fit:cover")]' => 'The frame is the image figure, the mat names the link, and the unnamed image takes the link name in the mat\'s crop.',
+        ),
+        'absent' => array(
+            '//*[' . $hasClass('wp-block-group') . ']' => 'No group wraps the framed image.',
+            '//figure[' . $hasClass('hero-mat') . ']' => 'The mat does not become the figure inside the frame.',
+        ),
+        'css' => array(
+            'transform:rotate(8deg);box-shadow:.65rem 1.15rem 2.1rem #44233323' => 'The frame keeps its own styles.',
+            '>a{display:contents!important}' => 'The link carrying the mat classes draws no box.',
+            '>a>img{background:#e7d5b8}' => 'The mat paint stays behind the image.',
+        ),
+        'blocks' => 1,
+        'core_image' => true,
+        'no_shell' => true,
+    ),
+    // The box crops an image of its own ratio: its paint and crop belong to a
+    // box around the image, so the frame stays a group outside that box.
+    'link framing a cropping box' => array(
         'html' => '<!doctype html><html><head><style>.hero-art{display:block;max-width:15.7rem;background:#fffbf2;border:1px solid #c5a6a3;padding:.5rem;transform:rotate(8deg)}.hero-mat,.hero-mat img{width:100%}.hero-mat{display:grid;place-items:center;aspect-ratio:1/1.12;overflow:hidden}</style></head>'
             . '<body><a class="hero-art hero-art--type" href="/p/" aria-label="Project"><div class="hero-mat"><img src="a.png"></div></a></body></html>',
         'present' => array(
@@ -75,6 +100,9 @@ foreach ( $cases as $name => $case ) {
         if ( ! str_contains($css, $needle) ) {
             $failures[] = "$name: $message";
         }
+    }
+    if ( isset($case['blocks']) && $case['blocks'] !== preg_match_all('/<!-- wp:[a-z]/', $markup) ) {
+        $failures[] = "$name: the link lowers to {$case['blocks']} block(s).";
     }
     if ( ( $case['core_image'] ?? false ) && 1 !== preg_match('/<!-- wp:image /', $markup) ) {
         $failures[] = "$name: the image remains a native core/image.";
