@@ -14,7 +14,7 @@ use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 // Issue #8821: a box sized by a rule that reads only the box (`.wrap`, `.mat`)
 // folds into a plain linked core/image whatever the box is called. A link that
 // draws its own frame around a box that only mats the image becomes that
-// image's figure; around a box that crops or paints beyond the image it stays
+// image's figure, with the link inside it as the mat's box; around a box that crops or paints beyond the image it stays
 // a core/group outside the box.
 
 $hasClass = static fn (string $class): string => 'contains(concat(" ",normalize-space(@class)," ")," ' . $class . ' ")';
@@ -53,10 +53,38 @@ $cases = array(
         ),
         'css' => array(
             'transform:rotate(8deg);box-shadow:.65rem 1.15rem 2.1rem #44233323' => 'The frame keeps its own styles.',
-            '>a{display:contents!important}' => 'The link carrying the mat classes draws no box.',
-            '>a>img{background:#e7d5b8}' => 'The mat paint stays behind the image.',
+            '>a{display:grid!important;border-radius:0!important;width:100%!important;place-items:center!important;aspect-ratio:1/1.12!important;overflow:hidden!important;background:#e7d5b8!important}' => 'The link is the mat\'s own box, so the mat still clips and paints at its own edge.',
+        ),
+        'no_css' => array( '{overflow:hidden}' => 'The mat\'s clip does not move out to the frame.' ),
+        'blocks' => 1,
+        'core_image' => true,
+        'no_shell' => true,
+    ),
+    // The mat's ratio and corners are set through the link and the image fills
+    // it. The figure keeps the frame's class above the mat, so unlike #5109
+    // those rules still select it.
+    'link framing a mat it sizes' => array(
+        'html' => '<!doctype html><html><head><style>img{display:block;height:auto}.hero-art{display:block;border:1px solid #c5a6a3;padding:.5rem}.hero-mat,.hero-mat img{width:100%}.hero-mat{display:grid;aspect-ratio:1/1.12;overflow:hidden;background:#e7d5b8}.hero-art--character .hero-mat{aspect-ratio:1/1.24;border-radius:50% 50% 0 0;background:#64414e}.hero-art--character img{height:100%;object-fit:cover}</style></head>'
+            . '<body><main><a class="hero-art hero-art--character" href="/p/" aria-label="Project"><div class="hero-mat"><img src="a.png"></div></a></main></body></html>',
+        'present' => array(
+            '//body/div/figure[' . $hasClass('wp-block-image') . ' and ' . $hasClass('hero-art--character') . ']/a[@href="/p/" and ' . $hasClass('hero-mat') . ']/img[@src="a.png" and @alt="Project" and contains(@style,"height:100%") and contains(@style,"object-fit:cover")]' => 'The frame is the image figure and the image still fills the mat.',
+        ),
+        'css' => array(
+            'border-radius:50% 50% 0 0!important' => 'The link carries the mat\'s corners.',
+            'aspect-ratio:1/1.24!important;background:#64414e!important' => 'The link carries the mat\'s winning ratio and paint.',
         ),
         'blocks' => 1,
+        'core_image' => true,
+        'no_shell' => true,
+    ),
+    // A file is addressed from the stylesheet that names it, so a mat painting
+    // one is not restated on the link.
+    'link framing a mat with an image paint' => array(
+        'html' => '<!doctype html><html><head><style>.hero-art{display:block;border:1px solid #c5a6a3;padding:.5rem}.hero-mat{display:grid;background:url(paper.png)}.hero-mat img{width:100%}</style></head>'
+            . '<body><a class="hero-art" href="/p/" aria-label="Project"><div class="hero-mat"><img src="a.png"></div></a></body></html>',
+        'present' => array(
+            '//div[' . $hasClass('wp-block-group') . ' and ' . $hasClass('hero-art') . ']/figure[' . $hasClass('hero-mat') . ']/a[@href="/p/"]/img[@src="a.png"]' => 'The mat keeps its class-owned paint inside the frame group.',
+        ),
         'core_image' => true,
         'no_shell' => true,
     ),
@@ -125,6 +153,11 @@ foreach ( $cases as $name => $case ) {
     }
     foreach ( $case['css'] ?? array() as $needle => $message ) {
         if ( ! str_contains($css, $needle) ) {
+            $failures[] = "$name: $message";
+        }
+    }
+    foreach ( $case['no_css'] ?? array() as $needle => $message ) {
+        if ( str_contains($css, $needle) ) {
             $failures[] = "$name: $message";
         }
     }
