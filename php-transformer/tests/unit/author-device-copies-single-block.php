@@ -1,0 +1,37 @@
+<?php
+declare(strict_types=1);
+
+require dirname(__DIR__, 2) . '/vendor/autoload.php';
+
+use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+
+// One document ships a heading twice, a desktop copy and a mobile copy, and
+// media queries show exactly one per width. The page must hold one editable
+// core/heading, or editing it leaves the other width's copy stale.
+$assert = static function (bool $condition, string $message): void {
+    if (!$condition) throw new RuntimeException($message);
+};
+$html = '<!doctype html><html><head><title>Home</title><style>'
+    . '.desktop{display:none}@media (min-width:1024px){.desktop{display:block}.mobile{display:none}}'
+    . '</style></head><body><main><section class="hero">'
+    . '<div class="desktop"><h1>Sky High Safety First</h1></div>'
+    . '<div class="mobile"><h1>Sky High Safety First</h1></div>'
+    . '</section><p>Licensed drone photography.</p></main></body></html>';
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $html)))->toArray()['source_reports']['wordpress_site_plan'];
+$markup = '';
+array_walk_recursive($plan, static function ($value, $key) use (&$markup): void {
+    if ('canonical_block_markup' === $key && is_string($value) && str_contains($value, 'Sky High')) $markup .= $value;
+});
+$assert('' !== $markup, 'The page compiles');
+$copies = preg_match_all('/<!-- wp:heading\b[^>]*-->\s*<h1\b[^>]*>Sky High Safety First</', $markup);
+$assert(1 === $copies, 'Device-gated copies of one heading lower to one core/heading, found ' . $copies . ': ' . $markup);
+
+// Copies visible at the same width are repeated content, not device copies.
+$repeated = str_replace(array('class="desktop"', 'class="mobile"'), array('class="card"', 'class="card"'), $html);
+$plan = (new ArtifactCompiler())->compile(array('entrypoint' => 'index.html', 'files' => array('index.html' => $repeated)))->toArray()['source_reports']['wordpress_site_plan'];
+$markup = '';
+array_walk_recursive($plan, static function ($value, $key) use (&$markup): void {
+    if ('canonical_block_markup' === $key && is_string($value) && str_contains($value, 'Sky High')) $markup .= $value;
+});
+$assert(2 === preg_match_all('/<!-- wp:heading\b[^>]*-->\s*<h1\b[^>]*>Sky High Safety First</', $markup), 'Visibly repeated headings stay two blocks');
+echo "Author device copies single block passed\n";
