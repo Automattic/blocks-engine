@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__, 2) . '/vendor/autoload.php';
 
+use Automattic\BlocksEngine\PhpTransformer\Contract\EditabilityReport;
 use Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\HtmlTransformer;
 
 // A text link whose one label paragraph sits inside a chain of plain div
@@ -18,7 +19,8 @@ $link = static fn (string $href, string $label): string => '<div class="cell"><a
 foreach ( array('#page-two', '/studio-work/') as $href ) {
     $page = '<style>.tile{padding:8px 12px;background:#222}.label p{margin:0;color:#fff}</style><main><div class="row">'
         . $link($href, 'Studio Work') . $link($href . 'x', 'About') . '</div></main>';
-    $markup = (new HtmlTransformer())->transform($page)->toArray()['serialized_blocks'];
+    $result = (new HtmlTransformer())->transform($page)->toArray();
+    $markup = $result['serialized_blocks'];
     if (str_contains($markup, '/layout-shell')) {
         throw new RuntimeException($href . ': a single-label text link must not become a layout shell: ' . $markup);
     }
@@ -30,6 +32,13 @@ foreach ( array('#page-two', '/studio-work/') as $href ) {
         || 2 !== $xpath->query('//a')->length
         || 2 !== $xpath->query('//div[contains(concat(" ", @class, " "), " blocks-engine-stretched-link ")][.//div[contains(concat(" ", @class, " "), " tile ")]]')->length) {
         throw new RuntimeException($href . ': the label paragraph must own the one editable destination inside a native stretched group: ' . $markup);
+    }
+    // Each link stays one content unit, as its layout shell was: lowering it
+    // natively must not spend the document's wrapper budget (which would fold
+    // unrelated group chains into layout shells).
+    $metrics = (new EditabilityReport())->fromBlocks($result['blocks'])['metrics'];
+    if ($metrics['wrapper_block_count'] !== substr_count($markup, '<!-- wp:group ') - 2) {
+        throw new RuntimeException($href . ': a stretched-link group counts as content, not a wrapper: ' . json_encode($metrics));
     }
 }
 // A visible inline decoration stays on the source wrapper.
